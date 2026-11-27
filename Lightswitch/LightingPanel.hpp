@@ -7,6 +7,7 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -97,6 +98,7 @@ private:
         Swatch,
         CustomSlot, ///< a colour the user saved, or an empty slot for one
         More,       ///< a zone's "…": identify, LED count, split (index: which it has)
+        ColorPick,  ///< which of a look's two colours the editor works on (index 0: first, 1: second)
         Hue,
         Saturation, ///< the colour from white to its full form
         Effect,
@@ -183,6 +185,8 @@ private:
     };
     std::map<std::string, TintMemo> tint_memo;
     lighting::CustomColors custom_colors; ///< the same in every editor
+    /// The editors that work on their look's second colour (Gradient and Heat have two)
+    std::set<std::string> on_second;
     int focus = -1;
     bool show_focus = false;
 
@@ -205,6 +209,11 @@ private:
     const lighting::DeviceView* FindDevice(const std::string& key) const;
     const lighting::ZoneView* FindZone(const std::string& key) const;
     void DragTo(const Element& e, float x);
+    /// Which of the look's colours this editor's swatches and bars work on, and its memo key
+    bool OnSecond(const Element& e, const lighting::Look& look) const;
+    uint32_t Edited(const Element& e, const lighting::Look& look) const { return OnSecond(e, look) ? look.color2 : look.color; }
+    void SetEdited(const Element& e, lighting::Look& look, uint32_t color) const;
+    std::string MemoId(const Element& e) const;
     /// The base an editor's colour is made from, and how much of it
     Tint TintOf(const Element& e, uint32_t color) const;
     /// The editor's colour on another base from the colour bar, or with another amount (0..1)

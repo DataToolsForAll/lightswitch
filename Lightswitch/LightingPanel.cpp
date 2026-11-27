@@ -19,6 +19,7 @@ static constexpr uint32_t swatches[] = { 0xFFFFFF, 0xFFB46B, 0xFF0000, 0xFF6A00,
                                          0x00E640, 0x00D8FF, 0x0050FF, 0x8A2BE2, 0xFF2D95 };
 static constexpr int num_swatches = sizeof(swatches) / sizeof(swatches[0]);
 static constexpr int num_effects = int(std::size(lighting::effect_order));
+static constexpr int effects_per_row = 3;
 
 static constexpr wchar_t glyph_chevron_right[] = L"";
 static constexpr wchar_t glyph_chevron_down[] = L"";
@@ -100,6 +101,12 @@ static bool MixAmount(uint32_t color, uint32_t base, float& amount)
             return false;
     amount = a;
     return true;
+}
+
+/// The effects that show the look's colour (the others run through every colour)
+static bool UsesColor(Effect e)
+{
+    return e != Effect::ColorCycle && e != Effect::Rainbow;
 }
 
 static std::string EditorId(int scope, int group, const std::string& key)
@@ -215,7 +222,9 @@ Look LightingPanel::LookOf(Scope scope, Group group, const std::string& key) con
 void LightingPanel::ApplyLook(Scope scope, Group group, const std::string& key, const Look& look)
 {
     Look before = LookOf(scope, group, key);
-    bool relayout = lighting::IsAnimated(before.effect) != lighting::IsAnimated(look.effect);
+    bool relayout = lighting::IsAnimated(before.effect) != lighting::IsAnimated(look.effect)
+        || lighting::UsesTwoColors(before.effect) != lighting::UsesTwoColors(look.effect)
+        || (before.effect == Effect::Heat) != (look.effect == Effect::Heat);
     switch (scope) {
     case Scope::Group:
         relayout |= !group_looks[int(group)].has_value();
@@ -287,6 +296,18 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
                               bool with_brightness)
 {
     Look look = LookOf(scope, group, key);
+    // Gradient and Heat have two colours: which of them the swatches and bars below work on
+    if (lighting::UsesTwoColors(look.effect)) {
+        float half = (right - left) / 2;
+        for (int i = 0; i < 2; i++) {
+            Element e { Kind::ColorPick, D2D1::RectF(left + i * half, y, left + (i + 1) * half, y + 28.f), scope, group, key };
+            e.index = i;
+            e.text = i == 0 ? L"First colour" : L"Second colour";
+            e.interactive = true;
+            elements.push_back(e);
+        }
+        y += 28.f + 10.f;
+    }
     // Swatches
     float sw_size = 22.f;
     float gap = ((right - left) - num_swatches * sw_size) / (num_swatches - 1);
@@ -325,16 +346,30 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     elements.push_back(saturation);
     y += 14.f + 12.f;
 
-    // Effects: Static, Breathing, Colour cycle, Rainbow
-    float chip_w = (right - left) / num_effects;
+    // Effects, three to a row: Static, Breathing, Colour cycle / Rainbow, Gradient, Heat
+    float chip_w = (right - left) / effects_per_row;
     for (int i = 0; i < num_effects; i++) {
-        Element e { Kind::Effect, D2D1::RectF(left + i * chip_w, y, left + (i + 1) * chip_w, y + 28.f), scope, group, key };
+        float cx = left + (i % effects_per_row) * chip_w, cy = y + (i / effects_per_row) * 28.f;
+        Element e { Kind::Effect, D2D1::RectF(cx, cy, cx + chip_w, cy + 28.f), scope, group, key };
         e.index = i;
         e.text = lighting::EffectShortName(lighting::effect_order[i]);
         e.interactive = true;
         elements.push_back(e);
     }
-    y += 28.f + 4.f;
+    y += 28.f * ((num_effects + effects_per_row - 1) / effects_per_row) + 4.f;
+    if (look.effect == Effect::Heat) {
+        // What Heat follows, and where that is right now
+        std::wstring text = L"The first colour while the graphics card is at " + std::to_wstring(lighting::heat_cool_celsius)
+            + L" °C or cooler, the second from " + std::to_wstring(lighting::heat_hot_celsius) + L" °C. "
+            + (status.heat_celsius >= 0 ? L"Now: " + std::to_wstring(status.heat_celsius) + L" °C."
+                                        : std::wstring(L"Its temperature can't be read here, so the first colour shows."));
+        float h = NoticeHeight(text, right - left);
+        Element note { Kind::Notice, D2D1::RectF(left, y + 2.f, right, y + 2.f + h), scope, group, key };
+        note.text = text;
+        note.secondary = true;
+        elements.push_back(note);
+        y += h + 8.f;
+    }
 
     auto slider_row = [&](Field field, const wchar_t* label, const wchar_t* icon) {
         if (icon)
@@ -804,6 +839,27 @@ void LightingPanel::Draw(const UiContext& ui)
             ui.ButtonBack(e.rect, hot, down);
             ui.Text(glyph_more, ui.fmt_icon_small, e.rect, c.text_secondary);
             break;
+        case Kind::ColorPick:
+            {
+                bool selected = OnSecond(e, look) == (e.index == 1);
+                if (e.index == 0) {
+                    auto track = D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + (e.rect.right - e.rect.left) * 2, e.rect.bottom);
+                    ui.FillRound(track, 4.f, c.control_fill);
+                    ui.StrokeRound(track, 4.f, c.thumb_border);
+                }
+                auto chip = D2D1::RectF(e.rect.left + 2.f, e.rect.top + 2.f, e.rect.right - 2.f, e.rect.bottom - 2.f);
+                if (selected)
+                    ui.FillRound(chip, 3.f, c.accent);
+                else
+                    ui.ButtonBack(chip, hot, down, 3.f);
+                // The colour itself as a dot, then its name
+                float dx = e.rect.left + 16.f;
+                ui.FillCircle(dx, cy, 6.f, UiRGB(e.index == 1 ? look.color2 : look.color));
+                ui.StrokeCircle(dx, cy, 6.5f, UiAlpha(selected ? c.text_on_accent : c.text_secondary, 0.7f));
+                auto label = D2D1::RectF(dx + 6.f, e.rect.top, e.rect.right, e.rect.bottom);
+                ui.Text(e.text, ui.fmt_small, label, selected ? c.text_on_accent : c.text);
+            }
+            break;
         case Kind::Chevron:
             ui.ButtonBack(e.rect, hot, down);
             ui.Text(e.on ? glyph_chevron_down : glyph_chevron_right, ui.fmt_icon_small, e.rect, c.text_secondary);
@@ -856,8 +912,8 @@ void LightingPanel::Draw(const UiContext& ui)
                 }
                 uint32_t col = e.kind == Kind::Swatch ? swatches[e.index] : *custom_colors[e.index];
                 // (the base stays marked while the saturation slider makes it lighter)
-                bool selected = (look.color == col || TintOf(e, look.color).base == col)
-                    && (look.effect == Effect::Static || look.effect == Effect::Breathing);
+                uint32_t edited = Edited(e, look);
+                bool selected = (edited == col || TintOf(e, edited).base == col) && UsesColor(look.effect);
                 ui.FillCircle(x, cy, r - (hot ? 1.f : 2.f), UiRGB(col));
                 ui.StrokeCircle(x, cy, r - 2.f, c.thumb_border);
                 if (selected)
@@ -872,18 +928,18 @@ void LightingPanel::Draw(const UiContext& ui)
                     ui.rt->FillRoundedRectangle(&rr, b);
                     b->Release();
                 }
-                float hue = ColorHue(TintOf(e, look.color).base);
+                float hue = ColorHue(TintOf(e, Edited(e, look)).base);
                 if (hue >= 0.f) {
                     float x = e.rect.left + (e.rect.right - e.rect.left) * hue;
                     ui.FillCircle(x, cy, 7.f, c.thumb);
                     ui.StrokeCircle(x, cy, 7.f, UiAlpha(c.text_secondary, 0.6f)); // (shows on both themes, on white too)
-                    ui.FillCircle(x, cy, 5.f, UiRGB(look.color));
+                    ui.FillCircle(x, cy, 5.f, UiRGB(Edited(e, look)));
                 }
             }
             break;
         case Kind::Saturation:
             {
-                Tint tint = TintOf(e, look.color);
+                Tint tint = TintOf(e, Edited(e, look));
                 auto bar = D2D1::RectF(e.rect.left - thumb_outer, cy - 4.f, e.rect.right + thumb_outer, cy + 4.f);
                 D2D1_GRADIENT_STOP s[2] = { { 0.f, UiRGB(0xFFFFFF) }, { 1.f, UiRGB(tint.base) } };
                 ID2D1GradientStopCollection* ramp = nullptr;
@@ -903,15 +959,16 @@ void LightingPanel::Draw(const UiContext& ui)
                 float x = e.rect.left + (e.rect.right - e.rect.left) * tint.amount;
                 ui.FillCircle(x, cy, 7.f, c.thumb);
                 ui.StrokeCircle(x, cy, 7.f, UiAlpha(c.text_secondary, 0.6f)); // (shows on both themes, on white too)
-                ui.FillCircle(x, cy, 5.f, UiRGB(look.color));
+                ui.FillCircle(x, cy, 5.f, UiRGB(Edited(e, look)));
             }
             break;
         case Kind::Effect:
             {
                 bool selected = EffectIndex(look.effect) == e.index;
                 float radius = 4.f;
-                if (e.index == 0) {
-                    auto track = D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + (e.rect.right - e.rect.left) * num_effects,
+                if (e.index % effects_per_row == 0) {
+                    int in_row = std::min(effects_per_row, num_effects - e.index);
+                    auto track = D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + (e.rect.right - e.rect.left) * in_row,
                                              e.rect.bottom);
                     ui.FillRound(track, radius, c.control_fill);
                     ui.StrokeRound(track, radius, c.thumb_border);
@@ -1012,6 +1069,15 @@ std::wstring LightingPanel::TipAt(float x, float y) const
         return L"From white to the full colour";
     case Kind::More:
         return L"Identify it, set its number of LEDs, or split it into parts";
+    case Kind::Effect:
+        switch (lighting::effect_order[e.index]) {
+        case Effect::Gradient:
+            return L"From the first colour to the second along the zone";
+        case Effect::Heat:
+            return L"The first colour while the graphics card is cool, the second when it is hot";
+        default:
+            return {};
+        }
     case Kind::Chevron:
         return e.on ? L"Hide this group's devices" : L"Show this group's devices";
     case Kind::Toggle:
@@ -1054,10 +1120,28 @@ void LightingPanel::MouseLeave()
     }
 }
 
+bool LightingPanel::OnSecond(const Element& e, const Look& look) const
+{
+    return lighting::UsesTwoColors(look.effect) && on_second.count(EditorId(int(e.scope), int(e.group), e.key)) != 0;
+}
+
+void LightingPanel::SetEdited(const Element& e, Look& look, uint32_t color) const
+{
+    (OnSecond(e, look) ? look.color2 : look.color) = color;
+    if (!UsesColor(look.effect)) // (a colour was chosen: show it)
+        look.effect = Effect::Static;
+}
+
+std::string LightingPanel::MemoId(const Element& e) const
+{
+    std::string id = EditorId(int(e.scope), int(e.group), e.key);
+    return OnSecond(e, LookOf(e.scope, e.group, e.key)) ? id + "|2" : id;
+}
+
 LightingPanel::Tint LightingPanel::TintOf(const Element& e, uint32_t color) const
 {
     // What this editor made the colour from
-    auto it = tint_memo.find(EditorId(int(e.scope), int(e.group), e.key));
+    auto it = tint_memo.find(MemoId(e));
     if (it != tint_memo.end() && it->second.color == color)
         return it->second.tint;
     // A swatch or a saved colour itself: the base, at 100%
@@ -1093,7 +1177,7 @@ uint32_t LightingPanel::WithHue(const Element& e, uint32_t color, float hue)
         tint.amount = 1.f;
     tint.base = HueColor(hue);
     uint32_t out = MixWithWhite(tint.base, tint.amount);
-    tint_memo[EditorId(int(e.scope), int(e.group), e.key)] = { out, tint };
+    tint_memo[MemoId(e)] = { out, tint };
     return out;
 }
 
@@ -1102,17 +1186,15 @@ uint32_t LightingPanel::WithAmount(const Element& e, uint32_t color, float amoun
     Tint tint = TintOf(e, color);
     tint.amount = std::clamp(amount, 0.f, 1.f);
     uint32_t out = MixWithWhite(tint.base, tint.amount);
-    tint_memo[EditorId(int(e.scope), int(e.group), e.key)] = { out, tint };
+    tint_memo[MemoId(e)] = { out, tint };
     return out;
 }
 
 void LightingPanel::UseBase(const Element& e, uint32_t color)
 {
-    tint_memo[EditorId(int(e.scope), int(e.group), e.key)] = { color, { color, 1.f } };
+    tint_memo[MemoId(e)] = { color, { color, 1.f } };
     Look l = LookOf(e.scope, e.group, e.key);
-    l.color = color;
-    if (l.effect != Effect::Static && l.effect != Effect::Breathing)
-        l.effect = Effect::Static;
+    SetEdited(e, l, color);
     ApplyLook(e.scope, e.group, e.key, l);
 }
 
@@ -1132,7 +1214,7 @@ void LightingPanel::SlotMenu(const Element& slot)
         return;
     int choice = callbacks.slot_menu(e.rect.left, e.rect.bottom + 2.f, custom_colors[e.index].has_value());
     if (choice == 1)
-        SetSlot(e.index, LookOf(e.scope, e.group, e.key).color);
+        SetSlot(e.index, Edited(e, LookOf(e.scope, e.group, e.key)));
     else if (choice == 2)
         SetSlot(e.index, std::nullopt);
 }
@@ -1185,9 +1267,8 @@ void LightingPanel::DragTo(const Element& e, float x)
         else
             l.brightness = v;
     } else if (e.kind == Kind::Hue || e.kind == Kind::Saturation) {
-        l.color = e.kind == Kind::Hue ? WithHue(e, look.color, t) : WithAmount(e, look.color, t);
-        if (l.effect != Effect::Static && l.effect != Effect::Breathing)
-            l.effect = Effect::Static;
+        uint32_t edited = Edited(e, look);
+        SetEdited(e, l, e.kind == Kind::Hue ? WithHue(e, edited, t) : WithAmount(e, edited, t));
     }
     if (!(l == look))
         ApplyLook(e.scope, e.group, e.key, l);
@@ -1258,6 +1339,13 @@ void LightingPanel::Activate(const Element& e)
         break;
     case Kind::More:
         ZoneMenu(e);
+        break;
+    case Kind::ColorPick:
+        if (e.index == 1)
+            on_second.insert(EditorId(int(e.scope), int(e.group), e.key));
+        else
+            on_second.erase(EditorId(int(e.scope), int(e.group), e.key));
+        Changed(false);
         break;
     case Kind::Chevron:
         expanded[int(e.group)] = !expanded[int(e.group)];
@@ -1337,7 +1425,7 @@ void LightingPanel::Activate(const Element& e)
         if (custom_colors[e.index])
             UseBase(e, *custom_colors[e.index]);
         else
-            SetSlot(e.index, LookOf(e.scope, e.group, e.key).color);
+            SetSlot(e.index, Edited(e, LookOf(e.scope, e.group, e.key)));
         break;
     case Kind::Effect:
         {
@@ -1380,19 +1468,17 @@ void LightingPanel::Step(const Element& e, int delta)
     case Kind::Hue:
         {
             Look l = LookOf(e.scope, e.group, e.key);
-            float hue = std::max(0.f, ColorHue(TintOf(e, l.color).base)) + std::clamp(delta, -100, 100) / 100.f;
-            l.color = WithHue(e, l.color, hue - std::floor(hue));
-            if (l.effect != Effect::Static && l.effect != Effect::Breathing)
-                l.effect = Effect::Static;
+            uint32_t edited = Edited(e, l);
+            float hue = std::max(0.f, ColorHue(TintOf(e, edited).base)) + std::clamp(delta, -100, 100) / 100.f;
+            SetEdited(e, l, WithHue(e, edited, hue - std::floor(hue)));
             ApplyLook(e.scope, e.group, e.key, l);
         }
         break;
     case Kind::Saturation:
         {
             Look l = LookOf(e.scope, e.group, e.key);
-            l.color = WithAmount(e, l.color, TintOf(e, l.color).amount + std::clamp(delta, -100, 100) / 100.f);
-            if (l.effect != Effect::Static && l.effect != Effect::Breathing)
-                l.effect = Effect::Static;
+            uint32_t edited = Edited(e, l);
+            SetEdited(e, l, WithAmount(e, edited, TintOf(e, edited).amount + std::clamp(delta, -100, 100) / 100.f));
             ApplyLook(e.scope, e.group, e.key, l);
         }
         break;

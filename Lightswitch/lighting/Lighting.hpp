@@ -51,16 +51,23 @@ enum class Effect : int
     ColorCycle,
     Rainbow,
     Off,
+    Gradient,   ///< from the look's colour to its second colour along the zone
+    Heat,       ///< from the colour (cool) to the second colour (hot) with the graphics card's temperature
     Count
 };
 /// The order effects are offered in
 /// The effects a look can be given. (Effect::Off is not among them: a switch, or brightness
 /// 0, is how something is made dark. A stored look that says Off is read as brightness 0.)
-inline constexpr Effect effect_order[] = { Effect::Static, Effect::Breathing, Effect::ColorCycle, Effect::Rainbow };
+inline constexpr Effect effect_order[] = { Effect::Static,  Effect::Breathing, Effect::ColorCycle,
+                                           Effect::Rainbow, Effect::Gradient,  Effect::Heat };
 const wchar_t* EffectName(Effect effect);
 /// Short form for the flyout's effect chips
 const wchar_t* EffectShortName(Effect effect);
 inline bool IsAnimated(Effect e) { return e == Effect::Breathing || e == Effect::ColorCycle || e == Effect::Rainbow; }
+/// The effects that show the look's second colour too
+inline bool UsesTwoColors(Effect e) { return e == Effect::Gradient || e == Effect::Heat; }
+/// Heat: the first colour up to this temperature, the second from that one on (degrees C)
+constexpr int heat_cool_celsius = 40, heat_hot_celsius = 85;
 
 /// Colour, brightness, effect and speed: set once for everything, overridden per group (and,
 /// rarely, per zone)
@@ -74,6 +81,7 @@ struct Look
     uint32_t color = 0xFFFFFF;      ///< 0xRRGGBB
     Effect effect = Effect::Static;
     int speed = 50;                 ///< 1-100
+    uint32_t color2 = 0xFF0000;     ///< the second colour (Gradient: the zone's far end; Heat: hot)
     bool operator==(const Look&) const = default;
 };
 
@@ -161,6 +169,7 @@ struct Status
     bool openrgb_service = false;       ///< Installed as a Windows service
     bool openrgb_unresponsive = false;  ///< Connected but not answering (hung)
     bool openrgb_restarting = false;    ///< A restart was asked for and is under way (openrgb_status says how far)
+    int heat_celsius = -1;              ///< What the Heat effect follows, while a look uses it (-1: no reading, or not in use)
     bool openrgb_ours = false;          ///< Lightswitch started it (and stops it on quit)
     /// Lighting hardware that OpenRGB may reach was found and OpenRGB isn't installed
     bool openrgb_hint = false;

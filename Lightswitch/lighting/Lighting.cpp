@@ -21,6 +21,8 @@
 #include "AlienwareKey.hpp"
 #include "Environment.hpp"
 #include "LianLi.hpp"
+#include "NvidiaDdc.hpp"
+#include "AmdGpu.hpp"
 #include "RazerDock.hpp"
 #include "LampArray.hpp"
 #include "ScreenPanel.hpp"
@@ -122,6 +124,8 @@ const wchar_t* EffectName(Effect effect)
     case Effect::Breathing: return L"Breathing";
     case Effect::ColorCycle: return L"Colour cycle";
     case Effect::Rainbow: return L"Rainbow wave";
+    case Effect::Gradient: return L"Gradient";
+    case Effect::Heat: return L"Heat";
     default: return L"";
     }
 }
@@ -134,6 +138,8 @@ const wchar_t* EffectShortName(Effect effect)
     case Effect::Breathing: return L"Breathe";
     case Effect::ColorCycle: return L"Cycle";
     case Effect::Rainbow: return L"Rainbow";
+    case Effect::Gradient: return L"Gradient";
+    case Effect::Heat: return L"Heat";
     default: return L"";
     }
 }
@@ -303,7 +309,7 @@ static std::wstring AsString(const Value& v)
 
 struct LookData
 {
-    DWORD brightness, color, effect, speed;
+    DWORD brightness, color, effect, speed, color2;
 };
 
 static Look Sanitize(Look l)
@@ -314,6 +320,7 @@ static Look Sanitize(Look l)
         l.brightness = 0;
     }
     l.color &= 0xFFFFFF;
+    l.color2 &= 0xFFFFFF;
     if (int(l.effect) < 0 || int(l.effect) >= int(Effect::Count))
         l.effect = Effect::Static;
     l.speed = std::clamp(l.speed, 1, 100);
@@ -322,18 +329,22 @@ static Look Sanitize(Look l)
 
 static bool DecodeLook(const std::vector<BYTE>& data, Look& out)
 {
-    if (data.size() != sizeof(LookData))
+    // (a look stored before there was a second colour is four numbers long)
+    if (data.size() != sizeof(LookData) && data.size() != 4 * sizeof(DWORD))
         return false;
-    LookData d;
-    memcpy(&d, data.data(), sizeof(d));
-    out = Sanitize({ int(std::min<DWORD>(d.brightness, 100)), d.color, Effect(std::min<DWORD>(d.effect, DWORD(Effect::Count) - 1)),
-                     int(std::clamp<DWORD>(d.speed, 1, 100)) });
+    LookData d {};
+    d.color2 = Look {}.color2;
+    memcpy(&d, data.data(), data.size());
+    Look l { int(std::min<DWORD>(d.brightness, 100)), d.color, Effect(std::min<DWORD>(d.effect, DWORD(Effect::Count) - 1)),
+             int(std::clamp<DWORD>(d.speed, 1, 100)) };
+    l.color2 = d.color2;
+    out = Sanitize(l);
     return true;
 }
 
 static LookData EncodeLook(const Look& l)
 {
-    return { DWORD(l.brightness), DWORD(l.color), DWORD(l.effect), DWORD(l.speed) };
+    return { DWORD(l.brightness), DWORD(l.color), DWORD(l.effect), DWORD(l.speed), DWORD(l.color2) };
 }
 
 //---------------------------------------------------------------------------
@@ -380,8 +391,21 @@ static uint32_t Scale(uint32_t rgb, float factor)
     return (r << 16) | (g << 8) | b;
 }
 
-/// Colour of a look at time t (seconds) and position x (0-1 along the zone)
-static uint32_t Render(const Look& s, double t, float x)
+/// A colour between two (0: the first, 1: the second)
+static uint32_t Blend(uint32_t a, uint32_t b, float t)
+{
+    t = std::clamp(t, 0.f, 1.f);
+    uint32_t out = 0;
+    for (int shift = 16; shift >= 0; shift -= 8) {
+        float ca = float((a >> shift) & 0xFF), cb = float((b >> shift) & 0xFF);
+        out |= uint32_t(ca + (cb - ca) * t + 0.5f) << shift;
+    }
+    return out;
+}
+
+/// Colour of a look at time t (seconds) and position x (0-1 along the zone); `heat` is where
+/// the temperature Heat follows is between cool (0) and hot (1)
+static uint32_t Render(const Look& s, double t, float x, float heat)
 {
     // Perceptual brightness curve: LEDs are linear, eyes are not
     float b = s.brightness / 100.f;
@@ -401,6 +425,10 @@ static uint32_t Render(const Look& s, double t, float x)
         return Scale(HueToRGB(static_cast<float>(t / Period(s))), level);
     case Effect::Rainbow:
         return Scale(HueToRGB(x - static_cast<float>(t / Period(s))), level);
+    case Effect::Gradient:
+        return Scale(Blend(s.color, s.color2, x), level);
+    case Effect::Heat:
+        return Scale(Blend(s.color, s.color2, heat), level);
     default:
         return 0;
     }
@@ -781,6 +809,13 @@ struct Engine::Impl
     /// nothing is handed back, until it is on again. False where the master was never on.
     std::atomic<bool> lights_out { false };
     std::atomic<bool> away { false };       // nobody is looking: dark for the time being (SetAway)
+    /* Heat: the graphics card's temperature, read every two seconds while a look uses the
+     * effect, in a few steps between cool and hot so that the lights change now and then and
+     * not with every degree (some devices take an upload per change). */
+    static constexpr int heat_steps = 15;
+    std::atomic<int> heat_step { 0 };
+    std::atomic<int> heat_celsius { -1 };
+    uint64_t next_heat = 0;
     /// Zones of the devices whose own software lights them again when they are let go (Razer,
     /// LampArray, Alienware) that were driven in this run -> their device: switched off, they
     /// are held dark instead of handed back
@@ -1299,6 +1334,7 @@ struct Engine::Impl
         int backlight = 80;
         screen::Settings screen;
         bool dark = false;            ///< the master switch is off: everything driven shows black
+        float heat = 0.f;             ///< where the temperature Heat follows is, from cool (0) to hot (1)
         std::set<std::string> held;   ///< zones switched off and held dark
 
         bool Driven(const std::string& device, const std::string& zone) const
@@ -1340,7 +1376,7 @@ struct Engine::Impl
         /// Colour of LED i of n in a zone
         uint32_t Color(const std::string& zone, Group g, unsigned i, unsigned n, double t) const
         {
-            return Render(ZoneLook(zone, g), t, n > 1 ? i / float(n - 1) : 0.f);
+            return Render(ZoneLook(zone, g), t, n > 1 ? i / float(n - 1) : 0.f, heat);
         }
     };
 
@@ -1357,6 +1393,7 @@ struct Engine::Impl
         s.identify = identify;
         s.device_mode = device_mode;
         s.dark = !master || away;
+        s.heat = heat_step / float(heat_steps);
         for (const auto& [zone, device] : native_lit)
             if (!OnLocked(device, zone))
                 s.held.insert(zone);
@@ -2725,9 +2762,44 @@ struct Engine::Impl
         vendor_apps = std::move(apps);
     }
 
+    /// (lighting thread)
+    void UpdateHeat(uint64_t now)
+    {
+        if (now < next_heat)
+            return;
+        next_heat = now + 2000;
+        bool used;
+        {
+            std::lock_guard lock(mutex);
+            used = global.effect == Effect::Heat;
+            for (const auto& g : group_look)
+                used |= g && g->effect == Effect::Heat;
+            for (const auto& [zone, look] : zone_look)
+                used |= look.effect == Effect::Heat;
+        }
+        if (!used) {
+            heat_celsius = -1;
+            return;
+        }
+        nvddc::GpuStats gpu;
+        if (!nvddc::GetGpuStats(gpu))
+            amdgpu::GetGpuStats(gpu);
+        heat_celsius = gpu.temperature;
+        int step = gpu.temperature < 0 ? 0
+                                       : std::clamp((gpu.temperature - heat_cool_celsius) * heat_steps
+                                                        / (heat_hot_celsius - heat_cool_celsius),
+                                                    0, heat_steps);
+        if (step != heat_step.exchange(step)) {
+            std::lock_guard lock(mutex);
+            dirty = dirty_orgb = true; // (the caller's loop and the OpenRGB thread render again)
+            cond.notify_all();
+        }
+    }
+
     void UpdateStatus(uint64_t now)
     {
         Status st;
+        st.heat_celsius = heat_celsius;
         st.openrgb_connected = orgb_connected;
         st.openrgb_installed = !FindOpenRGB().empty();
         st.openrgb_service = OpenRGBServiceExists();
@@ -2960,6 +3032,7 @@ struct Engine::Impl
                 last_screen = screen;
             }
 
+            UpdateHeat(now);
             if (now >= next_status) {
                 UpdateStatus(now);
                 next_status = now + 1000;
@@ -3666,7 +3739,8 @@ static std::wstring Unescape(const std::wstring& s)
 static std::wstring LookText(const Look& l)
 {
     wchar_t b[64];
-    swprintf(b, 64, L"%d\t%06X\t%d\t%d", l.brightness, unsigned(l.color & 0xFFFFFF), int(l.effect), l.speed);
+    swprintf(b, 64, L"%d\t%06X\t%d\t%d\t%06X", l.brightness, unsigned(l.color & 0xFFFFFF), int(l.effect), l.speed,
+             unsigned(l.color2 & 0xFFFFFF));
     return b;
 }
 
@@ -3679,6 +3753,8 @@ static bool ParseLook(const std::vector<std::wstring>& f, size_t at, Look& out)
     l.color = uint32_t(wcstoul(f[at + 1].c_str(), nullptr, 16));
     l.effect = Effect(_wtoi(f[at + 2].c_str()));
     l.speed = _wtoi(f[at + 3].c_str());
+    if (f.size() > at + 4) // (a scene saved before there was a second colour has four fields)
+        l.color2 = uint32_t(wcstoul(f[at + 4].c_str(), nullptr, 16));
     out = Sanitize(l);
     return true;
 }
