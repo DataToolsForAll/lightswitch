@@ -44,6 +44,7 @@ enum : UINT
     kMsgHdrSwitched,           ///< the HDR worker is done
     kMsgLighting,              ///< the lighting engine's devices or status changed
     kMsgSensorHelper,          ///< the memory sensor helper's install or uninstall returned
+    kMsgSelfTestDone,          ///< the self-test started from the menu has written its report (or not)
 };
 
 // Timers on the window
@@ -80,6 +81,7 @@ private:
     std::unique_ptr<Flyout> flyout;
 
     bool sensor_helper_busy = false;
+    bool selftest_running = false;
     // Nobody is looking: the session is locked, the PC is going to sleep, the displays are off
     bool session_locked = false, suspending = false, displays_off = false;
     HPOWERNOTIFY display_state_notify = nullptr;
@@ -110,6 +112,7 @@ private:
     void HotkeyPressed(hotkeys::Action action);
 
     void MemoryTemperaturesClicked();
+    void SelfTestClicked();
     void MemoryTemperaturesDone(bool wanted, unsigned long exit_code);
 
     void AwayChanged();
@@ -475,6 +478,10 @@ void Controller::Command(UINT id)
                 lighting_setup::PickScreenBackground(window, *lighting);
         }
         break;
+    case CMD_SELFTEST:
+        hide_flyout();
+        SelfTestClicked();
+        break;
     case CMD_OPEN_LOG:
         hide_flyout();
         shell_run::OpenAsUser(hdrlog::Path());
@@ -598,6 +605,33 @@ void Controller::MemoryTemperaturesClicked()
     }).detach();
 }
 
+/// "Run the self-test": a second copy writes the report (the displays, the lighting devices
+/// found, what is running) beside the log; it only reads. The report opens when it is done.
+void Controller::SelfTestClicked()
+{
+    if (selftest_running)
+        return;
+    selftest_running = true;
+    hdrlog::Write("Self-test: started from the menu");
+    Balloon(L"The self-test is running. It only reads: nothing is sent to any device. Its report opens in about half a minute.");
+    HWND reply_to = window;
+    std::wstring exe = settings::ExePath();
+    std::thread([reply_to, exe] {
+        SetThreadDescription(GetCurrentThread(), L"Lightswitch self-test wait");
+        std::wstring command = L"\"" + exe + L"\" --selftest";
+        STARTUPINFOW si = { sizeof(si) };
+        PROCESS_INFORMATION pi = {};
+        DWORD exit_code = ~0u;
+        if (CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+            if (WaitForSingleObject(pi.hProcess, 180000) == WAIT_OBJECT_0)
+                GetExitCodeProcess(pi.hProcess, &exit_code);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+        PostMessageW(reply_to, kMsgSelfTestDone, exit_code == 0 ? 1 : 0, 0);
+    }).detach();
+}
+
 void Controller::MemoryTemperaturesDone(bool wanted, unsigned long exit_code)
 {
     sensor_helper_busy = false;
@@ -690,6 +724,15 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
 
     case kMsgHdrSwitched:
         HdrSwitchDone(wparam, lparam);
+        return 0;
+
+    case kMsgSelfTestDone:
+        selftest_running = false;
+        hdrlog::Write("Self-test: %s", wparam ? "report written" : "no report");
+        if (wparam)
+            shell_run::OpenAsUser(hdrlog::Folder() + L"\\selftest.txt");
+        else
+            Balloon(L"The self-test did not write its report. The diagnostics log may say why.", NIIF_WARNING);
         return 0;
 
     case kMsgSensorHelper:

@@ -1016,7 +1016,7 @@ struct Window
               L"Every lighting device and zone found, grouped by what it is. Nothing is written to a device until it is "
               L"switched on, here or on the flyout's Lighting page. “Identify” flashes a switched-on device; an "
               L"addressable header needs the number of LEDs on it (most fans: 12 each), and one that chains several fans can "
-              L"be split into a row per fan. The self-test in the menu writes a report to attach when a device is missing "
+              L"be split into a row per fan. “Run the self-test” in the tray menu’s Help writes a report to attach when a device is missing "
               L"or behaves oddly.",
               0, ID_INTRO);
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, ID_LIST, WS_EX_CLIENTEDGE);
