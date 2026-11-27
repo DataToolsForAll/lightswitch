@@ -1586,6 +1586,9 @@ struct Engine::Impl
         custom_mode_set.erase(key);
         orgb_mode_sent.erase(key);
         std::erase_if(orgb_lit, [&](const std::string& zone) { return zone.rfind(key + "|", 0) == 0; });
+        // What its zones show now is not what was sent last: switched on again, they get their
+        // colours at once (not only with the next periodic resend, up to ten seconds later)
+        std::erase_if(last_zone_colors, [&](const auto& zone) { return zone.first.rfind(key + "|", 0) == 0; });
     }
 
     void RescanOpenRGB(const char* why)
