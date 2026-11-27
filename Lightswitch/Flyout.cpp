@@ -3,6 +3,7 @@
 #include "FlyoutUI.hpp"
 #include "LightingPanel.hpp"
 #include "Modal.hpp"
+#include "NightLight.hpp"
 
 #include "UiText.h"
 #include "ResourceIds.h"
@@ -41,6 +42,8 @@ using steady_clock = std::chrono::steady_clock;
 static const wchar_t flyout_class_name[] = L"LightswitchFlyout";
 
 static constexpr UINT_PTR TIMER_ANIMATE = 1;
+/// The Night light state value changed (posted by nightlight::Watch while the flyout is open)
+static constexpr UINT WM_NIGHT_LIGHT_CHANGED = WM_APP + 41;
 
 // Layout constants, in DIPs
 static constexpr float flyout_width = 360.f;
@@ -56,6 +59,7 @@ static constexpr float thumb_outer_radius = 10.f;
 static constexpr float rail_height = 4.f;
 static constexpr float toggle_width = 40.f;
 static constexpr float toggle_height = 20.f;
+static constexpr float night_light_height = 40.f; // label and status line, like the HDR switch
 static constexpr float button_size = 36.f;
 static constexpr float screen_margin = 12.f;
 static constexpr float slide_distance = 28.f;
@@ -109,6 +113,7 @@ enum class Target
     None,
     Slider,
     Toggle,
+    NightLight,       // display page: the Night light switch
     Settings,
     OpenRGB,          // bottom bar: start / restart OpenRGB
     ScreenMode,       // display page: Off / Picture / Stats (index = mode)
@@ -202,6 +207,13 @@ struct Flyout::Impl
     hdrctl::State hdr_state = hdrctl::State::Unavailable;
     bool hdr_switching = false;
 
+    // Night light (display page); its row is left out where the state can't be read
+    bool night_supported = false;
+    bool night_on = false;
+    std::unique_ptr<nightlight::Watch> night_watch; // while the flyout is open
+    D2D1_RECT_F night_rect {};
+    D2D1_RECT_F night_toggle_rect {};
+
     // Universal Screen section of the display page, and the lighting buttons of the bottom bar
     bool show_screen = false;
     bool preview_screen = false; // sample state for the design preview
@@ -237,6 +249,8 @@ struct Flyout::Impl
     // Animation
     float toggle_pos = 0.f;    // 0 = off, 1 = on
     float toggle_knob = 12.f;  // knob diameter
+    float night_pos = 0.f;     // the Night light switch, likewise
+    float night_knob = 12.f;
     float settings_hover = 0.f;
     bool sliding = false;
     steady_clock::time_point slide_start;
@@ -514,6 +528,54 @@ struct Flyout::Impl
         return ui_text::Get(status_id);
     }
 
+    /// Under "Night light": its state, or that HDR may hide it (some displays show no tint in HDR)
+    std::wstring NightStatusText() const
+    {
+        if (hdr_state == hdrctl::State::On)
+            return L"May have no effect while HDR is on";
+        return ui_text::Get(night_on ? TXT_STATE_ON : TXT_STATE_OFF);
+    }
+
+    /// Reads the Night light state; true when the row comes or goes
+    bool ReadNightLight()
+    {
+        auto state = nightlight::Read();
+        bool supported = state.has_value();
+        bool changed = supported != night_supported;
+        night_supported = supported;
+        night_on = state.value_or(false);
+        return changed;
+    }
+
+    /// Night light was changed outside (Quick Settings, the schedule, Settings)
+    void OnNightLightChanged()
+    {
+        if (night_watch)
+            night_watch->Rearm();
+        if (ReadNightLight()) {
+            int focus_count = FocusCount();
+            if (focus >= focus_count)
+                focus = focus_count - 1;
+            Relayout();
+        } else {
+            Invalidate();
+        }
+        StartAnimation();
+    }
+
+    void ToggleNightLight()
+    {
+        if (!night_supported)
+            return;
+        bool want = !night_on;
+        if (nightlight::Set(want))
+            night_on = want;
+        else if (ReadNightLight())
+            Relayout();
+        StartAnimation();
+        Invalidate();
+    }
+
     void UpdateItems()
     {
         ready = service.IsReady();
@@ -525,7 +587,8 @@ struct Flyout::Impl
          * displays), the page would push the HDR switch and the menu button off screen: then
          * one "All displays" slider is shown instead. */
         float needed = pad_top + state.size() * (header_height + slider_row_height + item_gap) + pad_bottom
-            + (panel ? tab_bar_height : 0.f) + footer_height + (show_screen ? 70.f : 0.f);
+            + (panel ? tab_bar_height : 0.f) + footer_height + (show_screen ? 70.f : 0.f)
+            + (night_supported ? item_gap + night_light_height : 0.f);
         bool combine = linked || needed > max_height;
         if (combine && state.size() > 1) {
             Item item;
@@ -651,6 +714,17 @@ struct Flyout::Impl
                 item.rail_x1 = slider_right - thumb_outer_radius;
                 y += slider_row_height;
             }
+        }
+        if (NightLightShown()) {
+            // Night light: label and status at the left like the HDR switch, its switch at the right
+            y += item_gap;
+            night_rect = D2D1::RectF(pad_x, y, right, y + night_light_height);
+            float cy = y + night_light_height / 2;
+            night_toggle_rect = D2D1::RectF(right - toggle_width, cy - toggle_height / 2, right, cy + toggle_height / 2);
+            y += night_light_height;
+        } else {
+            night_rect = {};
+            night_toggle_rect = {};
         }
         if (screen_section) {
             // Universal Screen: header like a display's, then Off / Picture / Stats and the two pickers
@@ -821,6 +895,16 @@ struct Flyout::Impl
     }
 
     bool ScreenSectionShown() const { return tab == 0 && show_screen && lighting; }
+    bool NightLightShown() const { return tab == 0 && night_supported; }
+
+    static D2D1_RECT_F ToggleHitRect(D2D1_RECT_F r)
+    {
+        r.left -= 6;
+        r.right += 6;
+        r.top -= 8;
+        r.bottom += 8;
+        return r;
+    }
 
     HitResult HitTest(float x, float y) const
     {
@@ -837,12 +921,9 @@ struct Flyout::Impl
             if (Contains(screen_background_rect, x, y))
                 return { Target::ScreenBackground, -1 };
         }
-        auto toggle_hit = toggle_rect;
-        toggle_hit.left -= 6;
-        toggle_hit.right += 6;
-        toggle_hit.top -= 8;
-        toggle_hit.bottom += 8;
-        if (Contains(toggle_hit, x, y))
+        if (NightLightShown() && Contains(ToggleHitRect(night_toggle_rect), x, y))
+            return { Target::NightLight, -1 };
+        if (Contains(ToggleHitRect(toggle_rect), x, y))
             return { Target::Toggle, -1 };
         if (lighting && Contains(openrgb_rect, x, y))
             return { Target::OpenRGB, -1 };
@@ -851,7 +932,7 @@ struct Flyout::Impl
         return {};
     }
 
-    // Focus order: enabled sliders, the screen controls, toggle, the bottom bar's buttons
+    // Focus order: enabled sliders, Night light, the screen controls, toggle, the bottom bar's buttons
     std::vector<HitResult> FocusOrder() const
     {
         std::vector<HitResult> order;
@@ -866,6 +947,8 @@ struct Flyout::Impl
             if (items[i].enabled)
                 order.push_back({ Target::Slider, static_cast<int>(i) });
         }
+        if (NightLightShown())
+            order.push_back({ Target::NightLight, -1 });
         if (ScreenSectionShown()) {
             for (int i = 0; i < 3; i++)
                 order.push_back({ Target::ScreenMode, i });
@@ -886,6 +969,7 @@ struct Flyout::Impl
         switch (hit.target) {
         case Target::Slider: return hit.index >= 0 && hit.index < int(items.size()) && items[hit.index].enabled;
         case Target::Toggle: return hdr_state != hdrctl::State::Unavailable && !hdr_switching;
+        case Target::NightLight: return NightLightShown();
         case Target::OpenRGB: return lighting && openrgb_restartable;
         case Target::None: return false;
         default: return true;
@@ -916,6 +1000,9 @@ struct Flyout::Impl
         switch (hit.target) {
         case Target::Toggle:
             ActivateToggle();
+            break;
+        case Target::NightLight:
+            ToggleNightLight();
             break;
         case Target::Settings:
             ShowMenu();
@@ -1151,6 +1238,11 @@ struct Flyout::Impl
         else if (hover.target == Target::Toggle && hdr_state != hdrctl::State::Unavailable && !hdr_switching)
             knob_target = 14.f;
         approach(toggle_knob, knob_target);
+        approach(night_pos, night_on ? 1.f : 0.f, 0.002f);
+        float night_knob_target = 12.f;
+        if (pressed.target == Target::NightLight || (hover.target == Target::NightLight && night_supported))
+            night_knob_target = 14.f;
+        approach(night_knob, night_knob_target);
         approach(settings_hover, hover.target == Target::Settings ? 1.f : 0.f);
 
         if (sliding) {
@@ -1323,41 +1415,7 @@ struct Flyout::Impl
         DrawTextIn(status, fmt_caption, status_rect, c.text_secondary);
 
         // Toggle switch
-        bool toggle_enabled = supported && !hdr_switching;
-        auto& tr = toggle_rect;
-        float r = toggle_height / 2;
-        auto pill = D2D1::RoundedRect(tr, r, r);
-        if (toggle_pos > 0.001f) {
-            // "On" background fades in
-            SetColor(WithAlpha(toggle_enabled ? c.accent : c.text_disabled, toggle_pos));
-            render_target->FillRoundedRectangle(&pill, brush);
-        }
-        if (toggle_pos < 0.999f) {
-            SetColor(WithAlpha(hover.target == Target::Toggle && toggle_enabled ? c.hover_fill : c.control_fill,
-                               1.f - toggle_pos));
-            render_target->FillRoundedRectangle(&pill, brush);
-            auto border = D2D1::RoundedRect(D2D1::RectF(tr.left + 0.5f, tr.top + 0.5f, tr.right - 0.5f, tr.bottom - 0.5f),
-                                            r - 0.5f, r - 0.5f);
-            SetColor(WithAlpha(toggle_enabled ? c.text_secondary : c.text_disabled, 1.f - toggle_pos));
-            render_target->DrawRoundedRectangle(&border, brush, 1.f, nullptr);
-        }
-        float knob_r = toggle_knob / 2;
-        float knob_x0 = tr.left + r;
-        float knob_x1 = tr.right - r;
-        float knob_x = knob_x0 + (knob_x1 - knob_x0) * toggle_pos;
-        // Stretch the knob horizontally while pressed, like WinUI
-        float stretch = pressed.target == Target::Toggle ? 3.f : 0.f;
-        auto knob = D2D1::RoundedRect(D2D1::RectF(knob_x - knob_r - stretch * (1 - toggle_pos), center - knob_r,
-                                                  knob_x + knob_r + stretch * toggle_pos, center + knob_r),
-                                      knob_r, knob_r);
-        D2D1_COLOR_F knob_off = toggle_enabled ? c.text_secondary : c.text_disabled;
-        D2D1_COLOR_F knob_on = toggle_enabled ? c.text_on_accent : c.background;
-        D2D1_COLOR_F knob_color = D2D1::ColorF(knob_off.r + (knob_on.r - knob_off.r) * toggle_pos,
-                                               knob_off.g + (knob_on.g - knob_off.g) * toggle_pos,
-                                               knob_off.b + (knob_on.b - knob_off.b) * toggle_pos,
-                                               knob_off.a + (knob_on.a - knob_off.a) * toggle_pos);
-        SetColor(knob_color);
-        render_target->FillRoundedRectangle(&knob, brush);
+        DrawSwitch(toggle_rect, toggle_pos, toggle_knob, supported && !hdr_switching, Target::Toggle);
 
         // Settings button
         if (settings_hover > 0.001f || pressed.target == Target::Settings) {
@@ -1379,6 +1437,64 @@ struct Flyout::Impl
             else if (ft.target == Target::Settings)
                 DrawFocusRect(settings_rect, 4.f);
         }
+    }
+
+    /// A Windows 11 style toggle switch; pos animates 0 (off) to 1 (on), knob is its diameter
+    void DrawSwitch(const D2D1_RECT_F& tr, float pos, float knob_d, bool enabled, Target self)
+    {
+        const auto& c = colors;
+        float r = toggle_height / 2;
+        float center = (tr.top + tr.bottom) / 2;
+        auto pill = D2D1::RoundedRect(tr, r, r);
+        if (pos > 0.001f) {
+            // "On" background fades in
+            SetColor(WithAlpha(enabled ? c.accent : c.text_disabled, pos));
+            render_target->FillRoundedRectangle(&pill, brush);
+        }
+        if (pos < 0.999f) {
+            SetColor(WithAlpha(hover.target == self && enabled ? c.hover_fill : c.control_fill, 1.f - pos));
+            render_target->FillRoundedRectangle(&pill, brush);
+            auto border = D2D1::RoundedRect(D2D1::RectF(tr.left + 0.5f, tr.top + 0.5f, tr.right - 0.5f, tr.bottom - 0.5f),
+                                            r - 0.5f, r - 0.5f);
+            SetColor(WithAlpha(enabled ? c.text_secondary : c.text_disabled, 1.f - pos));
+            render_target->DrawRoundedRectangle(&border, brush, 1.f, nullptr);
+        }
+        float knob_r = knob_d / 2;
+        float knob_x0 = tr.left + r;
+        float knob_x1 = tr.right - r;
+        float knob_x = knob_x0 + (knob_x1 - knob_x0) * pos;
+        // Stretch the knob horizontally while pressed, like WinUI
+        float stretch = pressed.target == self ? 3.f : 0.f;
+        auto knob = D2D1::RoundedRect(D2D1::RectF(knob_x - knob_r - stretch * (1 - pos), center - knob_r,
+                                                  knob_x + knob_r + stretch * pos, center + knob_r),
+                                      knob_r, knob_r);
+        D2D1_COLOR_F knob_off = enabled ? c.text_secondary : c.text_disabled;
+        D2D1_COLOR_F knob_on = enabled ? c.text_on_accent : c.background;
+        D2D1_COLOR_F knob_color = D2D1::ColorF(knob_off.r + (knob_on.r - knob_off.r) * pos,
+                                               knob_off.g + (knob_on.g - knob_off.g) * pos,
+                                               knob_off.b + (knob_on.b - knob_off.b) * pos,
+                                               knob_off.a + (knob_on.a - knob_off.a) * pos);
+        SetColor(knob_color);
+        render_target->FillRoundedRectangle(&knob, brush);
+    }
+
+    /// The Night light row of the display page: label and status line, then its switch
+    void DrawNightLight()
+    {
+        const auto& c = colors;
+        float center = (night_rect.top + night_rect.bottom) / 2;
+        auto label_rect = D2D1::RectF(night_rect.left, center - 19.f, night_toggle_rect.left - 8.f, center + 1.f);
+        DrawTextIn(L"Night light", fmt_name, label_rect, c.text);
+        // fmt_caption is right aligned: measure and place, as under "HDR"
+        auto status = NightStatusText();
+        auto status_rect = D2D1::RectF(night_rect.left, center + 1.f, night_toggle_rect.left - 8.f, center + 18.f);
+        float status_width = MeasureText(status, fmt_caption, flyout_width);
+        status_rect.right = std::min(status_rect.right, status_rect.left + status_width + 1.f);
+        DrawTextIn(status, fmt_caption, status_rect, c.text_secondary);
+
+        DrawSwitch(night_toggle_rect, night_pos, night_knob, true, Target::NightLight);
+        if (show_focus && FocusTarget() == HitResult { Target::NightLight, -1 })
+            DrawFocusRect(night_toggle_rect, toggle_height / 2);
     }
 
     /// A Windows 11 style push button; its text in fmt_small
@@ -1452,6 +1568,8 @@ struct Flyout::Impl
             for (size_t i = 0; i < items.size(); i++)
                 DrawItem(i);
         }
+        if (NightLightShown())
+            DrawNightLight();
         if (ScreenSectionShown())
             DrawScreenSection();
         DrawFooter();
@@ -1931,6 +2049,10 @@ void Flyout::Show(const RECT& anchor)
     if (!hwnd)
         return;
     impl->anchor = anchor;
+    // Night light may have changed while the flyout was closed; watch it while it is open
+    impl->ReadNightLight();
+    impl->night_pos = impl->night_on ? 1.f : 0.f;
+    impl->night_watch = std::make_unique<nightlight::Watch>(hwnd, WM_NIGHT_LIGHT_CHANGED);
     impl->Reposition(false); // the monitor's height first: it decides whether the displays fit
     impl->UpdateItems();
     impl->hover = {};
@@ -1967,6 +2089,7 @@ void Flyout::Hide()
     if (GetCapture() == hwnd)
         ReleaseCapture();
     ShowWindow(hwnd, SW_HIDE);
+    impl->night_watch.reset();
     last_hide_time = GetTickCount64();
 }
 
@@ -2004,6 +2127,8 @@ bool Flyout::RenderPreview(const wchar_t* path, UINT dpi, bool dark)
     for (auto& item : impl->items)
         item.shown_value = static_cast<float>(item.value);
     impl->toggle_pos = impl->hdr_state == hdrctl::State::On ? 1.f : 0.f;
+    impl->ReadNightLight();
+    impl->night_pos = impl->night_on ? 1.f : 0.f;
     bool result = impl->RenderToFile(path, dpi);
     impl->UpdateColors();
     return result;
@@ -2138,6 +2263,10 @@ LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
             return 0;
         }
         break;
+    case WM_NIGHT_LIGHT_CHANGED:
+        if (impl->night_watch)
+            impl->OnNightLightChanged();
+        return 0;
     case WM_SETTINGCHANGE:
     case WM_THEMECHANGED:
     case WM_DWMCOLORIZATIONCOLORCHANGED:
