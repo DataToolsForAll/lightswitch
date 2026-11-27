@@ -176,6 +176,33 @@ FunctionEnd
 !insertmacro CloseRunning ""
 !insertmacro CloseRunning "un."
 
+; Waits until the file $R1 can be opened for writing, at most 10 s. The helper's "uninstall"
+; stops its task, and Windows may hold the stopped program's file a moment longer: replacing
+; or deleting it at once then failed with "Error opening file for writing".
+!macro WaitWritable un
+Function ${un}WaitWritable
+  StrCpy $4 0
+  again:
+    ${IfNot} ${FileExists} "$R1"
+      Return
+    ${EndIf}
+    System::Call 'kernel32::CreateFileW(w "$R1", i 0x40000000, i 7, p 0, i 3, i 0x80, p 0) p.r1 ?e'
+    Pop $2
+    ${If} $1 <> -1
+      System::Call 'kernel32::CloseHandle(p r1)'
+      Return
+    ${EndIf}
+    ${If} $2 <> 32
+      Return ; not "in use": whatever it is, the step that needs the file reports it
+    ${EndIf}
+    Sleep 250
+    IntOp $4 $4 + 1
+    IntCmp $4 40 0 again 0
+FunctionEnd
+!macroend
+!insertmacro WaitWritable ""
+!insertmacro WaitWritable "un."
+
 ; $0 = 1 when $INSTDIR, made into a full path, is a folder directly inside a Program Files
 ; folder, has no ".." in it and is not itself a link. Never Program Files itself, and never a
 ; folder deeper down: the access list below is set on the whole tree, and only Program Files
@@ -316,6 +343,8 @@ Section "${NAME} (required)" SEC_MAIN
   ${AndIf} ${FileExists} "$INSTDIR\${HELPER}"
     StrCpy $8 1
     ExecWait '"$INSTDIR\${HELPER}" uninstall' $0
+    StrCpy $R1 "$INSTDIR\${HELPER}"
+    Call WaitWritable
   ${EndIf}
   SetOutPath "$INSTDIR"
   ; Only administrators may change the program's folder, whatever the folder above allowed
@@ -397,6 +426,8 @@ Section "Uninstall"
   ; The memory sensor helper: its task stopped and removed, and its HKLM value
   ${If} ${FileExists} "$INSTDIR\${HELPER}"
     ExecWait '"$INSTDIR\${HELPER}" uninstall' $0
+    StrCpy $R1 "$INSTDIR\${HELPER}"
+    Call un.WaitWritable
   ${EndIf}
   DeleteRegValue HKLM "${MACHINE_KEY}" "MemorySensors"
   DeleteRegKey /ifempty HKLM "${MACHINE_KEY}"
