@@ -762,6 +762,7 @@ struct Manager::Impl
 
     // Shared state (protected by mutex)
     std::map<std::string, Content> wanted;          // id -> content
+    std::set<std::string> dark_once;                // ids whose content is the one black frame of a switch-off
     std::vector<DeviceInfo> wireless_devices;       // published by the dongle thread
     bool ring_open = false, lcd_open = false;       // published by their threads
     std::string status = "Starting";
@@ -1242,6 +1243,7 @@ struct Manager::Impl
             bool busy = false;
             std::string dongle_status;
             if (!is_enabled) {
+                DarkenWireless();
                 ReleaseDongle();
             } else {
                 if (sig.reconnect) {
@@ -1282,6 +1284,61 @@ struct Manager::Impl
         dongle.Close();
         have_master = false;
         wireless.clear();
+    }
+
+    static bool IsDark(const Content& c)
+    {
+        for (const auto& f : c.frames)
+            if (std::any_of(f.begin(), f.end(), [](uint8_t b) { return b != 0; }))
+                return false;
+        return true;
+    }
+
+    /* The dongle is switched off (the receiver's switch, a group's or the master; not: the
+     * program quits). The cables go on playing what they were sent last and have no software
+     * of their own to go back to, so each one that was lit gets one black frame first: a switch
+     * that goes off is seen to go off. Sent, looked at twice, and sent again to a cable that
+     * didn't take it. */
+    void DarkenWireless()
+    {
+        if (!dongle.IsOpen() || !have_master || quitting)
+            return;
+        std::map<std::string, uint32_t> sent; // id -> the effect index of its black frame
+        auto upload = [&](const std::string& id, WirelessEntry& e) {
+            Content black;
+            black.frames.emplace_back(size_t(e.info.LedCount()) * 3, uint8_t(0));
+            if (uint32_t effect = dongle.Upload(e.record, master, black))
+                sent[id] = effect;
+        };
+        for (auto& [id, e] : wireless)
+            if (e.seen && e.has_uploaded && !IsDark(e.uploaded))
+                upload(id, e);
+        if (sent.empty())
+            return;
+        for (int round = 0; round < 2 && !quitting; round++) {
+            Sleep(1200);
+            std::vector<Record> records;
+            if (!dongle.GetDevices(records))
+                break;
+            bool again = false;
+            for (const auto& r : records) {
+                std::string id = MacToString(r.mac);
+                auto s = sent.find(id);
+                auto w = wireless.find(id);
+                if (s == sent.end() || w == wireless.end() || r.effect_index == s->second)
+                    continue;
+                w->second.record = r;
+                upload(id, w->second);
+                again = true;
+            }
+            if (!again)
+                break;
+        }
+        hdrlog::Write("Lian Li: %zu wireless device%s made dark (switched off)", sent.size(), sent.size() == 1 ? "" : "s");
+        std::lock_guard lock(mutex);
+        for (const auto& id : dark_once)
+            wanted.erase(id);
+        dark_once.clear();
     }
 
     /// One pass over the wireless devices; true when an upload went out (more may be pending)
@@ -1383,6 +1440,14 @@ struct Manager::Impl
                         hdrlog::Write("Lian Li: %s shows the upload%s", e.info.model.c_str(), e.retries > 0 ? " now" : "");
                     e.confirmed = true;
                     e.retries = 0;
+                    // The black frame of a switch-off has arrived: nothing more for this device
+                    if (e.has_uploaded && IsDark(e.uploaded)) {
+                        std::lock_guard lock(mutex);
+                        if (dark_once.erase(id)) {
+                            wanted.erase(id);
+                            hdrlog::Write("Lian Li: %s made dark (switched off)", e.info.model.c_str());
+                        }
+                    }
                 } else if (now - e.last_upload > 1500) {
                     e.confirmed = false;
                     if (e.retries < 5) {
@@ -1460,6 +1525,11 @@ struct Manager::Impl
             bool is_enabled = ring_enabled;
             lock.unlock();
             if (!is_enabled || sig.reconnect) {
+                // Switched off (not: opened again, or the program quits): dark first, since the
+                // ring keeps what it was sent last
+                if (!is_enabled && ring.IsOpen() && std::any_of(ring_sent.begin(), ring_sent.end(), [](uint8_t b) { return b != 0; })
+                    && WriteRing(std::vector<uint8_t>(60 * 3, 0)))
+                    hdrlog::Write("Lian Li: ring made dark (switched off)");
                 ring.Close();
                 ring_sent.clear();
                 next_ring_open = 0;
@@ -1519,6 +1589,19 @@ struct Manager::Impl
         // Resend occasionally even if unchanged, in case the ring was power cycled
         if (frame == ring_sent && now - ring_last_send < 5000)
             return;
+        if (!WriteRing(frame))
+            return;
+        if (!logged_first) {
+            hdrlog::Write("Lian Li: first ring frame sent");
+            logged_first = true;
+        }
+        ring_sent = std::move(frame);
+        ring_last_send = now;
+    }
+
+    /// One frame (R,G,B for each of the 60 LEDs) to the ring; false when the ring had to be closed
+    bool WriteRing(const std::vector<uint8_t>& frame)
+    {
         constexpr unsigned leds = 60, per_chunk = 20;
         for (unsigned start = 0; start < leds; start += per_chunk) {
             uint8_t packet[64] = {};
@@ -1537,16 +1620,11 @@ struct Manager::Impl
                 bool reset = ring.Reset();
                 hdrlog::Write("Lian Li: ring %s; USB %s", why.c_str(), reset ? "reset ok" : ring.error.c_str());
                 ring.Close();
-                next_ring_open = now + 3000;
-                return;
+                next_ring_open = NowMs() + 3000;
+                return false;
             }
         }
-        if (!logged_first) {
-            hdrlog::Write("Lian Li: first ring frame sent");
-            logged_first = true;
-        }
-        ring_sent = std::move(frame);
-        ring_last_send = now;
+        return true;
     }
 
     void RunLcd()
@@ -1563,6 +1641,12 @@ struct Manager::Impl
             lock.unlock();
             unsigned wait_ms = 1000;
             if (!is_enabled || sig.reconnect) {
+                // Switched off: the backlight too (the panel would go on showing its last picture)
+                if (!is_enabled && screen.IsOpen() && screen_sent && *screen_sent > 0) {
+                    uint8_t zero = 0;
+                    if (ScreenCommand(0x0E, &zero, 1, nullptr, 500))
+                        hdrlog::Write("Lian Li: LCD backlight off (switched off)");
+                }
                 CloseLcd();
                 next_screen_open = 0;
             }
@@ -1784,8 +1868,9 @@ void Manager::SetContent(const std::string& id, Content content)
     {
         std::lock_guard lock(impl->mutex);
         auto& slot = impl->wanted[id];
-        if (slot == content)
+        if (slot == content && !impl->dark_once.count(id))
             return;
+        impl->dark_once.erase(id);
         slot = std::move(content);
         Impl::Ask(id == "ring" ? impl->ring_sig : impl->dongle_sig);
     }
@@ -1796,6 +1881,30 @@ void Manager::ClearContent(const std::string& id)
 {
     std::lock_guard lock(impl->mutex);
     impl->wanted.erase(id);
+}
+
+void Manager::Darken(const std::string& id)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        auto it = impl->wanted.find(id);
+        if (it == impl->wanted.end() || impl->dark_once.count(id))
+            return; // never sent anything, or its black frame is on the way already
+        unsigned leds = 0;
+        for (const auto& d : impl->wireless_devices)
+            if (d.id == id)
+                leds = d.LedCount();
+        if (leds == 0) {
+            impl->wanted.erase(it);
+            return;
+        }
+        Content black;
+        black.frames.emplace_back(size_t(leds) * 3, uint8_t(0));
+        it->second = std::move(black);
+        impl->dark_once.insert(id);
+        Impl::Ask(impl->dongle_sig);
+    }
+    impl->cond.notify_all();
 }
 
 void Manager::SetScreenBrightness(int percent)

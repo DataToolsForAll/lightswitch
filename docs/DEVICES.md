@@ -164,8 +164,10 @@ better.
   `%APPDATA%\Lightswitch\keys\AW2725QF.bin` if you copy the file there, then Rescan. Without the
   key the monitor is listed without a switch.
 
-Alienware monitors and Lian Li wireless devices keep the last colours they were sent until their
-own software sets them again.
+Lian Li devices have no lighting of their own to go back to: a Strimer, the Universal Screen's
+ring or its LCD that you switch off (with its own switch, a group's or the master switch) is
+made dark. Quitting Lightswitch leaves what they show. Alienware monitors keep the last colours
+they were sent until their own software sets them again.
 
 If a device is reachable both through OpenRGB and through Lightswitch's own driver, both are
 listed, with a note. Switch on only one of the two.

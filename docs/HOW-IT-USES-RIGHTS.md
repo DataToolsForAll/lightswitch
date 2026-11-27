@@ -198,9 +198,12 @@ Sign-in start is always the plain per-user Run entry, without administrator righ
   (the master switch, the device and the zone must all be on). Listing devices only reads.
 - Razer brightness is set without saving it to the device. Lightswitch never asks OpenRGB to save
   a mode to a device.
-- Alienware monitors and Lian Li wireless devices keep the last colours they were sent until
-  their own software sets them again.
-- When you switch a device off, or quit, each device is handed back to its own software.
+- Alienware monitors keep the last colours they were sent until their own software sets them
+  again. So do Lian Li wireless devices when you quit.
+- When you switch a device off, it is handed back to its own software. A device that has no
+  lighting of its own then (an OpenRGB device whose mode is its direct one, a Lian Li Strimer,
+  the Universal Screen's ring and LCD) is made dark first, which is one last write to it.
+  Quitting hands devices back without that.
 
 ## Install and uninstall
 

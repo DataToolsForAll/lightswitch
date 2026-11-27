@@ -2575,7 +2575,7 @@ struct Engine::Impl
                 continue;
             std::string dk = "lianli|dongle", zk = dk + "|" + dev.id;
             if (!s.Driven(dk, zk)) {
-                lianli->ClearContent(dev.id);
+                lianli->Darken(dev.id); // (one black frame if it was lit: it would keep its last colours)
                 continue;
             }
             Group g = dev.kind == lianli::DeviceKind::Strimer ? Group::FansStrips : Group::Screen;

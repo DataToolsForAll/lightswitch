@@ -82,8 +82,13 @@ public:
      * The wired ring is streamed: set a single frame each time it changes.
      */
     void SetContent(const std::string& id, Content content);
-    /// Nothing more for this device (switched off): it keeps showing what it was last sent
+    /// Nothing more for this device: it keeps showing what it was last sent
     void ClearContent(const std::string& id);
+    /// A wireless device was switched off while the dongle stays on: one black frame if it was
+    /// sent anything, then nothing more. (These devices play what they were sent last for good
+    /// and have no software of their own to go back to: left alone, the switch would seem to
+    /// do nothing.)
+    void Darken(const std::string& id);
     /// Universal Screen LCD backlight, 0-100
     void SetScreenBrightness(int percent);
     /**
@@ -96,7 +101,9 @@ public:
     unsigned ScreenPicturesSent() const;
     /// Release the devices (eg so L-Connect can be used for pairing)
     void SetEnabled(bool enabled);
-    /// Each USB device on its own: one switched off is closed and never written to
+    /// Each USB device on its own: one switched off is made dark if Lightswitch had lit it (the
+    /// cables and the ring get a black frame, the LCD its backlight off), then closed and not
+    /// written to again. Quitting leaves what the devices show.
     void SetEnabled(bool dongle, bool ring, bool lcd);
     /// Close the USB devices and open them again (after the PC resumed, or on Rescan): handles
     /// left from before a suspend or a bus reset answer with errors or not at all
