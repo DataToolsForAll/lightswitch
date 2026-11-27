@@ -7,6 +7,7 @@
 #include "Brightness.hpp"
 #include "FirstRun.hpp"
 #include "Flyout.hpp"
+#include "HdrPrograms.hpp"
 #include "HdrWatch.hpp"
 #include "Hotkeys.hpp"
 #include "LightingSetup.hpp"
@@ -54,6 +55,7 @@ enum : UINT_PTR
     kTimerHdrSettle,
     kTimerHdrPoll,
     kTimerRedetect,
+    kTimerHdrPrograms,
 };
 
 /// Two events closer than this are one gesture (a click that closed the flyout, a double Enter)
@@ -76,6 +78,7 @@ private:
 
     Tray tray;
     HdrWatch hdr;
+    hdr_programs::Watcher hdr_for_programs;
     std::unique_ptr<brightness::Service> brightness;
     std::unique_ptr<lighting::Engine> lighting;
     std::unique_ptr<Flyout> flyout;
@@ -92,7 +95,8 @@ private:
     void Stop();
 
     // HDR
-    void ToggleHdr();
+    /// `by_user` false: HDR for programs asks for it
+    bool ToggleHdr(bool by_user = true);
     void HdrChanged();
     void HdrSwitchDone(WPARAM wparam, LPARAM lparam);
 
@@ -124,6 +128,7 @@ Controller::Controller(HWND window_)
     : window(window_)
     , tray({ window_, kMsgTrayIcon, kTimerTrayRetry })
     , hdr({ window_, kMsgHdrSwitched, kTimerHdrSettle, kTimerHdrPoll })
+    , hdr_for_programs({ window_, kTimerHdrPrograms })
 {
     modal::SetQuitTarget(window, WM_COMMAND, CMD_QUIT);
     show_flyout_message = RegisterWindowMessageW(app_ids::show_flyout_message);
@@ -192,12 +197,16 @@ void Controller::Stop()
 //---------------------------------------------------------------------------------------------
 // HDR
 
-void Controller::ToggleHdr()
+bool Controller::ToggleHdr(bool by_user)
 {
     if (!hdr.BeginSwitch())
-        return;
+        return false;
+    // A switch by hand while a listed program runs is the user's choice, not one to undo later
+    if (by_user)
+        hdr_for_programs.UserSwitched();
     if (flyout)
         flyout->SetHdrState(hdr.Current(), true);
+    return true;
 }
 
 /// HDR is in a new state (switched here or elsewhere): everything that shows it, and the
@@ -213,7 +222,9 @@ void Controller::HdrChanged()
 
 void Controller::HdrSwitchDone(WPARAM wparam, LPARAM lparam)
 {
-    if (!hdr.FinishSwitch(wparam, lparam))
+    bool switched = hdr.FinishSwitch(wparam, lparam);
+    hdr_for_programs.SwitchFinished(switched);
+    if (!switched)
         tray.Notify(ui_text::View(TXT_PRODUCT), ui_text::View(TXT_HDR_SWITCH_FAILED), NIIF_ERROR);
     RefreshTooltip();
     if (flyout)
@@ -461,6 +472,10 @@ void Controller::Command(UINT id)
     case CMD_WINDOWS_DISPLAY_SETTINGS:
         hide_flyout();
         shell_run::OpenAsUser(L"ms-settings:display");
+        break;
+    case CMD_HDR_PROGRAMS:
+        hide_flyout();
+        hdr_programs::Show(window, [this] { hdr_for_programs.ListChanged(); });
         break;
     case CMD_LIGHTING_SETUP:
         hide_flyout();
@@ -818,6 +833,11 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             return 0;
         }
         switch (wparam) {
+        case kTimerHdrPrograms:
+            // Switched the same way as the "Use HDR" command, so the flyout and tooltip follow
+            if (hdr_for_programs.OnTimer(hdr.Current(), hdr.Switching()) && !ToggleHdr(false))
+                hdr_for_programs.SwitchFinished(false);
+            break;
         case kTimerRedetect:
             KillTimer(window, kTimerRedetect);
             brightness->Refresh(true);
