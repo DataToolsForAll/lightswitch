@@ -34,6 +34,7 @@ struct DeviceInfo
     Kind kind = Kind::Unknown;
     unsigned lamps = 0; ///< colors per frame, ordered left to right across the device
     bool allowed = false; ///< switched on by the user (only these are ever written to)
+    bool claimed = false; ///< another driver has this controller (SetClaimed): never written to
 };
 
 const wchar_t* KindName(Kind kind);
@@ -65,6 +66,13 @@ public:
     /// The devices (DeviceInfo::id) the user switched on; any other is never written to, and
     /// one taken off the list goes back to its own effects
     void SetAllowed(const std::set<std::string>& ids);
+    /// USB ids (vendor << 16 | product) of controllers another driver reaches (OpenRGB's, say):
+    /// a LampArray device with one of them is the same controller's other interface, so it is
+    /// never written to, and is handed back at once if it was being driven
+    void SetClaimed(const std::set<uint32_t>& usb_ids);
+    /// How many times a device was handed back to its own effects so far (a controller that
+    /// another driver also reaches needs that driver's colours sent again afterwards)
+    unsigned HandBacks() const;
     void Rescan();
 
 private:

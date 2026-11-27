@@ -17,10 +17,17 @@ Version 0.9.0 is a beta. It is free and open source under the GPL (version 3 or 
 - **Brightness for every display.** Laptop screens use the same control as Windows. External
   monitors use DDC/CI (the monitor's own backlight setting). With HDR on, the slider sets the
   brightness of SDR content instead, because most monitors lock their backlight in HDR mode.
+- **Night light switch** on the Display page, for the Night light built into Windows. Windows
+  has no documented way to switch it, so Lightswitch reads and writes the state Windows keeps
+  in an undocumented registry value (CloudStore `bluelightreductionstate`). It only touches the
+  value when it matches the layout known from Windows 11, and hides the switch otherwise, so a
+  future Windows update may make the switch disappear. On some displays Night light has no
+  visible effect while HDR is on; the switch says so.
 - **One place for RGB lighting.** Devices are listed by type (motherboard, memory, graphics
   card, fans and strips, keyboard, mouse and so on), each with its own switch. Five effects:
   off, static colour, breathing, colour cycle and rainbow wave. A colour can be set for
-  everything, for a group or for one zone.
+  everything, for a group or for one zone. A header that chains several fans can be split
+  into a row per fan (Lighting setup, **Split…**), each with its own switch and colour.
 - **Presets.** Save the current lighting under a name and bring it back from the tray menu.
 - **Lian Li Universal Screen.** Show a picture, a GIF or a live stats page (clock, CPU, graphics
   card, memory, network) on the 8.8 inch screen.

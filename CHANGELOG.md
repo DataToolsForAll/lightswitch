@@ -14,6 +14,8 @@ The first public release.
   monitors through DDC/CI (with NVIDIA's I2C route as a fallback). With HDR on, the slider sets
   the brightness of SDR content, or the backlight on monitors that allow it. When there are more
   displays than fit on screen, one slider sets them all.
+- **Night light switch** on the Display page, for Windows' own Night light. It relies on an
+  undocumented Windows registry format and hides itself when the format is not the known one.
 - **RGB lighting in one place**, through Windows Dynamic Lighting, OpenRGB, and Lightswitch's
   own drivers for Razer devices, Lian Li Strimer Wireless and Universal Screen, and Alienware
   monitors.
@@ -29,6 +31,11 @@ The first public release.
     the tray menu.
   - **Lighting setup** lists every device and zone, with LED counts, how it is connected, and
     notes; it can flash a zone so you can find it.
+  - **Split a header** that chains several fans into a row per fan, each with its own switch
+    and colour (Lighting setup, Split…).
+  - **One controller, one path**: a motherboard controller that both OpenRGB and Windows
+    Dynamic Lighting reach is driven through OpenRGB only (driving it both ways left its
+    addressable headers dark).
 - **Help when something is in the way**: the Lighting page names a vendor lighting program that
   may be holding a device (iCUE, Armoury Crate, MSI Center, Synapse, G HUB and others) and says
   what to do. It says when Windows Dynamic Lighting is driving a device.

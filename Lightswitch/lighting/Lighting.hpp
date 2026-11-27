@@ -96,8 +96,27 @@ struct ZoneView
     bool resizable = false;     ///< OpenRGB addressable header: the LED count can be set
     unsigned leds_min = 0, leds_max = 0;
     bool backlight = false;     ///< the Universal Screen's LCD: a brightness, not colours
+    unsigned index = 0;         ///< which of its device's zones (the parts of a split zone share it)
+    bool splittable = false;    ///< an addressable chain of LEDs: can be split into parts
+    // A part of a split zone: the whole zone's key, name and LED count, and the part's first LED
+    std::string whole;
+    std::wstring whole_name;
+    unsigned whole_leds = 0, first = 0;
     bool operator==(const ZoneView&) const = default;
 };
+
+/**
+ * One part of an addressable zone's LED chain (a fan on a header that chains several): parts
+ * are listed in chain order and each is a row of its own, with its own switch, colour and group.
+ */
+struct SplitPart
+{
+    std::wstring name;
+    unsigned leds = 0;
+    Group group = Group::FansStrips;
+    bool operator==(const SplitPart&) const = default;
+};
+constexpr size_t max_split_parts = 64;
 
 struct DeviceView
 {
@@ -217,6 +236,11 @@ public:
 
     Status GetStatus() const;
     void ResizeZone(const std::string& zone_key, unsigned leds);
+    /// The parts a zone is split into (empty: it is one row). `zone_key` is the whole zone's key.
+    std::vector<SplitPart> GetZoneSplit(const std::string& zone_key) const;
+    /// Split a zone's LEDs into parts in chain order, or (empty) make it whole again. LEDs left
+    /// over after the last part form a part of their own.
+    void SetZoneSplit(const std::string& zone_key, std::vector<SplitPart> parts);
     /// Flash a device or zone (switched on ones only) so it can be found
     void Identify(const std::string& key);
 

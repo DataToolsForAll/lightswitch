@@ -13,6 +13,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -231,6 +232,9 @@ struct Devices::Impl
     bool logged_none = false;
     std::set<std::string> skipped_logged; // non-peripheral devices already mentioned in the log
     std::set<std::string> allowed;        // switched on by the user; guarded by mutex
+    std::set<uint32_t> claimed;           // controllers another driver has; guarded by mutex
+    std::set<std::string> claimed_logged;
+    std::atomic<unsigned> hand_backs { 0 };
     std::thread thread;
 
     Impl() : thread([this] { Run(); }) { }
@@ -244,9 +248,11 @@ struct Devices::Impl
         thread.join();
     }
 
+    bool Claimed(const Dev& d) const { return claimed.count(uint32_t(d.info.vid) << 16 | d.info.pid) != 0; }
+
     bool Driven(const Dev& d) const
     {
-        return enabled && allowed.count(d.info.id) && (d.info.vid != 0x1532 || razer);
+        return enabled && allowed.count(d.info.id) && (d.info.vid != 0x1532 || razer) && !Claimed(d);
     }
 
     /// Read the device's report layout, lamp count and kind (reads only); false when it isn't
@@ -448,9 +454,9 @@ struct Devices::Impl
                               attr.VendorID, attr.ProductID);
                 continue; // ~Dev closes the handle
             }
-            /* Every kind is listed (a motherboard's ITE controller reports itself as a one-lamp
-             * "chassis" and may be in OpenRGB's list as well); nothing is driven until the user
-             * switches it on, so two drivers only meet when the user turns both on. */
+            /* Every kind is found here (a motherboard's ITE controller reports itself as a one-lamp
+             * "chassis"); one that another driver reaches as well is then left to that driver
+             * (SetClaimed), since driving one controller two ways leaves its headers dark. */
             if (!skipped_logged.count(id)) {
                 skipped_logged.insert(id);
                 hdrlog::Write("LampArray: found %ls (%04x:%04x): %ls with %u lamps, %s updates, %u ms between frames",
@@ -572,7 +578,11 @@ struct Devices::Impl
                     Release(d);
                     lock.lock();
                     hdrlog::Write("LampArray: %ls handed back (its own effects)", d.info.name.c_str());
+                    hand_backs++;
                 }
+                if (Claimed(d) && claimed_logged.insert(id).second)
+                    hdrlog::Write("LampArray: %ls (%04x:%04x) is a controller OpenRGB reaches too; left to OpenRGB",
+                                  d.info.name.c_str(), d.info.vid, d.info.pid);
             }
             // Listed whether or not anything is driven (the scan only reads)
             if (rescan || now - last_scan > std::chrono::seconds(10)) {
@@ -668,6 +678,7 @@ std::vector<DeviceInfo> Devices::Get() const
     for (const auto& [id, d] : impl->devices) {
         result.push_back(d.info);
         result.back().allowed = impl->Driven(d);
+        result.back().claimed = impl->Claimed(d);
     }
     return result;
 }
@@ -687,6 +698,30 @@ void Devices::SetAllowed(const std::set<std::string>& ids)
                 d.sent.clear();
     }
     impl->cond.notify_all();
+}
+
+void Devices::SetClaimed(const std::set<uint32_t>& usb_ids)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        if (impl->claimed == usb_ids)
+            return;
+        impl->claimed = usb_ids;
+        impl->claimed_logged.clear();
+        impl->poke = true;
+        for (auto& [id, d] : impl->devices) {
+            if (impl->Claimed(d))
+                d.wanted.clear(); // (the loop hands it back)
+            else
+                d.sent.clear();
+        }
+    }
+    impl->cond.notify_all();
+}
+
+unsigned Devices::HandBacks() const
+{
+    return impl->hand_backs;
 }
 
 void Devices::SetColors(const std::string& id, const std::vector<uint32_t>& colors)

@@ -44,6 +44,7 @@ enum
     ID_SCREEN_PATH,
     ID_SCREEN_BACKGROUND,
     ID_SCREEN_STATS,
+    ID_SPLIT,
 };
 
 /* ---- Stats page options: a small window beside Lighting setup. Every change applies at once
@@ -434,12 +435,424 @@ void Show(HWND owner, lighting::Engine& engine)
 
 } // namespace stats_options
 
+/* ---- Splitting a zone: a small window beside Lighting setup. An addressable header that
+ * chains several fans (or strips) is one zone to its controller; here its LEDs are divided into
+ * parts in chain order, and each part becomes a row of its own with its own switch and colour. */
+namespace split_dialog {
+
+const wchar_t class_name[] = L"LightswitchSplitZone";
+
+enum
+{
+    ID_INTRO = 400,
+    ID_EVEN_LABEL,
+    ID_EVEN,
+    ID_EVEN_LABEL2,
+    ID_EVEN_APPLY,
+    ID_PARTS,
+    ID_NAME_LABEL,
+    ID_NAME,
+    ID_LEDS_LABEL,
+    ID_PART_LEDS,
+    ID_GROUP_LABEL,
+    ID_GROUP,
+    ID_ADD,
+    ID_REMOVE,
+    ID_SUM,
+    ID_WHOLE,
+    ID_IDENTIFY,
+    ID_APPLY,
+    ID_DONE,
+};
+
+struct Window
+{
+    HWND hwnd = nullptr, owner = nullptr, list = nullptr;
+    lighting::Engine* engine = nullptr;
+    HFONT font = nullptr;
+    UINT dpi = 96;
+    bool filling = false;
+    std::string key;        ///< the whole zone
+    std::wstring name;
+    unsigned leds = 0;
+    lighting::Group group = lighting::Group::FansStrips; ///< what a new part starts in
+    std::vector<lighting::SplitPart> parts;
+
+    int Scale(int v) const { return MulDiv(v, dpi, 96); }
+    int Selected() const { return ListView_GetNextItem(list, -1, LVNI_SELECTED); }
+
+    HWND Child(const wchar_t* cls, const wchar_t* text, DWORD style, int id, DWORD ex_style = 0)
+    {
+        HWND h = CreateWindowExW(ex_style, cls, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 10, 10, hwnd,
+                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), g_module, nullptr);
+        SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        return h;
+    }
+
+    unsigned Assigned() const
+    {
+        unsigned n = 0;
+        for (const auto& p : parts)
+            n += p.leds;
+        return n;
+    }
+
+    void SetRow(int i)
+    {
+        const auto& p = parts[i];
+        std::wstring count = std::to_wstring(p.leds);
+        ListView_SetItemText(list, i, 0, const_cast<wchar_t*>(p.name.c_str()));
+        ListView_SetItemText(list, i, 1, count.data());
+        ListView_SetItemText(list, i, 2, const_cast<wchar_t*>(lighting::GroupName(p.group)));
+    }
+
+    void FillList(int select)
+    {
+        filling = true;
+        ListView_DeleteAllItems(list);
+        for (size_t i = 0; i < parts.size(); i++) {
+            LVITEMW item = {};
+            item.mask = LVIF_TEXT;
+            item.iItem = int(i);
+            item.pszText = const_cast<wchar_t*>(L"");
+            ListView_InsertItem(list, &item);
+            SetRow(int(i));
+        }
+        if (select >= 0 && select < int(parts.size())) {
+            ListView_SetItemState(list, select, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+            ListView_EnsureVisible(list, select, FALSE);
+        }
+        filling = false;
+        UpdateFields();
+        UpdateSum();
+    }
+
+    /// The fields under the list show the selected part
+    void UpdateFields()
+    {
+        int sel = Selected();
+        bool valid = sel >= 0 && sel < int(parts.size());
+        filling = true;
+        for (int id : { ID_NAME, ID_PART_LEDS, ID_GROUP, ID_REMOVE })
+            EnableWindow(GetDlgItem(hwnd, id), valid);
+        SetWindowTextW(GetDlgItem(hwnd, ID_NAME), valid ? parts[sel].name.c_str() : L"");
+        SetWindowTextW(GetDlgItem(hwnd, ID_PART_LEDS), valid ? std::to_wstring(parts[sel].leds).c_str() : L"");
+        ComboBox_SetCurSel(GetDlgItem(hwnd, ID_GROUP), valid ? int(parts[sel].group) : -1);
+        EnableWindow(GetDlgItem(hwnd, ID_ADD), parts.size() < lighting::max_split_parts);
+        filling = false;
+    }
+
+    void UpdateSum()
+    {
+        unsigned n = Assigned();
+        std::wstring total = std::to_wstring(leds), text;
+        if (parts.empty())
+            text = L"Not split: one row for all " + total + L" LEDs.";
+        else if (n == leds)
+            text = L"All " + total + L" LEDs are in parts.";
+        else if (n < leds)
+            text = std::to_wstring(n) + L" of " + total + L" LEDs are in parts. The last " + std::to_wstring(leds - n)
+                + L" become a part named Rest.";
+        else
+            text = L"The parts add up to " + std::to_wstring(n) + L" LEDs and the zone has " + total
+                + L": what is past the end is cut off.";
+        SetWindowTextW(GetDlgItem(hwnd, ID_SUM), text.c_str());
+    }
+
+    void Create()
+    {
+        dpi = GetDpiForWindow(hwnd);
+        NONCLIENTMETRICSW ncm = { sizeof(ncm) };
+        SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
+        font = CreateFontIndirectW(&ncm.lfMessageFont);
+        std::wstring intro = name + L" has " + std::to_wstring(leds)
+            + L" LEDs. Divide them into parts in chain order, starting at the header. Each part becomes a row of its own, "
+              L"with its own switch and colour, under the group chosen for it. Identify lights every part in a different "
+              L"colour, so the order shows.";
+        Child(L"STATIC", intro.c_str(), 0, ID_INTRO);
+        Child(L"STATIC", L"Parts of", SS_CENTERIMAGE, ID_EVEN_LABEL);
+        HWND even = Child(WC_EDITW, L"12", ES_NUMBER | WS_TABSTOP, ID_EVEN, WS_EX_CLIENTEDGE);
+        SendMessageW(even, EM_SETLIMITTEXT, 4, 0);
+        Child(L"STATIC", L"LEDs each", SS_CENTERIMAGE, ID_EVEN_LABEL2);
+        Child(WC_BUTTONW, L"Split evenly", BS_PUSHBUTTON | WS_TABSTOP, ID_EVEN_APPLY);
+        list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, ID_PARTS, WS_EX_CLIENTEDGE);
+        ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+        const wchar_t* headers[] = { L"Part", L"LEDs", L"Group" };
+        int widths[] = { 180, 60, 140 };
+        for (int i = 0; i < 3; i++) {
+            LVCOLUMNW col = {};
+            col.mask = LVCF_TEXT | LVCF_WIDTH;
+            col.pszText = const_cast<wchar_t*>(headers[i]);
+            col.cx = Scale(widths[i]);
+            ListView_InsertColumn(list, i, &col);
+        }
+        Child(L"STATIC", L"Name:", SS_CENTERIMAGE, ID_NAME_LABEL);
+        HWND name_edit = Child(WC_EDITW, L"", ES_AUTOHSCROLL | WS_TABSTOP, ID_NAME, WS_EX_CLIENTEDGE);
+        SendMessageW(name_edit, EM_SETLIMITTEXT, 40, 0);
+        Child(L"STATIC", L"LEDs:", SS_CENTERIMAGE, ID_LEDS_LABEL);
+        HWND leds_edit = Child(WC_EDITW, L"", ES_NUMBER | WS_TABSTOP, ID_PART_LEDS, WS_EX_CLIENTEDGE);
+        SendMessageW(leds_edit, EM_SETLIMITTEXT, 4, 0);
+        Child(L"STATIC", L"Group:", SS_CENTERIMAGE, ID_GROUP_LABEL);
+        HWND combo = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_GROUP);
+        for (int g = 0; g < lighting::GroupCount; g++)
+            ComboBox_AddString(combo, lighting::GroupName(lighting::Group(g)));
+        Child(WC_BUTTONW, L"Add part", BS_PUSHBUTTON | WS_TABSTOP, ID_ADD);
+        Child(WC_BUTTONW, L"Remove", BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
+        Child(L"STATIC", L"", 0, ID_SUM);
+        Child(WC_BUTTONW, L"One row again", BS_PUSHBUTTON | WS_TABSTOP, ID_WHOLE);
+        Child(WC_BUTTONW, L"Identify", BS_PUSHBUTTON | WS_TABSTOP, ID_IDENTIFY);
+        Child(WC_BUTTONW, L"Apply", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_APPLY);
+        Child(WC_BUTTONW, L"Close", BS_PUSHBUTTON | WS_TABSTOP, ID_DONE);
+        parts = engine->GetZoneSplit(key);
+        FillList(parts.empty() ? -1 : 0);
+    }
+
+    void Layout()
+    {
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        int w = rc.right, h = rc.bottom, m = Scale(12), row = Scale(26), gap = Scale(8);
+        MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, Scale(68), TRUE);
+        int y = m + Scale(74);
+        int x = m;
+        MoveWindow(GetDlgItem(hwnd, ID_EVEN_LABEL), x, y, Scale(52), row, TRUE);
+        x += Scale(54);
+        MoveWindow(GetDlgItem(hwnd, ID_EVEN), x, y, Scale(50), row, TRUE);
+        x += Scale(56);
+        MoveWindow(GetDlgItem(hwnd, ID_EVEN_LABEL2), x, y, Scale(64), row, TRUE);
+        x += Scale(70);
+        MoveWindow(GetDlgItem(hwnd, ID_EVEN_APPLY), x, y, Scale(100), row, TRUE);
+        y += row + gap;
+        int bottom = row * 3 + Scale(34) + gap * 5;
+        int list_h = std::max(Scale(80), h - y - bottom);
+        MoveWindow(list, m, y, w - 2 * m, list_h, TRUE);
+        y += list_h + gap;
+        // The selected part: name, LED count, group
+        x = m;
+        MoveWindow(GetDlgItem(hwnd, ID_NAME_LABEL), x, y, Scale(42), row, TRUE);
+        x += Scale(44);
+        int group_w = Scale(132), leds_w = Scale(48);
+        int name_w = w - m - x - Scale(40) - leds_w - Scale(46) - group_w - 2 * gap;
+        MoveWindow(GetDlgItem(hwnd, ID_NAME), x, y, name_w, row, TRUE);
+        x += name_w + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_LEDS_LABEL), x, y, Scale(38), row, TRUE);
+        x += Scale(40);
+        MoveWindow(GetDlgItem(hwnd, ID_PART_LEDS), x, y, leds_w, row, TRUE);
+        x += leds_w + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_GROUP_LABEL), x, y, Scale(44), row, TRUE);
+        x += Scale(46);
+        MoveWindow(GetDlgItem(hwnd, ID_GROUP), x, y, w - m - x, Scale(300), TRUE);
+        y += row + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_ADD), m, y, Scale(90), row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_REMOVE), m + Scale(98), y, Scale(90), row, TRUE);
+        y += row + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_SUM), m, y, w - 2 * m, Scale(34), TRUE);
+        y += Scale(34) + gap;
+        int bw = Scale(84);
+        MoveWindow(GetDlgItem(hwnd, ID_WHOLE), m, y, Scale(110), row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_DONE), w - m - bw, y, bw, row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_APPLY), w - m - 2 * bw - gap, y, bw, row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_IDENTIFY), w - m - 3 * bw - 2 * gap, y, bw, row, TRUE);
+    }
+
+    void Apply()
+    {
+        engine->SetZoneSplit(key, parts);
+        SetTimer(owner, 1, 300, nullptr); // Lighting setup lists the rows again
+    }
+
+    void SplitEvenly()
+    {
+        BOOL ok = FALSE;
+        UINT each = GetDlgItemInt(hwnd, ID_EVEN, &ok, FALSE);
+        if (!ok || each == 0 || each > leds) {
+            MessageBeep(MB_ICONWARNING);
+            SetFocus(GetDlgItem(hwnd, ID_EVEN));
+            return;
+        }
+        size_t count = std::min<size_t>(leds / each, lighting::max_split_parts);
+        // (most fans have a dozen LEDs or two; a longer run is more likely a strip)
+        const wchar_t* base = each <= 24 ? L"Fan " : L"Part ";
+        parts.clear();
+        for (size_t i = 0; i < count; i++)
+            parts.push_back({ base + std::to_wstring(i + 1), each, group });
+        FillList(0);
+    }
+
+    void OnCommand(int id, int code)
+    {
+        int sel = Selected();
+        bool valid = sel >= 0 && sel < int(parts.size());
+        switch (id) {
+        case ID_EVEN_APPLY:
+            SplitEvenly();
+            break;
+        case ID_NAME:
+            if (code == EN_CHANGE && valid && !filling) {
+                wchar_t text[64] = {};
+                GetDlgItemTextW(hwnd, ID_NAME, text, 64);
+                parts[sel].name = text;
+                SetRow(sel);
+            }
+            break;
+        case ID_PART_LEDS:
+            if (code == EN_CHANGE && valid && !filling) {
+                BOOL ok = FALSE;
+                UINT n = GetDlgItemInt(hwnd, ID_PART_LEDS, &ok, FALSE);
+                if (ok && n >= 1 && n <= 4096) {
+                    parts[sel].leds = n;
+                    SetRow(sel);
+                    UpdateSum();
+                }
+            }
+            break;
+        case ID_GROUP:
+            if (code == CBN_SELCHANGE && valid && !filling) {
+                int g = ComboBox_GetCurSel(GetDlgItem(hwnd, ID_GROUP));
+                if (g >= 0 && g < lighting::GroupCount) {
+                    parts[sel].group = lighting::Group(g);
+                    SetRow(sel);
+                }
+            }
+            break;
+        case ID_ADD:
+            if (parts.size() < lighting::max_split_parts) {
+                unsigned used = Assigned();
+                unsigned n = used < leds ? leds - used : 12;
+                parts.push_back({ L"Part " + std::to_wstring(parts.size() + 1), n, valid ? parts[sel].group : group });
+                FillList(int(parts.size()) - 1);
+                SetFocus(GetDlgItem(hwnd, ID_NAME));
+                SendMessageW(GetDlgItem(hwnd, ID_NAME), EM_SETSEL, 0, -1);
+            }
+            break;
+        case ID_REMOVE:
+            if (valid) {
+                parts.erase(parts.begin() + sel);
+                FillList(std::min(sel, int(parts.size()) - 1));
+            }
+            break;
+        case ID_WHOLE:
+            parts.clear();
+            FillList(-1);
+            Apply();
+            break;
+        case ID_IDENTIFY:
+            Apply();
+            engine->Identify(key);
+            break;
+        case ID_APPLY:
+            Apply();
+            break;
+        case ID_DONE:
+        case IDCANCEL:
+            DestroyWindow(hwnd);
+            break;
+        }
+    }
+};
+
+Window* instance = nullptr;
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    Window* w = instance;
+    switch (msg) {
+    case WM_CREATE:
+        w->hwnd = hwnd;
+        w->Create();
+        w->Layout();
+        return 0;
+    case WM_SIZE:
+        if (w)
+            w->Layout();
+        return 0;
+    case WM_GETMINMAXINFO:
+        {
+            auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
+            UINT dpi = GetDpiForWindow(hwnd);
+            mmi->ptMinTrackSize = { MulDiv(470, dpi, 96), MulDiv(420, dpi, 96) };
+        }
+        return 0;
+    case WM_COMMAND:
+        if (w)
+            w->OnCommand(LOWORD(wParam), HIWORD(wParam));
+        return 0;
+    case WM_NOTIFY:
+        {
+            auto* hdr = reinterpret_cast<NMHDR*>(lParam);
+            if (w && hdr->idFrom == ID_PARTS && hdr->code == LVN_ITEMCHANGED && !w->filling)
+                w->UpdateFields();
+        }
+        return 0;
+    case WM_DESTROY:
+        if (w) {
+            DeleteObject(w->font);
+            delete w;
+            instance = nullptr;
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+/// Opens the split window for a zone, owned by `owner` (so it closes with it)
+void Show(HWND owner, lighting::Engine& engine, const std::string& key, const std::wstring& name, unsigned leds,
+          lighting::Group group)
+{
+    if (instance)
+        DestroyWindow(instance->hwnd); // (one at a time: it is about the row that is selected now)
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW wc = { sizeof(wc) };
+        wc.lpfnWndProc = WndProc;
+        wc.hInstance = g_module;
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
+        wc.hIcon = LoadIcon(g_module, MAKEINTRESOURCE(ICO_PROGRAM));
+        wc.lpszClassName = class_name;
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+    instance = new Window;
+    instance->engine = &engine;
+    instance->owner = owner;
+    instance->key = key;
+    instance->name = name;
+    instance->leds = leds;
+    instance->group = group;
+    UINT dpi = GetDpiForWindow(owner);
+    RECT orc;
+    GetWindowRect(owner, &orc);
+    int w = MulDiv(500, dpi, 96), h = MulDiv(560, dpi, 96);
+    std::wstring title = L"Lightswitch — Split " + name;
+    HWND hwnd = CreateWindowExW(0, class_name, title.c_str(), WS_OVERLAPPEDWINDOW & ~(WS_MINIMIZEBOX | WS_MAXIMIZEBOX),
+                                orc.left + MulDiv(80, dpi, 96), orc.top + MulDiv(40, dpi, 96), w, h, owner, nullptr, g_module,
+                                nullptr);
+    if (!hwnd) {
+        delete instance;
+        instance = nullptr;
+        return;
+    }
+    BOOL dark = theme::IsSystemDark();
+    DWORD dark_attribute = winbuild::Current() >= winbuild::Win10_2004 ? 20 : 19;
+    DwmSetWindowAttribute(hwnd, dark_attribute, &dark, sizeof(dark));
+    ShowWindow(hwnd, SW_SHOWNORMAL);
+}
+
+} // namespace split_dialog
+
 /// One line of the list: a zone of a device
 struct Row
 {
     std::string device, zone; ///< keys
     bool device_on = false, zone_on = false, supported = true, can_identify = false, resizable = false, own_look = false;
     unsigned leds = 0, leds_min = 0, leds_max = 0;
+    // What "Split…" works on: the zone itself, or the whole zone this row is a part of
+    bool can_split = false;
+    std::string split_key;
+    std::wstring split_name;
+    unsigned split_leds = 0;
+    lighting::Group group = lighting::Group::Other;
 };
 
 struct Window
@@ -464,6 +877,9 @@ struct Window
     void Fill()
     {
         std::string sel_zone = SelectedRow() ? SelectedRow()->zone : std::string();
+        // (a zone that was just split, or made whole again, has other rows now: the first of them)
+        std::string sel_split = SelectedRow() ? SelectedRow()->split_key : std::string();
+        bool sel_found = false;
         auto st = engine->GetStatus();
         shown = st.devices;
         rows.clear();
@@ -484,6 +900,11 @@ struct Window
                 r.leds_min = z.leds_min;
                 r.leds_max = z.leds_max;
                 r.own_look = z.look.has_value();
+                r.can_split = z.splittable || !z.whole.empty();
+                r.split_key = z.whole.empty() ? z.key : z.whole;
+                r.split_name = z.whole.empty() ? z.name : z.whole_name;
+                r.split_leds = z.whole.empty() ? z.leds : z.whole_leds;
+                r.group = z.group;
                 std::wstring device = d.name;
                 std::wstring zone = z.name;
                 std::wstring on = !d.supported ? L"Not supported"
@@ -512,12 +933,20 @@ struct Window
                 ListView_SetItemText(list, index, 3, leds_text.data());
                 ListView_SetItemText(list, index, 4, kind.data());
                 ListView_SetItemText(list, index, 5, state.data());
-                if (z.key == sel_zone)
+                if (z.key == sel_zone) {
                     ListView_SetItemState(list, index, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+                    sel_found = true;
+                }
                 rows.push_back(r);
                 index++;
             }
         }
+        for (size_t i = 0; i < rows.size() && !sel_found && !sel_split.empty(); i++)
+            if (rows[i].split_key == sel_split) {
+                ListView_SetItemState(list, int(i), LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+                ListView_EnsureVisible(list, int(i), FALSE);
+                sel_found = true;
+            }
         SendMessageW(list, WM_SETREDRAW, TRUE, 0);
         UpdateStatus();
         UpdateControls();
@@ -556,6 +985,7 @@ struct Window
         EnableWindow(leds, resizable);
         EnableWindow(spin, resizable);
         EnableWindow(GetDlgItem(hwnd, ID_APPLY_LEDS), resizable);
+        EnableWindow(GetDlgItem(hwnd, ID_SPLIT), r && r->can_split);
         if (resizable) {
             SendMessageW(spin, UDM_SETRANGE32, r->leds_min, r->leds_max ? r->leds_max : 1000);
             SendMessageW(spin, UDM_SETPOS32, 0, r->leds);
@@ -582,13 +1012,14 @@ struct Window
         Child(L"STATIC",
               L"Every lighting device and zone found, grouped by what it is. Nothing is written to a device until it is "
               L"switched on, here or on the flyout's Lighting page. “Identify” flashes a switched-on device; an "
-              L"addressable header needs the number of LEDs on it (most fans: 12 each). The self-test in the menu writes a "
-              L"report to attach when a device is missing or behaves oddly.",
+              L"addressable header needs the number of LEDs on it (most fans: 12 each), and one that chains several fans can "
+              L"be split into a row per fan. The self-test in the menu writes a report to attach when a device is missing "
+              L"or behaves oddly.",
               0, ID_INTRO);
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, ID_LIST, WS_EX_CLIENTEDGE);
         ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
         const wchar_t* headers[] = { L"Device", L"Zone", L"Switch", L"LEDs", L"Connection and type", L"Notes" };
-        int widths[] = { 210, 150, 90, 110, 190, 260 };
+        int widths[] = { 210, 150, 90, 170, 190, 260 };
         for (int i = 0; i < 6; i++) {
             LVCOLUMNW col = {};
             col.mask = LVCF_TEXT | LVCF_WIDTH;
@@ -614,6 +1045,7 @@ struct Window
         spin = Child(UPDOWN_CLASSW, L"", UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_ARROWKEYS | UDS_NOTHOUSANDS, ID_SPIN);
         SendMessageW(spin, UDM_SETBUDDY, reinterpret_cast<WPARAM>(leds), 0);
         Child(WC_BUTTONW, L"Set", BS_PUSHBUTTON | WS_TABSTOP, ID_APPLY_LEDS);
+        Child(WC_BUTTONW, L"Split…", BS_PUSHBUTTON | WS_TABSTOP, ID_SPLIT);
         status = Child(L"STATIC", L"", 0, ID_STATUS);
         Child(WC_BUTTONW, L"Start OpenRGB", BS_PUSHBUTTON | WS_TABSTOP, ID_START_OPENRGB);
         HWND razer_box = Child(WC_BUTTONW, L"Drive Razer devices directly (not through Synapse's Chroma SDK)",
@@ -663,6 +1095,8 @@ struct Window
         SendMessageW(spin, UDM_SETBUDDY, reinterpret_cast<WPARAM>(leds), 0);
         x += Scale(70);
         MoveWindow(GetDlgItem(hwnd, ID_APPLY_LEDS), x, y, Scale(50), row, TRUE);
+        x += Scale(62);
+        MoveWindow(GetDlgItem(hwnd, ID_SPLIT), x, y, Scale(80), row, TRUE);
         y += row + gap;
         // Screen row: label, content combo, picture button, rotation combo, background, file name
         x = m;
@@ -716,6 +1150,10 @@ struct Window
                     engine->ResizeZone(r->zone, n);
                 SetTimer(hwnd, 1, 1500, nullptr);
             }
+            break;
+        case ID_SPLIT:
+            if (r && r->can_split)
+                split_dialog::Show(hwnd, *engine, r->split_key, r->split_name, r->split_leds, r->group);
             break;
         case ID_RAZER_OPENRGB:
             engine->SetRazerViaOpenRGB(Button_GetCheck(GetDlgItem(hwnd, ID_RAZER_OPENRGB)) == BST_CHECKED);

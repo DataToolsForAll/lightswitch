@@ -91,7 +91,13 @@ if you want Lightswitch to drive them. On a PC where the setting was never touch
 can drive the devices and notes that colours may flicker if Windows takes over.
 
 A Dynamic Lighting device of the "chassis" kind is often the same motherboard lighting that
-OpenRGB also lists. Lightswitch notes this; switch on only one of the two.
+OpenRGB also lists: one controller chip, reached through two of its USB interfaces. Driving it
+both ways leaves the board's addressable headers dark, so Lightswitch uses one path only. When
+a Dynamic Lighting device has the same USB vendor and product id as a controller OpenRGB lists,
+Lightswitch leaves it to OpenRGB and does not list it a second time (the log says so). If it was
+being driven when OpenRGB's copy appeared, it is handed back and OpenRGB's colours are sent
+again. Where OpenRGB reaches the board another way (over SMBus), both are listed with a note;
+switch on only one of the two.
 
 ### OpenRGB
 
@@ -114,6 +120,20 @@ Each OpenRGB device is placed in a group by the type OpenRGB reports: motherboar
 graphics card, cooler, LED strip, keyboard, mouse, mouse mat, headset, case, monitor. Addressable
 headers on a motherboard go under "Fans and strips". Anything else goes under "Other". Nothing is
 dropped. LED counts and layouts are taken from OpenRGB.
+
+**Splitting a header.** A header that chains several fans or strips is one zone to its
+controller. In Lighting setup, select it and choose **Split…** to divide its LEDs into parts
+in chain order, starting at the header: type the LEDs per fan and choose **Split evenly**, or
+add parts one by one with a name, an LED count and a group. Each part becomes a row of its own
+with its own switch and colour, under the group chosen for it; LEDs left over after the last
+part form a part named Rest. **Identify** lights every part in a different colour, so the order
+along the chain shows. **One row again** undoes the split. A part that is switched off is dark
+while the rest of the header stays lit.
+
+A zone or part that is switched off while other zones of the same controller stay on is sent
+black once. A controller that is switched off altogether gets back the mode it had; when that
+mode is the direct one, which shows whatever was sent last, the zones Lightswitch lit are
+darkened first. On quit, the last colours stay.
 
 A device with a mode called "Direct" or "Custom" is driven LED by LED with Lightswitch's own
 effects. Other devices get their built-in modes. When you switch a device off, or quit,

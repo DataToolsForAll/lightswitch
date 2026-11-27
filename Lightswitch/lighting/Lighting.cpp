@@ -52,6 +52,7 @@ static const wchar_t key_device_switches[] = L"DeviceSwitches"; // device key ->
 static const wchar_t key_zone_switches[] = L"ZoneSwitches";     // zone key -> DWORD 0/1
 static const wchar_t key_zone_looks[] = L"ZoneLooks";           // zone key -> look (binary)
 static const wchar_t key_led_counts[] = L"LedCounts";           // zone key -> DWORD
+static const wchar_t key_zone_splits[] = L"ZoneSplits";         // zone key -> its parts (text)
 static const wchar_t key_device_modes[] = L"DeviceModes";       // device key -> built-in mode name
 static const wchar_t key_groups[] = L"Groups";                  // group id -> look (binary)
 static constexpr DWORD scheme_version = 2;
@@ -488,6 +489,86 @@ static std::wstring LayoutText(unsigned rows, unsigned cols)
     return L"";
 }
 
+/// The USB vendor and product id in a Windows device path ("...VID_048D&PID_5711..."), as
+/// vendor << 16 | product; 0 when it has none
+static uint32_t UsbIdIn(const std::string& location)
+{
+    std::string s = location;
+    std::transform(s.begin(), s.end(), s.begin(), ::tolower);
+    auto hex4 = [&](const char* tag, uint32_t& out) {
+        size_t at = s.find(tag);
+        if (at == std::string::npos || at + 8 > s.size())
+            return false;
+        out = 0;
+        for (size_t i = at + 4; i < at + 8; i++) {
+            if (!isxdigit(static_cast<unsigned char>(s[i])))
+                return false;
+            out = out * 16 + uint32_t(s[i] <= '9' ? s[i] - '0' : s[i] - 'a' + 10);
+        }
+        return true;
+    };
+    uint32_t vid = 0, pid = 0;
+    return hex4("vid_", vid) && hex4("pid_", pid) ? vid << 16 | pid : 0;
+}
+
+//---------------------------------------------------------------------------
+// Split zones: an addressable zone's LED chain as parts with a row each
+
+static std::wstring CleanPartName(std::wstring name)
+{
+    std::erase_if(name, [](wchar_t c) { return c < 0x20 || c == 0x7F; });
+    while (!name.empty() && iswspace(name.front()))
+        name.erase(name.begin());
+    while (!name.empty() && iswspace(name.back()))
+        name.pop_back();
+    if (name.size() > 40)
+        name.resize(40);
+    return name;
+}
+
+/// As stored: one line per part, "LEDs|group id|name"
+static std::wstring EncodeSplit(const std::vector<SplitPart>& parts)
+{
+    std::wstring s;
+    for (const auto& p : parts)
+        s += std::to_wstring(p.leds) + L"|" + GroupId(p.group) + L"|" + p.name + L"\n";
+    return s;
+}
+
+static std::vector<SplitPart> DecodeSplit(const std::wstring& text)
+{
+    std::vector<SplitPart> parts;
+    for (size_t at = 0; at < text.size() && parts.size() < max_split_parts;) {
+        size_t end = text.find(L'\n', at);
+        if (end == std::wstring::npos)
+            end = text.size();
+        std::wstring line = text.substr(at, end - at);
+        at = end + 1;
+        size_t a = line.find(L'|');
+        size_t b = a == std::wstring::npos ? a : line.find(L'|', a + 1);
+        if (b == std::wstring::npos)
+            continue;
+        unsigned long leds = wcstoul(line.c_str(), nullptr, 10);
+        if (leds == 0 || leds > 4096)
+            continue;
+        SplitPart p;
+        p.leds = unsigned(leds);
+        std::wstring group = line.substr(a + 1, b - a - 1);
+        for (int g = 0; g < GroupCount; g++)
+            if (group == GroupId(Group(g)))
+                p.group = Group(g);
+        p.name = CleanPartName(line.substr(b + 1));
+        parts.push_back(std::move(p));
+    }
+    return parts;
+}
+
+/// The key of part `number` (from 1) of a zone: where its switch and colour are stored
+static std::string PartKey(const std::string& whole, size_t number)
+{
+    return whole + "|part " + std::to_string(number);
+}
+
 //---------------------------------------------------------------------------
 
 namespace {
@@ -682,6 +763,7 @@ struct Engine::Impl
     bool switch_cap_logged = false;
     std::map<std::string, std::wstring> device_mode; // device -> built-in mode name
     std::map<std::string, unsigned> led_counts;
+    std::map<std::string, std::vector<SplitPart>> zone_split; // whole zone -> its parts
     std::atomic<bool> master { false };
     int screen_backlight = 80;
     screen::Settings screen_settings;
@@ -691,6 +773,9 @@ struct Engine::Impl
 
     // ---- What was found (mutex)
     std::vector<DeviceView> orgb_devices;    // OpenRGB thread
+    std::map<std::string, std::vector<ZoneView>> orgb_whole; // device -> its zones before any split
+    std::set<uint32_t> orgb_usb_ids;         // USB ids of OpenRGB's controllers (a LampArray twin is left alone)
+    bool orgb_reassert = false;              // direct mode and colours once more (a twin was handed back)
     std::vector<DeviceView> native_devices;  // lighting thread
     std::map<std::string, std::string> vendor_of; // device -> vendor text, for matching vendor programs
     std::optional<Status> preview;
@@ -706,6 +791,8 @@ struct Engine::Impl
     std::vector<std::string> controller_keys; // device key of controllers[i]
     std::map<std::string, std::vector<uint32_t>> last_zone_colors;
     std::set<std::string> custom_mode_set;    // devices put in direct mode on this connection
+    std::set<std::string> orgb_lit;           // zones Lightswitch has lit (to darken them when switched off)
+    uint64_t orgb_reassert_again = 0;
     std::map<std::string, std::pair<int, orgb::Mode>> orgb_original; // device -> mode it had before us
     std::map<std::string, std::string> orgb_mode_sent; // device -> built-in mode settings last sent
     std::atomic<bool> orgb_connected { false }, orgb_unresponsive { false };
@@ -741,6 +828,7 @@ struct Engine::Impl
     lianli::Presence lianli_presence;
     std::map<std::string, lianli::DeviceInfo> lianli_seen; // wireless devices seen this session
     std::set<std::string> was_driven;      // native zones driven on the last pass (to hand back once)
+    unsigned lamp_hand_backs = 0;
     bool razer_lock_was_stuck = false;
     int razer_lock_busy_count = 0;
     uint64_t next_razer_lock_check = 0;
@@ -796,6 +884,11 @@ struct Engine::Impl
         }
         for (const auto& v : reg::ReadAll(SubPath(key_device_modes)))
             device_mode[v.name] = reg::AsString(v);
+        for (const auto& v : reg::ReadAll(SubPath(key_zone_splits), 256)) {
+            auto parts = DecodeSplit(reg::AsString(v));
+            if (!parts.empty())
+                zone_split[v.name] = std::move(parts);
+        }
 
         // The screen's picture settings
         HKEY key;
@@ -1097,6 +1190,47 @@ struct Engine::Impl
         return d != device_on.end() && d->second && z != zone_on.end() && z->second;
     }
 
+    /* The zones of an OpenRGB device as they are listed: each zone whole, or as the parts it is
+     * split into (mutex held). The parts follow the stored split in chain order, cut to the
+     * LEDs the zone has now; LEDs left over after the last part form one more part. */
+    std::vector<ZoneView> SplitZonesLocked(const std::vector<ZoneView>& whole) const
+    {
+        std::vector<ZoneView> out;
+        for (const auto& z : whole) {
+            auto sp = zone_split.find(z.key);
+            if (sp == zone_split.end() || sp->second.empty() || !z.splittable) {
+                out.push_back(z);
+                continue;
+            }
+            unsigned at = 0;
+            size_t number = 0;
+            auto add = [&](const std::wstring& name, unsigned leds, Group group) {
+                number++;
+                ZoneView p;
+                p.key = PartKey(z.key, number);
+                p.name = name.empty() ? L"Part " + std::to_wstring(number) : name;
+                p.group = group;
+                p.leds = leds;
+                p.layout = std::to_wstring(at + 1) + L"–" + std::to_wstring(at + leds) + L" of " + z.name;
+                p.index = z.index;
+                p.whole = z.key;
+                p.whole_name = z.name;
+                p.whole_leds = z.leds;
+                p.first = at;
+                at += leds;
+                out.push_back(std::move(p));
+            };
+            for (const auto& part : sp->second) {
+                if (at >= z.leds)
+                    break;
+                add(part.name, std::min(part.leds, z.leds - at), part.group);
+            }
+            if (at < z.leds)
+                add(L"Rest", z.leds - at, z.group);
+        }
+        return out;
+    }
+
     //------------------------------------------------------------------
     // A frame's worth of settings, copied for the render threads
 
@@ -1185,7 +1319,10 @@ struct Engine::Impl
         std::vector<std::string> keys;
         std::map<std::string, std::string> vendors;
         std::set<std::string> used;
+        std::set<uint32_t> usb_ids;
         for (const auto& c : controllers) {
+            if (uint32_t usb = UsbIdIn(c.location))
+                usb_ids.insert(usb);
             DeviceView d;
             d.backend = Backend::OpenRGB;
             d.name = Widen(c.name);
@@ -1222,6 +1359,8 @@ struct Engine::Impl
                 v.resizable = z.IsResizable();
                 v.leds_min = z.leds_min;
                 v.leds_max = z.leds_max;
+                v.index = unsigned(zi);
+                v.splittable = z.type == 1 && z.leds_count >= 2 && HasDirect(c); // a line of LEDs
                 if (zi == 0)
                     first = v.group;
                 d.zones.push_back(std::move(v));
@@ -1245,9 +1384,12 @@ struct Engine::Impl
             list.push_back(std::move(d));
         }
         std::lock_guard lock(mutex);
+        orgb_whole.clear();
         for (size_t i = 0; i < list.size(); i++) {
             const auto& c = controllers[i];
             auto& d = list[i];
+            orgb_whole[d.key] = d.zones;
+            d.zones = SplitZonesLocked(d.zones);
             Resolve(d);
             if (!d.direct) {
                 auto m = device_mode.find(d.key);
@@ -1259,6 +1401,7 @@ struct Engine::Impl
             }
         }
         orgb_devices = std::move(list);
+        orgb_usb_ids = std::move(usb_ids);
         controller_keys = std::move(keys);
         ForgetUnlistedOpenRGBSwitches();
         // (Only the devices listed now: the map was only ever looked up for those, and kept
@@ -1313,14 +1456,18 @@ struct Engine::Impl
         bool resized = false;
         for (uint32_t ci = 0; ci < controllers.size() && ci < devs.size(); ci++) {
             const auto& c = controllers[ci];
-            for (uint32_t zi = 0; zi < c.zones.size() && zi < devs[ci].zones.size(); zi++) {
+            std::set<uint32_t> done;
+            for (const auto& v : devs[ci].zones) { // (the parts of a split zone are rows of one zone)
+                uint32_t zi = v.index;
+                if (zi >= c.zones.size() || !v.driven || done.count(zi))
+                    continue;
                 const auto& z = c.zones[zi];
-                const auto& v = devs[ci].zones[zi];
-                auto it = wanted.find(v.key);
-                if (v.driven && it != wanted.end() && z.IsResizable() && it->second != z.leds_count && it->second >= z.leds_min
+                auto it = wanted.find(v.whole.empty() ? v.key : v.whole);
+                if (it != wanted.end() && z.IsResizable() && it->second != z.leds_count && it->second >= z.leds_min
                     && it->second <= z.leds_max) {
                     hdrlog::Write("OpenRGB: resizing %s / %s to %u LEDs", c.name.c_str(), z.name.c_str(), it->second);
                     openrgb.ResizeZone(ci, zi, it->second);
+                    done.insert(zi);
                     resized = true;
                 }
             }
@@ -1402,24 +1549,43 @@ struct Engine::Impl
                     }
                 }
             } else if (orgb_original.count(d.key)) {
-                HandBack(ci, d.key);
+                HandBack(ci, d.key, true);
             }
         }
     }
 
-    /// Put back the mode a controller had before Lightswitch drove it
-    void HandBack(uint32_t ci, const std::string& key)
+    /* Put back the mode a controller had before Lightswitch drove it. `dark`: it was switched
+     * off (not: Lightswitch is quitting), so when that mode is the direct one, which shows
+     * whatever was sent last, the zones Lightswitch lit are darkened first. */
+    void HandBack(uint32_t ci, const std::string& key, bool dark)
     {
         auto it = orgb_original.find(key);
         if (it == orgb_original.end())
             return;
         if (ci < controllers.size() && openrgb.IsConnected()) {
+            std::string mode = it->second.second.name;
+            std::transform(mode.begin(), mode.end(), mode.begin(), ::tolower);
+            if (dark && (mode == "direct" || mode == "custom")) {
+                std::vector<DeviceView> devs;
+                {
+                    std::lock_guard lock(mutex);
+                    devs = orgb_devices;
+                }
+                const auto& c = controllers[ci];
+                for (uint32_t zi = 0; ci < devs.size() && zi < c.zones.size(); zi++)
+                    for (const auto& v : devs[ci].zones)
+                        if (v.index == zi && orgb_lit.count(v.whole.empty() ? v.key : v.whole) && c.zones[zi].leds_count) {
+                            openrgb.UpdateZoneLEDs(ci, zi, std::vector<uint32_t>(c.zones[zi].leds_count, 0));
+                            break;
+                        }
+            }
             openrgb.UpdateMode(ci, it->second.first, it->second.second);
             hdrlog::Write("OpenRGB: %s handed back (its mode \"%s\" again)", controllers[ci].name.c_str(), it->second.second.name.c_str());
         }
         orgb_original.erase(it);
         custom_mode_set.erase(key);
         orgb_mode_sent.erase(key);
+        std::erase_if(orgb_lit, [&](const std::string& zone) { return zone.rfind(key + "|", 0) == 0; });
     }
 
     void RescanOpenRGB(const char* why)
@@ -1553,8 +1719,11 @@ struct Engine::Impl
                 last_zone_colors.clear();
                 custom_mode_set.clear();
                 orgb_mode_sent.clear();
+                orgb_lit.clear();
                 std::lock_guard lock(mutex);
                 orgb_devices.clear();
+                orgb_whole.clear();
+                orgb_usb_ids.clear();
             }
             if (now >= next_connect) {
                 next_connect = now + 4000;
@@ -1630,30 +1799,63 @@ struct Engine::Impl
             const auto& d = devs[ci];
             if (!d.direct)
                 continue; // its own mode does the work (ApplyModes)
-            for (uint32_t zi = 0; zi < c.zones.size() && zi < d.zones.size(); zi++) {
+            bool held = custom_mode_set.count(d.key) != 0; // in direct mode: one of its zones is driven
+            for (uint32_t zi = 0; zi < c.zones.size(); zi++) {
                 const auto& z = c.zones[zi];
-                const auto& v = d.zones[zi];
-                if (z.leds_count == 0 || !s.Driven(d.key, v.key))
+                // The zone's row, or the rows of the parts it is split into
+                std::vector<const ZoneView*> views;
+                for (const auto& v : d.zones)
+                    if (v.index == zi)
+                        views.push_back(&v);
+                if (z.leds_count == 0 || views.empty())
                     continue;
-                bool identifying = s.Identifying(d.key, v.key, now);
-                bool anim = s.Animated(v.key, v.group) || identifying;
+                bool split = !views[0]->whole.empty();
+                const std::string& zone_key = split ? views[0]->whole : views[0]->key;
+                auto ident = [&](const ZoneView& v) {
+                    return s.Identifying(d.key, v.key, now) || (split && s.Identifying(zone_key, zone_key, now));
+                };
+                bool driven = false, anim = false, identifying = false;
+                for (const auto* v : views) {
+                    if (!s.Driven(d.key, v->key))
+                        continue;
+                    driven = true;
+                    identifying |= ident(*v);
+                    anim |= s.Animated(v->key, v->group);
+                }
+                anim |= identifying;
+                if (!driven) {
+                    // Switched off while the rest of its controller stays on: dark, once
+                    if (held && orgb_lit.erase(zone_key)) {
+                        last_zone_colors.erase(zone_key);
+                        openrgb.UpdateZoneLEDs(ci, zi, std::vector<uint32_t>(z.leds_count, 0));
+                    }
+                    continue;
+                }
                 animating |= anim;
                 if (!full && !anim)
                     continue;
-                std::vector<uint32_t> colors(z.leds_count);
+                std::vector<uint32_t> colors(z.leds_count, 0); // (a part that is off stays dark)
                 static const uint32_t ident_palette[] = { 0xFF0000, 0xFF8000, 0xFFFF00, 0x00FF00, 0x00FFFF,
                                                           0x0000FF, 0x8000FF, 0xFF00FF, 0xFFFFFF };
                 bool ident_on = std::fmod(t, 1.0) < 0.75;
-                for (uint32_t i = 0; i < z.leds_count; i++) {
-                    uint32_t rgb;
-                    if (identifying) // each 12-LED fan a colour of its own, so the order along a chain shows
-                        rgb = ident_on ? ident_palette[(z.leds_count > 12 ? i / 12 : 8) % std::size(ident_palette)] : 0;
-                    else
-                        rgb = s.Color(v.key, v.group, i, z.leds_count, t);
-                    colors[i] = orgb::MakeColor(uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb));
+                for (size_t vi = 0; vi < views.size(); vi++) {
+                    const ZoneView& v = *views[vi];
+                    if (!s.Driven(d.key, v.key))
+                        continue;
+                    uint32_t first = split ? std::min<uint32_t>(v.first, z.leds_count) : 0;
+                    uint32_t n = split ? std::min<uint32_t>(v.leds, z.leds_count - first) : z.leds_count;
+                    bool flash = ident(v);
+                    for (uint32_t i = 0; i < n; i++) {
+                        uint32_t rgb;
+                        if (flash) // each part (each 12-LED fan of a whole zone) a colour of its own: the order along the chain shows
+                            rgb = ident_on ? ident_palette[(split ? vi : n > 12 ? i / 12 : 8) % std::size(ident_palette)] : 0;
+                        else
+                            rgb = s.Color(v.key, v.group, i, n, t);
+                        colors[first + i] = orgb::MakeColor(uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb));
+                    }
                 }
                 // Only what changed: SMBus devices (RAM, board, GPU) are slow
-                auto& last = last_zone_colors[v.key];
+                auto& last = last_zone_colors[zone_key];
                 if (!resend && last == colors)
                     continue;
                 if (c.location.rfind("I2C", 0) == 0) {
@@ -1665,6 +1867,7 @@ struct Engine::Impl
                     t_last = now;
                 }
                 last = colors;
+                orgb_lit.insert(zone_key);
                 bool sent = openrgb.UpdateZoneLEDs(ci, zi, colors);
                 if (log_sends) {
                     uint32_t c0 = colors.empty() ? 0 : colors[0];
@@ -1689,6 +1892,7 @@ struct Engine::Impl
         std::unique_lock lock(mutex);
         while (!quit) {
             bool was_dirty = std::exchange(dirty_orgb, false);
+            bool reassert = std::exchange(orgb_reassert, false);
             lock.unlock();
             uint64_t now = GetTickCount64();
             constexpr uint64_t min_frame_ms = 40;
@@ -1697,6 +1901,24 @@ struct Engine::Impl
                 now = GetTickCount64();
             }
             last_render = now;
+            /* A LampArray device was handed back. If it is another interface of a controller
+             * OpenRGB drives (a motherboard's), that controller is on its own effects now and
+             * its headers stay dark until it is put in direct mode and sent its colours again:
+             * now, and once more when it has settled. */
+            bool again = orgb_reassert_again && now >= orgb_reassert_again;
+            if (reassert)
+                orgb_reassert_again = now + 2500;
+            else if (again)
+                orgb_reassert_again = 0;
+            if ((reassert || again) && !custom_mode_set.empty()) {
+                if (reassert)
+                    hdrlog::Write("OpenRGB: a Windows Dynamic Lighting device was handed back; direct mode and colors once more");
+                custom_mode_set.clear();
+                orgb_mode_sent.clear();
+                last_zone_colors.clear();
+                orgb_log_sends = reassert;
+                was_dirty = true;
+            }
             bool animating = false;
             /* What the server sends is untrusted (any program may answer on the port). The client
              * caps every size it reads; should building the device list still run out of memory,
@@ -1732,6 +1954,8 @@ struct Engine::Impl
                 {
                     std::lock_guard l(mutex);
                     orgb_devices.clear();
+                    orgb_whole.clear();
+                    orgb_usb_ids.clear();
                 }
                 orgb_connected = false;
                 orgb_count = 0;
@@ -1744,7 +1968,7 @@ struct Engine::Impl
         lock.unlock();
         // Quitting: the devices go back to the modes they had
         for (uint32_t ci = 0; ci < controller_keys.size(); ci++)
-            HandBack(ci, controller_keys[ci]);
+            HandBack(ci, controller_keys[ci], false);
         openrgb.Disconnect();
         StopOurOpenRGB();
     }
@@ -1989,7 +2213,13 @@ struct Engine::Impl
             razer_list.push_back(std::move(d));
         }
 
-        // LampArray
+        // LampArray (not the controllers OpenRGB lists as well: one controller, one driver)
+        std::set<uint32_t> claimed;
+        {
+            std::lock_guard lock(mutex);
+            claimed = orgb_usb_ids;
+        }
+        lamp_devs->SetClaimed(claimed);
         auto lamps = lamp_devs->Get();
         bool dl_on = dynamic_lighting == environment::DynamicLighting::On;
         // Alienware, in a fixed order
@@ -2008,6 +2238,8 @@ struct Engine::Impl
             list.push_back(std::move(d));
         }
         for (const auto& l : lamps) {
+            if (l.claimed)
+                continue;
             DeviceView d;
             d.key = "lamp|" + l.id;
             d.backend = Backend::LampArray;
@@ -2543,6 +2775,12 @@ struct Engine::Impl
                 ApplyAllowLists();
                 next_discover = now + 1000;
             }
+            if (unsigned n = lamp_devs->HandBacks(); n != lamp_hand_backs) {
+                lamp_hand_backs = n;
+                std::lock_guard l(mutex);
+                orgb_reassert = dirty_orgb = true;
+                cond.notify_all();
+            }
             if (now >= next_hint) {
                 // (only worth the look while OpenRGB is nowhere)
                 openrgb_hint = FindOpenRGB().empty() && !OpenRGBServiceExists() ? environment::OpenRGBHardwareHint() : L"";
@@ -2949,6 +3187,95 @@ void Engine::ResizeZone(const std::string& zone_key, unsigned leds)
         impl->resize = true;
         impl->resize_at = GetTickCount64() + 400;
         impl->dirty = impl->dirty_orgb = true;
+    }
+    impl->cond.notify_all();
+}
+
+std::vector<SplitPart> Engine::GetZoneSplit(const std::string& zone_key) const
+{
+    std::lock_guard lock(impl->mutex);
+    auto it = impl->zone_split.find(zone_key);
+    return it != impl->zone_split.end() ? it->second : std::vector<SplitPart>();
+}
+
+void Engine::SetZoneSplit(const std::string& zone_key, std::vector<SplitPart> parts)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        if (parts.size() > max_split_parts)
+            parts.resize(max_split_parts);
+        for (auto& p : parts) {
+            p.name = CleanPartName(p.name);
+            p.leds = std::clamp(p.leds, 1u, 4096u);
+            if (int(p.group) < 0 || int(p.group) >= GroupCount)
+                p.group = Group::FansStrips;
+        }
+        auto old = impl->zone_split.find(zone_key);
+        bool was_split = old != impl->zone_split.end();
+        if (was_split ? old->second == parts : parts.empty())
+            return;
+
+        // The switch and colour the rows had: a zone's parts start as the zone was, a zone made
+        // whole again is on if one of its parts was, and a part that stays keeps its own
+        auto is_on = [&](const std::string& key) {
+            auto it = impl->zone_on.find(key);
+            return it != impl->zone_on.end() && it->second;
+        };
+        bool any_on = is_on(zone_key);
+        std::optional<Look> whole_look;
+        if (auto it = impl->zone_look.find(zone_key); it != impl->zone_look.end())
+            whole_look = it->second;
+        if (was_split) {
+            any_on = false;
+            for (size_t n = 1; n <= max_split_parts + 1; n++)
+                any_on |= is_on(PartKey(zone_key, n));
+        }
+        size_t keep = parts.empty() ? 0 : parts.size() + 1; // (+1: the part made of what is left over)
+        for (size_t n = 1; n <= max_split_parts + 1; n++) {
+            std::string key = PartKey(zone_key, n);
+            if (n <= keep) {
+                if (!impl->zone_on.count(key)) {
+                    impl->zone_on[key] = any_on;
+                    impl->SaveSwitch(false, key, any_on);
+                    if (!was_split && whole_look) {
+                        impl->zone_look[key] = *whole_look;
+                        impl->SaveZoneLook(key);
+                    }
+                }
+                continue;
+            }
+            impl->zone_on.erase(key);
+            if (impl->saved_zone_switches.erase(key) && impl->persist)
+                reg::Delete(SubPath(key_zone_switches), key);
+            if (impl->zone_look.erase(key))
+                impl->SaveZoneLook(key);
+        }
+        if (parts.empty()) {
+            impl->zone_on[zone_key] = any_on;
+            impl->SaveSwitch(false, zone_key, any_on);
+            impl->zone_split.erase(zone_key);
+            if (impl->persist)
+                reg::Delete(SubPath(key_zone_splits), zone_key);
+        } else {
+            if (impl->persist)
+                reg::WriteString(SubPath(key_zone_splits), zone_key, EncodeSplit(parts));
+            impl->zone_split[zone_key] = parts;
+        }
+        if (parts.empty())
+            hdrlog::Write("Lighting: zone %s is whole again", environment::ShortHash(zone_key).c_str());
+        else
+            hdrlog::Write("Lighting: zone %s split into %zu parts", environment::ShortHash(zone_key).c_str(), parts.size());
+        // The rows, at once (the device list is otherwise only made when OpenRGB's changes)
+        for (auto& d : impl->orgb_devices) {
+            auto whole = impl->orgb_whole.find(d.key);
+            if (whole == impl->orgb_whole.end())
+                continue;
+            if (std::any_of(whole->second.begin(), whole->second.end(), [&](const ZoneView& z) { return z.key == zone_key; })) {
+                d.zones = impl->SplitZonesLocked(whole->second);
+                impl->Resolve(d);
+            }
+        }
+        impl->Changed(true);
     }
     impl->cond.notify_all();
 }
