@@ -8,7 +8,9 @@ body:
       value: |
         Thank you. A self-test report is the most useful thing you can send. The self-test only reads: it sends nothing to any device and changes no setting.
 
-        In a Command Prompt, run (installed copy):
+        The easy way: right-click the Lightswitch icon, then Help and troubleshooting › Run the self-test. After about half a minute the report opens; it is `selftest.txt` in `%LOCALAPPDATA%\Lightswitch`. Read it before you attach it.
+
+        Or, in a Command Prompt, run (installed copy):
 
         ```
         "C:\Program Files\Lightswitch\Lightswitch.exe" --selftest "%USERPROFILE%\Desktop"
@@ -53,7 +55,7 @@ body:
     id: route
     attributes:
       label: Which route does Lightswitch show for it?
-      description: In Lighting setup, the "Connection and type" column. Choose "Not listed" if the device does not appear.
+      description: In Devices and troubleshooting, the "Connection and type" column. Choose "Not listed" if the device does not appear.
       options:
         - OpenRGB
         - Windows Dynamic Lighting device

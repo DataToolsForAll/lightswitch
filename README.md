@@ -6,7 +6,8 @@ display and your PC's RGB lighting in one place.
 <p>
   <img src="docs/images/lighting-first-start-dark.png" width="300" alt="The Lighting page on first start: devices grouped by type, every switch off">
   <img src="docs/images/lighting-many-devices-light.png" width="300" alt="The Lighting page in light mode with many devices, a notice about Corsair iCUE and one about Windows Dynamic Lighting">
-  <img src="docs/images/display-page-dark.png" width="300" alt="The Display page: a brightness slider per monitor, the Night light switch, the Universal Screen's content and the HDR switch">
+  <img src="docs/images/display-page-dark.png" width="300" alt="The Display page: a brightness slider per monitor, the Night light switch and the HDR switch">
+  <img src="docs/images/screen-tab-dark.png" width="300" alt="The Screen tab: Off, Picture or Stats, the picture, background and stats page buttons, rotation and backlight">
 </p>
 
 Version 0.9.0 is a beta. It is free and open source under the GPL (version 3 or later).
@@ -14,6 +15,8 @@ Version 0.9.0 is a beta. It is free and open source under the GPL (version 3 or 
 ## What it does
 
 - **HDR switch.** Click the tray icon and use the switch at the bottom, or middle-click the icon.
+  **HDR for programs** switches HDR on by itself while a program you list is running (see
+  [Settings](#settings)).
 - **Brightness for every display.** Laptop screens use the same control as Windows. External
   monitors use DDC/CI (the monitor's own backlight setting). With HDR on, the slider sets the
   brightness of SDR content instead, because most monitors lock their backlight in HDR mode.
@@ -24,18 +27,26 @@ Version 0.9.0 is a beta. It is free and open source under the GPL (version 3 or 
   future Windows update may make the switch disappear. On some displays Night light has no
   visible effect while HDR is on; the switch says so.
 - **One place for RGB lighting.** Devices are listed by type (motherboard, memory, graphics
-  card, fans and strips, keyboard, mouse and so on), each with its own switch. Five effects:
-  off, static colour, breathing, colour cycle and rainbow wave. A colour can be set for
-  everything, for a group or for one zone; a saturation slider takes it from white to the
-  full colour. Ten slots keep colours of your own, the same in every colour editor: click an
-  empty slot to save the current colour, right-click a slot to replace or remove it. A header
-  that chains several fans can be split into a row per fan (Lighting setup, **Split…**), each
-  with its own switch and colour.
-- **Presets.** Save the current lighting under a name and bring it back from the tray menu.
+  card, fans and strips, keyboard, mouse and so on), each with its own switch. Six effects:
+  Static, Breathe, Cycle, Rainbow, Gradient and Heat. **Gradient** runs from a first colour to
+  a second along each zone. **Heat** follows the graphics card's temperature (NVIDIA or
+  Radeon): the first colour at 40 °C or cooler, the second from 85 °C, in steps between.
+  To make something dark, switch it off or set its brightness to 0. A colour can be set for
+  everything, for a group or for one zone. See [The colour editor](#the-colour-editor).
+- **Scenes.** A scene is a saved lighting set-up: colours, effects and which devices are on.
+  Save one under a name and bring it back with **Scenes…** on the Lighting page, from the
+  tray menu, with a hotkey, or at a time of day.
+- **Lights out when nobody is looking.** When the PC is locked, the displays switch off or the
+  PC goes to sleep, everything that is switched on goes dark, and it comes back when you
+  return. You can switch this off in the menu.
+- **Hotkeys** for lighting on or off, HDR on or off, the next and the previous scene, and
+  lighting brighter or dimmer. They work in every program.
 - **Lian Li Universal Screen.** Show a picture, a GIF or a live stats page (clock, CPU, graphics
-  card, memory, network) on the 8.8 inch screen.
-- **Hands devices back.** When you switch a device off, or quit, each device goes back to its
-  own software.
+  card, memory, network) on the 8.8 inch screen, from its own **Screen** tab in the flyout.
+- **Export and import** of all your settings, as one text file, for a reinstall or a second
+  PC.
+- **Hands devices back.** When you quit, each device goes back to its own software. A device
+  you switch off goes dark (see [docs/DEVICES.md](docs/DEVICES.md)).
 - **`lsw` command-line tool** to switch HDR from scripts: `lsw hdr on`, `lsw hdr off`,
   `lsw hdr toggle`, `lsw hdr status`.
 
@@ -71,16 +82,106 @@ check first:
 Lightswitch appears as an icon in the notification area (you may need to open the arrow next to
 the clock to see it).
 
-- **Click** the icon to open the flyout. The **Display** page has the brightness sliders. The
-  **Lighting** page lists the lighting devices that were found.
+- **Click** the icon to open the flyout. The **Display** page has the brightness sliders, the
+  Night light switch and the HDR switch. The **Lighting** page lists the lighting devices that
+  were found. A **Screen** tab is there only when a Lian Li Universal Screen is connected.
 - **Middle-click** switches HDR on or off.
-- **Right-click** opens the menu: Lighting setup, presets, display options, start when signing
-  in, memory temperatures, the diagnostics log, quit.
+- **Right-click** opens the menu (the gear in the flyout opens it too).
 
 **Nothing is controlled until you switch it on.** On first start the master Lighting switch and
 every device switch are off, and each device keeps its own lighting. Switch on the devices you
 want Lightswitch to drive. A short guide is shown once; it offers to start Lightswitch when you
 sign in, and that box is not ticked.
+
+Hold the pointer over a control that has only an icon (the colour dot of a group or zone, a
+saved-colour slot, the gear) and a tooltip says what it does.
+
+### The Lighting page
+
+The Lighting card at the top has the master switch, and **Scenes…** next to it to save the
+lighting as a scene or bring one back. Below it, devices are grouped by type. Each group,
+device and zone has its own switch. A group's or a zone's colour dot opens a colour editor for
+it alone; a small dot on it means it has a colour of its own.
+
+A zone row has a **…** button when there is something to do with it (a right-click on the
+button, or the menu key with it in focus, opens the same menu):
+
+- **Identify (flash it for ten seconds)**, to find which LEDs it is, on a zone that is driven.
+- **Number of LEDs…**, on a zone whose LED count can be set, such as an addressable header
+  (most fans have 12 LEDs each).
+- **Split into parts…**, to divide a header that chains several fans into a row per fan, each
+  with its own switch and colour.
+
+The last two open **Devices and troubleshooting** at that zone. The link at the bottom of the
+page opens it too. It lists every device and zone with its switch, LED count, connection and
+notes, and has the buttons to switch a zone on or off, identify it, use the group's colour,
+set its LED count and split it, the Razer option (Lightswitch's own driver or Synapse's Chroma
+SDK), and **Rescan**, **Restart OpenRGB**, **Open the log** and **Run the self-test**.
+
+If OpenRGB stops answering, a **Restart OpenRGB** button also appears at the bottom of the
+flyout. A restart says how far it is: closing, starting again, looking for its devices, and
+"Restart complete" with the number of devices, or that OpenRGB did not come back after ninety
+seconds.
+
+### The colour editor
+
+- **Ten base colours** in a row. A click on one makes it the colour, at full saturation.
+- **Ten slots for colours of your own**, the same in every colour editor. Click an empty slot
+  to save the current colour; click a saved one to use it; right-click a slot to replace or
+  remove it. A group's or a zone's editor shows this row only once a colour is saved.
+- **A colour bar** for any colour, and **a saturation slider** that takes it from white to the
+  full colour.
+- **The effects**, in two rows of three: Static, Breathe, Cycle, Rainbow, Gradient, Heat. When
+  the effect uses two colours (Gradient and Heat), a **First colour / Second colour** choice
+  sits on top, and the colour tools work on the one chosen.
+- **Brightness**, and **Speed** for the effects that move.
+
+**Heat** reads the graphics card's temperature every two seconds, and only while a look uses
+the effect. Windows offers no CPU temperature, so Heat follows the graphics card only. When
+there is no reading, the first colour shows, and the editor says so.
+
+### The Screen tab
+
+For the Lian Li Universal Screen: **Off**, **Picture** or **Stats**; **Picture…** to choose a
+picture or GIF; **Background…** for the picture behind the stats page; **Stats page…** to
+choose what the stats page shows and in what order, °C or °F, the clock and the colours;
+**Rotation**; and **Backlight**. On the Lighting page, the screen's LCD row has only its
+switch.
+
+### The menu
+
+- **Use HDR**, **Lighting…**, and **Scenes** (when there is lighting): your saved scenes, and
+  saving, updating, renaming and deleting them.
+- **Displays:** Link all displays (one slider for all), In HDR mode adjust (SDR content
+  brightness or the monitor's backlight), Redetect displays, Windows display settings.
+- **Settings:** Start when signing in, Memory temperatures, Lights out when locked or asleep,
+  Hotkeys, HDR for programs, Scenes by time, Export settings, Import settings. See
+  [Settings](#settings).
+- **Help and troubleshooting:** Quick guide, Devices and troubleshooting, Run the self-test,
+  Open diagnostics log.
+- **Quit Lightswitch.**
+
+### Settings
+
+- **Lights out when locked or asleep** is on at first. When the session is locked, the
+  displays switch off or the PC goes to sleep, everything that is switched on goes dark, as
+  with the master switch. It comes back when you unlock, the displays come on or the PC wakes.
+  The master switch and your stored settings are not changed.
+- **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next
+  scene, previous scene, lighting brighter, lighting dimmer (in steps of 10). None is set at
+  first. A shortcut needs Ctrl or Alt; F13 to F24 also work alone. A shortcut that another
+  program uses already is refused. They work in every program while Lightswitch runs.
+- **HDR for programs…** is a list of programs, by file name. Add one from its open window
+  (**Add a running program…**) or by its file (**Add a file…**). While one of them runs, HDR
+  is switched on. When the last of them has ended, HDR goes back off, unless you switched HDR
+  yourself in between or it was on already. With an empty list, nothing is looked at.
+- **Scenes by time…** sets times of day at which a scene comes on, for example 07:00 Day and
+  22:30 Night. Each comes on once when its time is reached, also when the PC was asleep or off
+  at that moment. What you change by hand afterwards stays until the next time.
+- **Export settings…** writes everything Lightswitch stores for you to one text file.
+  **Import settings…** reads such a file, replaces the current settings with it and restarts
+  Lightswitch. Not in the file: what this PC's Razer devices answered when they were first
+  asked (it is learned again), sign-in start, and the Alienware AW2725QF key file.
 
 ## What it works with
 
@@ -122,7 +223,7 @@ Check your device in [OpenRGB's supported device list](https://openrgb.org/devic
 limits apply:
 
 - Devices that OpenRGB cannot set LED by LED (it calls this "direct control") can only run their
-  own built-in effects. Lightswitch shows those effects for the device instead of its own five.
+  own built-in effects. Lightswitch shows those effects for the device instead of its own six.
 - Memory and motherboard lighting needs OpenRGB's low-level driver, which needs administrator
   rights on OpenRGB's side. See OpenRGB's own documentation.
 - If a vendor program (Corsair iCUE, ASUS Armoury Crate, MSI Center, Gigabyte Control Center,
@@ -200,24 +301,26 @@ Details, including everything Lightswitch writes and where:
 Please send a self-test report. It only reads: nothing is sent to any device and no setting
 changes.
 
-1. Open a Command Prompt.
-2. Run the self-test. For the installed copy:
+1. Run the self-test: right-click the tray icon, then **Help and troubleshooting** > **Run the
+   self-test** (or the button in Devices and troubleshooting). It runs a second copy of
+   Lightswitch that only reads. After about half a minute the report, `selftest.txt`, opens.
+   It is in `%LOCALAPPDATA%\Lightswitch`, beside the log, with a few `selftest-*.png` preview
+   pictures (drawn off screen: they show only Lightswitch's flyout).
+
+   Or from a Command Prompt that is not "Run as administrator" (the self-test does not run
+   with administrator rights). For the installed copy:
 
    ```
    "C:\Program Files\Lightswitch\Lightswitch.exe" --selftest "%USERPROFILE%\Desktop"
    ```
 
    For the portable copy, run `Lightswitch.exe --selftest "%USERPROFILE%\Desktop"` in its folder.
-   Use a Command Prompt that is not "Run as administrator"; the self-test does not run with
-   administrator rights.
-3. Wait about half a minute. The flyout opens for a moment while it runs. A file
-   `selftest.txt` appears on your desktop, with a few `selftest-*.png` preview pictures (drawn
-   off screen: they show only Lightswitch's flyout).
-4. Open `selftest.txt` and read it. Every line of it goes through one filter that removes user
+   The report and the pictures then appear on your desktop.
+2. Open `selftest.txt` and read it. Every line of it goes through one filter that removes user
    names, the PC name, paths under your user folder, account SIDs, serial numbers, MAC
    addresses, USB instance ids and device paths (only vendor and product ids are kept), but
    check before you share it.
-5. [Open a device report](../../issues/new/choose) and attach `selftest.txt` (the pictures are
+3. [Open a device report](../../issues/new/choose) and attach `selftest.txt` (the pictures are
    not needed). Say what you expected and what happened.
 
 [docs/DEVICES.md](docs/DEVICES.md#reading-a-self-test-report) explains what the report contains.

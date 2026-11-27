@@ -22,7 +22,8 @@ to. To report a security problem, see [SECURITY.md](../SECURITY.md).
 ## Why the tray program never has the rights
 
 A tray program reads a lot that any program you run can change: your settings in the registry,
-your environment, the pictures you choose for the Universal Screen, and whatever answers on
+your environment, the pictures you choose for the Universal Screen, a settings file you
+import, and whatever answers on
 OpenRGB's local port. If such a program ran as administrator, any bug in any of that reading
 would hand administrator rights to whatever wrote it, at every sign-in. So the tray program does
 everything as you, and the one job that needs more is done by a helper that reads nothing of
@@ -32,7 +33,7 @@ the kind.
 
 | What | Rights | Why |
 |---|---|---|
-| `Lightswitch.exe` | Yours, always | HDR, brightness, lighting and the stats page need no more |
+| `Lightswitch.exe` | Yours, always | HDR, brightness, lighting, the stats page, hotkeys, HDR for programs, lights out and the settings file need no more |
 | `lsw.exe` | Yours | Switching HDR needs no more |
 | `lsw-sensors.exe run` | SYSTEM, started by the scheduled task "Lightswitch memory sensors" | Reading the memory modules' sensors goes through PawnIO, which accepts only administrators |
 | `lsw-sensors.exe install` / `uninstall` | Administrator, one UAC prompt, when you tick or untick **Memory temperatures** | Creating or deleting a machine-wide scheduled task needs it |
@@ -147,6 +148,8 @@ message.
 | Your web browser, at https://openrgb.org | Instead of winget, when winget is not installed | Through Windows' default browser, as you |
 | `sc.exe`, `taskkill.exe` and `timeout.exe` in `cmd.exe` | You press **Restart OpenRGB** and OpenRGB runs as a service | Each by its full path in the Windows System32 folder, with fixed arguments, after a UAC prompt |
 | `lsw-sensors.exe install` or `uninstall` | You tick or untick **Memory temperatures** | By the final path the permission check judged (in the install folder, links resolved), through a UAC prompt |
+| `Lightswitch.exe --selftest` (a second copy of itself) | You choose **Run the self-test** (menu, or Devices and troubleshooting) | As you, with no window. It only reads, writes `selftest.txt` and `selftest-*.png` beside the log, and ends; the report then opens in the program Windows uses for text files |
+| `Lightswitch.exe --import-settings <process id> "<file>"` (a new copy of itself) | You choose **Import settings…**, the file has passed the check and you confirm | As you. The running copy quits; the new one waits for it to end (15 seconds at most), checks the file again, writes the settings and then starts as usual. The log shows the command line without the file's path |
 | Windows Settings pages (Display, Dynamic Lighting) | You click the button for them | As you |
 
 ## What it connects to
@@ -161,6 +164,20 @@ message.
 The OpenRGB install that you can start from the Lighting page is done by winget, which
 downloads from its own sources.
 
+## What it watches on your PC
+
+None of this needs administrator rights.
+
+| What | When | What is seen, and nothing more |
+|---|---|---|
+| **Hotkeys** | Only for the shortcuts you set in **Hotkeys…** | Each is registered with Windows' `RegisterHotKey`, so Windows tells Lightswitch when that key combination is pressed. Nothing else you type is seen: there is no keyboard hook. A new shortcut is first tried with Windows under a spare id, to find out whether another program holds it. While the Hotkeys window is open, all the shortcuts are unregistered |
+| **HDR for programs** | Every three seconds, only while the list is not empty (or while HDR is still to be switched back) | The file names of the running processes, from a Toolhelp snapshot, compared with the list. No process is opened, and nothing is read from any of them |
+| **Add a running program…** (in HDR for programs) | While that window is open | The titles of the open windows and the file names of their programs, to show in the list. Only the file name of the one you pick is kept |
+| **Add a file…** (in HDR for programs) | When you pick a file | Only its file name is kept. The file is not opened |
+| **Lights out when locked or asleep** | While Lightswitch runs | Windows' notifications for this session's lock and unlock (`WTSRegisterSessionNotification`), for the displays' power state (`GUID_CONSOLE_DISPLAY_STATE`), and for sleep and resume. With the setting off, they change nothing |
+| **Heat** (a lighting effect) | Every two seconds, only while a look uses the effect | The graphics card's temperature, through the same vendor library calls as the stats page: NVIDIA's `nvapi64.dll` or AMD's `atiadlxx.dll`, both part of the graphics driver and loaded from System32 only |
+| **Scenes by time** | Once a minute, only while there are times set | The local time |
+
 ## What it writes, and where
 
 ### Files
@@ -169,12 +186,29 @@ downloads from its own sources.
 |---|---|
 | `%LOCALAPPDATA%\Lightswitch\Lightswitch.log` | The diagnostics log. It starts over when it passes about 2 MB. Every line passes through the same filter as the self-test report, so it holds no account SID, MAC address, serial number, user, computer or profile folder name |
 | `%LOCALAPPDATA%\Lightswitch\lcd-session.txt` | A small note about the Universal Screen's LCD connection |
-| `%LOCALAPPDATA%\Lightswitch\selftest.txt` and `selftest-*.png` | Only when you run `--selftest` (or into the folder you name) |
+| `%LOCALAPPDATA%\Lightswitch\selftest.txt` and `selftest-*.png` | Only when you run the self-test, from the menu or with `--selftest` (or into the folder you name) |
 | A file or folder you name | Only for `--render-stats` and `--render-flyout` |
+| The settings file, where you choose to save it | Only when you choose **Export settings…** |
 
 The log, the LCD note and the self-test report are opened in a way that does not follow links
 planted in the folder. Lightswitch writes nothing to its install folder. The helper writes no
 files at all.
+
+**The settings file.** **Export settings…** writes everything stored under
+`HKCU\Software\Lightswitch` (see below) to one UTF-8 text file, at the place you pick in the
+Save dialog, and nowhere else. It holds your switches, colours, scenes, hotkeys, the HDR for
+programs list, scenes by time and the other options. It does not hold: what this PC's Razer
+devices answered when they were first asked (`Lighting\Razer`, a cache that is learned again
+and could be wrong for another PC's devices), the sign-in entry, the Memory temperatures
+setting in HKLM, the AW2725QF key file or the log. **Import settings…** reads only the file you
+pick. Before anything changes, the whole file is checked: it must be a file on disk of at most
+4 MB, start with Lightswitch's header and a format version this version knows, hold only
+numbers, text and binary values, stay within fixed limits on the number of keys and values and
+their sizes, and name only keys made of letters, digits, spaces, `-`, `_` and `.`, so nothing
+can land outside the settings key. A file with the Razer cache in it is refused. Only after
+that, and after you confirm, does Lightswitch restart with `--import-settings` (see "What it
+starts"); the new copy checks the file again before it replaces the settings. The Razer cache
+on this PC is kept as it was.
 
 Lightswitch also reads, but never writes, `%APPDATA%\Lightswitch\keys\AW2725QF.bin`, a file you
 may place there yourself (see [DEVICES.md](DEVICES.md)).
@@ -183,7 +217,7 @@ may place there yourself (see [DEVICES.md](DEVICES.md)).
 
 | Where | Written by | What |
 |---|---|---|
-| `HKCU\Software\Lightswitch` | Lightswitch, as you | All settings: brightness options, the guide, and under `Lighting` the switches, colours, presets and Universal Screen options. Only the device and zone switches you set are stored, at most 4096 of each, whatever an OpenRGB server reports |
+| `HKCU\Software\Lightswitch` | Lightswitch, as you | All settings: brightness options, the guide, the options listed below, and under `Lighting` the switches, colours, your saved colours (`CustomColors`), the scenes (`Lighting\Presets`) and Universal Screen options. Only the device and zone switches you set are stored, at most 4096 of each, whatever an OpenRGB server reports. `Lighting\Razer` keeps what this PC's Razer devices answered when they were first asked |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\CloudStore\...\windows.data.bluelightreduction.bluelightreductionstate`, value `Data` | Lightswitch, as you, when you use the Night light switch | Windows' own Night light state (on or off, and when it changed). An undocumented format: written only when the value read matches the known layout |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Lightswitch` | Lightswitch, as you | Sign-in start, when you turn it on (`"<path>\Lightswitch.exe" --autostart`) |
 | `HKLM\SOFTWARE\Lightswitch`, value `MemorySensors` | `lsw-sensors.exe install` (removed by `uninstall`) | 1 while Memory temperatures are on |
@@ -191,6 +225,16 @@ may place there yourself (see [DEVICES.md](DEVICES.md)).
 | `HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Lightswitch` | The installer | The entry in Settings > Apps |
 
 Sign-in start is always the plain per-user Run entry, without administrator rights.
+
+Some of the values directly under `HKCU\Software\Lightswitch`:
+
+| Value | What |
+|---|---|
+| `AutoDark` | 1 or 0: **Lights out when locked or asleep** on or off, written when you change it (on when the value is missing) |
+| `HotkeyLightingOnOff`, `HotkeyHdrOnOff`, `HotkeyNextScene`, `HotkeyPreviousScene`, `HotkeyBrighter`, `HotkeyDimmer` | The shortcut you set for each (key and Ctrl, Alt, Shift); removed when you clear it |
+| `HdrPrograms` | The **HDR for programs** list: file names only, no paths; removed when the list is empty |
+| `SceneTimes` | The **Scenes by time** list, one time and scene name each (`07:00 Day`); removed when the list is empty |
+| `SceneTimesApplied` | The date, time and scene of the time that was applied last, so that each comes on only once |
 
 ### Devices
 
@@ -203,6 +247,9 @@ Sign-in start is always the plain per-user Run entry, without administrator righ
   again. So do Lian Li wireless devices when you quit.
 - With the master Lighting switch off, everything that is switched on is driven black until
   you switch the master on again or quit; this is kept across a restart.
+- While the session is locked, the displays are off or the PC is going to sleep, everything
+  that is switched on is driven black in the same way, and lit again afterwards, unless you
+  switched off **Lights out when locked or asleep**. Nothing stored is changed by it.
 - A device you switch off by itself is made dark. An OpenRGB device and the Lian Li devices get
   one last write (black) and are let go. A Razer device, a Windows Dynamic Lighting device and
   an Alienware monitor are held dark, which means written to, for as long as Lightswitch runs,

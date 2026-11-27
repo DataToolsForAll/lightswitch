@@ -7,11 +7,13 @@ behaves on their hardware.
 
 Use the **Device report** form under [Issues](../../issues/new/choose). It asks for:
 
-1. **The self-test report.** Run
+1. **The self-test report.** Right-click the tray icon and choose **Help and
+   troubleshooting** > **Run the self-test**. After about half a minute, `selftest.txt` opens;
+   it is in `%LOCALAPPDATA%\Lightswitch`, beside the log. Or run
    `"C:\Program Files\Lightswitch\Lightswitch.exe" --selftest "%USERPROFILE%\Desktop"` in a
    Command Prompt (for the portable copy, run `Lightswitch.exe --selftest "%USERPROFILE%\Desktop"`
-   in its folder). After about half a minute, `selftest.txt` is on your desktop. The self-test
-   only reads: it sends nothing to any device. Read the file before you attach it.
+   in its folder), and `selftest.txt` appears on your desktop. The self-test only reads: it
+   sends nothing to any device. Read the file before you attach it.
    [docs/DEVICES.md](docs/DEVICES.md#reading-a-self-test-report) explains what is in it.
 2. **The exact device model** and how it is connected (USB, a wireless receiver, a motherboard
    header, through OpenRGB).
@@ -31,7 +33,8 @@ grows.
 
 Use the **Bug report** or **Feature request** form. For a bug, say what you did, what you
 expected and what happened, and attach the self-test report or the end of the log
-(`%LOCALAPPDATA%\Lightswitch\Lightswitch.log`, or "Open diagnostics log" in the menu).
+(`%LOCALAPPDATA%\Lightswitch\Lightswitch.log`, or Help and troubleshooting > "Open diagnostics
+log" in the menu).
 
 Security problems go through private reporting instead. See [SECURITY.md](SECURITY.md).
 

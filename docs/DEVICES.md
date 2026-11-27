@@ -75,7 +75,7 @@ Brightness has a slider per display:
   fails on an NVIDIA card, Lightswitch tries NVIDIA's own I2C route instead.
 - With HDR on, most monitors lock their backlight. The slider then sets Windows' brightness for
   SDR content (80 to 480 nits). Monitors that allow it can keep adjusting the backlight instead
-  (menu: "In HDR mode, adjust").
+  (menu: Displays > "In HDR mode, adjust").
 
 ### Windows Dynamic Lighting
 
@@ -116,14 +116,23 @@ were checked against OpenRGB 0.9 to 1.1.
 
   <img src="images/lighting-nothing-found-dark.png" width="300" alt="The Lighting page with no devices found and an Install OpenRGB button">
 
+- If OpenRGB stops answering, a **Restart OpenRGB** button appears at the bottom of the flyout
+  (it stays while the restart runs). Devices and troubleshooting always has the button; it
+  reads **Start OpenRGB** when there is no OpenRGB service and no copy that Lightswitch
+  started. A restart says how far it has got: closing OpenRGB, closed and starting again,
+  starting, back and looking for its devices, then "Restart complete" with the number of
+  devices, or that OpenRGB did not come back after ninety seconds. Restarting the OpenRGB
+  service asks for administrator rights each time.
+
 Each OpenRGB device is placed in a group by the type OpenRGB reports: motherboard, memory,
 graphics card, cooler, LED strip, keyboard, mouse, mouse mat, headset, case, monitor. Addressable
 headers on a motherboard go under "Fans and strips". Anything else goes under "Other". Nothing is
 dropped. LED counts and layouts are taken from OpenRGB.
 
 **Splitting a header.** A header that chains several fans or strips is one zone to its
-controller. In Lighting setup, select it and choose **Split…** to divide its LEDs into parts
-in chain order, starting at the header: type the LEDs per fan and choose **Split evenly**, or
+controller. Choose **Split into parts…** from its **…** button on the Lighting page, or select
+it in Devices and troubleshooting and choose **Split…**, to divide its LEDs into parts in
+chain order, starting at the header: type the LEDs per fan and choose **Split evenly**, or
 add parts one by one with a name, an LED count and a group. Each part becomes a row of its own
 with its own switch and colour, under the group chosen for it; LEDs left over after the last
 part form a part named Rest. **Identify** lights every part in a different colour, so the order
@@ -154,13 +163,13 @@ better.
   Lightswitch ask the other for its firmware and serial number; lighting commands, including
   the first look at how many LEDs a device has, go only to the device you switched on.
   Brightness is set without saving it to the device. When a device is switched off, Lightswitch
-  stops sending and Synapse takes over again. As an alternative, Lighting setup can switch Razer
-  to Synapse's Chroma SDK, where Synapse decides which devices show the colours.
+  stops sending and Synapse takes over again. As an alternative, Devices and troubleshooting can
+  switch Razer to Synapse's Chroma SDK, where Synapse decides which devices show the colours.
 - **Lian Li SL V3 wireless receiver** and the Strimer Wireless cables and other wireless devices
   paired to it (one receiver pair per PC). The **Lian Li Universal Screen** 8.8 inch: its LED
   ring and its LCD, over USB. Lian Li L-Connect must not be running. The LCD can drop off USB
   while the ring stays: it then goes on showing its last picture. Lightswitch says so on the
-  Display page ("Not on USB, replug its cable"); no program can bring it back, it returns when
+  Screen tab ("Not on USB, replug its cable"); no program can bring it back, it returns when
   its USB cable, or the PC's power, is unplugged and plugged in again.
 - **Alienware monitors**, by known product only: the AW3225QF and the AW3423DWF. The AW2725QF
   needs a key that Alienware Command Center ships. Lightswitch does not include it. It reads
@@ -179,6 +188,11 @@ better.
   Alienware monitor would be lit again by their own software the moment they were let go, so
   Lightswitch holds them dark for as long as it runs; after a restart a device that is
   switched off is not touched.
+- When the session is locked, the displays switch off or the PC goes to sleep, everything that
+  is switched on goes dark, as with the master switch, and comes back when you unlock, the
+  displays come on or the PC wakes. The master switch and the stored settings are not
+  changed. "Lights out when locked or asleep" in the Settings menu switches this off.
+- A switch, or brightness 0, makes something dark; there is no "off" effect.
 - A device that was never switched on is never written to.
 - Quitting Lightswitch hands every device back to its own software. Devices without any
   (Lian Li, an OpenRGB device in its direct mode) then keep showing what they showed last.
@@ -212,8 +226,9 @@ name is not detected, and the Lighting page cannot warn about it.
 
 ## Reading a self-test report
 
-Run the self-test as described in the [README](../README.md#if-a-device-does-not-work). The
-report is a plain text file, `selftest.txt`. The self-test only reads. It sends nothing to any
+Run the self-test from the menu (Help and troubleshooting > Run the self-test) or from a Command
+Prompt, as described in the [README](../README.md#if-a-device-does-not-work). The report is a
+plain text file, `selftest.txt`. The self-test only reads. It sends nothing to any
 device, and it does not change brightness or settings. (`--selftest-full` adds a brightness
 write test; it is not needed for a device report.)
 

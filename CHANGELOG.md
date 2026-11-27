@@ -7,6 +7,9 @@ The first public release.
 ### What it does
 
 - **HDR switch** in the tray: click the icon and use the switch, or middle-click the icon.
+- **HDR for programs**: a list of programs by file name. While one of them runs, HDR is on;
+  when the last has ended, HDR goes back off, unless you switched it yourself in between or it
+  was on already. With an empty list nothing is looked at.
 - **`lsw`, a command-line tool**: `lsw hdr on`, `off`, `toggle` and `status [-m short|long|exitcode]`
   (`hdr` may be left out). `on` and `off` exit with 1 when a display that can do HDR did not end
   up in the requested state.
@@ -23,21 +26,34 @@ The first public release.
     case, keyboard, mouse, mouse mat, headset, monitor, screen, other), built from what is
     found on your PC. Anything that cannot be classified is listed under Other, never dropped.
   - Every device and zone has its own switch. Nothing is controlled until you switch it on.
-  - Five effects that look the same on every device: off, static colour, breathing, colour
-    cycle and rainbow wave. A colour can be set for everything, for a group or for one zone;
-    a saturation slider under the colour bar takes it from white to the full colour. Ten
-    slots under the ten base colours keep colours of your own, the same in every colour
-    editor (click an empty slot to save the current colour, right-click to replace or remove).
+  - Six effects that look the same on every device: Static, Breathe, Cycle, Rainbow, Gradient
+    and Heat. Gradient runs from the first colour to the second along each zone. Heat shows
+    the first colour while the graphics card is at 40 °C or cooler and the second from 85 °C,
+    in steps between; it reads the card's temperature (NVIDIA or Radeon) every two seconds,
+    only while a look uses it, and shows the first colour when there is no reading.
+  - A colour can be set for everything, for a group or for one zone. The colour editor has ten
+    base colours, ten slots for colours of your own (the same in every editor: click an empty
+    slot to save the current colour, right-click to replace or remove), a colour bar, and a
+    saturation slider from white to the full colour. For the two-colour effects it has a First
+    colour / Second colour choice.
   - Devices that cannot be set LED by LED offer their own built-in modes instead.
-  - Off means dark: the master switch turns everything that is switched on dark, and a device,
-    zone or group switched off by itself goes dark too. Quitting hands every device back to
-    its own software.
-  - **Presets**: save the current lighting under a name and apply it from the Lighting page or
-    the tray menu.
-  - **Lighting setup** lists every device and zone, with LED counts, how it is connected, and
-    notes; it can flash a zone so you can find it.
-  - **Split a header** that chains several fans into a row per fan, each with its own switch
-    and colour (Lighting setup, Split…).
+  - Off means dark: a switch, or brightness 0, makes something dark. The master switch turns
+    everything that is switched on dark, and a device, zone or group switched off by itself
+    goes dark too. Quitting hands every device back to its own software.
+  - **Lights out when nobody is looking**: when the session is locked, the displays switch off
+    or the PC goes to sleep, everything that is switched on goes dark, and comes back on
+    unlock, display on or resume. On by default; "Lights out when locked or asleep" in the
+    Settings menu switches it off.
+  - **Scenes**: save the lighting (colours, effects, which devices are on) under a name, and
+    bring it back with Scenes… on the Lighting page, from the tray menu or with a hotkey.
+    **Scenes by time** brings a scene on at a time of day, also after the PC was asleep or off
+    at that moment.
+  - A zone's **…** button (or a right-click) identifies it (it flashes for ten seconds), sets
+    its number of LEDs, or splits a header that chains several fans into a row per fan, each
+    with its own switch and colour.
+  - **Devices and troubleshooting** lists every device and zone, with its switch, LED count,
+    how it is connected, and notes, and has Rescan, Restart OpenRGB, the log and the self-test.
+  - Tooltips explain the controls in the flyout that have only an icon.
   - **One controller, one path**: a motherboard controller that both OpenRGB and Windows
     Dynamic Lighting reach is driven through OpenRGB only (driving it both ways left its
     addressable headers dark).
@@ -46,10 +62,17 @@ The first public release.
   what to do. It says when Windows Dynamic Lighting is driving a device.
 - **OpenRGB without its window**: Lightswitch connects to a running OpenRGB server, or starts an
   installed OpenRGB in the background. If hardware needs OpenRGB and it is missing, the
-  Lighting page offers to install it with winget.
-- **Lian Li Universal Screen**: a picture, a GIF or a live stats page on its LCD. The stats page
-  can show any of clock, CPU, graphics card, memory and network, in your order, in °C or °F,
-  with a 12- or 24-hour clock and an optional accent colour.
+  Lighting page offers to install it with winget. When OpenRGB stops answering, a Restart
+  OpenRGB button appears in the flyout, and the restart says how far it has got.
+- **Lian Li Universal Screen**, on its own Screen tab in the flyout: a picture, a GIF or a live
+  stats page on its LCD, its rotation and its backlight. The stats page can show any of clock,
+  CPU, graphics card, memory and network, in your order, in °C or °F, with a 12- or 24-hour
+  clock and an optional accent colour.
+- **Hotkeys** for lighting on or off, HDR on or off, next and previous scene, and lighting
+  brighter or dimmer. None is set at first; each needs Ctrl or Alt (F13 to F24 also work
+  alone).
+- **Export and import of the settings** as one text file. An import is checked whole before
+  anything changes, then replaces the settings and restarts Lightswitch.
 - **Alienware AW2725QF**: supported when Alienware Command Center is installed, or when you copy
   its key file into the settings folder. Lightswitch ships no key.
 - **Never runs with administrator rights.** The tray program refuses them (started elevated,
@@ -58,8 +81,9 @@ The first public release.
   by the installer, switched on and off with one UAC prompt, and started by a scheduled task.
   Before anything gets administrator rights, its file and folders are checked to be
   changeable by administrators only, from their real permissions.
-- **Read-only self-test** (`Lightswitch.exe --selftest <folder>`) that writes a report you can
-  attach to a device report. Every line passes through one filter that removes personal
+- **Read-only self-test** (Help and troubleshooting > Run the self-test, or
+  `Lightswitch.exe --selftest <folder>`) that writes a report you can attach to a device
+  report. Every line passes through one filter that removes personal
   details, serial numbers and device paths. The diagnostics log is written through the same
   filter.
 - **Installer and portable zip.** The installer upgrades in place and gives its folder an
