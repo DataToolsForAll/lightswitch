@@ -29,6 +29,24 @@ enum class Method
     SdrWhite,
 };
 
+/// What a slider sets. With HDR on a display can have both at once.
+enum class Kind
+{
+    /// The display's own brightness: built-in (WMI) or external monitor (DDC/CI)
+    Backlight,
+    /// "SDR content brightness" (HDR mode only)
+    SdrContent,
+};
+
+/// One way of setting a display's brightness
+struct Control
+{
+    /// None: the display has no control of this kind (right now)
+    Method method = Method::None;
+    /// In percent, if known
+    std::optional<int> percent;
+};
+
 /// State of a single display
 struct DisplayState
 {
@@ -38,11 +56,15 @@ struct DisplayState
     std::wstring name;
     bool internal = false;
     hdrctl::State hdr_state = hdrctl::State::Unavailable;
-    Method method = Method::None;
-    /// Brightness in percent, if known
-    std::optional<int> percent;
-    /// SDR white level, if method is SdrWhite
+    /// WMI, DDC or None
+    Control backlight;
+    /// SdrWhite or None (None with HDR off, on built-in displays, or where Windows refused it)
+    Control sdr;
+    /// SDR white level, if sdr.method is SdrWhite
     float nits = 0;
+
+    Control& Of(Kind kind) { return kind == Kind::SdrContent ? sdr : backlight; }
+    const Control& Of(Kind kind) const { return kind == Kind::SdrContent ? sdr : backlight; }
 };
 
 /**
@@ -60,12 +82,10 @@ public:
 
     /// Request re-detection of displays and re-reading brightness values.
     void Refresh(bool redetect);
-    /// Set brightness of a display
-    void SetBrightness(const std::wstring& key, int percent);
-    /// Set brightness of all displays
-    void SetBrightnessAll(int percent);
-    /// Change what the slider controls in HDR mode
-    void SetHDRMode(HDRBrightnessMode mode);
+    /// Set one kind of brightness of a display
+    void SetBrightness(const std::wstring& key, Kind kind, int percent);
+    /// Set one kind of brightness of all displays that have it
+    void SetBrightnessAll(Kind kind, int percent);
 
     /// Get current state of all displays
     std::vector<DisplayState> GetState() const;
@@ -84,9 +104,8 @@ private:
     bool quit = false;
     bool want_redetect = true;
     bool want_refresh = true;
-    HDRBrightnessMode hdr_mode;
-    std::map<std::wstring, int> pending; // key -> percent
-    std::optional<int> pending_all;
+    std::map<std::pair<std::wstring, Kind>, int> pending; // (key, kind) -> percent
+    std::map<Kind, int> pending_all;
     std::vector<DisplayState> state;
     bool ready = false;
 

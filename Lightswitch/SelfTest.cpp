@@ -112,9 +112,11 @@ static void OutText(FILE* f, const std::string& text)
 
 static void DumpState(FILE* f, const brightness::Service& service)
 {
+    auto percent = [](const brightness::Control& c) { return c.percent ? std::to_string(*c.percent) : std::string("unknown"); };
     for (const auto& s : service.GetState()) {
-        Out(f, "  - %s: method=%s hdr=%s percent=%s nits=%.0f\n", Narrow(s.name).c_str(), MethodName(s.method),
-                StateName(s.hdr_state), s.percent ? std::to_string(*s.percent).c_str() : "unknown", s.nits);
+        Out(f, "  - %s: hdr=%s backlight=%s percent=%s sdr=%s percent=%s nits=%.0f\n", Narrow(s.name).c_str(),
+            StateName(s.hdr_state), MethodName(s.backlight.method), percent(s.backlight).c_str(), MethodName(s.sdr.method),
+            percent(s.sdr).c_str(), s.nits);
     }
 }
 
@@ -520,9 +522,11 @@ int RunSelfTest(bool full, const std::wstring& requested_dir, bool from_switch)
         // value can move by a step)
         Out(f, "\nWrite test (re-applying current values):\n");
         for (const auto& s : service.GetState()) {
-            if (s.method == brightness::Method::None || !s.percent)
-                continue;
-            service.SetBrightness(s.key, *s.percent);
+            for (auto kind : { brightness::Kind::Backlight, brightness::Kind::SdrContent }) {
+                const auto& c = s.Of(kind);
+                if (c.method != brightness::Method::None && c.percent)
+                    service.SetBrightness(s.key, kind, *c.percent);
+            }
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(800));
         service.Refresh(false);

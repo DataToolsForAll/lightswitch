@@ -23,8 +23,6 @@
 #define CMD_QUIT                      0x4001
 #define CMD_HDR                       0x4010
 #define CMD_LINK_DISPLAYS             0x4020
-#define CMD_HDR_SLIDER_SDR            0x4021
-#define CMD_HDR_SLIDER_BACKLIGHT      0x4022
 #define CMD_REDETECT                  0x4023
 #define CMD_WINDOWS_DISPLAY_SETTINGS  0x4024
 #define CMD_LIGHTING_PAGE             0x4030
@@ -54,6 +52,8 @@
 #define TXT_TIP_NO_HDR                312
 #define TXT_TIP_BRIGHTNESS_UNKNOWN    313
 #define TXT_HDR_SWITCH_FAILED         314
+#define TXT_TIP_SDR_NITS              315
+#define TXT_TIP_BACKLIGHT             316
 // the flyout
 #define TXT_BRIGHTNESS                320
 #define TXT_ALL_DISPLAYS              321

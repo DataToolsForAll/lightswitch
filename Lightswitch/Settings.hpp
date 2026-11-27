@@ -7,15 +7,6 @@
 
 #include <string>
 
-/// What the brightness slider controls on external displays while HDR is on
-enum class HDRBrightnessMode
-{
-    /// "SDR content brightness" (SDR white level) - works on any HDR display
-    SdrWhite = 0,
-    /// Monitor backlight via DDC/CI - many monitors lock this in HDR mode
-    Backlight = 1,
-};
-
 /**
  * Persistent settings (HKCU\Software\<product>), autostart and the rights model.
  *
@@ -28,9 +19,6 @@ enum class HDRBrightnessMode
  * Autostart is a per-user Run entry without elevation.
  */
 namespace settings {
-
-HDRBrightnessMode GetHDRBrightnessMode();
-void SetHDRBrightnessMode(HDRBrightnessMode mode);
 
 bool GetLinkDisplays();
 void SetLinkDisplays(bool link);

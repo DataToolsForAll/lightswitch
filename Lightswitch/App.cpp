@@ -25,6 +25,7 @@
 #include "lighting/Log.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <string>
@@ -255,7 +256,8 @@ void Controller::HdrSwitchDone(WPARAM wparam, LPARAM lparam)
 // Notification icon and flyout
 
 /// "HDR on" and the brightness of each display whose brightness is known, within the 127
-/// characters a notification icon's tooltip can hold
+/// characters a notification icon's tooltip can hold. A display in HDR may have two: then the
+/// SDR content brightness (in nits, as the flyout names it) and the backlight, each named.
 std::wstring Controller::Tooltip() const
 {
     unsigned hdr_line = TXT_TIP_NO_HDR;
@@ -265,13 +267,29 @@ std::wstring Controller::Tooltip() const
         hdr_line = TXT_TIP_HDR_OFF;
     std::wstring text = ui_text::Get(hdr_line) + L"\n";
 
+    auto known_value = [](const brightness::Control& c) { return c.method != brightness::Method::None && c.percent; };
     std::vector<brightness::DisplayState> known;
     if (brightness) {
         for (auto& display : brightness->GetState())
-            if (display.method != brightness::Method::None && display.percent)
+            if (known_value(display.backlight) || known_value(display.sdr))
                 known.push_back(std::move(display));
     }
-    auto percent = [](const brightness::DisplayState& d) { return std::to_wstring(*d.percent) + L"%"; };
+    auto percent = [&](const brightness::DisplayState& d) {
+        std::wstring value;
+        if (known_value(d.sdr)) {
+            int nits = int(std::lround(hdrctl::kSdrWhiteMinNits
+                                       + *d.sdr.percent * (hdrctl::kSdrWhiteMaxNits - hdrctl::kSdrWhiteMinNits) / 100.f));
+            value = ui_text::WithNumber(TXT_TIP_SDR_NITS, nits);
+        }
+        if (known_value(d.backlight)) {
+            // Plain "40%" with HDR off, as ever; named beside the SDR content brightness
+            if (d.hdr_state != hdrctl::State::On)
+                value = std::to_wstring(*d.backlight.percent) + L"%";
+            else
+                value += (value.empty() ? L"" : L", ") + ui_text::WithNumber(TXT_TIP_BACKLIGHT, *d.backlight.percent);
+        }
+        return value;
+    };
     if (known.empty())
         return text + ui_text::Get(TXT_TIP_BRIGHTNESS_UNKNOWN);
     text += ui_text::Get(TXT_BRIGHTNESS);
@@ -343,9 +361,6 @@ void Controller::FillMenu(HMENU menu)
     tick(CMD_SIGN_IN_START, settings::StartsAtSignIn());
     tick(CMD_LINK_DISPLAYS, settings::GetLinkDisplays());
     tick(CMD_AUTO_DARK, settings::GetAutoDark());
-    bool backlight = settings::GetHDRBrightnessMode() == HDRBrightnessMode::Backlight;
-    CheckMenuRadioItem(menu, CMD_HDR_SLIDER_SDR, CMD_HDR_SLIDER_BACKLIGHT, backlight ? CMD_HDR_SLIDER_BACKLIGHT : CMD_HDR_SLIDER_SDR,
-                       MF_BYCOMMAND);
 
     // A menu item's text and state in one call (SetMenuItemInfoW copies the text)
     auto set_item = [menu](UINT id, std::wstring text, UINT state) {
@@ -475,13 +490,6 @@ void Controller::Command(UINT id)
         settings::SetLinkDisplays(linked);
         if (flyout)
             flyout->SetLinked(linked);
-        break;
-    }
-    case CMD_HDR_SLIDER_SDR:
-    case CMD_HDR_SLIDER_BACKLIGHT: {
-        HDRBrightnessMode mode = id == CMD_HDR_SLIDER_BACKLIGHT ? HDRBrightnessMode::Backlight : HDRBrightnessMode::SdrWhite;
-        settings::SetHDRBrightnessMode(mode);
-        brightness->SetHDRMode(mode);
         break;
     }
     case CMD_REDETECT:

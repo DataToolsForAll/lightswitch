@@ -25,11 +25,6 @@ BEGIN
         POPUP "&Displays"
         BEGIN
             MENUITEM "&Link all displays",            CMD_LINK_DISPLAYS
-            POPUP "In HDR &mode, adjust"
-            BEGIN
-                MENUITEM "&SDR content brightness",   CMD_HDR_SLIDER_SDR
-                MENUITEM "Monitor &backlight",        CMD_HDR_SLIDER_BACKLIGHT
-            END
             MENUITEM "&Redetect displays",            CMD_REDETECT
             MENUITEM "&Windows display settings…",    CMD_WINDOWS_DISPLAY_SETTINGS
         END
@@ -68,6 +63,8 @@ BEGIN
     TXT_TIP_NO_HDR              "No HDR display"
     TXT_TIP_BRIGHTNESS_UNKNOWN  "Brightness"
     TXT_HDR_SWITCH_FAILED       "Windows did not switch HDR."
+    TXT_TIP_SDR_NITS            "SDR %d nits"
+    TXT_TIP_BACKLIGHT           "backlight %d%%"
 
     TXT_BRIGHTNESS              "Brightness"
     TXT_ALL_DISPLAYS            "All displays"

@@ -90,16 +90,6 @@ static std::wstring ProgramOf(const std::wstring& command)
 }
 
 namespace settings {
-HDRBrightnessMode GetHDRBrightnessMode()
-{
-    return ReadDword(L"HDRBrightnessMode", 0) == 1 ? HDRBrightnessMode::Backlight : HDRBrightnessMode::SdrWhite;
-}
-
-void SetHDRBrightnessMode(HDRBrightnessMode mode)
-{
-    WriteDword(L"HDRBrightnessMode", static_cast<DWORD>(mode));
-}
-
 bool GetLinkDisplays()
 {
     return ReadDword(L"LinkDisplays", 0) != 0;

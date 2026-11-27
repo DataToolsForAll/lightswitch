@@ -53,6 +53,7 @@ static constexpr float pad_x = 16.f;
 static constexpr float pad_top = 14.f;
 static constexpr float pad_bottom = 14.f;
 static constexpr float header_height = 22.f;
+static constexpr float caption_height = 16.f; // above a display's second slider: its caption alone, closer
 static constexpr float slider_row_height = 36.f;
 static constexpr float item_gap = 10.f;
 static constexpr float message_height = 56.f;
@@ -144,6 +145,11 @@ struct Item
     bool internal = false;
     bool all = false;
     int display_count = 0;
+    /* With HDR on a display can have two sliders, one per kind: the first of them carries the
+     * display's name, and each has its own caption above it */
+    brightness::Kind kind = brightness::Kind::Backlight;
+    bool first = true;   // the display's first (or only) slider
+    bool paired = false; // its display shows both kinds
     brightness::Method method = brightness::Method::None;
     hdrctl::State hdr_state = hdrctl::State::Unavailable;
     bool enabled = false;
@@ -542,9 +548,11 @@ struct Flyout::Impl
 
     static std::wstring CaptionFor(const Item& item)
     {
-        if (item.all) {
+        if (item.all && !item.paired) {
             return ui_text::WithNumber(TXT_DISPLAY_COUNT, item.display_count);
         }
+        if (item.all && item.kind == brightness::Kind::Backlight)
+            return ui_text::Get(TXT_BACKLIGHT_IN_HDR);
         switch (item.method) {
         case brightness::Method::None:
             if (!item.internal && item.hdr_state != hdrctl::State::On)
@@ -671,50 +679,76 @@ struct Flyout::Impl
         auto state = service.GetState();
         auto now = steady_clock::now();
 
-        std::vector<Item> new_items;
-        /* With more displays than the screen has room for (docks, capture cards, virtual
-         * displays), the page would push the HDR switch and the menu button off screen: then
-         * one "All displays" slider is shown instead. */
-        float needed = pad_top + state.size() * (header_height + slider_row_height + item_gap) + pad_bottom
-            + (panel ? tab_bar_height : 0.f) + footer_height
-            + (night_supported ? item_gap + night_light_height : 0.f);
-        bool combine = linked || needed > max_height;
-        if (combine && state.size() > 1) {
-            Item item;
-            item.all = true;
-            item.name = ui_text::Get(TXT_ALL_DISPLAYS);
-            item.display_count = static_cast<int>(state.size());
-            for (const auto& s : state) {
-                if (s.method == brightness::Method::None)
-                    continue;
-                item.enabled = true;
-                item.method = s.method;
-                if (s.percent && !item.has_value) {
-                    item.has_value = true;
-                    item.value = *s.percent;
-                }
+        /* A display's sliders: SDR content brightness first, then the backlight, each where the
+         * display has it (both only with HDR on); with neither, one greyed "Not adjustable" */
+        constexpr brightness::Kind kinds[] = { brightness::Kind::SdrContent, brightness::Kind::Backlight };
+        auto mark_group = [](std::vector<Item>& list, size_t from) {
+            for (size_t i = from; i < list.size(); i++) {
+                list[i].first = i == from;
+                list[i].paired = list.size() - from > 1;
             }
-            new_items.push_back(std::move(item));
-        } else {
-            for (const auto& s : state) {
+        };
+        std::vector<Item> new_items;
+        for (const auto& s : state) {
+            size_t from = new_items.size();
+            for (auto kind : kinds) {
+                const auto& c = s.Of(kind);
+                if (c.method == brightness::Method::None && !(kind == brightness::Kind::Backlight && new_items.size() == from))
+                    continue;
                 Item item;
                 item.key = s.key;
                 item.name = s.name;
                 item.internal = s.internal;
-                item.method = s.method;
+                item.kind = kind;
+                item.method = c.method;
                 item.hdr_state = s.hdr_state;
-                item.enabled = s.method != brightness::Method::None;
-                item.has_value = s.percent.has_value();
-                item.value = s.percent.value_or(0);
+                item.enabled = c.method != brightness::Method::None;
+                item.has_value = c.percent.has_value();
+                item.value = c.percent.value_or(0);
                 new_items.push_back(std::move(item));
             }
+            mark_group(new_items, from);
+        }
+
+        /* With more displays than the screen has room for (docks, capture cards, virtual
+         * displays), the page would push the HDR switch and the menu button off screen: then
+         * one "All displays" slider per kind is shown instead. */
+        float needed = pad_top + pad_bottom + (panel ? tab_bar_height : 0.f) + footer_height
+            + (night_supported ? item_gap + night_light_height : 0.f);
+        for (const auto& item : new_items)
+            needed += (item.first ? item_gap + header_height : caption_height) + slider_row_height;
+        bool combine = linked || needed > max_height;
+        if (combine && state.size() > 1) {
+            new_items.clear();
+            for (auto kind : kinds) {
+                Item item;
+                item.all = true;
+                item.name = ui_text::Get(TXT_ALL_DISPLAYS);
+                item.display_count = static_cast<int>(state.size());
+                item.kind = kind;
+                for (const auto& s : state) {
+                    const auto& c = s.Of(kind);
+                    if (c.method == brightness::Method::None)
+                        continue;
+                    item.enabled = true;
+                    item.method = c.method;
+                    if (c.percent && !item.has_value) {
+                        item.has_value = true;
+                        item.value = *c.percent;
+                    }
+                }
+                // (a greyed one only when no display has either)
+                if (item.enabled || (kind == brightness::Kind::Backlight && new_items.empty()))
+                    new_items.push_back(std::move(item));
+            }
+            mark_group(new_items, 0);
         }
 
         // Carry over interaction & animation state
         for (auto& item : new_items) {
             for (size_t i = 0; i < items.size(); i++) {
                 const auto& old = items[i];
-                if (old.key != item.key || old.all != item.all)
+                if (old.key != item.key || old.all != item.all || old.kind != item.kind)
                     continue;
                 item.thumb_radius = old.thumb_radius;
                 item.shown_value = old.shown_value;
@@ -734,17 +768,20 @@ struct Flyout::Impl
                 item.shown_value = static_cast<float>(item.value);
         }
 
-        bool layout_changed = new_items.size() != items.size();
+        // (the gaps between displays count too, not only the number of sliders)
+        bool layout_changed = !std::equal(new_items.begin(), new_items.end(), items.begin(), items.end(),
+                                          [](const Item& a, const Item& b) { return a.first == b.first; });
         // A drag follows its display, not its position in the list (displays come and go)
         bool had_drag = dragging >= 0 && dragging < static_cast<int>(items.size());
         std::wstring drag_key = had_drag ? items[dragging].key : std::wstring();
         bool drag_all = had_drag && items[dragging].all;
+        auto drag_kind = had_drag ? items[dragging].kind : brightness::Kind::Backlight;
         items = std::move(new_items);
         layout_changed |= ReadLightingState();
         if (had_drag) {
             dragging = -1;
             for (size_t i = 0; i < items.size(); i++)
-                if (items[i].key == drag_key && items[i].all == drag_all)
+                if (items[i].key == drag_key && items[i].all == drag_all && items[i].kind == drag_kind)
                     dragging = static_cast<int>(i);
             if (dragging < 0) {
                 pressed = {};
@@ -793,10 +830,12 @@ struct Flyout::Impl
         } else {
             for (size_t i = 0; i < items.size(); i++) {
                 auto& item = items[i];
-                if (i > 0)
+                // A display's second slider follows its first without a gap
+                if (i > 0 && item.first)
                     y += item_gap;
-                item.header = D2D1::RectF(pad_x, y, right, y + header_height);
-                y += header_height;
+                float h = item.first ? header_height : caption_height;
+                item.header = D2D1::RectF(pad_x, y, right, y + h);
+                y += h;
                 item.row = D2D1::RectF(pad_x, y, right, y + slider_row_height);
                 float slider_left = pad_x + 30.f;
                 float slider_right = right - 44.f;
@@ -1505,19 +1544,20 @@ struct Flyout::Impl
         auto& item = items[index];
         const auto& c = colors;
 
-        // Header: icon, name, caption
-        auto icon_rect = D2D1::RectF(item.header.left, item.header.top, item.header.left + 20.f, item.header.bottom);
-        const wchar_t* glyph = item.all ? glyph_all_displays : (item.internal ? glyph_laptop : glyph_monitor);
-        DrawTextIn(glyph, fmt_icon_small, icon_rect, c.text_secondary);
-
+        // Header: icon, name, caption (a display's second slider: its caption alone)
         auto caption = CaptionFor(item);
         float caption_width = MeasureText(caption, fmt_caption, flyout_width);
         auto caption_rect = D2D1::RectF(item.header.right - caption_width - 1.f, item.header.top, item.header.right,
                                         item.header.bottom);
         DrawTextIn(caption, fmt_caption, caption_rect, c.text_secondary);
 
-        auto name_rect = D2D1::RectF(item.header.left + 26.f, item.header.top, caption_rect.left - 10.f, item.header.bottom);
-        DrawTextIn(item.name, fmt_name, name_rect, item.enabled ? c.text : c.text_disabled);
+        if (item.first) {
+            auto icon_rect = D2D1::RectF(item.header.left, item.header.top, item.header.left + 20.f, item.header.bottom);
+            const wchar_t* glyph = item.all ? glyph_all_displays : (item.internal ? glyph_laptop : glyph_monitor);
+            DrawTextIn(glyph, fmt_icon_small, icon_rect, c.text_secondary);
+            auto name_rect = D2D1::RectF(item.header.left + 26.f, item.header.top, caption_rect.left - 10.f, item.header.bottom);
+            DrawTextIn(item.name, fmt_name, name_rect, item.enabled ? c.text : c.text_disabled);
+        }
 
         // Slider row
         auto sun_rect = D2D1::RectF(item.row.left, item.row.top, item.row.left + 20.f, item.row.bottom);
@@ -1886,9 +1926,9 @@ struct Flyout::Impl
         item.value = value;
         item.has_value = true;
         if (item.all)
-            service.SetBrightnessAll(value);
+            service.SetBrightnessAll(item.kind, value);
         else
-            service.SetBrightness(item.key, value);
+            service.SetBrightness(item.key, item.kind, value);
         StartAnimation();
         Invalidate();
     }
@@ -2103,9 +2143,12 @@ struct Flyout::Impl
         }
         int index = -1;
         for (size_t i = 0; i < items.size(); i++) {
-            // Whole item area (header + row) reacts to the wheel
+            // Whole item area (header + row) reacts to the wheel, and half the gap between displays
             const auto& item = items[i];
-            if (pt.y / scale >= item.header.top - item_gap / 2 && pt.y / scale < item.row.bottom + item_gap / 2) {
+            bool next_follows = i + 1 < items.size() && !items[i + 1].first;
+            float top = item.header.top - (item.first ? item_gap / 2 : 0.f);
+            float bottom = item.row.bottom + (next_follows ? 0.f : item_gap / 2);
+            if (pt.y / scale >= top && pt.y / scale < bottom) {
                 index = static_cast<int>(i);
                 break;
             }
