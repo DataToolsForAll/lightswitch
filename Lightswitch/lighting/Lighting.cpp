@@ -2080,10 +2080,12 @@ struct Engine::Impl
             for (const auto& [id, w] : lianli_seen) {
                 ZoneView z;
                 z.key = d.key + "|" + id;
-                z.name = Widen(w.model) + (w.verified ? L"" : L" (LED count unverified)");
+                z.name = Widen(w.model);
                 z.group = w.kind == lianli::DeviceKind::Strimer ? Group::FansStrips : Group::Screen;
                 z.leds = w.LedCount();
                 z.layout = w.lanes > 1 ? std::to_wstring(w.lanes) + L" rows of " + std::to_wstring(w.leds_per_lane) : L"linear";
+                if (!w.verified)
+                    z.layout += L", LED count unverified"; // in the device report; too long for the row's name
                 d.zones.push_back(z);
             }
             if (d.zones.empty())
@@ -2795,7 +2797,9 @@ void Engine::SetGroupOn(Group group, bool on)
             for (const auto& d : *list) {
                 if (!d.supported)
                     continue;
-                bool in_group = false, others_on = false;
+                // A device that shows no zones yet (a wireless receiver lists what is paired with
+                // it only once it is on) goes by the group its row is in
+                bool in_group = d.zones.empty() && d.group == group, others_on = false;
                 for (const auto& z : d.zones) {
                     if (z.group == group) {
                         in_group = true;
