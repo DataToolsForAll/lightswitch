@@ -41,13 +41,6 @@ enum
     ID_INTRO,
     ID_LABEL_LEDS,
     ID_RAZER_OPENRGB,
-    ID_LABEL_SCREEN,
-    ID_SCREEN_MODE,
-    ID_SCREEN_BROWSE,
-    ID_SCREEN_ROTATION,
-    ID_SCREEN_PATH,
-    ID_SCREEN_BACKGROUND,
-    ID_SCREEN_STATS,
     ID_SPLIT,
 };
 
@@ -420,12 +413,24 @@ void Show(HWND owner, lighting::Engine& engine)
     }
     instance = new Window;
     instance->engine = &engine;
+    /* Beside the window that opened it; opened from the flyout, that is the tray's hidden
+     * window, and then it goes to the middle of the monitor the pointer is on. */
     UINT dpi = GetDpiForWindow(owner);
     RECT orc;
     GetWindowRect(owner, &orc);
     int w = MulDiv(440, dpi, 96), h = MulDiv(400, dpi, 96);
-    HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Stats page", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
-                                orc.left + MulDiv(60, dpi, 96), orc.top + MulDiv(60, dpi, 96), w, h, owner, nullptr, g_module, nullptr);
+    int x = orc.left + MulDiv(60, dpi, 96), y = orc.top + MulDiv(60, dpi, 96);
+    if (!IsWindowVisible(owner)) {
+        POINT pt;
+        GetCursorPos(&pt);
+        MONITORINFO mi = { sizeof(mi) };
+        if (GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mi)) {
+            x = (mi.rcWork.left + mi.rcWork.right - w) / 2;
+            y = (mi.rcWork.top + mi.rcWork.bottom - h) / 2;
+        }
+    }
+    HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Stats page", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, x, y, w, h,
+                                owner, nullptr, g_module, nullptr);
     if (!hwnd) {
         delete instance;
         instance = nullptr;
@@ -864,7 +869,6 @@ struct Window
     HWND hwnd = nullptr;
     lighting::Engine* engine = nullptr;
     HWND list = nullptr, leds = nullptr, spin = nullptr, status = nullptr;
-    HWND screen_mode = nullptr, screen_rotation = nullptr, screen_path = nullptr;
     HFONT font = nullptr;
     std::vector<Row> rows;
     std::vector<lighting::DeviceView> shown; ///< what the list was filled from
@@ -968,10 +972,6 @@ struct Window
         for (const auto& c : st.conflicts)
             text += L"\r\n" + c.app + L" is running: " + c.advice;
         SetWindowTextW(status, text.c_str());
-        auto scr = engine->GetScreen();
-        std::wstring shown_path = scr.picture.empty() ? L"(no picture chosen)" : scr.picture;
-        SetWindowTextW(screen_path, shown_path.c_str());
-        EnableWindow(GetDlgItem(hwnd, ID_SCREEN_BROWSE), scr.mode != screen::Mode::Stats);
         HWND start = GetDlgItem(hwnd, ID_START_OPENRGB);
         SetWindowTextW(start, st.openrgb_restarting                     ? L"Restarting…"
                                   : st.openrgb_service || st.openrgb_ours ? L"Restart OpenRGB"
@@ -1057,20 +1057,6 @@ struct Window
         HWND razer_box = Child(WC_BUTTONW, L"Drive Razer devices directly (not through Synapse's Chroma SDK)",
                                BS_AUTOCHECKBOX | WS_TABSTOP, ID_RAZER_OPENRGB);
         Button_SetCheck(razer_box, engine->GetRazerViaOpenRGB() ? BST_CHECKED : BST_UNCHECKED);
-        auto scr = engine->GetScreen();
-        Child(L"STATIC", L"Screen:", SS_CENTERIMAGE, ID_LABEL_SCREEN);
-        screen_mode = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_SCREEN_MODE);
-        for (int m = 0; m <= int(screen::Mode::Stats); m++)
-            ComboBox_AddString(screen_mode, screen::ModeName(screen::Mode(m)));
-        ComboBox_SetCurSel(screen_mode, int(scr.mode));
-        Child(WC_BUTTONW, L"Picture…", BS_PUSHBUTTON | WS_TABSTOP, ID_SCREEN_BROWSE);
-        screen_rotation = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_SCREEN_ROTATION);
-        for (int r = 0; r <= int(screen::Rotation::UpsideDown); r++)
-            ComboBox_AddString(screen_rotation, screen::RotationName(screen::Rotation(r)));
-        ComboBox_SetCurSel(screen_rotation, int(scr.rotation));
-        screen_path = Child(L"STATIC", L"", SS_CENTERIMAGE | SS_PATHELLIPSIS, ID_SCREEN_PATH);
-        Child(WC_BUTTONW, L"Background…", BS_PUSHBUTTON | WS_TABSTOP, ID_SCREEN_BACKGROUND);
-        Child(WC_BUTTONW, L"Stats page…", BS_PUSHBUTTON | WS_TABSTOP, ID_SCREEN_STATS);
         Child(WC_BUTTONW, L"Rescan", BS_PUSHBUTTON | WS_TABSTOP, ID_REFRESH);
         Child(WC_BUTTONW, L"Open the log", BS_PUSHBUTTON | WS_TABSTOP, ID_OPEN_LOG);
         Child(WC_BUTTONW, L"Run the self-test", BS_PUSHBUTTON | WS_TABSTOP, ID_SELFTEST);
@@ -1087,7 +1073,7 @@ struct Window
         MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, Scale(52), TRUE);
         int list_top = m + Scale(56);
         int status_h = Scale(92);
-        int bottom_area = row * 4 + status_h + gap * 6;
+        int bottom_area = row * 3 + status_h + gap * 5;
         MoveWindow(list, m, list_top, w - 2 * m, h - list_top - bottom_area, TRUE);
         int y = h - bottom_area + gap;
         int x = m;
@@ -1105,22 +1091,6 @@ struct Window
         MoveWindow(GetDlgItem(hwnd, ID_APPLY_LEDS), x, y, Scale(50), row, TRUE);
         x += Scale(62);
         MoveWindow(GetDlgItem(hwnd, ID_SPLIT), x, y, Scale(80), row, TRUE);
-        y += row + gap;
-        // Screen row: label, content combo, picture button, rotation combo, background, file name
-        x = m;
-        MoveWindow(GetDlgItem(hwnd, ID_LABEL_SCREEN), x, y, Scale(46), row, TRUE);
-        x += Scale(48);
-        MoveWindow(screen_mode, x, y, Scale(170), Scale(200), TRUE);
-        x += Scale(178);
-        MoveWindow(GetDlgItem(hwnd, ID_SCREEN_BROWSE), x, y, Scale(80), row, TRUE);
-        x += Scale(88);
-        MoveWindow(screen_rotation, x, y, Scale(180), Scale(200), TRUE);
-        x += Scale(188);
-        MoveWindow(GetDlgItem(hwnd, ID_SCREEN_BACKGROUND), x, y, Scale(100), row, TRUE);
-        x += Scale(108);
-        MoveWindow(GetDlgItem(hwnd, ID_SCREEN_STATS), x, y, Scale(100), row, TRUE);
-        x += Scale(108);
-        MoveWindow(screen_path, x, y, std::max(Scale(40), w - m - x), row, TRUE);
         y += row + gap;
         MoveWindow(status, m, y, w - 2 * m, status_h, TRUE);
         y += status_h + gap;
@@ -1174,46 +1144,6 @@ struct Window
         case ID_RAZER_OPENRGB:
             engine->SetRazerViaOpenRGB(Button_GetCheck(GetDlgItem(hwnd, ID_RAZER_OPENRGB)) == BST_CHECKED);
             SetTimer(hwnd, 1, 2500, nullptr);
-            break;
-        case ID_SCREEN_MODE:
-            if (code == CBN_SELCHANGE) {
-                auto scr = engine->GetScreen();
-                int choice = ComboBox_GetCurSel(screen_mode);
-                if (choice >= 0 && choice <= int(screen::Mode::Stats)) {
-                    scr.mode = screen::Mode(choice);
-                    if (scr.mode == screen::Mode::Picture && scr.picture.empty())
-                        PickScreenPicture(hwnd, *engine);
-                    else
-                        engine->SetScreen(scr);
-                    SetTimer(hwnd, 1, 1500, nullptr);
-                }
-            }
-            break;
-        case ID_SCREEN_ROTATION:
-            if (code == CBN_SELCHANGE) {
-                auto scr = engine->GetScreen();
-                int choice = ComboBox_GetCurSel(screen_rotation);
-                if (choice >= 0 && choice <= int(screen::Rotation::UpsideDown)) {
-                    scr.rotation = screen::Rotation(choice);
-                    engine->SetScreen(scr);
-                    SetTimer(hwnd, 1, 1500, nullptr);
-                }
-            }
-            break;
-        case ID_SCREEN_BACKGROUND:
-            if (PickScreenBackground(hwnd, *engine)) {
-                ComboBox_SetCurSel(screen_mode, int(engine->GetScreen().mode));
-                SetTimer(hwnd, 1, 1500, nullptr);
-            }
-            break;
-        case ID_SCREEN_STATS:
-            stats_options::Show(hwnd, *engine);
-            break;
-        case ID_SCREEN_BROWSE:
-            if (PickScreenPicture(hwnd, *engine)) {
-                ComboBox_SetCurSel(screen_mode, int(engine->GetScreen().mode));
-                SetTimer(hwnd, 1, 1500, nullptr);
-            }
             break;
         case ID_IDENTIFY:
             if (r && r->can_identify)

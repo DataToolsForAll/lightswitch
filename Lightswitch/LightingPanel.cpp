@@ -557,17 +557,6 @@ void LightingPanel::AddGroup(float& y, Group g)
             zt.interactive = d.supported;
             elements.push_back(zt);
             y += zrow;
-            if (z.backlight && z.on) {
-                // The LCD's backlight: a brightness, not colours
-                elements.push_back({ Kind::Icon, D2D1::RectF(zleft, y, zleft + 20.f, y + 30.f), Scope::Zone, g, z.key,
-                                     Field::Backlight, 0, Action::None, glyph_brightness });
-                Element s { Kind::Slider, D2D1::RectF(zleft + 28.f + thumb_outer, y, right - 40.f - thumb_outer, y + 30.f), Scope::Zone, g,
-                            z.key, Field::Backlight };
-                s.interactive = true;
-                elements.push_back(s);
-                elements.push_back({ Kind::Value, D2D1::RectF(right - 36.f, y, right, y + 30.f), Scope::Zone, g, z.key, Field::Backlight });
-                y += 30.f;
-            }
             if (editor_scope == Scope::Zone && editor_key == z.key) {
                 y += 2.f;
                 AddEditor(y, Scope::Zone, g, z.key, zleft, right, true);
