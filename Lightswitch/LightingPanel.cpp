@@ -111,7 +111,7 @@ static int EffectIndex(Effect e)
     for (int i = 0; i < num_effects; i++)
         if (lighting::effect_order[i] == e)
             return i;
-    return 1;
+    return 0;
 }
 
 LightingPanel::LightingPanel(lighting::Engine& engine, Callbacks callbacks)
@@ -320,7 +320,7 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     elements.push_back(saturation);
     y += 14.f + 12.f;
 
-    // Effects: Off, Static, Breathing, Colour cycle, Rainbow
+    // Effects: Static, Breathing, Colour cycle, Rainbow
     float chip_w = (right - left) / num_effects;
     for (int i = 0; i < num_effects; i++) {
         Element e { Kind::Effect, D2D1::RectF(left + i * chip_w, y, left + (i + 1) * chip_w, y + 28.f), scope, group, key };
@@ -602,9 +602,17 @@ float LightingPanel::Layout(float new_width)
     bulb.text = glyph_lightbulb;
     bulb.on = true;
     elements.push_back(bulb);
-    Element name { Kind::Name, D2D1::RectF(inner_left + 26.f, y, inner_right - toggle_w - 8.f, y + 26.f), Scope::Master };
+    // Scenes (whole lighting set-ups: save, apply, rename, delete) next to the master switch
+    float scenes_right = inner_right - toggle_w - 14.f;
+    Element name { Kind::Name, D2D1::RectF(inner_left + 26.f, y, scenes_right - 70.f, y + 26.f), Scope::Master };
     name.text = L"Lighting";
     elements.push_back(name);
+    Element scenes { Kind::Link, D2D1::RectF(scenes_right - 66.f, y, scenes_right, y + 26.f) };
+    scenes.action = Action::Presets;
+    scenes.text = L"Scenes…";
+    scenes.interactive = true;
+    scenes.secondary = true; // right-aligned
+    elements.push_back(scenes);
     Element master { Kind::Toggle, D2D1::RectF(inner_right - toggle_w, y + 3.f, inner_right, y + 3.f + toggle_h), Scope::Master };
     master.on = status.master;
     master.interactive = true;
@@ -644,33 +652,12 @@ float LightingPanel::Layout(float new_width)
     }
 
     y += 8.f;
+    // Everything that is set once or repairs something is in one window
     Element setup { Kind::Link, D2D1::RectF(pad_x, y, right, y + 24.f) };
     setup.action = Action::Setup;
-    setup.text = L"Lighting setup…";
+    setup.text = L"Devices and troubleshooting…";
     setup.interactive = true;
-    // Presets on the same line, at the right: a small menu (save, apply, rename, delete)
-    Element presets { Kind::Link, D2D1::RectF((pad_x + right) / 2, y, right, y + 24.f) };
-    presets.action = Action::Presets;
-    presets.text = L"Presets…";
-    presets.interactive = true;
-    presets.secondary = true; // right-aligned
-    // Rescan in the middle: looks for every lighting device again
-    float third = (right - pad_x) / 3;
-    Element rescan { Kind::Link, D2D1::RectF(pad_x + third, y, pad_x + 2 * third, y + 24.f) };
-    rescan.action = Action::Rescan;
-    rescan.text = L"Rescan";
-    rescan.interactive = true;
-    setup.rect.right = rescan.rect.left - 4.f;
-    presets.rect.left = rescan.rect.right + 4.f;
-    {
-        // centred: the link draws from its left edge
-        float w = 60.f;
-        float mid = (rescan.rect.left + rescan.rect.right) / 2;
-        rescan.rect.left = mid - w / 2;
-    }
     elements.push_back(setup);
-    elements.push_back(rescan);
-    elements.push_back(presets);
     y += 30.f;
 
     height = y;
@@ -1170,11 +1157,8 @@ void LightingPanel::Activate(const Element& e)
     case Kind::Link:
         if (e.action == Action::Setup && callbacks.open_setup)
             callbacks.open_setup();
-        else if (e.action == Action::Rescan) {
-            engine.RescanDevices();
-            Changed(false);
-        } else if (e.action == Action::Presets && callbacks.show_presets)
-            callbacks.show_presets(e.rect.right - 140.f, e.rect.bottom);
+        else if (e.action == Action::Presets && callbacks.show_presets)
+            callbacks.show_presets(e.rect.right - 200.f, e.rect.bottom);
         else if (e.action == Action::UseParent) {
             if (e.scope == Scope::Group) {
                 group_looks[int(e.group)].reset();

@@ -28,7 +28,7 @@ public:
         std::function<void()> invalidate; ///< Needs repaint
         std::function<void()> open_setup; ///< "Lighting setup..." clicked
         std::function<void()> install_openrgb; ///< "Install OpenRGB" clicked (asks the user first)
-        /// "Presets" clicked: show the presets menu below this point (panel coordinates)
+        /// "Scenes" clicked: show the scenes menu below this point (panel coordinates)
         std::function<void(float x, float y)> show_presets;
         /// A saved-colour slot was right-clicked: show its menu below this point (panel
         /// coordinates) and return 1 (save the current colour in it), 2 (empty it) or 0
@@ -117,7 +117,6 @@ private:
         None,
         Setup,
         Presets,
-        Rescan,
         UseParent,
         StartOpenRGB,
         InstallOpenRGB,

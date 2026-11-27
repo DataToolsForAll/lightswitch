@@ -309,6 +309,10 @@ struct LookData
 static Look Sanitize(Look l)
 {
     l.brightness = std::clamp(l.brightness, 0, 100);
+    if (l.effect == Effect::Off) { // (from before the Off choice went: dark, as it was)
+        l.effect = Effect::Static;
+        l.brightness = 0;
+    }
     l.color &= 0xFFFFFF;
     if (int(l.effect) < 0 || int(l.effect) >= int(Effect::Count))
         l.effect = Effect::Static;

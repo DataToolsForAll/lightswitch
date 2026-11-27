@@ -126,7 +126,7 @@ bool AskName(HWND owner, const std::wstring& title, const std::wstring& text, st
 int Ask(HWND owner, const std::wstring& text, UINT flags)
 {
     modal::Scope scope;
-    return MessageBoxW(owner, text.c_str(), L"Lightswitch — Lighting presets", flags | MB_SETFOREGROUND);
+    return MessageBoxW(owner, text.c_str(), L"Lightswitch — Scenes", flags | MB_SETFOREGROUND);
 }
 
 /// The name of an existing preset that matches without case, or empty
@@ -159,11 +159,11 @@ HMENU BuildMenu(lighting::Engine& engine)
         return s;
     };
     if (listed.empty())
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"No presets saved yet");
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"No scenes saved yet");
     for (size_t i = 0; i < listed.size(); i++)
         AppendMenuW(menu, MF_STRING, apply_base + UINT(i), label(listed[i]).c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, save_new, L"&Save the current lighting as a preset…");
+    AppendMenuW(menu, MF_STRING, save_new, L"&Save the current lighting as a scene…");
     if (!listed.empty()) {
         HMENU update = CreatePopupMenu(), rename = CreatePopupMenu(), remove = CreatePopupMenu();
         for (size_t i = 0; i < listed.size(); i++) {
@@ -188,25 +188,25 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine)
     };
     if (id == save_new) {
         std::wstring name;
-        if (!AskName(owner, L"Save lighting preset",
+        if (!AskName(owner, L"Save scene",
                      L"A name for the current lighting (colours, effects and which devices are on):", name))
             return true;
         if (std::wstring old = Existing(engine, name); !old.empty()
-            && Ask(owner, L"Replace the preset “" + old + L"” with the current lighting?", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+            && Ask(owner, L"Replace the scene “" + old + L"” with the current lighting?", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
             return true;
         engine.SavePreset(name);
     } else if (id >= delete_base && id < delete_base + max_listed) {
         if (const auto* name = pick(delete_base);
-            name && Ask(owner, L"Delete the preset “" + *name + L"”? The lighting itself doesn’t change.",
+            name && Ask(owner, L"Delete the scene “" + *name + L"”? The lighting itself doesn’t change.",
                         MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
             engine.DeletePreset(*name);
     } else if (id >= rename_base && id < rename_base + max_listed) {
         if (const auto* name = pick(rename_base)) {
             std::wstring to = *name;
-            if (!AskName(owner, L"Rename lighting preset", L"New name for “" + *name + L"”:", to) || to == *name)
+            if (!AskName(owner, L"Rename scene", L"New name for “" + *name + L"”:", to) || to == *name)
                 return true;
             if (std::wstring other = Existing(engine, to); !other.empty() && _wcsicmp(other.c_str(), name->c_str()) != 0
-                && Ask(owner, L"A preset named “" + other + L"” exists already. Replace it?", MB_OKCANCEL | MB_ICONQUESTION)
+                && Ask(owner, L"A scene named “" + other + L"” exists already. Replace it?", MB_OKCANCEL | MB_ICONQUESTION)
                     != IDOK)
                 return true;
             engine.RenamePreset(*name, to);

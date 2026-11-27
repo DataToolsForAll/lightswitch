@@ -54,8 +54,9 @@ enum class Effect : int
     Count
 };
 /// The order effects are offered in
-inline constexpr Effect effect_order[] = { Effect::Off, Effect::Static, Effect::Breathing, Effect::ColorCycle,
-                                           Effect::Rainbow };
+/// The effects a look can be given. (Effect::Off is not among them: a switch, or brightness
+/// 0, is how something is made dark. A stored look that says Off is read as brightness 0.)
+inline constexpr Effect effect_order[] = { Effect::Static, Effect::Breathing, Effect::ColorCycle, Effect::Rainbow };
 const wchar_t* EffectName(Effect effect);
 /// Short form for the flyout's effect chips
 const wchar_t* EffectShortName(Effect effect);

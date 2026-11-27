@@ -357,7 +357,8 @@ void Controller::TrayMenu(HWND owner, POINT at, Tray::Anchor anchor)
         return;
     FillMenu(menu);
 
-    // "Lighting presets" goes right after "Lighting…", made fresh each time and taken out after
+    // "Scenes" (the saved lighting set-ups) goes right after "Lighting…", made fresh each time and
+    // taken out after
     HMENU presets = nullptr;
     UINT presets_at = 0;
     if (lighting) {
@@ -366,7 +367,7 @@ void Controller::TrayMenu(HWND owner, POINT at, Tray::Anchor anchor)
                 presets_at = UINT(i + 1);
         if (presets_at) {
             presets = presets_ui::BuildMenu(*lighting);
-            InsertMenuW(menu, presets_at, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(presets), L"Lighting &presets");
+            InsertMenuW(menu, presets_at, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(presets), L"S&cenes");
         }
     }
 
