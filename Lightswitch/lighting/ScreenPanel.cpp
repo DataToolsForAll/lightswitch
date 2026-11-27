@@ -1108,6 +1108,7 @@ struct Panel::Impl
     std::condition_variable cond;
     bool quit = false;
     bool changed = true;
+    bool at_once = false;   ///< the settings changed: the next picture goes to the panel without waiting (panel thread)
     Settings settings;
     std::wstring status = L"Off";
     std::thread thread;
@@ -1186,6 +1187,7 @@ struct Panel::Impl
                 graphics_logged = true;
             } else {
                 if (reload) {
+                    at_once = true;
                     try {
                         Reload(s);
                     } catch (const std::exception&) {
@@ -1197,7 +1199,7 @@ struct Panel::Impl
                 }
                 if (s.mode == Mode::Picture && !frames.empty()) {
                     if (lcd)
-                        lcd->SetScreenPicture(frames[frame_index].jpeg);
+                        lcd->SetScreenPicture(frames[frame_index].jpeg, std::exchange(at_once, false));
                     if (frames.size() > 1) {
                         wait_ms = std::max(40u, frames[frame_index].delay_ms);
                         frame_index = (frame_index + 1) % frames.size();
@@ -1228,7 +1230,7 @@ struct Panel::Impl
                             }
                         }
                         if (lcd)
-                            lcd->SetScreenPicture(std::move(jpeg));
+                            lcd->SetScreenPicture(std::move(jpeg), std::exchange(at_once, false));
                     }
                     wait_ms = 1000;
                 }
@@ -1266,7 +1268,7 @@ struct Panel::Impl
                 ContentSize(s.rotation, cw, ch);
                 Canvas black(cw, ch, opaque_black);
                 if (auto jpeg = gfx.EncodeJpeg(Graphics::ToPanel(black, s.rotation), 0.5f))
-                    lcd->SetScreenPicture(std::move(jpeg));
+                    lcd->SetScreenPicture(std::move(jpeg), std::exchange(at_once, false));
             }
             SetStatus(L"Off");
             return;

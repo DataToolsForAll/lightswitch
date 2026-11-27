@@ -767,6 +767,7 @@ struct Manager::Impl
     bool ring_open = false, lcd_open = false;       // published by their threads
     std::string status = "Starting";
     std::optional<int> wanted_screen_brightness;
+    std::atomic<bool> picture_at_once { false }; ///< the wanted picture is the user's change: no strained pace for it
     std::shared_ptr<const std::vector<uint8_t>> wanted_picture;
     uint64_t picture_wanted_at = 0;                 // tick at which wanted_picture was set
     unsigned pictures_sent = 0;
@@ -1627,6 +1628,25 @@ struct Manager::Impl
         return true;
     }
 
+    /* The panel's brightness command takes 0 to 100, but what the eye sees is not even over
+     * that range: most of the change is in the low numbers, and above about 50 it hardly gets
+     * brighter (with the plain numbers the slider's upper half did nothing). The slider's
+     * percentage goes through the same kind of table the open-source lian-li-linux driver
+     * uses for this family's firmware, with the last few percent reaching the panel's full
+     * 100 in case a panel has more to give there. */
+    static uint8_t PanelBrightness(int percent)
+    {
+        static constexpr int anchors[][2] = { { 0, 0 }, { 25, 10 }, { 50, 30 }, { 75, 40 }, { 95, 50 }, { 100, 100 } };
+        percent = std::clamp(percent, 0, 100);
+        for (size_t i = 1; i < std::size(anchors); i++) {
+            if (percent <= anchors[i][0]) {
+                int x0 = anchors[i - 1][0], y0 = anchors[i - 1][1], x1 = anchors[i][0], y1 = anchors[i][1];
+                return static_cast<uint8_t>(y0 + (y1 - y0) * (percent - x0) / (x1 - x0));
+            }
+        }
+        return 100;
+    }
+
     void RunLcd()
     {
         SetThreadDescription(GetCurrentThread(), L"Lightswitch Lian Li LCD");
@@ -1687,7 +1707,9 @@ struct Manager::Impl
         bool picture_due = picture && picture != picture_sent && now >= screen_hold_until;
         // A strained panel gets one picture every few seconds (the newest; the ones between are skipped)
         uint64_t paced_until = 0;
-        if (picture_due && now < strain_until && last_picture_at && now - last_picture_at < strained_picture_ms) {
+        // (the user's own change goes out at once, half a second after the last picture at the earliest)
+        bool at_once = picture_at_once && (!last_picture_at || now - last_picture_at >= 500);
+        if (picture_due && !at_once && now < strain_until && last_picture_at && now - last_picture_at < strained_picture_ms) {
             picture_due = false;
             paced_until = last_picture_at + strained_picture_ms;
         }
@@ -1732,10 +1754,10 @@ struct Manager::Impl
             if (screen.IsOpen()) {
                 bool ok = true;
                 if (brightness_due) {
-                    uint8_t value = static_cast<uint8_t>(std::clamp(*brightness, 0, 100));
+                    uint8_t value = PanelBrightness(*brightness);
                     ok = ScreenCommand(0x0E, &value, 1, nullptr, 500);
                     if (ok) {
-                        hdrlog::Write("Lian Li: LCD brightness %d sent", value);
+                        hdrlog::Write("Lian Li: LCD brightness %d sent (panel value %d)", *brightness, value);
                         screen_sent = brightness;
                         lcd_failures = 0;
                         lcd_last_ok = now;
@@ -1754,6 +1776,7 @@ struct Manager::Impl
                     if (ok) {
                         picture_sent = picture;
                         last_picture_at = now;
+                        picture_at_once = false;
                         picture_failures = 0;
                         lcd_failures = 0;
                         lcd_last_ok = now;
@@ -1792,7 +1815,7 @@ struct Manager::Impl
             // Nothing to show for a while (a still picture): a heartbeat, so a panel that
             // dropped off the bus is noticed and reopened instead of staying stale until the
             // next change. Re-sending the brightness changes nothing visible.
-            uint8_t value = static_cast<uint8_t>(std::clamp(*screen_sent, 0, 100));
+            uint8_t value = PanelBrightness(*screen_sent);
             if (ScreenCommand(0x0E, &value, 1, nullptr, 500)) {
                 lcd_failures = 0;
                 lcd_last_ok = now;
@@ -1917,12 +1940,14 @@ void Manager::SetScreenBrightness(int percent)
     impl->cond.notify_all();
 }
 
-void Manager::SetScreenPicture(std::shared_ptr<const std::vector<uint8_t>> jpeg)
+void Manager::SetScreenPicture(std::shared_ptr<const std::vector<uint8_t>> jpeg, bool at_once)
 {
     {
         std::lock_guard lock(impl->mutex);
         if (impl->wanted_picture == jpeg)
             return;
+        if (at_once)
+            impl->picture_at_once = true;
         impl->wanted_picture = std::move(jpeg);
         impl->picture_wanted_at = NowMs();
         Impl::Ask(impl->lcd_sig);

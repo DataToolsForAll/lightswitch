@@ -105,7 +105,9 @@ public:
      * own orientation), at most 512000 bytes. Sent once, and again whenever the panel is
      * reopened. nullptr leaves the panel showing whatever it shows.
      */
-    void SetScreenPicture(std::shared_ptr<const std::vector<uint8_t>> jpeg);
+    /// `at_once`: the user changed what the screen shows; this picture does not wait for the
+    /// slower pace a panel under strain is given
+    void SetScreenPicture(std::shared_ptr<const std::vector<uint8_t>> jpeg, bool at_once = false);
     /// Pictures sent to the LCD so far (for diagnostics)
     unsigned ScreenPicturesSent() const;
     /// Release the devices (eg so L-Connect can be used for pairing)
