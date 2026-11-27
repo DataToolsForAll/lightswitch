@@ -2029,13 +2029,71 @@ struct Panel::Impl
             w = mt.width, h = mt.height;
             return true;
         };
+        /* The sizes must not follow the readings: "100%" is wider than "9%", "174 kb/s" than
+         * "5 kb/s", and a size worked out from what a place shows right now grows and shrinks by
+         * a point or two from one picture to the next. Each place is measured with the widest text
+         * it is expected to show instead (and with what it shows, should that ever be wider). */
+        auto eights = [](std::wstring s) {
+            for (wchar_t& c : s)
+                if (c >= L'0' && c <= L'9')
+                    c = L'8';
+            return s;
+        };
+        // (every number at least two digits before its decimal point: "9:41" as "88:88", "9.8 of 64 GB" as "88.8 of 88 GB")
+        auto padded = [](const std::wstring& s) {
+            std::wstring o;
+            for (size_t i = 0; i < s.size();) {
+                if (s[i] < L'0' || s[i] > L'9') {
+                    o += s[i++];
+                    continue;
+                }
+                size_t end = i;
+                while (end < s.size() && s[end] >= L'0' && s[end] <= L'9')
+                    end++;
+                bool fraction = i > 0 && s[i - 1] == L'.';
+                o.append(fraction ? end - i : std::max<size_t>(2, end - i), L'8');
+                i = end;
+            }
+            return o;
+        };
+        auto widest = [&](const Item& it) {
+            Item w = it;
+            switch (it.kind) {
+            case KindBig: // a load or a temperature: up to three digits and its sign
+                w.text = L"888" + (it.text.empty() || it.text == L"--" || (it.text.back() >= L'0' && it.text.back() <= L'9')
+                                       ? std::wstring(L"%")
+                                       : std::wstring(1, it.text.back()));
+                break;
+            case KindRate: // "↓ 174" with "kb/s" or "Mb/s" after it
+                w.text = it.text.substr(0, std::min<size_t>(2, it.text.size())) + L"888";
+                if (!it.qualifier.empty())
+                    w.qualifier = L" Mb/s";
+                break;
+            case KindClock:
+                w.text = eights(it.text);
+                break;
+            case KindTime:
+                w.text = padded(it.text);
+                break;
+            case KindUsage:
+                // (the network tile's peak line has two rates in it)
+                w.text = it.text.rfind(L"Peak", 0) == 0 ? L"Peak  ↓ 888 Mb/s  |  ↑ 888 Mb/s" : padded(it.text);
+                break;
+            default:
+                break;
+            }
+            return w;
+        };
         for (const Item& it : items) {
-            float w = 0, h = 0;
-            if (!measure(it, styles[it.kind].size, w, h))
-                continue;
-            float scale = std::min((it.rect.right - it.rect.left) * 0.96f / std::max(w, 1.f), (it.rect.bottom - it.rect.top) / std::max(h, 1.f));
-            if (scale < 1.f)
-                sizes[it.kind] = std::min(sizes[it.kind], std::max(11.f, std::floor(styles[it.kind].size * scale)));
+            for (const Item& probe : { it, widest(it) }) {
+                float w = 0, h = 0;
+                if (!measure(probe, styles[it.kind].size, w, h))
+                    continue;
+                float scale = std::min((it.rect.right - it.rect.left) * 0.96f / std::max(w, 1.f),
+                                       (it.rect.bottom - it.rect.top) / std::max(h, 1.f));
+                if (scale < 1.f)
+                    sizes[it.kind] = std::min(sizes[it.kind], std::max(11.f, std::floor(styles[it.kind].size * scale)));
+            }
         }
         // Network speeds aim at the big-number size but fit their own cell: a wide "174 kb/s"
         // must never shrink the load and temperature numbers of the other tiles
