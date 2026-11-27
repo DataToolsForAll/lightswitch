@@ -52,7 +52,9 @@ struct UsbDevice
  * Every Razer USB device with an interface large enough for Razer's protocol, and every device
  * of the built-in hint table that is on USB (matched by vendor and product id) whatever its
  * interfaces say. Read-only: the device is opened without read or write access, and only
- * Windows' own information is read.
+ * Windows' own information is read (the product name too: what Windows read at plug-in), so
+ * nothing goes to the device and one that is busy doesn't hold up the caller. What an
+ * interface is, is read once and kept while it stays on USB.
  */
 std::vector<UsbDevice> List();
 

@@ -275,6 +275,13 @@ struct Dev
     std::vector<uint32_t> wanted, sent;
     clock::time_point retry_after {};
     clock::time_point slow_logged {}; // when a slow frame for it was last logged
+    /* A device on USB whose frames have taken seconds (busy with something else: Synapse
+     * talking through a dock to a mouse that is away). Its unchanged frame is sent again only
+     * every `refresh_pause_s` seconds instead of every second (0: every second), until ten
+     * minutes go by without a slow one; new colours still go at once. */
+    int refresh_pause_s = 0;
+    clock::time_point refresh_after {}, last_slow {};
+    std::vector<uint32_t> shown; // the colours it last took (empty: none since it was let go)
     bool first_frame_logged = false;
     int failures = 0;
     bool prepared = false;    // brightness checked (and raised when the device was dark)
@@ -454,16 +461,20 @@ struct Unit
     }
 
     /// The USB device an HID interface belongs to: the first ancestor that is the Razer USB
-    /// device itself (not one of its interfaces). Lower case; empty when unknown.
-    static std::string DeviceKey(DEVINST inst)
+    /// device itself (not one of its interfaces). Lower case; empty when unknown. `usb_inst`
+    /// gets that ancestor's device node.
+    static std::string DeviceKey(DEVINST inst, DEVINST* usb_inst = nullptr)
     {
         for (int depth = 0; depth < 6; depth++) {
             wchar_t id[MAX_DEVICE_ID_LEN] = {};
             if (CM_Get_Device_IDW(inst, id, MAX_DEVICE_ID_LEN, 0) != CR_SUCCESS)
                 return {};
             std::wstring lower = Lower(id);
-            if (lower.rfind(L"usb\\vid_1532&pid_", 0) == 0 && !Contains(lower, L"&mi_"))
+            if (lower.rfind(L"usb\\vid_1532&pid_", 0) == 0 && !Contains(lower, L"&mi_")) {
+                if (usb_inst)
+                    *usb_inst = inst;
                 return std::string(lower.begin(), lower.end());
+            }
             DEVINST parent = 0;
             if (CM_Get_Parent(&parent, inst, 0) != CR_SUCCESS)
                 return {};
@@ -498,10 +509,73 @@ struct Unit
         return ids;
     }
 
+    /// The product string Windows read from the USB device when it was plugged in (its
+    /// "bus reported device description"); empty when Windows has none
+    static std::wstring BusReportedName(DEVINST inst)
+    {
+        // DEVPKEY_Device_BusReportedDeviceDesc (spelled out: the SDK's definition needs INITGUID)
+        static const DEVPROPKEY key = { { 0x540b947e, 0x8b40, 0x45bc, { 0xa8, 0xa2, 0x6a, 0x0b, 0x89, 0x4c, 0xbd, 0xa2 } }, 4 };
+        wchar_t name[256] = {};
+        DEVPROPTYPE type = 0;
+        ULONG size = sizeof(name) - sizeof(wchar_t);
+        if (CM_Get_DevNode_PropertyW(inst, &key, &type, reinterpret_cast<PBYTE>(name), &size, 0) != CR_SUCCESS
+            || type != DEVPROP_TYPE_STRING)
+            return {};
+        return name;
+    }
+
+    /* What an interface is, read once per interface path and kept. Enumerate runs every
+     * ten seconds, on the lighting thread (through List) as well as on the coordinator's.
+     * It used to ask each interface for its product string every time, and that question
+     * goes to the device itself: while a dock was busy (a frame of ours waiting on it, or
+     * Synapse talking through it to its mouse) it waited up to five seconds behind it, so
+     * the lighting thread - and everything queued for it - waited with it. Now the name
+     * comes from what Windows read at plug-in, and nothing is sent to the device here. */
+    struct InterfaceFacts
+    {
+        bool ok = false;        ///< a Razer interface with the protocol's 91-byte feature report
+        uint16_t vid = 0, pid = 0;
+        HIDP_CAPS caps {};
+        std::vector<uint8_t> report_ids;
+        std::wstring product;
+    };
+    static inline std::mutex facts_mutex;
+    static inline std::map<std::wstring, InterfaceFacts> facts_cache; // by lower-case interface path
+
+    /// `usb_inst`: the USB device it belongs to (0: unknown). False when it can't be opened.
+    static bool ReadFacts(const std::wstring& path, DEVINST usb_inst, InterfaceFacts& out)
+    {
+        HANDLE h = Open(path);
+        if (h == INVALID_HANDLE_VALUE)
+            return false;
+        // Attributes and report descriptor: the HID driver's own copies (no device traffic)
+        HIDD_ATTRIBUTES attr = { sizeof(attr) };
+        out.ok = HidD_GetAttributes(h, &attr) && attr.VendorID == 0x1532;
+        out.vid = attr.VendorID;
+        out.pid = attr.ProductID;
+        if (out.ok) {
+            out.report_ids = FeatureReportIds(h, out.caps);
+            out.ok = out.caps.FeatureReportByteLength >= sizeof(Report);
+        }
+        if (out.ok) {
+            if (usb_inst)
+                out.product = BusReportedName(usb_inst);
+            if (out.product.empty()) {
+                // Only when Windows kept no name: asked once for this interface, then remembered
+                wchar_t product[128] = L"";
+                if (HidD_GetProductString(h, product, sizeof(product) - sizeof(wchar_t)))
+                    out.product = product;
+            }
+        }
+        CloseHandle(h);
+        return true;
+    }
+
     /// Every Razer device on USB with a feature report big enough for the protocol
     static std::vector<Found> Enumerate()
     {
         std::map<std::string, Found> groups;
+        std::set<std::wstring> seen_paths;
         GUID hid_guid;
         HidD_GetHidGuid(&hid_guid);
         HDEVINFO set = SetupDiGetClassDevsW(&hid_guid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
@@ -532,28 +606,33 @@ struct Unit
             bool hinted = FindHint(path_pid) != nullptr;
             Candidate c;
             c.path = path;
-            HIDD_ATTRIBUTES attr = { sizeof(attr) };
-            wchar_t product[128] = L"";
-            HANDLE h = Open(path);
-            bool ok = false;
-            if (h != INVALID_HANDLE_VALUE) {
-                ok = HidD_GetAttributes(h, &attr) && attr.VendorID == 0x1532;
-                if (ok) {
-                    c.report_ids = FeatureReportIds(h, c.caps);
-                    ok = c.caps.FeatureReportByteLength >= sizeof(Report);
+            DEVINST usb_inst = 0;
+            std::string key = DeviceKey(dev.DevInst, &usb_inst);
+            seen_paths.insert(lower);
+            InterfaceFacts facts;
+            bool known = false;
+            {
+                std::lock_guard lock(facts_mutex);
+                if (auto it = facts_cache.find(lower); it != facts_cache.end()) {
+                    facts = it->second;
+                    known = true;
                 }
-                if (ok)
-                    HidD_GetProductString(h, product, sizeof(product) - sizeof(wchar_t));
-                CloseHandle(h);
             }
+            // (not under the mutex: the other caller of Enumerate needn't wait for this one)
+            if (!known && ReadFacts(path, usb_inst, facts)) {
+                std::lock_guard lock(facts_mutex);
+                facts_cache[lower] = facts;
+            }
+            bool ok = facts.ok;
             if (!ok && !hinted)
                 continue;
             c.protocol = ok;
-            if (!ok)
-                attr.ProductID = path_pid;
+            c.caps = facts.caps;
+            c.report_ids = facts.report_ids;
+            const uint16_t product_id = ok ? facts.pid : path_pid;
+            const std::wstring& product = facts.product;
             if (size_t mi = lower.find(L"&mi_"); mi != std::wstring::npos)
                 c.iface = wcstol(lower.c_str() + mi + 4, nullptr, 16);
-            std::string key = DeviceKey(dev.DevInst);
             if (key.empty()) {
                 // No parent to be had: one group per interface path without its collection
                 std::wstring k = lower.substr(0, lower.find(L"&col"));
@@ -561,8 +640,8 @@ struct Unit
             }
             Found& f = groups[key];
             f.key = key;
-            f.pid = attr.ProductID;
-            if (f.product.empty() && product[0]) {
+            f.pid = product_id;
+            if (f.product.empty() && !product.empty()) {
                 f.product = environment::CleanName(product);
                 if (Lower(f.product).rfind(L"razer ", 0) == 0)
                     f.product = f.product.substr(6);
@@ -570,6 +649,11 @@ struct Unit
             f.interfaces.push_back(std::move(c));
         }
         SetupDiDestroyDeviceInfoList(set);
+        {
+            // Interfaces that left USB are forgotten (one plugged in again is read afresh)
+            std::lock_guard lock(facts_mutex);
+            std::erase_if(facts_cache, [&](const auto& kv) { return !seen_paths.count(kv.first); });
+        }
         std::vector<Found> result;
         for (auto& [k, f] : groups) {
             std::sort(f.interfaces.begin(), f.interfaces.end(), [](const Candidate& a, const Candidate& b) { return a.iface < b.iface; });
@@ -1087,7 +1171,18 @@ struct Unit
                     md.profile.iface = d.profile.iface;
                     md.profile.report_id = d.profile.report_id;
                     bool awake = false;
-                    md.profile.tid = PairedTid(d, mh, awake);
+                    /* A device of the hint table gets its hint's transaction id without asking.
+                     * Asking means a question the dock passes on over its radio, and when the
+                     * paired device is away (asleep, or on its own cable or receiver) the dock
+                     * takes nothing else for about five seconds: at every start and every reopen
+                     * its own frames waited that long, and so did Synapse. */
+                    if (ch && ch->tid && ch->tid != d.profile.tid) {
+                        md.profile.tid = ch->tid;
+                        hdrlog::Write("Razer direct: %ls behind the %ls: transaction id %02X, as its hint says (not asked "
+                                      "through the dock)", md.info.name.c_str(), d.info.name.c_str(), md.profile.tid);
+                    } else {
+                        md.profile.tid = PairedTid(d, mh, awake);
+                    }
                     // Probe it now if it is awake and switched on; otherwise on first contact (the
                     // transaction id above was found by asking for serial numbers only)
                     if (awake && on_ids.count(md.info.id)) {
@@ -1277,6 +1372,7 @@ struct Unit
             return;
         d.prepared = false;
         d.mode_logged = false;
+        d.shown.clear();
     }
 
     void Run()
@@ -1373,7 +1469,12 @@ struct Unit
                 if (relayed_due)
                     last_relayed_refresh = now;
                 for (auto& [id, d] : devices) {
-                    if (!d.relayed || relayed_due)
+                    if (!d.relayed && d.refresh_pause_s && now - d.last_slow > std::chrono::minutes(10)) {
+                        d.refresh_pause_s = 0;
+                        hdrlog::Write("Razer direct: %ls has taken every frame promptly for ten minutes; its frame is sent "
+                                      "again every second", d.info.name.c_str());
+                    }
+                    if (d.relayed ? relayed_due : !d.refresh_pause_s || now >= d.refresh_after)
                         d.sent.clear();
                     /* Something keeps setting the Mouse Dock Pro's brightness back to 0 (found
                      * at 0 again within half a minute), and Synapse dims devices
@@ -1433,16 +1534,39 @@ struct Unit
                         d.first_frame_logged = true;
                         hdrlog::Write("Razer direct: %ls first frame sent in %lld ms", d.info.name.c_str(), static_cast<long long>(send_took));
                     }
-                    if (send_took >= 250 && send_started - d.slow_logged > std::chrono::minutes(1)) {
-                        d.slow_logged = send_started;
-                        hdrlog::Write("Razer direct: a frame for %ls took %lld ms%s", d.info.name.c_str(), static_cast<long long>(send_took),
-                                      ok ? "" : " and failed");
+                    /* A frame that takes a second or more found the device busy with something else
+                     * (it takes nothing for a few seconds while it waits on its radio): sending it
+                     * the same frame every second then only kept a command of ours queued on it
+                     * most of the time. Its routine resend is spaced out instead: half a minute,
+                     * doubling while it stays slow, up to five minutes. */
+                    bool spaced_out = false;
+                    if (send_took >= 1000 && !d.relayed) {
+                        int before = d.refresh_pause_s;
+                        d.refresh_pause_s = before ? std::min(before * 2, 300) : 30;
+                        d.last_slow = clock::now();
+                        spaced_out = d.refresh_pause_s != before;
                     }
+                    if (!d.relayed && d.refresh_pause_s)
+                        d.refresh_after = clock::now() + std::chrono::seconds(d.refresh_pause_s);
+                    if (send_took >= 250 && (spaced_out || send_started - d.slow_logged > std::chrono::minutes(1))) {
+                        d.slow_logged = send_started;
+                        wchar_t spacing[96] = L"";
+                        if (spaced_out)
+                            swprintf(spacing, 96, L"; its unchanged frame is now sent again every %d s instead of every second",
+                                     d.refresh_pause_s);
+                        hdrlog::Write("Razer direct: a frame for %ls took %lld ms%s%ls", d.info.name.c_str(),
+                                      static_cast<long long>(send_took), ok ? "" : " and failed", spacing);
+                    }
+                    /* A routine resend of what the device already shows that failed isn't tried
+                     * again at once (the device is busy; another try would only queue behind it):
+                     * it comes round again with the next resend. Failures still count. */
+                    bool routine = may && !d.relayed && !ok && d.mode_logged && !d.shown.empty() && colors == d.shown;
                     if (locked)
                         ReleaseMutex(guard);
                     lock.lock();
                     if (ok) {
                         d.sent = colors;
+                        d.shown = colors;
                         if (d.failures >= 3) {
                             hdrlog::Write("Razer direct: %ls answering again", d.info.name.c_str());
                             // Woken up: Synapse may have dimmed it again; check on the next frame
@@ -1455,6 +1579,8 @@ struct Unit
                         if (d.relayed)
                             d.retry_after = clock::now() + std::chrono::seconds(2);
                     } else {
+                        if (routine)
+                            d.sent = colors; // (wanted may have changed meanwhile: that is still sent)
                         dirty = true;
                         if (++d.failures == 3) {
                             hdrlog::Write("Razer direct: %ls not answering (error %lu)", d.info.name.c_str(), err);
