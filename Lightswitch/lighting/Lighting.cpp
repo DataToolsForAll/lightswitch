@@ -772,6 +772,7 @@ struct Engine::Impl
     /// The master switch was switched off by hand: what is switched on is driven black, and
     /// nothing is handed back, until it is on again. False where the master was never on.
     std::atomic<bool> lights_out { false };
+    std::atomic<bool> away { false };       // nobody is looking: dark for the time being (SetAway)
     /// Zones of the devices whose own software lights them again when they are let go (Razer,
     /// LampArray, Alienware) that were driven in this run -> their device: switched off, they
     /// are held dark instead of handed back
@@ -1347,7 +1348,7 @@ struct Engine::Impl
         s.zone_on = zone_on;
         s.identify = identify;
         s.device_mode = device_mode;
-        s.dark = !master;
+        s.dark = !master || away;
         for (const auto& [zone, device] : native_lit)
             if (!OnLocked(device, zone))
                 s.held.insert(zone);
@@ -3516,6 +3517,20 @@ void Engine::DevicesChanged()
         impl->devices_changed = true;
         impl->dirty = true;
         impl->last_device_change = GetTickCount64();
+    }
+    impl->cond.notify_all();
+}
+
+void Engine::SetAway(bool away)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        if (impl->away == away)
+            return;
+        impl->away = away;
+        hdrlog::Write("Lighting: %s", away ? "nobody is looking (locked, asleep or displays off): dark for now"
+                                            : "somebody is back: the lights as they were");
+        impl->Changed(false);
     }
     impl->cond.notify_all();
 }

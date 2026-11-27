@@ -268,6 +268,10 @@ public:
     /// The PC resumed from sleep: reopen the USB devices and have OpenRGB look for its devices
     /// again once things have settled
     void Resumed();
+    /// Nobody is looking (the PC is locked, asleep or its displays are off): everything that
+    /// is switched on goes dark, as with the master switch, until this is taken back. The
+    /// master switch itself and what is stored are not touched.
+    void SetAway(bool away);
     /// The Rescan button: look for every device again, reconnect, check for vendor programs
     void RescanDevices();
     /// Opens Windows' Dynamic Lighting settings (Settings > Personalization > Dynamic Lighting)

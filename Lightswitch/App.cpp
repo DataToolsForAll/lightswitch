@@ -27,6 +27,7 @@
 #include <vector>
 
 #include <dbt.h>
+#include <wtsapi32.h>
 #include <windowsx.h>
 
 namespace app {
@@ -77,6 +78,9 @@ private:
     std::unique_ptr<Flyout> flyout;
 
     bool sensor_helper_busy = false;
+    // Nobody is looking: the session is locked, the PC is going to sleep, the displays are off
+    bool session_locked = false, suspending = false, displays_off = false;
+    HPOWERNOTIFY display_state_notify = nullptr;
     std::wstring hdr_item_label; ///< the menu's HDR item as the resource has it
 
     // Start and stop
@@ -105,6 +109,7 @@ private:
     void MemoryTemperaturesClicked();
     void MemoryTemperaturesDone(bool wanted, unsigned long exit_code);
 
+    void AwayChanged();
     void LookChanged();
     void RedetectSoon(UINT delay_ms);
 };
@@ -126,6 +131,10 @@ Controller::Controller(HWND window_)
 
     tray.Show(Tooltip());
 
+    // Told when the session is locked and when the displays go off, for "lights out"
+    WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
+    display_state_notify = RegisterPowerSettingNotification(window, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+
     // A first start opens the short guide, once the message loop runs
     if (!settings::GetGuideShown())
         PostMessageW(window, WM_COMMAND, CMD_GUIDE, 0);
@@ -133,7 +142,17 @@ Controller::Controller(HWND window_)
 
 Controller::~Controller()
 {
+    if (display_state_notify)
+        UnregisterPowerSettingNotification(display_state_notify);
+    WTSUnRegisterSessionNotification(window);
     Stop();
+}
+
+/// Lights out while nobody can see them, if the user wants that
+void Controller::AwayChanged()
+{
+    if (lighting)
+        lighting->SetAway(settings::GetAutoDark() && (session_locked || suspending || displays_off));
 }
 
 void Controller::BuildFlyout()
@@ -287,6 +306,7 @@ void Controller::FillMenu(HMENU menu)
     auto tick = [menu](UINT id, bool on) { CheckMenuItem(menu, id, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED)); };
     tick(CMD_SIGN_IN_START, settings::StartsAtSignIn());
     tick(CMD_LINK_DISPLAYS, settings::GetLinkDisplays());
+    tick(CMD_AUTO_DARK, settings::GetAutoDark());
     bool backlight = settings::GetHDRBrightnessMode() == HDRBrightnessMode::Backlight;
     CheckMenuRadioItem(menu, CMD_HDR_SLIDER_SDR, CMD_HDR_SLIDER_BACKLIGHT, backlight ? CMD_HDR_SLIDER_BACKLIGHT : CMD_HDR_SLIDER_SDR,
                        MF_BYCOMMAND);
@@ -408,6 +428,10 @@ void Controller::Command(UINT id)
         break;
     case CMD_MEMORY_TEMPS:
         MemoryTemperaturesClicked();
+        break;
+    case CMD_AUTO_DARK:
+        settings::SetAutoDark(!settings::GetAutoDark());
+        AwayChanged();
         break;
     case CMD_LINK_DISPLAYS: {
         bool linked = !settings::GetLinkDisplays();
@@ -642,8 +666,32 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             RedetectSoon(3000);
             if (lighting)
                 lighting->Resumed();
+            suspending = false;
+            AwayChanged();
+        } else if (wparam == PBT_APMSUSPEND) {
+            // Many boards keep the USB ports powered while asleep, and the lights with them.
+            // Windows waits a moment for this to return: time for the black frames to go out.
+            suspending = true;
+            AwayChanged();
+            if (lighting && settings::GetAutoDark())
+                Sleep(500);
+        } else if (wparam == PBT_POWERSETTINGCHANGE) {
+            auto* setting = reinterpret_cast<const POWERBROADCAST_SETTING*>(lparam);
+            if (setting && setting->PowerSetting == GUID_CONSOLE_DISPLAY_STATE && setting->DataLength >= sizeof(DWORD)) {
+                DWORD state;
+                memcpy(&state, setting->Data, sizeof(state));
+                displays_off = state == 0; // (1: on, 2: dimmed)
+                AwayChanged();
+            }
         }
         return TRUE;
+
+    case WM_WTSSESSION_CHANGE:
+        if (wparam == WTS_SESSION_LOCK || wparam == WTS_SESSION_UNLOCK) {
+            session_locked = wparam == WTS_SESSION_LOCK;
+            AwayChanged();
+        }
+        return 0;
 
     case WM_ENDSESSION:
         // Signing out or shutting down: Windows ends the process soon after this returns, so

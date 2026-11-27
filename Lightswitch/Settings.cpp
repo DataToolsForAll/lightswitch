@@ -110,6 +110,16 @@ void SetLinkDisplays(bool link)
     WriteDword(L"LinkDisplays", link ? 1 : 0);
 }
 
+bool GetAutoDark()
+{
+    return ReadDword(L"AutoDark", 1) != 0;
+}
+
+void SetAutoDark(bool on)
+{
+    WriteDword(L"AutoDark", on ? 1 : 0);
+}
+
 bool GetGuideShown()
 {
     return ReadDword(L"GuideShown", 0) != 0;

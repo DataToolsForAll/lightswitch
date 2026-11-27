@@ -74,7 +74,7 @@ target_compile_definitions(Lightswitch PRIVATE UNICODE _UNICODE)
 target_include_directories(Lightswitch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 lightswitch_version_info(Lightswitch "Lightswitch: HDR, brightness and lighting from the notification area" "Lightswitch.exe")
 target_link_libraries(Lightswitch PRIVATE common comctl32 comdlg32 iphlpapi pdh d2d1 dxgi dwrite dwmapi dxva2 shcore wbemuuid
-                      ole32 oleaut32 windowscodecs ws2_32 bcrypt hid setupapi cfgmgr32 version libusb tinyuz pathtrust)
+                      ole32 oleaut32 windowscodecs ws2_32 bcrypt hid setupapi cfgmgr32 version wtsapi32 libusb tinyuz pathtrust)
 set_target_properties(Lightswitch PROPERTIES
                       WIN32_EXECUTABLE ON
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")

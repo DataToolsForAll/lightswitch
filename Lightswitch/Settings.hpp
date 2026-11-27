@@ -35,6 +35,10 @@ void SetHDRBrightnessMode(HDRBrightnessMode mode);
 bool GetLinkDisplays();
 void SetLinkDisplays(bool link);
 
+/// Lights out while the PC is locked, asleep or its displays are off (on unless switched off)
+bool GetAutoDark();
+void SetAutoDark(bool on);
+
 /// Whether the first-start guide has been shown
 bool GetGuideShown();
 void SetGuideShown();
