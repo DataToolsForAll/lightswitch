@@ -620,9 +620,7 @@ float LightingPanel::Layout(float new_width)
             lamp_devices++;
     }
     if (status.devices.empty())
-        AddNotice(y, L"No lighting devices found yet. They appear here as they are found; Rescan, under “Devices and "
-                     L"troubleshooting”, looks again.",
-                  false);
+        AddNotice(y, L"No lighting devices found yet. They appear here as they are found.", false, Action::Rescan, L"Rescan");
     if (status.openrgb_hint)
         AddNotice(y, L"Lighting here (" + status.openrgb_hint_text + L") may be reachable through OpenRGB, which isn't installed.",
                   false, Action::InstallOpenRGB, L"Install OpenRGB");
@@ -634,8 +632,9 @@ float LightingPanel::Layout(float new_width)
         AddNotice(y, status.master ? L"Starting OpenRGB, which reaches the motherboard, memory and more…"
                                    : L"OpenRGB is installed but not running. It reaches the motherboard, memory and more.",
                   false, status.master ? Action::None : Action::StartOpenRGB, L"Start OpenRGB");
+    // (the advice ends in "then press Rescan": the button is right there)
     for (const auto& c : status.conflicts)
-        AddNotice(y, c.app + L" is running and may hold " + c.holds + L". " + c.advice, true);
+        AddNotice(y, c.app + L" is running and may hold " + c.holds + L". " + c.advice, true, Action::Rescan, L"Rescan");
     if (status.dynamic_lighting && lamp_devices > 0)
         AddNotice(y,
                   L"Windows Dynamic Lighting drives " + std::to_wstring(lamp_devices) + (lamp_devices == 1 ? L" device" : L" devices")
@@ -1312,6 +1311,8 @@ void LightingPanel::Activate(const Element& e)
     case Kind::Button:
         if (e.action == Action::StartOpenRGB)
             engine.StartOpenRGB();
+        else if (e.action == Action::Rescan)
+            engine.RescanDevices();
         else if (e.action == Action::InstallOpenRGB && callbacks.install_openrgb)
             callbacks.install_openrgb();
         else if (e.action == Action::DynamicLightingSettings)

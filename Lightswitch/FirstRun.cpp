@@ -34,6 +34,8 @@ void Show(HWND owner, bool first_time, lighting::Engine* engine, std::function<v
         + L" drives only what you switch on. It reaches devices that support Windows Dynamic Lighting, the Razer, "
           L"Lian Li and Alienware devices it knows, and, when OpenRGB is installed, what OpenRGB supports "
           L"(motherboard, memory, graphics card, fans and strips).\n"
+          L"•  The lights go dark while the PC is locked, asleep or its displays are off. The menu's Settings can "
+          L"switch that off, and has hotkeys, scenes by time of day, and HDR for chosen programs.\n"
           L"•  Quitting hands the devices back to their own software.\n\n"
         + name
         + L" never runs with administrator rights. The optional memory temperatures (in the menu, for the "
@@ -46,7 +48,7 @@ void Show(HWND owner, bool first_time, lighting::Engine* engine, std::function<v
     // (no "turn lighting on" button any more: lighting is switched on device by device, on the
     // flyout's Lighting page or in Lighting setup)
     (void)lighting_off;
-    buttons[count++] = { BTN_SETUP, L"Open Lighting setup" };
+    buttons[count++] = { BTN_SETUP, L"Open the list of devices" };
     buttons[count++] = { BTN_CLOSE, L"Close" };
 
     TASKDIALOGCONFIG cfg = { sizeof(cfg) };

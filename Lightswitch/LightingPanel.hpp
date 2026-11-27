@@ -128,6 +128,7 @@ private:
         None,
         Setup,
         Presets,
+        Rescan,     ///< look for every lighting device again (a notice's button)
         UseParent,
         StartOpenRGB,
         InstallOpenRGB,
