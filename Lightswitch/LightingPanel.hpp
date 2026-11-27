@@ -6,6 +6,7 @@
 
 #include <array>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -79,6 +80,7 @@ private:
         ColorDot,
         Swatch,
         Hue,
+        Shade, ///< the colour from dark through its pure form to white
         Effect,
         Link,
         Separator,
@@ -148,6 +150,15 @@ private:
     int pressed = -1;
     int drag = -1;
     int wheel_accum = 0;
+    /* A colour made very dark or very light no longer says which hue it came from. The hue
+     * and saturation a colour was made with are kept per editor (while its colour is still
+     * that one), so the shade slider comes back from white or near black to the same colour. */
+    struct ShadeBase
+    {
+        uint32_t color;
+        float hue, saturation;
+    };
+    std::map<std::string, ShadeBase> shade_base;
     int focus = -1;
     bool show_focus = false;
 
@@ -170,6 +181,11 @@ private:
     const lighting::DeviceView* FindDevice(const std::string& key) const;
     const lighting::ZoneView* FindZone(const std::string& key) const;
     void DragTo(const Element& e, float x);
+    /// Hue (-1: a grey), saturation and lightness of an editor's colour
+    void ColorParts(const Element& e, uint32_t color, float& hue, float& saturation, float& lightness) const;
+    /// The editor's colour with another hue (kept as light or dark as it is) or another shade (0..1)
+    uint32_t WithHue(const Element& e, uint32_t color, float hue);
+    uint32_t WithShade(const Element& e, uint32_t color, float position);
     void Activate(const Element& e);
     void Step(const Element& e, int delta);
     void Changed(bool relayout);
