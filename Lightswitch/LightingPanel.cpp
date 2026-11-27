@@ -572,8 +572,10 @@ float LightingPanel::Layout(float new_width)
     if (status.openrgb_hint)
         AddNotice(y, L"Lighting here (" + status.openrgb_hint_text + L") may be reachable through OpenRGB, which isn't installed.",
                   false, Action::InstallOpenRGB, L"Install OpenRGB");
+    else if (status.openrgb_restarting)
+        AddNotice(y, status.openrgb_status, false); // (how far the restart is)
     else if (status.openrgb_unresponsive)
-        AddNotice(y, L"OpenRGB stopped responding.", true);
+        AddNotice(y, L"OpenRGB stopped responding. Restart it with the button below.", true);
     else if (status.openrgb_installed && !status.openrgb_connected && !status.openrgb_service)
         AddNotice(y, status.master ? L"Starting OpenRGB, which reaches the motherboard, memory and more…"
                                    : L"OpenRGB is installed but not running. It reaches the motherboard, memory and more.",

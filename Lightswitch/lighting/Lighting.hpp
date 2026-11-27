@@ -159,6 +159,7 @@ struct Status
     bool openrgb_connected = false;
     bool openrgb_service = false;       ///< Installed as a Windows service
     bool openrgb_unresponsive = false;  ///< Connected but not answering (hung)
+    bool openrgb_restarting = false;    ///< A restart was asked for and is under way (openrgb_status says how far)
     bool openrgb_ours = false;          ///< Lightswitch started it (and stops it on quit)
     /// Lighting hardware that OpenRGB may reach was found and OpenRGB isn't installed
     bool openrgb_hint = false;

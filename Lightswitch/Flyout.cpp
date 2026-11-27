@@ -221,9 +221,11 @@ struct Flyout::Impl
     std::wstring screen_status;
     bool openrgb_installed = false;
     bool openrgb_service = false;
-    /// OpenRGB is in use and Lightswitch can restart it (its service, or a copy Lightswitch
-    /// started): only then does the bottom bar offer "Restart OpenRGB"
+    /// OpenRGB has stopped answering and Lightswitch can restart it (its service, or a copy
+    /// Lightswitch started), or such a restart is under way: only then does the bottom bar
+    /// show "Restart OpenRGB". (Lighting setup has the button at all times.)
     bool openrgb_restartable = false;
+    bool openrgb_restarting = false;
     D2D1_RECT_F screen_header {};
     D2D1_RECT_F screen_mode_rects[3] {};
     D2D1_RECT_F screen_picture_rect {};
@@ -497,10 +499,11 @@ struct Flyout::Impl
         if (!lighting)
             return false;
         auto st = lighting->GetStatus();
-        bool in_use = st.openrgb_installed && (st.openrgb_connected || st.openrgb_unresponsive || st.openrgb_ours);
-        bool restartable = in_use && (st.openrgb_service || st.openrgb_ours);
-        bool changed = restartable != openrgb_restartable;
+        bool restartable = st.openrgb_restarting
+            || (st.openrgb_installed && st.openrgb_unresponsive && (st.openrgb_service || st.openrgb_ours));
+        bool changed = restartable != openrgb_restartable || st.openrgb_restarting != openrgb_restarting;
         openrgb_restartable = restartable;
+        openrgb_restarting = st.openrgb_restarting;
         if (preview_screen)
             return changed; // (--render-flyout: the screen section is staged)
         auto scr = lighting->GetScreen();
@@ -514,7 +517,7 @@ struct Flyout::Impl
         return changed;
     }
 
-    std::wstring OpenRgbButtonText() const { return L"Restart OpenRGB"; }
+    std::wstring OpenRgbButtonText() const { return openrgb_restarting ? L"Restarting OpenRGB…" : L"Restart OpenRGB"; }
 
     std::wstring HdrStatusText() const
     {
@@ -753,8 +756,8 @@ struct Flyout::Impl
         footer_top = y;
         height = footer_top + footer_height;
 
-        /* Bottom bar: HDR label and its switch at the left; "Restart OpenRGB" (only while OpenRGB
-         * is in use and Lightswitch can restart it) and the menu button at the right. Rescan is on
+        /* Bottom bar: HDR label and its switch at the left; "Restart OpenRGB" (only when OpenRGB
+         * has stopped answering, and while it restarts) and the menu button at the right. Rescan is on
          * the Lighting page (lighting devices) and in the menu (displays). */
         float button_left = flyout_width - 12.f - button_size;
         float footer_center = footer_top + footer_height / 2;
@@ -970,7 +973,7 @@ struct Flyout::Impl
         case Target::Slider: return hit.index >= 0 && hit.index < int(items.size()) && items[hit.index].enabled;
         case Target::Toggle: return hdr_state != hdrctl::State::Unavailable && !hdr_switching;
         case Target::NightLight: return NightLightShown();
-        case Target::OpenRGB: return lighting && openrgb_restartable;
+        case Target::OpenRGB: return lighting && openrgb_restartable && !openrgb_restarting;
         case Target::None: return false;
         default: return true;
         }

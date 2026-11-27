@@ -969,8 +969,11 @@ struct Window
         SetWindowTextW(screen_path, shown_path.c_str());
         EnableWindow(GetDlgItem(hwnd, ID_SCREEN_BROWSE), scr.mode != screen::Mode::Stats);
         HWND start = GetDlgItem(hwnd, ID_START_OPENRGB);
-        SetWindowTextW(start, st.openrgb_service || st.openrgb_ours ? L"Restart OpenRGB" : L"Start OpenRGB");
-        EnableWindow(start, st.openrgb_installed && (st.openrgb_service || st.openrgb_ours || !st.openrgb_connected));
+        SetWindowTextW(start, st.openrgb_restarting                     ? L"Restarting…"
+                                  : st.openrgb_service || st.openrgb_ours ? L"Restart OpenRGB"
+                                                                          : L"Start OpenRGB");
+        EnableWindow(start, !st.openrgb_restarting && st.openrgb_installed
+                                && (st.openrgb_service || st.openrgb_ours || !st.openrgb_connected));
     }
 
     void UpdateControls()

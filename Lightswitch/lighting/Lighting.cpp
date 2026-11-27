@@ -751,6 +751,10 @@ struct Engine::Impl
     bool resize = false;            // LED counts changed
     uint64_t resize_at = 0;
     bool openrgb_restarting = false;
+    // How far a restart is (mutex): when it was asked for, whether OpenRGB has been seen to go
+    // down since, when it ended and how
+    uint64_t restart_started = 0, restart_ended = 0;
+    bool restart_saw_down = false, restart_failed = false;
     bool conflicts_wanted = true;   // look for vendor programs now
     std::map<uint32_t, uint64_t> last_slow_send; // controller -> tick of last update (SMBus devices)
     std::set<std::string> orgb_owed;             // zones whose newest colours that pace held back (OpenRGB thread)
@@ -2725,15 +2729,50 @@ struct Engine::Impl
         st.openrgb_service = OpenRGBServiceExists();
         st.openrgb_unresponsive = orgb_unresponsive;
         st.openrgb_ours = OurOpenRGBRunning();
-        bool restarting;
+        /* A restart, step by step, so the user isn't left guessing: OpenRGB has to be seen to go
+         * down first (right after the request it still answers), then to come back with its
+         * devices. One that stays up for 20 s was not restarted after all (a copy the user
+         * started is only reconnected to); one that is not back after 90 s has failed. */
+        bool restarting, saw_down, failed;
+        uint64_t ended;
+        bool process = true;
         {
             std::lock_guard lock(mutex);
-            if (st.openrgb_connected && orgb_count > 0 && !st.openrgb_unresponsive)
-                openrgb_restarting = false;
             restarting = openrgb_restarting;
         }
         if (restarting)
-            st.openrgb_status = L"Restarting OpenRGB…";
+            process = ProcessRunning(L"OpenRGB.exe");
+        {
+            std::lock_guard lock(mutex);
+            if (openrgb_restarting) {
+                bool up = st.openrgb_connected && orgb_count > 0 && !st.openrgb_unresponsive;
+                uint64_t age = GetTickCount64() - restart_started;
+                if (!st.openrgb_connected || !process)
+                    restart_saw_down = true;
+                if ((up && (restart_saw_down || age > 20000)) || age > 90000) {
+                    openrgb_restarting = false;
+                    restart_failed = !up;
+                    restart_ended = GetTickCount64();
+                    hdrlog::Write("OpenRGB: restart %s after %llu s", up ? "complete" : "failed: it did not come back",
+                                  static_cast<unsigned long long>(age / 1000));
+                }
+            }
+            restarting = openrgb_restarting;
+            saw_down = restart_saw_down;
+            failed = restart_failed;
+            ended = restart_ended;
+        }
+        st.openrgb_restarting = restarting;
+        bool just_ended = ended && GetTickCount64() - ended < 15000;
+        if (restarting)
+            st.openrgb_status = !saw_down               ? L"Restarting: closing OpenRGB…"
+                : !process                              ? L"Restarting: OpenRGB is closed, starting it again…"
+                : !st.openrgb_connected                 ? L"Restarting: OpenRGB is starting…"
+                                                        : L"Restarting: OpenRGB is back, looking for its devices…";
+        else if (just_ended && failed)
+            st.openrgb_status = L"OpenRGB did not come back. Start it yourself, or try again.";
+        else if (just_ended && st.openrgb_connected)
+            st.openrgb_status = L"Restart complete: " + std::to_wstring(orgb_count.load()) + L" devices";
         else if (st.openrgb_unresponsive)
             st.openrgb_status = L"OpenRGB stopped responding";
         else if (st.openrgb_connected)
@@ -3434,6 +3473,8 @@ bool Engine::Impl::RestartOpenRGB()
         if (ok) {
             std::lock_guard lock(mutex);
             openrgb_restarting = true;
+            restart_started = GetTickCount64();
+            restart_saw_down = false;
             reconnect = true;
         }
         cond.notify_all();
@@ -3453,8 +3494,11 @@ bool Engine::Impl::RestartOpenRGB()
     {
         std::lock_guard lock(mutex);
         reconnect = true;
-        if (ok)
+        if (ok) {
             openrgb_restarting = true;
+            restart_started = GetTickCount64();
+            restart_saw_down = true; // (Lightswitch's own copy was stopped just now)
+        }
     }
     cond.notify_all();
     return ok;
