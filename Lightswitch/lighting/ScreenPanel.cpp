@@ -1667,12 +1667,12 @@ struct Panel::Impl
             cpu_row2.push_back({ ghz(cpu_max_mhz), L"Max" });
         std::vector<Tile> tiles = {
             { L"CPU", cpu_name, { { pct(cpu.percent), L"Load" }, { deg(cpu_temp), L"Temp" } }, cpu_row2, cpu.percent, cpu_usage,
-              D2D1::ColorF(0.33f, 0.64f, 1.0f), false, thread_bars },
+              D2D1::ColorF(1.0f, 0.62f, 0.3f), false, thread_bars },
             { L"GPU", gpu_name, { { pct(gpu.utilization), L"Load" }, { deg(gpu.temperature), L"Temp" } },
               { { ghz(gpu.core_mhz), L"Core" }, { gpu.memory_is_data_rate ? gbps(gpu.memory_mhz) : mhz(gpu.memory_mhz), L"Memory" } }, vram_pct, vram_usage,
-              D2D1::ColorF(1.0f, 0.62f, 0.3f) },
+              D2D1::ColorF(0.45f, 0.88f, 0.52f) },
             { L"RAM", ram_name, { { pct(ram_pct), L"Load" }, { deg(ram_temp), L"Temp" } }, { { mts(ram_clock), L"Speed" } }, ram_pct,
-              ram_usage, D2D1::ColorF(0.45f, 0.88f, 0.52f) },
+              ram_usage, D2D1::ColorF(0.33f, 0.64f, 1.0f) },
             { L"NET", net_name, { { NetMeter::Rate(net.up_bps), L"Up" }, { NetMeter::Rate(net.down_bps), L"Down" } }, {},
               -1, L"", D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
         };
@@ -2031,69 +2031,44 @@ struct Panel::Impl
         };
         /* The sizes must not follow the readings: "100%" is wider than "9%", "174 kb/s" than
          * "5 kb/s", and a size worked out from what a place shows right now grows and shrinks by
-         * a point or two from one picture to the next. Each place is measured with the widest text
-         * it is expected to show instead (and with what it shows, should that ever be wider). */
+         * a point or two from one picture to the next. The loads, temperatures and rates are
+         * measured with the usual widest reading instead (two digits), which gives the large
+         * size at all times; a reading wider than that ("100%", "174 kb/s") is drawn narrower
+         * below, at the same height. The other kinds are measured with their own text, digits
+         * as the widest digit, so "1" against "8" makes no difference. */
         auto eights = [](std::wstring s) {
             for (wchar_t& c : s)
                 if (c >= L'0' && c <= L'9')
                     c = L'8';
             return s;
         };
-        // (every number at least two digits before its decimal point: "9:41" as "88:88", "9.8 of 64 GB" as "88.8 of 88 GB")
-        auto padded = [](const std::wstring& s) {
-            std::wstring o;
-            for (size_t i = 0; i < s.size();) {
-                if (s[i] < L'0' || s[i] > L'9') {
-                    o += s[i++];
-                    continue;
-                }
-                size_t end = i;
-                while (end < s.size() && s[end] >= L'0' && s[end] <= L'9')
-                    end++;
-                bool fraction = i > 0 && s[i - 1] == L'.';
-                o.append(fraction ? end - i : std::max<size_t>(2, end - i), L'8');
-                i = end;
-            }
-            return o;
-        };
-        auto widest = [&](const Item& it) {
+        auto steady = [](Kind k) { return k == KindBig || k == KindRate; };
+        auto usual = [&](const Item& it) {
             Item w = it;
             switch (it.kind) {
-            case KindBig: // a load or a temperature: up to three digits and its sign
-                w.text = L"888" + (it.text.empty() || it.text == L"--" || (it.text.back() >= L'0' && it.text.back() <= L'9')
-                                       ? std::wstring(L"%")
-                                       : std::wstring(1, it.text.back()));
+            case KindBig: // a load or a temperature: two digits and its sign
+                w.text = L"88" + (it.text.empty() || it.text == L"--" || (it.text.back() >= L'0' && it.text.back() <= L'9')
+                                      ? std::wstring(L"%")
+                                      : std::wstring(1, it.text.back()));
                 break;
-            case KindRate: // "↓ 174" with "kb/s" or "Mb/s" after it
-                w.text = it.text.substr(0, std::min<size_t>(2, it.text.size())) + L"888";
+            case KindRate: // "↓ 11" with "Mb/s" after it
+                w.text = it.text.substr(0, std::min<size_t>(2, it.text.size())) + L"88";
                 if (!it.qualifier.empty())
                     w.qualifier = L" Mb/s";
                 break;
-            case KindClock:
-                w.text = eights(it.text);
-                break;
-            case KindTime:
-                w.text = padded(it.text);
-                break;
-            case KindUsage:
-                // (the network tile's peak line has two rates in it)
-                w.text = it.text.rfind(L"Peak", 0) == 0 ? L"Peak  ↓ 888 Mb/s  |  ↑ 888 Mb/s" : padded(it.text);
-                break;
             default:
+                w.text = eights(it.text);
                 break;
             }
             return w;
         };
         for (const Item& it : items) {
-            for (const Item& probe : { it, widest(it) }) {
-                float w = 0, h = 0;
-                if (!measure(probe, styles[it.kind].size, w, h))
-                    continue;
-                float scale = std::min((it.rect.right - it.rect.left) * 0.96f / std::max(w, 1.f),
-                                       (it.rect.bottom - it.rect.top) / std::max(h, 1.f));
-                if (scale < 1.f)
-                    sizes[it.kind] = std::min(sizes[it.kind], std::max(11.f, std::floor(styles[it.kind].size * scale)));
-            }
+            float w = 0, h = 0;
+            if (!measure(usual(it), styles[it.kind].size, w, h))
+                continue;
+            float scale = std::min((it.rect.right - it.rect.left) * 0.96f / std::max(w, 1.f), (it.rect.bottom - it.rect.top) / std::max(h, 1.f));
+            if (scale < 1.f)
+                sizes[it.kind] = std::min(sizes[it.kind], std::max(11.f, std::floor(styles[it.kind].size * scale)));
         }
         // Network speeds aim at the big-number size but fit their own cell: a wide "174 kb/s"
         // must never shrink the load and temperature numbers of the other tiles
@@ -2106,8 +2081,12 @@ struct Panel::Impl
         std::vector<ID2D1SolidColorBrush*> span_brushes; // kept until the layouts are drawn
         std::map<int, float> baselines;                  // baseline_link -> baseline y
         for (const Item& it : items) {
+            // A reading wider than its place at the steady size: the same height, drawn narrower
+            float place_w = it.rect.right - it.rect.left, squeeze = 1.f, need_w = 0, need_h = 0;
+            if (steady(it.kind) && measure(it, sizes[it.kind], need_w, need_h) && need_w > place_w)
+                squeeze = place_w / need_w;
             Com<IDWriteTextLayout> layout;
-            if (!layout_for(it, sizes[it.kind], it.rect.right - it.rect.left, it.rect.bottom - it.rect.top, layout))
+            if (!layout_for(it, sizes[it.kind], place_w / squeeze, it.rect.bottom - it.rect.top, layout))
                 continue;
             auto colour_range = [&](UINT32 start, UINT32 length, D2D1_COLOR_F c) {
                 ID2D1SolidColorBrush* b = nullptr;
@@ -2138,7 +2117,13 @@ struct Panel::Impl
                 }
             }
             brush->SetColor(it.color);
+            D2D1_MATRIX_3X2_F before;
+            rt->GetTransform(&before);
+            if (squeeze < 1.f)
+                rt->SetTransform(D2D1::Matrix3x2F::Scale(squeeze, 1.f, D2D1::Point2F(it.rect.left, 0)) * before);
             rt->DrawTextLayout(at, layout.p, brush.p, it.baseline_link >= 0 ? D2D1_DRAW_TEXT_OPTIONS_NONE : D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            if (squeeze < 1.f)
+                rt->SetTransform(before);
         }
         for (auto* b : span_brushes)
             b->Release();
