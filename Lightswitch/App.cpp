@@ -185,6 +185,7 @@ void Controller::BuildFlyout()
     };
     on.pick_screen_picture = [this] { PostMessageW(window, WM_COMMAND, CMD_SCREEN_PICTURE, 0); };
     on.pick_screen_background = [this] { PostMessageW(window, WM_COMMAND, CMD_SCREEN_BACKGROUND, 0); };
+    on.open_screen_stats = [this] { PostMessageW(window, WM_COMMAND, CMD_SCREEN_STATS, 0); };
     on.return_focus = [this] { tray.ReturnFocus(); };
     flyout = std::make_unique<Flyout>(*brightness, lighting.get(), std::move(on));
     flyout->SetHdrState(hdr.Current(), false);
@@ -507,6 +508,11 @@ void Controller::Command(UINT id)
             else
                 lighting_setup::PickScreenBackground(window, *lighting);
         }
+        break;
+    case CMD_SCREEN_STATS:
+        hide_flyout();
+        if (lighting)
+            lighting_setup::stats_options::Show(window, *lighting);
         break;
     case CMD_SELFTEST:
         hide_flyout();

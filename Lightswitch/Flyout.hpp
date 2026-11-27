@@ -31,9 +31,10 @@ public:
         std::function<void()> open_lighting_setup;
         /// A zone's "number of LEDs" or "split" was chosen: the devices window, at that zone
         std::function<void(const std::string& zone_key, bool split)> zone_setup;
-        /// "Picture…" / "Background…" for the Universal Screen clicked (the flyout hides first)
+        /// "Picture…" / "Background…" / "Stats page…" for the Universal Screen clicked (the flyout hides first)
         std::function<void()> pick_screen_picture;
         std::function<void()> pick_screen_background;
+        std::function<void()> open_screen_stats;
         /// Esc closed the flyout: give the keyboard focus back to the notification area
         std::function<void()> return_focus;
     };
@@ -62,11 +63,11 @@ public:
     void OnThemeChanged();
     /// Lighting engine reports changed devices/status
     void OnLightingChanged();
-    /// Design aid: show the Universal Screen section with a sample state, whatever the engine says
     /// Design aid: open every group on the Lighting page
     void PreviewLightingExpanded(bool expanded);
+    /// Design aid: show the Screen tab with a sample state, whatever the engine says
     void PreviewScreenSection();
-    /// 0 = displays page, 1 = lighting page
+    /// 0 = displays page, 1 = lighting page, 2 = Universal Screen page (only while there is one)
     void SetTab(int tab);
     int GetTab() const;
 

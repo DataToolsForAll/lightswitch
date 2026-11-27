@@ -21,6 +21,10 @@ bool PickScreenPicture(HWND owner, lighting::Engine& engine);
 /// File dialog and crop picker for the stats page's background; when one is chosen the
 /// screen switches to the stats page. True when the setting changed.
 bool PickScreenBackground(HWND owner, lighting::Engine& engine);
+namespace stats_options {
+/// The stats page's options window (tiles, their order, clock, colour), owned by `owner`
+void Show(HWND owner, lighting::Engine& engine);
+}
 } // namespace lighting_setup
 
 #endif // LIGHTINGSETUP_HPP_

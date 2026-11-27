@@ -363,6 +363,9 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     flyout.OnLightingChanged();
     flyout.PreviewScreenSection();
     bool ok = flyout.RenderPreview((dir + L"\\flyout-display.png").c_str(), 144, true);
+    flyout.SetTab(2);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-screen.png").c_str(), 144, true);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-screen-light.png").c_str(), 144, false);
     flyout.SetTab(1);
     // This PC, as found (read only)
     ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-dark.png").c_str(), 144, true);

@@ -118,10 +118,13 @@ enum class Target
     NightLight,       // display page: the Night light switch
     Settings,
     OpenRGB,          // bottom bar: start / restart OpenRGB
-    ScreenMode,       // display page: Off / Picture / Stats (index = mode)
-    ScreenPicture,    // display page: "Picture…"
-    ScreenBackground, // display page: "Background…"
-    Tab,              // the Display / Lighting tabs (index = tab)
+    ScreenMode,       // screen page: Off / Picture / Stats (index = mode)
+    ScreenPicture,    // screen page: "Picture…"
+    ScreenBackground, // screen page: "Background…"
+    ScreenStats,      // screen page: "Stats page…"
+    ScreenRotation,   // screen page: the rotation (index -1 / 1 = the arrows, 0 = its name)
+    ScreenBacklight,  // screen page: the LCD's backlight slider
+    Tab,              // the Display / Lighting / Screen tabs (index = tab)
     Panel,            // a control on the Lighting page (index = its place in the page's focus order)
 };
 
@@ -185,9 +188,9 @@ struct Flyout::Impl
     // Lighting page
     lighting::Engine* lighting = nullptr;
     std::unique_ptr<LightingPanel> panel;
-    int tab = 0;                 // 0 = displays, 1 = lighting
+    int tab = 0;                 // 0 = displays, 1 = lighting, 2 = Universal Screen
     int tab_hover = -1;
-    D2D1_RECT_F tab_rects[2] {};
+    D2D1_RECT_F tab_rects[3] {};
     float viewport_top = 0.f;
     float viewport_height = 0.f;
     float panel_height = 0.f;
@@ -216,10 +219,12 @@ struct Flyout::Impl
     D2D1_RECT_F night_rect {};
     D2D1_RECT_F night_toggle_rect {};
 
-    // Universal Screen section of the display page, and the lighting buttons of the bottom bar
+    // The Universal Screen's tab, and the lighting buttons of the bottom bar
     bool show_screen = false;
     bool preview_screen = false; // sample state for the design preview
     int screen_mode = 0;
+    int screen_rotation = 0;
+    int screen_backlight = 0;
     std::wstring screen_status;
     bool openrgb_installed = false;
     bool openrgb_service = false;
@@ -232,6 +237,13 @@ struct Flyout::Impl
     D2D1_RECT_F screen_mode_rects[3] {};
     D2D1_RECT_F screen_picture_rect {};
     D2D1_RECT_F screen_background_rect {};
+    D2D1_RECT_F screen_stats_rect {};
+    D2D1_RECT_F screen_rotation_row {};
+    D2D1_RECT_F screen_rotation_rects[3] {}; // left arrow, name, right arrow
+    D2D1_RECT_F screen_backlight_row {};
+    float backlight_x0 = 0, backlight_x1 = 0; // its rail
+    bool backlight_drag = false;
+    float backlight_thumb = 6.f;
     D2D1_RECT_F openrgb_rect {};
 
     // Layout
@@ -474,7 +486,7 @@ struct Flyout::Impl
 
     std::wstring TipAt(float x, float y) const
     {
-        if (dragging >= 0 || panel_capture)
+        if (dragging >= 0 || backlight_drag || panel_capture)
             return {};
         if (panel && tab == 1 && InViewport(y))
             return panel->TipAt(x, PanelY(y));
@@ -548,8 +560,8 @@ struct Flyout::Impl
         return {};
     }
 
-    /// What the lighting engine knows that the display page and the bottom bar show; true
-    /// when the layout changes (the screen section comes or goes, a button's text changes)
+    /// What the lighting engine knows that the Screen tab and the bottom bar show; true
+    /// when the layout changes (the Screen tab comes or goes, a button's text changes)
     bool ReadLightingState()
     {
         if (!lighting)
@@ -561,12 +573,21 @@ struct Flyout::Impl
         openrgb_restartable = restartable;
         openrgb_restarting = st.openrgb_restarting;
         if (preview_screen)
-            return changed; // (--render-flyout: the screen section is staged)
+            return changed; // (--render-flyout: the Screen tab is staged)
         auto scr = lighting->GetScreen();
         bool new_show = st.screen_lcd || scr.mode != screen::Mode::Off;
         changed |= new_show != show_screen;
         show_screen = new_show;
+        if (!show_screen && tab == 2) {
+            // The screen has gone: back to the displays
+            tab = 0;
+            focus = -1;
+            hover = {};
+            backlight_drag = false;
+        }
         screen_mode = int(scr.mode);
+        screen_rotation = int(scr.rotation);
+        screen_backlight = lighting->GetScreenBacklight();
         screen_status = st.screen_status;
         openrgb_installed = st.openrgb_installed;
         openrgb_service = st.openrgb_service;
@@ -646,7 +667,7 @@ struct Flyout::Impl
          * displays), the page would push the HDR switch and the menu button off screen: then
          * one "All displays" slider is shown instead. */
         float needed = pad_top + state.size() * (header_height + slider_row_height + item_gap) + pad_bottom
-            + (panel ? tab_bar_height : 0.f) + footer_height + (show_screen ? 70.f : 0.f)
+            + (panel ? tab_bar_height : 0.f) + footer_height
             + (night_supported ? item_gap + night_light_height : 0.f);
         bool combine = linked || needed > max_height;
         if (combine && state.size() > 1) {
@@ -748,8 +769,9 @@ struct Flyout::Impl
         float right = flyout_width - pad_x;
         float y = pad_top;
         float below = (panel ? tab_bar_height : 0.f) + footer_height; // under the content
-        bool screen_section = tab == 0 && show_screen && lighting;
-        if (tab == 1 && panel) {
+        if (ScreenTabShown()) {
+            LayoutScreenTab(y, right);
+        } else if (tab == 1 && panel) {
             y = 0.f;
             panel_height = panel->Layout(flyout_width);
             viewport_top = 0.f;
@@ -785,28 +807,14 @@ struct Flyout::Impl
             night_rect = {};
             night_toggle_rect = {};
         }
-        if (screen_section) {
-            // Universal Screen: header like a display's, then Off / Picture / Stats and the two pickers
-            y += item_gap;
-            screen_header = D2D1::RectF(pad_x, y, right, y + header_height);
-            y += header_height + 6.f;
-            float bg_w = MeasureText(L"Background…", fmt_small, 300.f) + 22.f;
-            float pic_w = MeasureText(L"Picture…", fmt_small, 300.f) + 22.f;
-            screen_background_rect = D2D1::RectF(right - bg_w, y, right, y + control_height);
-            screen_picture_rect = D2D1::RectF(screen_background_rect.left - 8.f - pic_w, y, screen_background_rect.left - 8.f,
-                                              y + control_height);
-            float seg_w = (screen_picture_rect.left - 12.f - pad_x) / 3;
-            for (int i = 0; i < 3; i++)
-                screen_mode_rects[i] = D2D1::RectF(pad_x + i * seg_w, y, pad_x + (i + 1) * seg_w, y + control_height);
-            y += control_height;
-        }
         if (tab != 1 || !panel)
             y += pad_bottom;
         if (panel) {
-            float tab_w = (flyout_width - 2 * pad_x) / 2;
+            int tabs = TabCount();
+            float tab_w = (flyout_width - 2 * pad_x) / tabs;
             float ty = y + (tab_bar_height - control_height) / 2;
-            for (int i = 0; i < 2; i++)
-                tab_rects[i] = D2D1::RectF(pad_x + i * tab_w, ty, pad_x + (i + 1) * tab_w, ty + control_height);
+            for (int i = 0; i < 3; i++)
+                tab_rects[i] = i < tabs ? D2D1::RectF(pad_x + i * tab_w, ty, pad_x + (i + 1) * tab_w, ty + control_height) : D2D1_RECT_F {};
             y += tab_bar_height;
         }
         footer_top = y;
@@ -833,6 +841,35 @@ struct Flyout::Impl
         float toggle_left = pad_x + label_w + 12.f;
         toggle_rect = D2D1::RectF(toggle_left, footer_center - toggle_height / 2, toggle_left + toggle_width,
                                   footer_center + toggle_height / 2);
+    }
+
+    /* The Screen tab: the header like a display's, Off / Picture / Stats, the three pickers in one
+     * row, then rotation and backlight, each with its name at the left like "Built-in mode" on the
+     * Lighting page */
+    void LayoutScreenTab(float& y, float right)
+    {
+        constexpr float label_w = 90.f; // where the rotation and the backlight start
+        screen_header = D2D1::RectF(pad_x, y, right, y + header_height);
+        y += header_height + 6.f;
+        float seg_w = (right - pad_x) / 3;
+        for (int i = 0; i < 3; i++)
+            screen_mode_rects[i] = D2D1::RectF(pad_x + i * seg_w, y, pad_x + (i + 1) * seg_w, y + control_height);
+        y += control_height + item_gap;
+        float button_w = (right - pad_x - 2 * 8.f) / 3;
+        screen_picture_rect = D2D1::RectF(pad_x, y, pad_x + button_w, y + control_height);
+        screen_background_rect = D2D1::RectF(screen_picture_rect.right + 8.f, y, screen_picture_rect.right + 8.f + button_w, y + control_height);
+        screen_stats_rect = D2D1::RectF(right - button_w, y, right, y + control_height);
+        y += control_height + item_gap;
+        screen_rotation_row = D2D1::RectF(pad_x, y, right, y + control_height);
+        float cy = y + control_height / 2;
+        screen_rotation_rects[0] = D2D1::RectF(pad_x + label_w, cy - 12.f, pad_x + label_w + 24.f, cy + 12.f);
+        screen_rotation_rects[1] = D2D1::RectF(pad_x + label_w + 26.f, y, right - 28.f, y + control_height);
+        screen_rotation_rects[2] = D2D1::RectF(right - 24.f, cy - 12.f, right, cy + 12.f);
+        y += control_height + item_gap;
+        screen_backlight_row = D2D1::RectF(pad_x, y, right, y + slider_row_height);
+        backlight_x0 = pad_x + label_w + thumb_outer_radius;
+        backlight_x1 = right - 44.f - thumb_outer_radius;
+        y += slider_row_height;
     }
 
     void Relayout()
@@ -867,13 +904,14 @@ struct Flyout::Impl
         if (!panel)
             return;
         UiContext ui = MakeUiContext();
-        auto track = D2D1::RectF(tab_rects[0].left, tab_rects[0].top, tab_rects[1].right, tab_rects[1].bottom);
+        int tabs = TabCount();
+        auto track = D2D1::RectF(tab_rects[0].left, tab_rects[0].top, tab_rects[tabs - 1].right, tab_rects[tabs - 1].bottom);
         ui.FillRound(track, 6.f, colors.control_fill);
         static const wchar_t* labels[2] = { L"\uE706  Display", L"\uEA80  Lighting" };
-        static const wchar_t* icons[2] = { L"\uE706", L"\uEA80" };
-        static const wchar_t* texts[2] = { L"Display", L"Lighting" };
+        static const wchar_t* icons[3] = { L"\uE706", L"\uEA80", glyph_monitor };
+        static const wchar_t* texts[3] = { L"Display", L"Lighting", L"Screen" };
         (void)labels;
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < tabs; i++) {
             auto r = D2D1::RectF(tab_rects[i].left + 2.f, tab_rects[i].top + 2.f, tab_rects[i].right - 2.f, tab_rects[i].bottom - 2.f);
             if (tab == i)
                 ui.FillRound(r, 5.f, colors.card.a > 0.f ? colors.thumb : colors.background);
@@ -933,7 +971,7 @@ struct Flyout::Impl
 
     void SetTab(int new_tab)
     {
-        if (!panel || new_tab == tab)
+        if (!panel || new_tab == tab || new_tab < 0 || new_tab >= TabCount())
             return;
         tab = new_tab;
         scroll = 0.f;
@@ -953,7 +991,9 @@ struct Flyout::Impl
         return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
     }
 
-    bool ScreenSectionShown() const { return tab == 0 && show_screen && lighting; }
+    /// The Screen tab is there only while there is a screen (and so a lighting engine)
+    int TabCount() const { return !panel ? 0 : show_screen ? 3 : 2; }
+    bool ScreenTabShown() const { return tab == 2 && panel && show_screen; }
     bool NightLightShown() const { return tab == 0 && night_supported; }
 
     static D2D1_RECT_F ToggleHitRect(D2D1_RECT_F r)
@@ -971,7 +1011,7 @@ struct Flyout::Impl
             if (Contains(SliderHitRect(items[i]), x, y))
                 return { Target::Slider, static_cast<int>(i) };
         }
-        if (ScreenSectionShown()) {
+        if (ScreenTabShown()) {
             for (int i = 0; i < 3; i++)
                 if (Contains(screen_mode_rects[i], x, y))
                     return { Target::ScreenMode, i };
@@ -979,6 +1019,14 @@ struct Flyout::Impl
                 return { Target::ScreenPicture, -1 };
             if (Contains(screen_background_rect, x, y))
                 return { Target::ScreenBackground, -1 };
+            if (Contains(screen_stats_rect, x, y))
+                return { Target::ScreenStats, -1 };
+            for (int i = 0; i < 3; i++)
+                if (Contains(screen_rotation_rects[i], x, y))
+                    return { Target::ScreenRotation, i - 1 };
+            if (Contains(D2D1::RectF(backlight_x0 - thumb_outer_radius - 4.f, screen_backlight_row.top,
+                                     backlight_x1 + thumb_outer_radius + 4.f, screen_backlight_row.bottom), x, y))
+                return { Target::ScreenBacklight, -1 };
         }
         if (NightLightShown() && Contains(ToggleHitRect(night_toggle_rect), x, y))
             return { Target::NightLight, -1 };
@@ -991,13 +1039,13 @@ struct Flyout::Impl
         return {};
     }
 
-    // Focus order: enabled sliders, Night light, the screen controls, toggle, the bottom bar's buttons
+    // Focus order: the tabs, enabled sliders, Night light (or the page's controls), toggle, the bottom bar's buttons
     std::vector<HitResult> FocusOrder() const
     {
         std::vector<HitResult> order;
         if (panel) {
-            order.push_back({ Target::Tab, 0 });
-            order.push_back({ Target::Tab, 1 });
+            for (int i = 0; i < TabCount(); i++)
+                order.push_back({ Target::Tab, i });
             // The Lighting page's own controls, in the order they are on the page
             for (int i = 0; tab == 1 && i < panel->FocusCount(); i++)
                 order.push_back({ Target::Panel, i });
@@ -1008,11 +1056,15 @@ struct Flyout::Impl
         }
         if (NightLightShown())
             order.push_back({ Target::NightLight, -1 });
-        if (ScreenSectionShown()) {
+        if (ScreenTabShown()) {
             for (int i = 0; i < 3; i++)
                 order.push_back({ Target::ScreenMode, i });
-            order.push_back({ Target::ScreenPicture, -1 });
-            order.push_back({ Target::ScreenBackground, -1 });
+            // (a greyed picker is skipped, like a disabled slider)
+            for (Target t : { Target::ScreenPicture, Target::ScreenBackground, Target::ScreenStats })
+                if (Enabled({ t, -1 }))
+                    order.push_back({ t, -1 });
+            order.push_back({ Target::ScreenRotation, 0 }); // (the arrows are the same stop: Left and Right)
+            order.push_back({ Target::ScreenBacklight, -1 });
         }
         if (hdr_state != hdrctl::State::Unavailable)
             order.push_back({ Target::Toggle, -1 });
@@ -1030,6 +1082,10 @@ struct Flyout::Impl
         case Target::Toggle: return hdr_state != hdrctl::State::Unavailable && !hdr_switching;
         case Target::NightLight: return NightLightShown();
         case Target::OpenRGB: return lighting && openrgb_restartable && !openrgb_restarting;
+        // The pickers for the other modes are greyed
+        case Target::ScreenPicture: return screen_mode == int(screen::Mode::Picture);
+        case Target::ScreenBackground:
+        case Target::ScreenStats: return screen_mode == int(screen::Mode::Stats);
         case Target::None: return false;
         default: return true;
         }
@@ -1048,7 +1104,40 @@ struct Flyout::Impl
         scr.mode = screen::Mode(mode);
         lighting->SetScreen(scr);
         screen_mode = mode;
+        // The pickers in the focus order change with the mode; the mode buttons stay where they are
+        int focus_count = FocusCount();
+        if (focus >= focus_count)
+            focus = focus_count - 1;
         Invalidate();
+    }
+
+    /// One step through the four rotations, round and round
+    void StepScreenRotation(int delta)
+    {
+        if (!lighting)
+            return;
+        constexpr int count = int(screen::Rotation::UpsideDown) + 1;
+        auto scr = lighting->GetScreen();
+        scr.rotation = screen::Rotation(((int(scr.rotation) + (delta < 0 ? -1 : 1)) % count + count) % count);
+        lighting->SetScreen(scr);
+        screen_rotation = int(scr.rotation);
+        Invalidate();
+    }
+
+    void SetScreenBacklight(int value)
+    {
+        value = std::clamp(value, 0, 100);
+        if (!lighting || value == screen_backlight)
+            return;
+        screen_backlight = value;
+        lighting->SetScreenBacklight(value);
+        Invalidate();
+    }
+
+    int BacklightFromX(float x) const
+    {
+        float t = (x - backlight_x0) / std::max(1.f, backlight_x1 - backlight_x0);
+        return static_cast<int>(std::lround(std::clamp(t, 0.f, 1.f) * 100.f));
     }
 
     /// A click or Enter on a control
@@ -1079,6 +1168,14 @@ struct Flyout::Impl
         case Target::ScreenBackground:
             if (callbacks.pick_screen_background)
                 callbacks.pick_screen_background();
+            break;
+        case Target::ScreenStats:
+            if (callbacks.open_screen_stats)
+                callbacks.open_screen_stats();
+            break;
+        case Target::ScreenRotation:
+            // The name steps forwards, like the built-in modes on the Lighting page
+            StepScreenRotation(hit.index < 0 ? -1 : 1);
             break;
         case Target::Panel:
             if (panel)
@@ -1290,6 +1387,7 @@ struct Flyout::Impl
                 approach(item.shown_value, static_cast<float>(item.value), 0.05f);
         }
 
+        approach(backlight_thumb, backlight_drag ? 5.f : hover.target == Target::ScreenBacklight ? 7.f : 6.f);
         approach(toggle_pos, hdr_state == hdrctl::State::On ? 1.f : 0.f, 0.002f);
         float knob_target = 12.f;
         if (pressed.target == Target::Toggle)
@@ -1573,8 +1671,8 @@ struct Flyout::Impl
             DrawFocusRect(r, 4.f);
     }
 
-    /// The Universal Screen section of the display page
-    void DrawScreenSection()
+    /// The Screen tab
+    void DrawScreenTab()
     {
         const auto& c = colors;
         auto icon_rect = D2D1::RectF(screen_header.left, screen_header.top, screen_header.left + 20.f, screen_header.bottom);
@@ -1606,6 +1704,38 @@ struct Flyout::Impl
         }
         DrawButton(screen_picture_rect, L"Picture…", { Target::ScreenPicture, -1 });
         DrawButton(screen_background_rect, L"Background…", { Target::ScreenBackground, -1 });
+        DrawButton(screen_stats_rect, L"Stats page…", { Target::ScreenStats, -1 });
+
+        // Rotation: its name between two arrows
+        DrawRowLabel(L"Rotation", screen_rotation_row, screen_rotation_rects[0].left - 6.f);
+        for (int i = 0; i < 3; i++) {
+            HitResult self { Target::ScreenRotation, i - 1 };
+            ui.ButtonBack(screen_rotation_rects[i], hover == self, pressed == self);
+        }
+        DrawTextIn(L"", fmt_icon_small, screen_rotation_rects[0], c.text_secondary);
+        DrawTextIn(L"", fmt_icon_small, screen_rotation_rects[2], c.text_secondary);
+        DrawTextIn(screen::RotationName(screen::Rotation(screen_rotation)), fmt_small, screen_rotation_rects[1], c.text);
+        if (show_focus && FocusTarget() == HitResult { Target::ScreenRotation, 0 })
+            DrawFocusRect(screen_rotation_rects[1], 4.f);
+
+        // Backlight: a slider and its value, like a display's brightness
+        DrawRowLabel(L"Backlight", screen_backlight_row, backlight_x0 - thumb_outer_radius - 6.f);
+        float cy = (screen_backlight_row.top + screen_backlight_row.bottom) / 2;
+        ui.Slider(backlight_x0, backlight_x1, cy, screen_backlight / 100.f, true, backlight_thumb);
+        auto value_rect = D2D1::RectF(screen_backlight_row.right - 36.f, screen_backlight_row.top, screen_backlight_row.right,
+                                      screen_backlight_row.bottom);
+        DrawTextIn(std::to_wstring(screen_backlight), fmt_value, value_rect, c.text);
+        if (show_focus && FocusTarget() == HitResult { Target::ScreenBacklight, -1 })
+            DrawFocusRect(D2D1::RectF(backlight_x0 - thumb_outer_radius, cy - thumb_outer_radius - 4.f,
+                                      backlight_x1 + thumb_outer_radius, cy + thumb_outer_radius + 4.f),
+                          6.f);
+    }
+
+    /// A row's name at its left, in the caption's size (fmt_caption is right aligned: measured and placed)
+    void DrawRowLabel(const std::wstring& text, const D2D1_RECT_F& row, float right)
+    {
+        float w = std::min(MeasureText(text, fmt_caption, flyout_width) + 1.f, right - row.left);
+        DrawTextIn(text, fmt_caption, D2D1::RectF(row.left, row.top, row.left + w, row.bottom), colors.text_secondary);
     }
 
     void Draw()
@@ -1619,7 +1749,9 @@ struct Flyout::Impl
         }
 
         DrawTabs();
-        if (tab == 1 && panel) {
+        if (ScreenTabShown()) {
+            DrawScreenTab();
+        } else if (tab == 1 && panel) {
             DrawPanel();
         } else if (items.empty()) {
             DrawTextIn(ui_text::Get(ready ? TXT_NO_DISPLAYS : TXT_DETECTING), fmt_message, message_rect, colors.text_secondary);
@@ -1629,8 +1761,6 @@ struct Flyout::Impl
         }
         if (NightLightShown())
             DrawNightLight();
-        if (ScreenSectionShown())
-            DrawScreenSection();
         DrawFooter();
 
         if (!is_win11 && colors.fill_background) {
@@ -1769,9 +1899,13 @@ struct Flyout::Impl
             SetValue(dragging, ValueFromX(items[dragging], pt.x));
             return;
         }
+        if (backlight_drag) {
+            SetScreenBacklight(BacklightFromX(pt.x));
+            return;
+        }
         // Tabs
         int new_tab_hover = -1;
-        for (int i = 0; panel && i < 2; i++)
+        for (int i = 0; i < TabCount(); i++)
             if (UiContains(tab_rects[i], pt.x, pt.y))
                 new_tab_hover = i;
         if (new_tab_hover != tab_hover) {
@@ -1802,14 +1936,14 @@ struct Flyout::Impl
         }
         if (panel && !panel_capture)
             panel->MouseLeave();
-        if (dragging < 0)
+        if (dragging < 0 && !backlight_drag)
             SetHover({});
     }
 
     void OnLButtonDown(LPARAM lParam)
     {
         auto pt = ToDips(lParam);
-        for (int i = 0; panel && i < 2; i++) {
+        for (int i = 0; i < TabCount(); i++) {
             if (UiContains(tab_rects[i], pt.x, pt.y)) {
                 SetTab(i);
                 return;
@@ -1832,6 +1966,15 @@ struct Flyout::Impl
             SetCapture(hwnd());
             SetValue(hit.index, ValueFromX(items[hit.index], pt.x));
             // Move keyboard focus to this slider
+            auto order = FocusOrder();
+            for (size_t i = 0; i < order.size(); i++)
+                if (order[i] == hit)
+                    focus = static_cast<int>(i);
+        } else if (hit.target == Target::ScreenBacklight) {
+            backlight_drag = true;
+            pressed = hit;
+            SetCapture(hwnd());
+            SetScreenBacklight(BacklightFromX(pt.x));
             auto order = FocusOrder();
             for (size_t i = 0; i < order.size(); i++)
                 if (order[i] == hit)
@@ -1866,13 +2009,14 @@ struct Flyout::Impl
         }
         auto released = pressed;
         pressed = {};
-        bool was_dragging = dragging >= 0;
+        bool was_dragging = dragging >= 0 || backlight_drag;
         dragging = -1;
+        backlight_drag = false;
         if (GetCapture() == hwnd())
             ReleaseCapture();
         if (!was_dragging) {
             auto hit = HitTest(pt.x, pt.y);
-            if (hit == released && released.target != Target::Slider)
+            if (hit == released && released.target != Target::Slider && released.target != Target::ScreenBacklight)
                 Activate(released);
         }
         OnMouseMove(lParam);
@@ -1915,6 +2059,19 @@ struct Flyout::Impl
                 panel->MouseMove(px, PanelY(py));
                 Invalidate();
             }
+            return;
+        }
+        if (ScreenTabShown()) {
+            // The wheel sets the backlight, the page's one slider, in steps of 2
+            wheel_accum += GET_WHEEL_DELTA_WPARAM(wParam);
+            int steps = wheel_accum / WHEEL_DELTA;
+            wheel_accum -= steps * WHEEL_DELTA;
+            if (steps == 0)
+                return;
+            int value = (screen_backlight + steps * 2) / 2 * 2;
+            if (steps < 0 && screen_backlight % 2 != 0)
+                value = screen_backlight / 2 * 2 + (steps + 1) * 2;
+            SetScreenBacklight(value);
             return;
         }
         int index = -1;
@@ -1995,7 +2152,11 @@ struct Flyout::Impl
                 Invalidate();
                 return true;
             }
-            if (ft.target != Target::Slider) {
+            if (ft.target == Target::ScreenRotation && (key == VK_LEFT || key == VK_RIGHT)) {
+                StepScreenRotation(key == VK_LEFT ? -1 : 1);
+                return true;
+            }
+            if (ft.target != Target::Slider && ft.target != Target::ScreenBacklight) {
                 if ((key == VK_UP || key == VK_DOWN) && count > 0) {
                     // Move focus between controls
                     focus = focus < 0 ? 0 : (focus + (key == VK_UP ? count - 1 : 1)) % count;
@@ -2005,8 +2166,9 @@ struct Flyout::Impl
                 return true;
             }
             {
-                auto& item = items[ft.index];
-                int value = item.value;
+                // A display's brightness or the screen's backlight
+                bool backlight = ft.target == Target::ScreenBacklight;
+                int value = backlight ? screen_backlight : items[ft.index].value;
                 switch (key) {
                 case VK_LEFT:
                 case VK_DOWN:
@@ -2029,7 +2191,10 @@ struct Flyout::Impl
                     value = 100;
                     break;
                 }
-                SetValue(ft.index, value);
+                if (backlight)
+                    SetScreenBacklight(value);
+                else
+                    SetValue(ft.index, value);
             }
             return true;
         case VK_APPS:
@@ -2043,7 +2208,7 @@ struct Flyout::Impl
         case VK_SPACE:
         case VK_RETURN:
             show_focus = true;
-            if (ft.target != Target::Slider)
+            if (ft.target != Target::Slider && ft.target != Target::ScreenBacklight)
                 Activate(ft);
             return true;
         }
@@ -2205,6 +2370,7 @@ void Flyout::Hide()
     if (!hwnd || !IsWindowVisible(hwnd))
         return;
     impl->dragging = -1;
+    impl->backlight_drag = false;
     impl->pressed = {};
     impl->sliding = false;
     if (impl->tip_window)
@@ -2262,6 +2428,8 @@ void Flyout::PreviewScreenSection()
     impl->preview_screen = true;
     impl->show_screen = true;
     impl->screen_mode = int(screen::Mode::Stats);
+    impl->screen_rotation = int(screen::Rotation::Right);
+    impl->screen_backlight = 80;
     impl->screen_status = L"Stats on a picture";
     impl->openrgb_installed = true;
     impl->openrgb_service = true;
@@ -2372,6 +2540,7 @@ LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
                 impl->panel->LButtonUp(-1000.f, -1000.f);
             }
             impl->dragging = -1;
+            impl->backlight_drag = false;
             impl->pressed = {};
             impl->StartAnimation();
         }
