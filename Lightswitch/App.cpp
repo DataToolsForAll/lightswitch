@@ -14,6 +14,7 @@
 #include "Modal.hpp"
 #include "Presets.hpp"
 #include "ResourceIds.h"
+#include "SceneTimes.hpp"
 #include "Settings.hpp"
 #include "SettingsFile.hpp"
 #include "ShellRun.hpp"
@@ -57,6 +58,7 @@ enum : UINT_PTR
     kTimerHdrPoll,
     kTimerRedetect,
     kTimerHdrPrograms,
+    kTimerSceneTimes,
 };
 
 /// Two events closer than this are one gesture (a click that closed the flyout, a double Enter)
@@ -80,6 +82,7 @@ private:
     Tray tray;
     HdrWatch hdr;
     hdr_programs::Watcher hdr_for_programs;
+    scene_times::Scheduler scenes_by_time;
     std::unique_ptr<brightness::Service> brightness;
     std::unique_ptr<lighting::Engine> lighting;
     std::unique_ptr<Flyout> flyout;
@@ -117,6 +120,7 @@ private:
     void Command(UINT id);
     void Quit();
     void HotkeyPressed(hotkeys::Action action);
+    void SceneTimeCheck();
 
     void MemoryTemperaturesClicked();
     void SelfTestClicked();
@@ -132,6 +136,7 @@ Controller::Controller(HWND window_)
     , tray({ window_, kMsgTrayIcon, kTimerTrayRetry })
     , hdr({ window_, kMsgHdrSwitched, kTimerHdrSettle, kTimerHdrPoll })
     , hdr_for_programs({ window_, kTimerHdrPrograms })
+    , scenes_by_time({ window_, kTimerSceneTimes })
 {
     modal::SetQuitTarget(window, WM_COMMAND, CMD_QUIT);
     show_flyout_message = RegisterWindowMessageW(app_ids::show_flyout_message);
@@ -143,6 +148,8 @@ Controller::Controller(HWND window_)
     lighting = std::make_unique<lighting::Engine>(window, kMsgLighting);
     BuildFlyout();
     hotkeys::RegisterAll(window);
+    // A rule that came into force while the program wasn't running
+    SceneTimeCheck();
 
     tray.Show(Tooltip());
 
@@ -486,6 +493,11 @@ void Controller::Command(UINT id)
         hide_flyout();
         hdr_programs::Show(window, [this] { hdr_for_programs.ListChanged(); });
         break;
+    case CMD_SCENE_TIMES:
+        hide_flyout();
+        if (lighting)
+            scene_times::Show(window, *lighting, [this] { scenes_by_time.RulesChanged(); });
+        break;
     case CMD_LIGHTING_SETUP:
         hide_flyout();
         if (lighting)
@@ -617,6 +629,16 @@ void Controller::HotkeyPressed(hotkeys::Action action)
     default:
         return;
     }
+    if (flyout)
+        flyout->OnLightingChanged();
+    lighting_setup::Refresh();
+}
+
+/// Scenes by time: a rule that has come into force is applied, and what shows the lighting catches up
+void Controller::SceneTimeCheck()
+{
+    if (!lighting || !scenes_by_time.Check(*lighting))
+        return;
     if (flyout)
         flyout->OnLightingChanged();
     lighting_setup::Refresh();
@@ -813,6 +835,8 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
                 lighting->Resumed();
             suspending = false;
             AwayChanged();
+            // A rule whose time came while the PC slept
+            SceneTimeCheck();
         } else if (wparam == PBT_APMSUSPEND) {
             // Many boards keep the USB ports powered while asleep, and the lights with them.
             // Windows waits a moment for this to return: time for the black frames to go out.
@@ -868,6 +892,9 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             // Switched the same way as the "Use HDR" command, so the flyout and tooltip follow
             if (hdr_for_programs.OnTimer(hdr.Current(), hdr.Switching()) && !ToggleHdr(false))
                 hdr_for_programs.SwitchFinished(false);
+            break;
+        case kTimerSceneTimes:
+            SceneTimeCheck();
             break;
         case kTimerRedetect:
             KillTimer(window, kTimerRedetect);

@@ -26,6 +26,8 @@ add_executable(Lightswitch
                LightingSetup.cpp
                Presets.hpp
                Presets.cpp
+               SceneTimes.hpp
+               SceneTimes.cpp
                ScreenBackground.hpp
                ScreenBackground.cpp
                SelfTest.hpp
