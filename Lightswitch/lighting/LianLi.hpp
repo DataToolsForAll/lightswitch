@@ -67,6 +67,11 @@ struct Presence
 };
 Presence Detect();
 
+/// The device instance id of the USB hub inside the Universal Screen (its ring and LCD hang
+/// on it), for restarting that hub; empty when no screen is known or its hub is not there.
+/// Only reads Windows' device list.
+std::wstring ScreenHubInstanceId();
+
 class Manager
 {
 public:

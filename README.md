@@ -7,7 +7,7 @@ display and your PC's RGB lighting in one place.
   <img src="docs/images/lighting-first-start-dark.png" width="300" alt="The Lighting page on first start: devices grouped by type, every switch off">
   <img src="docs/images/lighting-many-devices-light.png" width="300" alt="The Lighting page in light mode with many devices, a notice about Corsair iCUE and one about Windows Dynamic Lighting">
   <img src="docs/images/display-page-dark.png" width="300" alt="The Display page: a brightness slider per monitor, the Night light switch and the HDR switch">
-  <img src="docs/images/screen-tab-dark.png" width="300" alt="The Screen tab: Off, Picture or Stats, the picture, background and stats page buttons, rotation and backlight">
+  <img src="docs/images/screen-tab-dark.png" width="300" alt="The Screen tab: Off, Picture or Stats, the picture, background and stats page buttons, rotation, backlight and Reconnect">
 </p>
 
 Version 0.9.0 is a beta. It is free and open source under the GPL (version 3 or later).
@@ -147,6 +147,10 @@ picture or GIF; **Background…** for the picture behind the stats page; **Stats
 choose what the stats page shows and in what order, °C or °F, the clock and the colours;
 **Rotation**; and **Backlight**. On the Lighting page, the screen's LCD row has only its
 switch.
+
+If the screen's picture freezes, or the screen is not found, press **Reconnect**: it restarts
+the screen's USB connection, like unplugging its cable and plugging it in again. Windows asks
+for administrator rights for that.
 
 ### The menu
 

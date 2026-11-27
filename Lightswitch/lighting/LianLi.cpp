@@ -1995,6 +1995,38 @@ Presence Detect()
     return p;
 }
 
+std::wstring ScreenHubInstanceId()
+{
+    /* Windows keeps the ring's and the LCD's entries when they are gone, and with them the hub
+     * they were on. The hub has to be the screen's own kind and running: a screen that was
+     * moved to another port has old entries under hubs that are no longer there. */
+    std::wstring found;
+    HDEVINFO set = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_ALLCLASSES);
+    if (set == INVALID_HANDLE_VALUE)
+        return found;
+    std::set<std::wstring> running;
+    std::vector<std::wstring> parents;
+    SP_DEVINFO_DATA info = { sizeof(info) };
+    for (DWORD i = 0; SetupDiEnumDeviceInfo(set, i, &info); i++) {
+        wchar_t id[512] = {};
+        if (!SetupDiGetDeviceInstanceIdW(set, &info, id, 512, nullptr))
+            continue;
+        std::wstring upper = UpperW(id);
+        ULONG status = 0, problem = 0;
+        if (upper.find(screen_hardware_ids[0]) != std::wstring::npos) {
+            if (CM_Get_DevNode_Status(&status, &problem, info.DevInst, 0) == CR_SUCCESS && (status & DN_STARTED))
+                running.insert(upper);
+        } else if (upper.find(screen_hardware_ids[1]) != std::wstring::npos || upper.find(screen_hardware_ids[2]) != std::wstring::npos) {
+            parents.push_back(UsbParentId(set, info));
+        }
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    for (const auto& p : parents)
+        if (running.count(p))
+            found = p;
+    return found;
+}
+
 void Manager::Reconnect()
 {
     hdrlog::Write("Lian Li: closing the USB devices to open them again");

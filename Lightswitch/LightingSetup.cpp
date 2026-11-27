@@ -35,6 +35,7 @@ enum
     ID_REFRESH,
     ID_OPEN_LOG,
     ID_SELFTEST,
+    ID_RECONNECT_SCREEN,
     ID_START_OPENRGB,
     ID_CLOSE,
     ID_STATUS,
@@ -972,6 +973,11 @@ struct Window
         for (const auto& c : st.conflicts)
             text += L"\r\n" + c.app + L" is running: " + c.advice;
         SetWindowTextW(status, text.c_str());
+        // (only where there is a Universal Screen)
+        HWND reconnect = GetDlgItem(hwnd, ID_RECONNECT_SCREEN);
+        ShowWindow(reconnect, st.screen_can_reconnect ? SW_SHOW : SW_HIDE);
+        EnableWindow(reconnect, !st.screen_reconnecting);
+        SetWindowTextW(reconnect, st.screen_reconnecting ? L"Reconnecting…" : L"Reconnect the screen");
         HWND start = GetDlgItem(hwnd, ID_START_OPENRGB);
         SetWindowTextW(start, st.openrgb_restarting                     ? L"Restarting…"
                                   : st.openrgb_service || st.openrgb_ours ? L"Restart OpenRGB"
@@ -1060,6 +1066,7 @@ struct Window
         Child(WC_BUTTONW, L"Rescan", BS_PUSHBUTTON | WS_TABSTOP, ID_REFRESH);
         Child(WC_BUTTONW, L"Open the log", BS_PUSHBUTTON | WS_TABSTOP, ID_OPEN_LOG);
         Child(WC_BUTTONW, L"Run the self-test", BS_PUSHBUTTON | WS_TABSTOP, ID_SELFTEST);
+        Child(WC_BUTTONW, L"Reconnect the screen", BS_PUSHBUTTON | WS_TABSTOP, ID_RECONNECT_SCREEN);
         Child(WC_BUTTONW, L"Close", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_CLOSE);
         Fill();
     }
@@ -1106,6 +1113,8 @@ struct Window
         MoveWindow(GetDlgItem(hwnd, ID_OPEN_LOG), x, y, Scale(110), row, TRUE);
         x += Scale(110) + gap;
         MoveWindow(GetDlgItem(hwnd, ID_SELFTEST), x, y, Scale(130), row, TRUE);
+        x += Scale(130) + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_RECONNECT_SCREEN), x, y, Scale(160), row, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - bw, y, bw, row, TRUE);
     }
 
@@ -1156,6 +1165,10 @@ struct Window
         case ID_START_OPENRGB:
             engine->StartOpenRGB();
             SetTimer(hwnd, 1, 6000, nullptr);
+            break;
+        case ID_RECONNECT_SCREEN:
+            engine->ReconnectScreen();
+            SetTimer(hwnd, 1, 8000, nullptr);
             break;
         case ID_OPEN_LOG:
         case ID_SELFTEST:

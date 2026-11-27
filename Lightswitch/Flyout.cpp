@@ -124,6 +124,7 @@ enum class Target
     ScreenStats,      // screen page: "Stats page…"
     ScreenRotation,   // screen page: the rotation (index -1 / 1 = the arrows, 0 = its name)
     ScreenBacklight,  // screen page: the LCD's backlight slider
+    ScreenReconnect,  // screen page: restart the screen's USB hub (a frozen or lost LCD)
     Tab,              // the Display / Lighting / Screen tabs (index = tab)
     Panel,            // a control on the Lighting page (index = its place in the page's focus order)
 };
@@ -241,6 +242,8 @@ struct Flyout::Impl
     D2D1_RECT_F screen_rotation_row {};
     D2D1_RECT_F screen_rotation_rects[3] {}; // left arrow, name, right arrow
     D2D1_RECT_F screen_backlight_row {};
+    D2D1_RECT_F screen_reconnect_row {}, screen_reconnect_rect {};
+    bool screen_can_reconnect = false, screen_reconnecting = false;
     float backlight_x0 = 0, backlight_x1 = 0; // its rail
     bool backlight_drag = false;
     float backlight_thumb = 6.f;
@@ -495,6 +498,9 @@ struct Flyout::Impl
             return L"Menu: displays, settings, help";
         case Target::Toggle:
             return L"HDR on or off. A middle-click on the tray icon does the same.";
+        case Target::ScreenReconnect:
+            return L"Restarts the screen's USB connection, like unplugging its cable and plugging it in again. "
+                   L"Windows asks for administrator rights.";
         default:
             return {};
         }
@@ -589,6 +595,9 @@ struct Flyout::Impl
         screen_rotation = int(scr.rotation);
         screen_backlight = lighting->GetScreenBacklight();
         screen_status = st.screen_status;
+        changed |= screen_reconnecting != st.screen_reconnecting || screen_can_reconnect != st.screen_can_reconnect;
+        screen_can_reconnect = st.screen_can_reconnect;
+        screen_reconnecting = st.screen_reconnecting;
         openrgb_installed = st.openrgb_installed;
         openrgb_service = st.openrgb_service;
         return changed;
@@ -870,6 +879,11 @@ struct Flyout::Impl
         backlight_x0 = pad_x + label_w + thumb_outer_radius;
         backlight_x1 = right - 44.f - thumb_outer_radius;
         y += slider_row_height;
+        // For a frozen picture: the software's way of unplugging the cable
+        y += 4.f;
+        screen_reconnect_row = D2D1::RectF(pad_x, y, right, y + control_height);
+        screen_reconnect_rect = D2D1::RectF(right - 120.f, y, right, y + control_height);
+        y += control_height;
     }
 
     void Relayout()
@@ -1027,6 +1041,8 @@ struct Flyout::Impl
             if (Contains(D2D1::RectF(backlight_x0 - thumb_outer_radius - 4.f, screen_backlight_row.top,
                                      backlight_x1 + thumb_outer_radius + 4.f, screen_backlight_row.bottom), x, y))
                 return { Target::ScreenBacklight, -1 };
+            if (Contains(screen_reconnect_rect, x, y))
+                return { Target::ScreenReconnect, -1 };
         }
         if (NightLightShown() && Contains(ToggleHitRect(night_toggle_rect), x, y))
             return { Target::NightLight, -1 };
@@ -1065,6 +1081,8 @@ struct Flyout::Impl
                     order.push_back({ t, -1 });
             order.push_back({ Target::ScreenRotation, 0 }); // (the arrows are the same stop: Left and Right)
             order.push_back({ Target::ScreenBacklight, -1 });
+            if (Enabled({ Target::ScreenReconnect, -1 }))
+                order.push_back({ Target::ScreenReconnect, -1 });
         }
         if (hdr_state != hdrctl::State::Unavailable)
             order.push_back({ Target::Toggle, -1 });
@@ -1086,6 +1104,7 @@ struct Flyout::Impl
         case Target::ScreenPicture: return screen_mode == int(screen::Mode::Picture);
         case Target::ScreenBackground:
         case Target::ScreenStats: return screen_mode == int(screen::Mode::Stats);
+        case Target::ScreenReconnect: return lighting && screen_can_reconnect && !screen_reconnecting;
         case Target::None: return false;
         default: return true;
         }
@@ -1172,6 +1191,10 @@ struct Flyout::Impl
         case Target::ScreenStats:
             if (callbacks.open_screen_stats)
                 callbacks.open_screen_stats();
+            break;
+        case Target::ScreenReconnect:
+            // (Windows asks for administrator rights: the prompt takes the focus and the flyout goes)
+            lighting->ReconnectScreen();
             break;
         case Target::ScreenRotation:
             // The name steps forwards, like the built-in modes on the Lighting page
@@ -1729,6 +1752,10 @@ struct Flyout::Impl
             DrawFocusRect(D2D1::RectF(backlight_x0 - thumb_outer_radius, cy - thumb_outer_radius - 4.f,
                                       backlight_x1 + thumb_outer_radius, cy + thumb_outer_radius + 4.f),
                           6.f);
+
+        // Reconnect: what to press when the picture has frozen
+        DrawRowLabel(L"Frozen, or not found?", screen_reconnect_row, screen_reconnect_rect.left - 6.f);
+        DrawButton(screen_reconnect_rect, screen_reconnecting ? L"Reconnecting…" : L"Reconnect", { Target::ScreenReconnect, -1 });
     }
 
     /// A row's name at its left, in the caption's size (fmt_caption is right aligned: measured and placed)

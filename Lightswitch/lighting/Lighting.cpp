@@ -882,6 +882,8 @@ struct Engine::Impl
     std::unique_ptr<screen::Panel> panel;
     std::vector<razer_direct::UsbDevice> razer_usb;
     lianli::Presence lianli_presence;
+    std::wstring screen_hub;               // the hub inside the Universal Screen, by device instance id (mutex)
+    std::atomic<uint64_t> screen_reconnect_until { 0 }; // its hub is being restarted: the ring and LCD are let go meanwhile
     uint64_t lcd_dropped_since = 0;        // the Universal Screen's LCD is off USB while its ring is on (lighting thread)
     bool lcd_dropped_said = false;         // ... for half a minute: logged, and the screen's status says so
     std::map<std::string, lianli::DeviceInfo> lianli_seen; // wireless devices seen this session
@@ -2249,6 +2251,11 @@ struct Engine::Impl
         if (force || now >= next_lianli) {
             lianli_presence = lianli::Detect();
             next_lianli = now + 5000;
+            {
+                std::wstring hub = lianli::ScreenHubInstanceId();
+                std::lock_guard lock(mutex);
+                screen_hub = std::move(hub);
+            }
             /* The screen's LCD gone from USB while its ring is there: it shows its last picture
              * and nothing new reaches it. No program can bring it back (that takes a replug),
              * so the user is told - after half a minute, since the two also arrive apart. */
@@ -2262,7 +2269,8 @@ struct Engine::Impl
             } else if (!lcd_dropped_said && now - lcd_dropped_since >= 30000) {
                 lcd_dropped_said = true;
                 hdrlog::Write("Lian Li: the Universal Screen LCD is not on USB while its ring is: it dropped off and shows its "
-                              "last picture. It needs its USB cable (or the PC's power) unplugged and plugged in again");
+                              "last picture. Reconnect (the Screen tab) restarts its USB hub; else its USB cable has to be "
+                              "unplugged and plugged in again");
             }
         }
         dynamic_lighting = environment::GetDynamicLighting();
@@ -2548,7 +2556,9 @@ struct Engine::Impl
         razer_direct_devs->SetEnabled(drive_outputs && razer_via_openrgb && !razer_allowed.empty());
         lamp_devs->SetAllowed(lamp_allowed);
         lamp_devs->SetEnabled(drive_outputs && !lamp_allowed.empty(), razer_via_openrgb);
-        lianli->SetEnabled(drive_outputs && dongle, drive_outputs && ring, drive_outputs && lcd);
+        // (while the screen's hub is restarted nothing holds its ring or LCD open: an open device would keep the hub from stopping)
+        bool screen_held = GetTickCount64() < screen_reconnect_until;
+        lianli->SetEnabled(drive_outputs && dongle, drive_outputs && ring && !screen_held, drive_outputs && lcd && !screen_held);
         // Synapse's SDK session: in SDK mode for the Razer devices; in direct mode it is kept
         // open while Razer devices are driven, so Synapse stands back (Synapse 4 paints nothing
         // through its broken SDK proxy while a Chroma app is registered)
@@ -2874,7 +2884,14 @@ struct Engine::Impl
         st.lianli_status = Widen(lianli->GetStatus());
         st.screen_status = panel ? panel->Status() : L"";
         if (lcd_dropped_said)
-            st.screen_status = L"Not on USB, replug its cable";
+            st.screen_status = L"Not on USB: try Reconnect";
+        st.screen_reconnecting = GetTickCount64() < screen_reconnect_until;
+        if (st.screen_reconnecting)
+            st.screen_status = L"Reconnecting…";
+        {
+            std::lock_guard lock(mutex);
+            st.screen_can_reconnect = !screen_hub.empty();
+        }
         st.dynamic_lighting = dynamic_lighting == environment::DynamicLighting::On;
 
         // Trouble: a device refusing or control being lost (the vendor programs are looked for again)
@@ -3654,6 +3671,46 @@ void Engine::SetAway(bool away)
         impl->Changed(false);
     }
     impl->cond.notify_all();
+}
+
+bool Engine::ReconnectScreen()
+{
+    std::wstring hub;
+    {
+        std::lock_guard lock(impl->mutex);
+        hub = impl->screen_hub;
+    }
+    // The id goes on a command line: only what a USB device instance id is made of
+    bool plain = !hub.empty() && hub.size() < 200;
+    for (wchar_t c : hub)
+        plain = plain && (iswalnum(c) || c == L'\\' || c == L'&' || c == L'_' || c == L'.' || c == L'-' || c == L'#');
+    wchar_t sys[MAX_PATH] = {};
+    UINT n = GetSystemDirectoryW(sys, MAX_PATH);
+    if (!plain || !n || n >= MAX_PATH) {
+        hdrlog::Write("Screen: no hub of a Universal Screen to restart");
+        return false;
+    }
+    // Let go of the ring and the LCD first, and give their threads a moment to close them
+    {
+        std::lock_guard lock(impl->mutex);
+        impl->screen_reconnect_until = GetTickCount64() + 20000;
+        impl->dirty = true;
+    }
+    impl->cond.notify_all();
+    Sleep(1200);
+    /* Windows' own device tool, by its full path, restarts the hub: its ports go down and come
+     * up, and what is on them is found again. Needs administrator rights: Windows asks. */
+    std::wstring dir = sys;
+    bool ok = shell_run::RunElevated(dir + L"\\pnputil.exe", L"/restart-device \"" + hub + L"\"", dir, false, true);
+    hdrlog::Write("Screen: restart of the Universal Screen's USB hub %s", ok ? "started" : "not started (cancelled?)");
+    {
+        std::lock_guard lock(impl->mutex);
+        // (a moment for the hub to stop and start before the ring and the LCD are opened again)
+        impl->screen_reconnect_until = ok ? GetTickCount64() + 6000 : 0;
+        impl->dirty = true;
+    }
+    impl->cond.notify_all();
+    return ok;
 }
 
 void Engine::Resumed()

@@ -101,11 +101,13 @@ untrusted: it checks that the section belongs to SYSTEM or Administrators and ch
 **Without it.** The portable version has no helper: its menu item is greyed out and says so.
 Without PawnIO, or on a PC whose memory has no such sensors, the stats page shows "--".
 
-**The Universal Screen's USB recovery.** When the screen's USB hub comes up broken after a power
-cut, resetting its USB port would bring it back, but that needs administrator rights. The helper
-does not do it (it would have to act on a device chosen at the time, and it takes no input).
-Lightswitch recognises the problem, writes it to the log, and you unplug and replug the
-screen's USB cable.
+**The Universal Screen's USB recovery.** When the screen's LCD freezes or drops off USB,
+restarting the USB hub inside the screen can bring it back, but that needs administrator rights.
+The helper does not do it (it would have to act on a device chosen at the time, and it takes
+no input), and nothing does it by itself. Lightswitch recognises the problem, writes it to the
+log and says so on the Screen tab. When you press **Reconnect**, it starts Windows' own
+`pnputil.exe` through a UAC prompt to restart that one hub (see the table below); if you say
+no at the prompt, nothing happens.
 
 ### The permission check
 
@@ -147,6 +149,7 @@ message.
 | `winget install --id OpenRGB.OpenRGB -e --source winget` | You press **Install OpenRGB** and confirm | As you, in its own console window, by its full path. winget asks for its own rights and terms |
 | Your web browser, at https://openrgb.org | Instead of winget, when winget is not installed | Through Windows' default browser, as you |
 | `sc.exe`, `taskkill.exe` and `timeout.exe` in `cmd.exe` | You press **Restart OpenRGB** and OpenRGB runs as a service | Each by its full path in the Windows System32 folder, with fixed arguments, after a UAC prompt |
+| `pnputil.exe /restart-device` | You press **Reconnect** for the Lian Li Universal Screen | By its full path in the Windows System32 folder, after a UAC prompt, for one device: the USB hub inside the screen, taken from Windows' device list (a hub of the screen's own kind that its ring or LCD is on). Its device id is checked to hold only the characters such an id has before it goes on the command line |
 | `lsw-sensors.exe install` or `uninstall` | You tick or untick **Memory temperatures** | By the final path the permission check judged (in the install folder, links resolved), through a UAC prompt |
 | `Lightswitch.exe --selftest` (a second copy of itself) | You choose **Run the self-test** (menu, or Devices and troubleshooting) | As you, with no window. It only reads, writes `selftest.txt` and `selftest-*.png` beside the log, and ends; the report then opens in the program Windows uses for text files |
 | `Lightswitch.exe --import-settings <process id> "<file>"` (a new copy of itself) | You choose **Import settings…**, the file has passed the check and you confirm | As you. The running copy quits; the new one waits for it to end (15 seconds at most), checks the file again, writes the settings and then starts as usual. The log shows the command line without the file's path |

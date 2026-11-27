@@ -170,6 +170,8 @@ struct Status
     bool openrgb_unresponsive = false;  ///< Connected but not answering (hung)
     bool openrgb_restarting = false;    ///< A restart was asked for and is under way (openrgb_status says how far)
     int heat_celsius = -1;              ///< What the Heat effect follows, while a look uses it (-1: no reading, or not in use)
+    bool screen_can_reconnect = false;  ///< The Universal Screen's hub is known: ReconnectScreen has something to restart
+    bool screen_reconnecting = false;   ///< ... and that restart was asked for a moment ago
     bool openrgb_ours = false;          ///< Lightswitch started it (and stops it on quit)
     /// Lighting hardware that OpenRGB may reach was found and OpenRGB isn't installed
     bool openrgb_hint = false;
@@ -279,6 +281,14 @@ public:
     /// The PC resumed from sleep: reopen the USB devices and have OpenRGB look for its devices
     /// again once things have settled
     void Resumed();
+    /**
+     * The Universal Screen is frozen or gone from USB: restart the USB hub inside it, which
+     * takes its LCD and ring off the bus and puts them back, as unplugging its cable does for
+     * the data side (whether the screen also loses power for a moment depends on the hub).
+     * Needs administrator rights: Windows asks. False when there is no screen to restart or
+     * the user said no.
+     */
+    bool ReconnectScreen();
     /// Nobody is looking (the PC is locked, asleep or its displays are off): everything that
     /// is switched on goes dark, as with the master switch, until this is taken back. The
     /// master switch itself and what is stored are not touched.

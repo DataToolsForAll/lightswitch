@@ -169,8 +169,12 @@ better.
   paired to it (one receiver pair per PC). The **Lian Li Universal Screen** 8.8 inch: its LED
   ring and its LCD, over USB. Lian Li L-Connect must not be running. The LCD can drop off USB
   while the ring stays: it then goes on showing its last picture. Lightswitch says so on the
-  Screen tab ("Not on USB, replug its cable"); no program can bring it back, it returns when
-  its USB cable, or the PC's power, is unplugged and plugged in again.
+  Screen tab ("Not on USB: try Reconnect"). **Reconnect**, on the Screen tab and in Devices
+  and troubleshooting, restarts the USB hub inside the screen: its LCD and ring go off the
+  bus and come back, as when the cable is unplugged and plugged in again. Windows asks for
+  administrator rights for it. Whether the screen also loses power for a moment depends on
+  its hub; if Reconnect does not bring the picture back, unplug the screen's USB cable, or
+  the PC's power, and plug it in again.
 - **Alienware monitors**, by known product only: the AW3225QF and the AW3423DWF. The AW2725QF
   needs a key that Alienware Command Center ships. Lightswitch does not include it. It reads
   `AW2725QF_ODMKey.bin` from an installed Alienware Command Center, or from

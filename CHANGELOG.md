@@ -67,7 +67,8 @@ The first public release.
 - **Lian Li Universal Screen**, on its own Screen tab in the flyout: a picture, a GIF or a live
   stats page on its LCD, its rotation and its backlight. The stats page can show any of clock,
   CPU, graphics card, memory and network, in your order, in °C or °F, with a 12- or 24-hour
-  clock and an optional accent colour.
+  clock and an optional accent colour. **Reconnect** restarts the screen's USB connection when
+  its picture has frozen, as unplugging its cable does (Windows asks for administrator rights).
 - **Hotkeys** for lighting on or off, HDR on or off, next and previous scene, and lighting
   brighter or dimmer. None is set at first; each needs Ctrl or Alt (F13 to F24 also work
   alone).
