@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+#ifndef HOTKEYS_HPP_
+#define HOTKEYS_HPP_
+
+#include "WinSdk.h"
+
+#include <optional>
+
+namespace lighting {
+class Engine;
+}
+
+/**
+ * Global keyboard shortcuts for a few actions, assigned by the user in the Hotkeys window (none
+ * at first). Each is stored as a DWORD under the settings key, in the hotkey control's form: the
+ * virtual key in the low byte, the HOTKEYF_ modifiers in the next; none stored, or 0, is no
+ * shortcut. They are registered on the main window, whose WM_HOTKEY carries out the action.
+ */
+namespace hotkeys {
+
+enum class Action
+{
+    LightingOnOff,
+    HdrOnOff,
+    NextScene,
+    PreviousScene,
+    Brighter,
+    Dimmer,
+    Count,
+};
+
+/// Registers every stored shortcut on `window` (and logs what could not be)
+void RegisterAll(HWND window);
+void UnregisterAll(HWND window);
+/// The action of a WM_HOTKEY's wParam, if it is one of ours
+std::optional<Action> FromId(WPARAM id);
+/// For the log
+const char* LogName(Action action);
+
+/// Applies the saved preset after (+1) or before (-1) the one the last call applied, in the
+/// order the presets menu lists them; false when there are none
+bool StepScene(lighting::Engine& engine, int direction);
+
+/// Opens the Hotkeys window and returns when it closes. The shortcuts are off on `window` while
+/// it is open (so pressing one assigns it instead of carrying it out) and registered again after.
+void Show(HWND window);
+
+} // namespace hotkeys
+
+#endif // HOTKEYS_HPP_

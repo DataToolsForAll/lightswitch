@@ -58,6 +58,13 @@ inline void RequestQuit()
     CloseTopmost();
 }
 
+/// A quit is held back: a loop of a window of our own (which CloseTopmost doesn't know) checks
+/// this and ends itself
+inline bool QuitRequested()
+{
+    return detail::quit_pending;
+}
+
 inline void Enter()
 {
     detail::depth++;

@@ -8,6 +8,7 @@
 #include "FirstRun.hpp"
 #include "Flyout.hpp"
 #include "HdrWatch.hpp"
+#include "Hotkeys.hpp"
 #include "LightingSetup.hpp"
 #include "Modal.hpp"
 #include "Presets.hpp"
@@ -20,6 +21,7 @@
 #include "lighting/Lighting.hpp"
 #include "lighting/Log.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -105,6 +107,7 @@ private:
     void PresetsMenu(HWND owner, POINT at);
     void Command(UINT id);
     void Quit();
+    void HotkeyPressed(hotkeys::Action action);
 
     void MemoryTemperaturesClicked();
     void MemoryTemperaturesDone(bool wanted, unsigned long exit_code);
@@ -128,6 +131,7 @@ Controller::Controller(HWND window_)
     brightness = std::make_unique<brightness::Service>(window, kMsgBrightness);
     lighting = std::make_unique<lighting::Engine>(window, kMsgLighting);
     BuildFlyout();
+    hotkeys::RegisterAll(window);
 
     tray.Show(Tooltip());
 
@@ -486,6 +490,10 @@ void Controller::Command(UINT id)
         });
         break;
     }
+    case CMD_HOTKEYS:
+        hide_flyout();
+        hotkeys::Show(window);
+        break;
     case CMD_LIGHTING_PAGE:
         if (flyout) {
             flyout->SetTab(1);
@@ -517,6 +525,48 @@ void Controller::Quit()
         TerminateProcess(GetCurrentProcess(), 0);
     }).detach();
     DestroyWindow(window);
+}
+
+/// A global shortcut: what the menu or the flyout would do, and what shows the lighting catches up
+void Controller::HotkeyPressed(hotkeys::Action action)
+{
+    using hotkeys::Action;
+    if (action == Action::HdrOnOff) {
+        hdrlog::Write("Hotkeys: %s", hotkeys::LogName(action));
+        ToggleHdr();
+        return;
+    }
+    if (!lighting)
+        return;
+    switch (action) {
+    case Action::LightingOnOff:
+        lighting->SetMaster(!lighting->GetMaster());
+        hdrlog::Write("Hotkeys: %s, now %s", hotkeys::LogName(action), lighting->GetMaster() ? "on" : "off");
+        break;
+    case Action::NextScene:
+    case Action::PreviousScene:
+        // With no presets saved there is nothing to go to
+        if (!hotkeys::StepScene(*lighting, action == Action::NextScene ? 1 : -1))
+            return;
+        hdrlog::Write("Hotkeys: %s", hotkeys::LogName(action));
+        break;
+    case Action::Brighter:
+    case Action::Dimmer: {
+        lighting::Look look = lighting->GetLook();
+        int to = std::clamp(look.brightness + (action == Action::Brighter ? 10 : -10), 0, 100);
+        if (to == look.brightness)
+            return; // held down at the end of the range
+        look.brightness = to;
+        lighting->SetLook(look);
+        hdrlog::Write("Hotkeys: %s, now %d%%", hotkeys::LogName(action), to);
+        break;
+    }
+    default:
+        return;
+    }
+    if (flyout)
+        flyout->OnLightingChanged();
+    lighting_setup::Refresh();
 }
 
 /* Memory temperatures on or off: the helper beside this program installs or removes its own
@@ -595,6 +645,11 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
     switch (message) {
     case WM_COMMAND:
         Command(LOWORD(wparam));
+        return 0;
+
+    case WM_HOTKEY:
+        if (std::optional<hotkeys::Action> action = hotkeys::FromId(wparam))
+            HotkeyPressed(*action);
         return 0;
 
     case kMsgTrayIcon: {

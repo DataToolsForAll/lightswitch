@@ -4,6 +4,8 @@ add_executable(Lightswitch
                App.cpp
                HdrWatch.hpp
                HdrWatch.cpp
+               Hotkeys.hpp
+               Hotkeys.cpp
                NightLight.hpp
                NightLight.cpp
                Tray.hpp
