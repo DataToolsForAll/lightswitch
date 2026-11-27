@@ -84,7 +84,8 @@ These devices were used while Lightswitch was being written:
 
 - **Razer:** BlackWidow V4 Pro, Mouse Dock Pro, Strider Chroma, Pro Type Ergo, Viper V3 Pro
   (through its wireless dongle), Basilisk V3 Pro
-- **Alienware:** AW3225QF monitor (lighting and brightness)
+- **Alienware:** AW3225QF and AW2725QF monitors (lighting and brightness; the AW2725QF with its
+  key file, see below)
 - **Lian Li:** Strimer Wireless with the SL V3 wireless receiver, and the 8.8 inch Universal
   Screen (its LED ring and its LCD)
 - **Through OpenRGB:** a Gigabyte X870E Aorus Pro Ice motherboard, G.SKILL DDR5 memory and a
