@@ -18,8 +18,9 @@ Version 0.9.0 is a beta. It is free and open source under the GPL (version 3 or 
   **HDR for programs** switches HDR on by itself while a program you list is running (see
   [Settings](#settings)).
 - **Brightness for every display.** Laptop screens use the same control as Windows. External
-  monitors use DDC/CI (the monitor's own backlight setting). With HDR on, the slider sets the
-  brightness of SDR content instead, because most monitors lock their backlight in HDR mode.
+  monitors use DDC/CI (the monitor's own backlight setting). With HDR on, each display has two
+  sliders: one for the brightness of SDR content and one for the monitor's backlight (only
+  the first on a monitor that locks its backlight in HDR mode).
 - **Night light switch** on the Display page, for the Night light built into Windows. Windows
   has no documented way to switch it, so Lightswitch reads and writes the state Windows keeps
   in an undocumented registry value (CloudStore `bluelightreductionstate`). It only touches the
@@ -80,7 +81,8 @@ check first:
 ## First start
 
 Lightswitch appears as an icon in the notification area (you may need to open the arrow next to
-the clock to see it).
+the clock to see it). The icon is a yellow sun while HDR is on and the same sun in grey while
+it is off.
 
 - **Click** the icon to open the flyout. The **Display** page has the brightness sliders, the
   Night light switch and the HDR switch. The **Lighting** page lists the lighting devices that
@@ -119,9 +121,9 @@ set its LED count and split it, the Razer option (Lightswitch's own driver or Sy
 SDK), and **Rescan**, **Restart OpenRGB**, **Open the log** and **Run the self-test**.
 
 If OpenRGB stops answering, a **Restart OpenRGB** button also appears at the bottom of the
-flyout. A restart says how far it is: closing, starting again, looking for its devices, and
-"Restart complete" with the number of devices, or that OpenRGB did not come back after ninety
-seconds.
+flyout. A restart says how far it is: closing, starting again, "Initializing" with the number
+of devices found so far, and "Restart complete" once that number has stopped changing (the
+message stays for ten seconds), or that OpenRGB did not come back.
 
 ### The colour editor
 
@@ -156,8 +158,8 @@ for administrator rights for that.
 
 - **Use HDR**, **Lighting…**, and **Scenes** (when there is lighting): your saved scenes, and
   saving, updating, renaming and deleting them.
-- **Displays:** Link all displays (one slider for all), In HDR mode adjust (SDR content
-  brightness or the monitor's backlight), Redetect displays, Windows display settings.
+- **Displays:** Link all displays (one slider for all; with HDR on, one for SDR content and
+  one for the backlight), Redetect displays, Windows display settings.
 - **Settings:** Start when signing in, Memory temperatures, Lights out when locked or asleep,
   Hotkeys, HDR for programs, Scenes by time, Export settings, Import settings. See
   [Settings](#settings).

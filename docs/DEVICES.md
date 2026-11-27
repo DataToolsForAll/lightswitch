@@ -73,9 +73,13 @@ Brightness has a slider per display:
 - External monitors use DDC/CI, the standard way to set a monitor's own backlight over the
   video cable. DDC/CI must be turned on in the monitor's own menu. Where Windows' DDC/CI route
   fails on an NVIDIA card, Lightswitch tries NVIDIA's own I2C route instead.
-- With HDR on, most monitors lock their backlight. The slider then sets Windows' brightness for
-  SDR content (80 to 480 nits). Monitors that allow it can keep adjusting the backlight instead
-  (menu: Displays > "In HDR mode, adjust").
+- With HDR on, each display has two sliders. "SDR content" sets Windows' brightness for SDR
+  content (80 to 480 nits). "Monitor backlight" is the monitor's own setting, as with HDR off;
+  many monitors lock it in HDR mode, and a monitor found to ignore it there shows only the
+  first slider.
+- With HDR off there is one slider, the backlight, and 100 is all the monitor gives in its SDR
+  mode. That is often less bright than SDR content at 100 with HDR on (480 nits), so the same
+  picture can look darker with HDR off.
 
 ### Windows Dynamic Lighting
 
@@ -120,8 +124,9 @@ were checked against OpenRGB 0.9 to 1.1.
   (it stays while the restart runs). Devices and troubleshooting always has the button; it
   reads **Start OpenRGB** when there is no OpenRGB service and no copy that Lightswitch
   started. A restart says how far it has got: closing OpenRGB, closed and starting again,
-  starting, back and looking for its devices, then "Restart complete" with the number of
-  devices, or that OpenRGB did not come back after ninety seconds. Restarting the OpenRGB
+  starting, back and looking for its devices, "Initializing" with the number found so far,
+  then "Restart complete" once that number has stood still for eight seconds (shown for ten),
+  or that OpenRGB did not come back after two minutes. Restarting the OpenRGB
   service asks for administrator rights each time.
 
 Each OpenRGB device is placed in a group by the type OpenRGB reports: motherboard, memory,

@@ -14,9 +14,10 @@ The first public release.
   (`hdr` may be left out). `on` and `off` exit with 1 when a display that can do HDR did not end
   up in the requested state.
 - **Brightness slider for every display**: built-in screens through Windows, external
-  monitors through DDC/CI (with NVIDIA's I2C route as a fallback). With HDR on, the slider sets
-  the brightness of SDR content, or the backlight on monitors that allow it. When there are more
-  displays than fit on screen, one slider sets them all.
+  monitors through DDC/CI (with NVIDIA's I2C route as a fallback). With HDR on, each display
+  has a slider for the brightness of SDR content and one for the backlight (on monitors that
+  allow it). When there are more displays than fit on screen, one slider sets them all. The
+  tray icon is a yellow sun while HDR is on and a grey one while it is off.
 - **Night light switch** on the Display page, for Windows' own Night light. It relies on an
   undocumented Windows registry format and hides itself when the format is not the known one.
 - **RGB lighting in one place**, through Windows Dynamic Lighting, OpenRGB, and Lightswitch's
