@@ -158,7 +158,10 @@ better.
   to Synapse's Chroma SDK, where Synapse decides which devices show the colours.
 - **Lian Li SL V3 wireless receiver** and the Strimer Wireless cables and other wireless devices
   paired to it (one receiver pair per PC). The **Lian Li Universal Screen** 8.8 inch: its LED
-  ring and its LCD, over USB. Lian Li L-Connect must not be running.
+  ring and its LCD, over USB. Lian Li L-Connect must not be running. The LCD can drop off USB
+  while the ring stays: it then goes on showing its last picture. Lightswitch says so on the
+  Display page ("Not on USB, replug its cable"); no program can bring it back, it returns when
+  its USB cable, or the PC's power, is unplugged and plugged in again.
 - **Alienware monitors**, by known product only: the AW3225QF and the AW3423DWF. The AW2725QF
   needs a key that Alienware Command Center ships. Lightswitch does not include it. It reads
   `AW2725QF_ODMKey.bin` from an installed Alienware Command Center, or from

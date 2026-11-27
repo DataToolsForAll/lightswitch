@@ -753,6 +753,7 @@ struct Engine::Impl
     bool openrgb_restarting = false;
     bool conflicts_wanted = true;   // look for vendor programs now
     std::map<uint32_t, uint64_t> last_slow_send; // controller -> tick of last update (SMBus devices)
+    std::set<std::string> orgb_owed;             // zones whose newest colours that pace held back (OpenRGB thread)
 
     // ---- Settings (mutex)
     Look global;
@@ -836,6 +837,8 @@ struct Engine::Impl
     std::unique_ptr<screen::Panel> panel;
     std::vector<razer_direct::UsbDevice> razer_usb;
     lianli::Presence lianli_presence;
+    uint64_t lcd_dropped_since = 0;        // the Universal Screen's LCD is off USB while its ring is on (lighting thread)
+    bool lcd_dropped_said = false;         // ... for half a minute: logged, and the screen's status says so
     std::map<std::string, lianli::DeviceInfo> lianli_seen; // wireless devices seen this session
     std::set<std::string> was_driven;      // native zones driven on the last pass (to hand back once)
     unsigned lamp_hand_backs = 0;
@@ -1863,6 +1866,7 @@ struct Engine::Impl
                 }
                 anim |= identifying;
                 if (!driven) {
+                    orgb_owed.erase(zone_key);
                     // Switched off while the rest of its controller stays on: dark, once
                     if (held && orgb_lit.erase(zone_key)) {
                         last_zone_colors.erase(zone_key);
@@ -1871,7 +1875,8 @@ struct Engine::Impl
                     continue;
                 }
                 animating |= anim;
-                if (!full && !anim)
+                bool owed = orgb_owed.count(zone_key) != 0; // its newest colours are still to go out (see below)
+                if (!full && !anim && !owed)
                     continue;
                 std::vector<uint32_t> colors(z.leds_count, 0); // (a part that is off stays dark)
                 static const uint32_t ident_palette[] = { 0xFF0000, 0xFF8000, 0xFFFF00, 0x00FF00, 0x00FFFF,
@@ -1895,16 +1900,24 @@ struct Engine::Impl
                 }
                 // Only what changed: SMBus devices (RAM, board, GPU) are slow
                 auto& last = last_zone_colors[zone_key];
-                if (!resend && last == colors)
+                if (!resend && last == colors) {
+                    orgb_owed.erase(zone_key);
                     continue;
+                }
                 if (c.location.rfind("I2C", 0) == 0) {
+                    /* At most four updates a second. One that comes sooner is owed, not dropped:
+                     * the passes that follow send it as soon as the pause is over. (Dropped, the
+                     * last step of a change - the black of "off" right after a brightness
+                     * change - waited for the periodic resend, up to ten seconds.) */
                     auto& t_last = last_slow_send[ci];
                     if (!resend && now - t_last < 250 && !identifying) {
+                        orgb_owed.insert(zone_key);
                         animating = true;
                         continue;
                     }
                     t_last = now;
                 }
+                orgb_owed.erase(zone_key);
                 last = colors;
                 orgb_lit.insert(zone_key);
                 bool sent = openrgb.UpdateZoneLEDs(ci, zi, colors);
@@ -2171,6 +2184,21 @@ struct Engine::Impl
         if (force || now >= next_lianli) {
             lianli_presence = lianli::Detect();
             next_lianli = now + 5000;
+            /* The screen's LCD gone from USB while its ring is there: it shows its last picture
+             * and nothing new reaches it. No program can bring it back (that takes a replug),
+             * so the user is told - after half a minute, since the two also arrive apart. */
+            if (!lianli_presence.lcd_dropped) {
+                if (lcd_dropped_said)
+                    hdrlog::Write("Lian Li: the Universal Screen LCD is back on USB");
+                lcd_dropped_since = 0;
+                lcd_dropped_said = false;
+            } else if (!lcd_dropped_since) {
+                lcd_dropped_since = now;
+            } else if (!lcd_dropped_said && now - lcd_dropped_since >= 30000) {
+                lcd_dropped_said = true;
+                hdrlog::Write("Lian Li: the Universal Screen LCD is not on USB while its ring is: it dropped off and shows its "
+                              "last picture. It needs its USB cable (or the PC's power) unplugged and plugged in again");
+            }
         }
         dynamic_lighting = environment::GetDynamicLighting();
         bool direct = razer_via_openrgb;
@@ -2710,6 +2738,8 @@ struct Engine::Impl
             st.razer_status = L"Razer devices are locked by another program";
         st.lianli_status = Widen(lianli->GetStatus());
         st.screen_status = panel ? panel->Status() : L"";
+        if (lcd_dropped_said)
+            st.screen_status = L"Not on USB, replug its cable";
         st.dynamic_lighting = dynamic_lighting == environment::DynamicLighting::On;
 
         // Trouble: a device refusing or control being lost (the vendor programs are looked for again)

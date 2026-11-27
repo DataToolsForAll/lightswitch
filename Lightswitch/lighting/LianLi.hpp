@@ -60,6 +60,10 @@ struct Presence
     bool dongle = false; ///< the SL V3 wireless dongle pair (Strimer Wireless, wireless fans)
     bool ring = false;   ///< the Universal Screen's wired LED ring
     bool lcd = false;    ///< the Universal Screen's LCD
+    /// The screen's ring is on USB and its LCD, which Windows knows, is not: the LCD dropped off
+    /// (it goes on showing its last picture) and stays away until its USB cable or its power is
+    /// unplugged and plugged in again
+    bool lcd_dropped = false;
 };
 Presence Detect();
 

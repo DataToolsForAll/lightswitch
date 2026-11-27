@@ -1980,6 +1980,18 @@ Presence Detect()
             p.lcd = true;
     }
     SetupDiDestroyDeviceInfoList(set);
+    // The ring without the LCD of the same screen: has Windows seen that LCD before?
+    if (p.ring && !p.lcd) {
+        set = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_ALLCLASSES);
+        if (set != INVALID_HANDLE_VALUE) {
+            for (DWORD i = 0; !p.lcd_dropped && SetupDiEnumDeviceInfo(set, i, &dev); i++) {
+                wchar_t id[MAX_DEVICE_ID_LEN] = {};
+                if (SetupDiGetDeviceInstanceIdW(set, &dev, id, MAX_DEVICE_ID_LEN, nullptr))
+                    p.lcd_dropped = UpperW(id).find(screen_lcd_hardware_id) != std::wstring::npos;
+            }
+            SetupDiDestroyDeviceInfoList(set);
+        }
+    }
     return p;
 }
 
