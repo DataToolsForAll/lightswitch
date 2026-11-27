@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 
 using lighting::DeviceView;
@@ -63,30 +64,41 @@ static float ColorHue(uint32_t rgb)
 }
 
 //---------------------------------------------------------------------------
-// The saturation slider: from white (0%) to the full colour (100%). The two bars only make
-// colours at full strength (HSV value 1); dimming is the brightness slider's job. A darker
-// colour (from the colour dialog in Lighting setup) is at full strength once a bar is used.
+// A colour is a base colour mixed with white. The base is one of the swatches, a colour the
+// user saved, or a point on the colour bar; the saturation slider runs from white (0%) to
+// the base (100%). Dimming is the brightness slider's job.
 
-static void ToHsv(uint32_t rgb, float& h, float& s, float& v)
+static uint32_t MixWithWhite(uint32_t base, float amount)
 {
-    float r = ((rgb >> 16) & 0xFF) / 255.f, g = ((rgb >> 8) & 0xFF) / 255.f, b = (rgb & 0xFF) / 255.f;
-    float mx = std::max({ r, g, b }), mn = std::min({ r, g, b });
-    h = ColorHue(rgb);
-    s = mx <= 0.f ? 0.f : (mx - mn) / mx;
-    v = mx;
-}
-
-static uint32_t FromHsv(float h, float s, float v)
-{
-    uint32_t pure = HueColor(std::max(0.f, h));
-    if (h < 0.f)
-        s = 0.f;
     uint32_t out = 0;
     for (int shift = 16; shift >= 0; shift -= 8) {
-        float c = (((pure >> shift) & 0xFF) / 255.f * s + (1.f - s)) * v;
-        out |= uint32_t(std::lround(std::clamp(c, 0.f, 1.f) * 255.f)) << shift;
+        float b = float((base >> shift) & 0xFF);
+        out |= uint32_t(std::lround(std::clamp(255.f + (b - 255.f) * amount, 0.f, 255.f))) << shift;
     }
     return out;
+}
+
+/// Is `color` white mixed with `base`? Then how much of the base it has (0..1)
+static bool MixAmount(uint32_t color, uint32_t base, float& amount)
+{
+    int widest = 0;
+    float a = 1.f;
+    for (int shift = 16; shift >= 0; shift -= 8) {
+        int b = 255 - int((base >> shift) & 0xFF), c = 255 - int((color >> shift) & 0xFF);
+        if (b > widest) {
+            widest = b;
+            a = float(c) / float(b);
+        }
+    }
+    if (widest == 0 || a > 1.004f) // (white is no base to mix; darker than the base is no mix)
+        return false;
+    a = std::min(a, 1.f);
+    uint32_t mix = MixWithWhite(base, a);
+    for (int shift = 16; shift >= 0; shift -= 8)
+        if (std::abs(int((mix >> shift) & 0xFF) - int((color >> shift) & 0xFF)) > 2)
+            return false;
+    amount = a;
+    return true;
 }
 
 static std::string EditorId(int scope, int group, const std::string& key)
@@ -142,6 +154,7 @@ void LightingPanel::Refresh()
     for (int g = 0; g < lighting::GroupCount; g++)
         group_looks[g] = engine.GetGroupLook(Group(g));
     backlight = engine.GetScreenBacklight();
+    custom_colors = engine.GetCustomColors();
 }
 
 void LightingPanel::OnStatusChanged()
@@ -279,6 +292,16 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     for (int i = 0; i < num_swatches; i++) {
         Element e { Kind::Swatch, D2D1::RectF(left + i * (sw_size + gap), y, left + i * (sw_size + gap) + sw_size, y + sw_size), scope,
                     group, key };
+        e.index = i;
+        e.interactive = true;
+        elements.push_back(e);
+    }
+    y += sw_size + 8.f;
+
+    // The user's own colours, the same row in every editor
+    for (int i = 0; i < lighting::custom_color_count; i++) {
+        Element e { Kind::CustomSlot, D2D1::RectF(left + i * (sw_size + gap), y, left + i * (sw_size + gap) + sw_size, y + sw_size),
+                    scope, group, key };
         e.index = i;
         e.interactive = true;
         elements.push_back(e);
@@ -806,11 +829,23 @@ void LightingPanel::Draw(const UiContext& ui)
             }
             break;
         case Kind::Swatch:
+        case Kind::CustomSlot:
             {
                 float x = (e.rect.left + e.rect.right) / 2;
                 float r = (e.rect.right - e.rect.left) / 2;
-                uint32_t col = swatches[e.index];
-                bool selected = look.color == col && (look.effect == Effect::Static || look.effect == Effect::Breathing);
+                if (e.kind == Kind::CustomSlot && !custom_colors[e.index]) {
+                    // An empty slot: a ring with a plus (a click saves the current colour in it)
+                    auto ink = UiAlpha(c.text_secondary, hot ? 0.9f : 0.5f);
+                    ui.StrokeCircle(x, cy, r - 2.5f, ink);
+                    ui.Color(ink);
+                    ui.rt->DrawLine(D2D1::Point2F(x - 4.f, cy), D2D1::Point2F(x + 4.f, cy), ui.brush, 1.2f);
+                    ui.rt->DrawLine(D2D1::Point2F(x, cy - 4.f), D2D1::Point2F(x, cy + 4.f), ui.brush, 1.2f);
+                    break;
+                }
+                uint32_t col = e.kind == Kind::Swatch ? swatches[e.index] : *custom_colors[e.index];
+                // (the base stays marked while the saturation slider makes it lighter)
+                bool selected = (look.color == col || TintOf(e, look.color).base == col)
+                    && (look.effect == Effect::Static || look.effect == Effect::Breathing);
                 ui.FillCircle(x, cy, r - (hot ? 1.f : 2.f), UiRGB(col));
                 ui.StrokeCircle(x, cy, r - 2.f, c.thumb_border);
                 if (selected)
@@ -825,8 +860,7 @@ void LightingPanel::Draw(const UiContext& ui)
                     ui.rt->FillRoundedRectangle(&rr, b);
                     b->Release();
                 }
-                float hue, saturation, value;
-                ColorParts(e, look.color, hue, saturation, value);
+                float hue = ColorHue(TintOf(e, look.color).base);
                 if (hue >= 0.f) {
                     float x = e.rect.left + (e.rect.right - e.rect.left) * hue;
                     ui.FillCircle(x, cy, 7.f, c.thumb);
@@ -837,12 +871,9 @@ void LightingPanel::Draw(const UiContext& ui)
             break;
         case Kind::Saturation:
             {
-                float hue, saturation, value;
-                ColorParts(e, look.color, hue, saturation, value);
-                value = 1.f; // (what the slider makes)
+                Tint tint = TintOf(e, look.color);
                 auto bar = D2D1::RectF(e.rect.left - thumb_outer, cy - 4.f, e.rect.right + thumb_outer, cy + 4.f);
-                // (a white with no colour behind it goes towards red, the colour bar's first)
-                D2D1_GRADIENT_STOP s[2] = { { 0.f, UiRGB(FromHsv(hue, 0.f, value)) }, { 1.f, UiRGB(FromHsv(std::max(0.f, hue), 1.f, value)) } };
+                D2D1_GRADIENT_STOP s[2] = { { 0.f, UiRGB(0xFFFFFF) }, { 1.f, UiRGB(tint.base) } };
                 ID2D1GradientStopCollection* ramp = nullptr;
                 ID2D1LinearGradientBrush* b = nullptr;
                 // (the stops span the track the thumb runs on; the rounded ends take the end colours)
@@ -857,7 +888,7 @@ void LightingPanel::Draw(const UiContext& ui)
                     b->Release();
                 if (ramp)
                     ramp->Release();
-                float x = e.rect.left + (e.rect.right - e.rect.left) * (hue < 0.f ? 0.f : saturation);
+                float x = e.rect.left + (e.rect.right - e.rect.left) * tint.amount;
                 ui.FillCircle(x, cy, 7.f, c.thumb);
                 ui.StrokeCircle(x, cy, 7.f, UiAlpha(c.text_secondary, 0.6f)); // (shows on both themes, on white too)
                 ui.FillCircle(x, cy, 5.f, UiRGB(look.color));
@@ -969,34 +1000,96 @@ void LightingPanel::MouseLeave()
     }
 }
 
-void LightingPanel::ColorParts(const Element& e, uint32_t color, float& hue, float& saturation, float& value) const
+LightingPanel::Tint LightingPanel::TintOf(const Element& e, uint32_t color) const
 {
-    ToHsv(color, hue, saturation, value);
-    auto it = hue_memo.find(EditorId(int(e.scope), int(e.group), e.key));
-    if (it != hue_memo.end() && it->second.color == color)
-        hue = it->second.hue;
+    // What this editor made the colour from
+    auto it = tint_memo.find(EditorId(int(e.scope), int(e.group), e.key));
+    if (it != tint_memo.end() && it->second.color == color)
+        return it->second.tint;
+    // A swatch or a saved colour itself: the base, at 100%
+    for (uint32_t s : swatches)
+        if (s == color)
+            return { color, 1.f };
+    for (const auto& s : custom_colors)
+        if (s && *s == color)
+            return { color, 1.f };
+    // A lighter one of them (what a restart leaves of a colour made with the slider)
+    float amount;
+    for (uint32_t s : swatches)
+        if (MixAmount(color, s, amount) && amount > 0.02f)
+            return { s, amount };
+    for (const auto& s : custom_colors)
+        if (s && MixAmount(color, *s, amount) && amount > 0.02f)
+            return { *s, amount };
+    // Anything else: a point on the colour bar, as saturated as the colour is. (A darker
+    // colour, which only presets from elsewhere bring, is at full strength once a bar is used.)
+    float hue = ColorHue(color);
+    if (hue < 0.f)
+        return { color, 1.f }; // a grey is its own base
+    int mx = std::max({ int(color >> 16) & 0xFF, int(color >> 8) & 0xFF, int(color & 0xFF) });
+    int mn = std::min({ int(color >> 16) & 0xFF, int(color >> 8) & 0xFF, int(color & 0xFF) });
+    return { HueColor(hue), float(mx - mn) / float(mx) };
 }
 
 uint32_t LightingPanel::WithHue(const Element& e, uint32_t color, float hue)
 {
-    float h, s, v;
-    ColorParts(e, color, h, s, v);
-    // A white or grey has no saturation worth keeping: the full colour then
-    if (s < 0.05f)
-        s = 1.f;
-    uint32_t out = FromHsv(hue, s, 1.f);
-    hue_memo[EditorId(int(e.scope), int(e.group), e.key)] = { out, hue };
+    Tint tint = TintOf(e, color);
+    // White, or a base with no colour to it, has no saturation worth keeping: the full colour then
+    if (tint.amount < 0.05f || ColorHue(tint.base) < 0.f)
+        tint.amount = 1.f;
+    tint.base = HueColor(hue);
+    uint32_t out = MixWithWhite(tint.base, tint.amount);
+    tint_memo[EditorId(int(e.scope), int(e.group), e.key)] = { out, tint };
     return out;
 }
 
-uint32_t LightingPanel::WithSaturation(const Element& e, uint32_t color, float saturation)
+uint32_t LightingPanel::WithAmount(const Element& e, uint32_t color, float amount)
 {
-    float h, s, v;
-    ColorParts(e, color, h, s, v);
-    h = std::max(0.f, h); // (a white with no colour behind it goes towards red, the colour bar's first)
-    uint32_t out = FromHsv(h, std::clamp(saturation, 0.f, 1.f), 1.f);
-    hue_memo[EditorId(int(e.scope), int(e.group), e.key)] = { out, h };
+    Tint tint = TintOf(e, color);
+    tint.amount = std::clamp(amount, 0.f, 1.f);
+    uint32_t out = MixWithWhite(tint.base, tint.amount);
+    tint_memo[EditorId(int(e.scope), int(e.group), e.key)] = { out, tint };
     return out;
+}
+
+void LightingPanel::UseBase(const Element& e, uint32_t color)
+{
+    tint_memo[EditorId(int(e.scope), int(e.group), e.key)] = { color, { color, 1.f } };
+    Look l = LookOf(e.scope, e.group, e.key);
+    l.color = color;
+    if (l.effect != Effect::Static && l.effect != Effect::Breathing)
+        l.effect = Effect::Static;
+    ApplyLook(e.scope, e.group, e.key, l);
+}
+
+void LightingPanel::SetSlot(int slot, std::optional<uint32_t> color)
+{
+    if (slot < 0 || slot >= lighting::custom_color_count)
+        return;
+    custom_colors[slot] = color;
+    engine.SetCustomColor(slot, color);
+    Changed(false);
+}
+
+void LightingPanel::SlotMenu(const Element& slot)
+{
+    Element e = slot; // (the menu runs a message loop: the elements may be laid out anew meanwhile)
+    if (e.kind != Kind::CustomSlot || !callbacks.slot_menu)
+        return;
+    int choice = callbacks.slot_menu(e.rect.left, e.rect.bottom + 2.f, custom_colors[e.index].has_value());
+    if (choice == 1)
+        SetSlot(e.index, LookOf(e.scope, e.group, e.key).color);
+    else if (choice == 2)
+        SetSlot(e.index, std::nullopt);
+}
+
+bool LightingPanel::RButtonUp(float x, float y)
+{
+    int hit = HitTest(x, y);
+    if (hit < 0 || elements[hit].kind != Kind::CustomSlot || !elements[hit].enabled)
+        return false;
+    SlotMenu(elements[hit]);
+    return true;
 }
 
 void LightingPanel::DragTo(const Element& e, float x)
@@ -1020,7 +1113,7 @@ void LightingPanel::DragTo(const Element& e, float x)
         else
             l.brightness = v;
     } else if (e.kind == Kind::Hue || e.kind == Kind::Saturation) {
-        l.color = e.kind == Kind::Hue ? WithHue(e, look.color, t) : WithSaturation(e, look.color, t);
+        l.color = e.kind == Kind::Hue ? WithHue(e, look.color, t) : WithAmount(e, look.color, t);
         if (l.effect != Effect::Static && l.effect != Effect::Breathing)
             l.effect = Effect::Static;
     }
@@ -1165,13 +1258,14 @@ void LightingPanel::Activate(const Element& e)
         Changed(true);
         break;
     case Kind::Swatch:
-        {
-            Look l = LookOf(e.scope, e.group, e.key);
-            l.color = swatches[e.index];
-            if (l.effect != Effect::Static && l.effect != Effect::Breathing)
-                l.effect = Effect::Static;
-            ApplyLook(e.scope, e.group, e.key, l);
-        }
+        UseBase(e, swatches[e.index]);
+        break;
+    case Kind::CustomSlot:
+        // A saved colour is used; an empty slot takes the editor's colour
+        if (custom_colors[e.index])
+            UseBase(e, *custom_colors[e.index]);
+        else
+            SetSlot(e.index, LookOf(e.scope, e.group, e.key).color);
         break;
     case Kind::Effect:
         {
@@ -1214,9 +1308,7 @@ void LightingPanel::Step(const Element& e, int delta)
     case Kind::Hue:
         {
             Look l = LookOf(e.scope, e.group, e.key);
-            float hue, saturation, value;
-            ColorParts(e, l.color, hue, saturation, value);
-            hue = std::max(0.f, hue) + std::clamp(delta, -100, 100) / 100.f;
+            float hue = std::max(0.f, ColorHue(TintOf(e, l.color).base)) + std::clamp(delta, -100, 100) / 100.f;
             l.color = WithHue(e, l.color, hue - std::floor(hue));
             if (l.effect != Effect::Static && l.effect != Effect::Breathing)
                 l.effect = Effect::Static;
@@ -1226,9 +1318,7 @@ void LightingPanel::Step(const Element& e, int delta)
     case Kind::Saturation:
         {
             Look l = LookOf(e.scope, e.group, e.key);
-            float hue, saturation, value;
-            ColorParts(e, l.color, hue, saturation, value);
-            l.color = WithSaturation(e, l.color, (hue < 0.f ? 0.f : saturation) + std::clamp(delta, -100, 100) / 100.f);
+            l.color = WithAmount(e, l.color, TintOf(e, l.color).amount + std::clamp(delta, -100, 100) / 100.f);
             if (l.effect != Effect::Static && l.effect != Effect::Breathing)
                 l.effect = Effect::Static;
             ApplyLook(e.scope, e.group, e.key, l);
@@ -1319,6 +1409,24 @@ void LightingPanel::KeyActivate(int index)
     if (e.kind == Kind::Slider || e.kind == Kind::Hue || e.kind == Kind::Saturation)
         return;
     Activate(e);
+}
+
+bool LightingPanel::KeyMenu(int index)
+{
+    auto list = Focusable();
+    if (index < 0 || index >= int(list.size()) || elements[list[index]].kind != Kind::CustomSlot)
+        return false;
+    SlotMenu(elements[list[index]]);
+    return true;
+}
+
+bool LightingPanel::KeyDelete(int index)
+{
+    auto list = Focusable();
+    if (index < 0 || index >= int(list.size()) || elements[list[index]].kind != Kind::CustomSlot)
+        return false;
+    SetSlot(elements[list[index]].index, std::nullopt);
+    return true;
 }
 
 bool LightingPanel::KeyStep(int index, int delta)

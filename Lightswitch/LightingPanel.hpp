@@ -30,6 +30,9 @@ public:
         std::function<void()> install_openrgb; ///< "Install OpenRGB" clicked (asks the user first)
         /// "Presets" clicked: show the presets menu below this point (panel coordinates)
         std::function<void(float x, float y)> show_presets;
+        /// A saved-colour slot was right-clicked: show its menu below this point (panel
+        /// coordinates) and return 1 (save the current colour in it), 2 (empty it) or 0
+        std::function<int(float x, float y, bool filled)> slot_menu;
     };
 
     LightingPanel(lighting::Engine& engine, Callbacks callbacks);
@@ -44,6 +47,8 @@ public:
     /// Returns true if the press started an interaction (capture the mouse)
     bool LButtonDown(float x, float y);
     void LButtonUp(float x, float y);
+    /// Returns true if there was something to open a menu for (a saved-colour slot)
+    bool RButtonUp(float x, float y);
     /// Returns true if the wheel was used (over a slider)
     bool Wheel(float x, float y, int delta);
     bool IsDragging() const { return drag >= 0; }
@@ -60,6 +65,9 @@ public:
     D2D1_RECT_F FocusRect(int index) const;
     /// Space / Enter on the focused control
     void KeyActivate(int index);
+    /// The menu key and Delete on the focused control; false when it has no use for them
+    bool KeyMenu(int index);
+    bool KeyDelete(int index);
     /// Left / Right (+-1), Page Up / Down (+-10), Home / End (-1000 / +1000) on the focused
     /// control; false when it isn't something that steps
     bool KeyStep(int index, int delta);
@@ -79,6 +87,7 @@ private:
         Icon,
         ColorDot,
         Swatch,
+        CustomSlot, ///< a colour the user saved, or an empty slot for one
         Hue,
         Saturation, ///< the colour from white to its full form
         Effect,
@@ -150,15 +159,22 @@ private:
     int pressed = -1;
     int drag = -1;
     int wheel_accum = 0;
-    /* White no longer says which colour it was made from. The hue a colour was made with is
-     * kept per editor (while its colour is still that one), so the saturation slider comes
-     * back from white to the same colour. */
-    struct HueMemo
+    /* A colour is a base colour mixed with white. Which base, a colour alone doesn't always
+     * say (white says nothing at all): what an editor made its colour from is kept while its
+     * colour is still that one, so the saturation slider comes back from white to the same
+     * colour. */
+    struct Tint
+    {
+        uint32_t base;
+        float amount; ///< 0: white, 1: the base
+    };
+    struct TintMemo
     {
         uint32_t color;
-        float hue;
+        Tint tint;
     };
-    std::map<std::string, HueMemo> hue_memo;
+    std::map<std::string, TintMemo> tint_memo;
+    lighting::CustomColors custom_colors; ///< the same in every editor
     int focus = -1;
     bool show_focus = false;
 
@@ -181,11 +197,15 @@ private:
     const lighting::DeviceView* FindDevice(const std::string& key) const;
     const lighting::ZoneView* FindZone(const std::string& key) const;
     void DragTo(const Element& e, float x);
-    /// Hue (-1: a white or grey), saturation and value (HSV) of an editor's colour
-    void ColorParts(const Element& e, uint32_t color, float& hue, float& saturation, float& value) const;
-    /// The editor's colour with another hue (as saturated as it is) or another saturation (0..1)
+    /// The base an editor's colour is made from, and how much of it
+    Tint TintOf(const Element& e, uint32_t color) const;
+    /// The editor's colour on another base from the colour bar, or with another amount (0..1)
     uint32_t WithHue(const Element& e, uint32_t color, float hue);
-    uint32_t WithSaturation(const Element& e, uint32_t color, float saturation);
+    uint32_t WithAmount(const Element& e, uint32_t color, float amount);
+    /// A swatch or a saved colour was chosen: it is the base, at 100%
+    void UseBase(const Element& e, uint32_t color);
+    void SetSlot(int slot, std::optional<uint32_t> color);
+    void SlotMenu(const Element& e);
     void Activate(const Element& e);
     void Step(const Element& e, int delta);
     void Changed(bool relayout);

@@ -25,7 +25,9 @@ The first public release.
   - Every device and zone has its own switch. Nothing is controlled until you switch it on.
   - Five effects that look the same on every device: off, static colour, breathing, colour
     cycle and rainbow wave. A colour can be set for everything, for a group or for one zone;
-    a saturation slider under the colour bar takes it from white to the full colour.
+    a saturation slider under the colour bar takes it from white to the full colour. Ten
+    slots under the ten base colours keep colours of your own, the same in every colour
+    editor (click an empty slot to save the current colour, right-click to replace or remove).
   - Devices that cannot be set LED by LED offer their own built-in modes instead.
   - Off means dark: the master switch turns everything that is switched on dark, and a device,
     zone or group switched off by itself goes dark too. Quitting hands every device back to

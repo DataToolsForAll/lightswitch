@@ -757,6 +757,7 @@ struct Engine::Impl
 
     // ---- Settings (mutex)
     Look global;
+    CustomColors custom_colors;
     std::array<std::optional<Look>, GroupCount> group_look;
     std::map<std::string, Look> zone_look;
     std::map<std::string, bool> device_on, zone_on;
@@ -875,6 +876,14 @@ struct Engine::Impl
                 lights_out = reg::AsDword(v) == 1;
             else if (v.name == "ScreenBacklight")
                 screen_backlight = int(std::min<DWORD>(reg::AsDword(v, 80), 100));
+            else if (v.name == "CustomColors" && v.data.size() == custom_color_count * sizeof(DWORD)) {
+                // One DWORD a slot: 0x00RRGGBB, anything above that is an empty slot
+                for (int i = 0; i < custom_color_count; i++) {
+                    DWORD c;
+                    memcpy(&c, v.data.data() + i * sizeof(DWORD), sizeof(c));
+                    custom_colors[i] = c <= 0xFFFFFF ? std::optional<uint32_t>(c) : std::nullopt;
+                }
+            }
         }
         if (master)
             lights_out = false;
@@ -968,6 +977,16 @@ struct Engine::Impl
             return;
         auto d = EncodeLook(global);
         reg::Write(registry_path, "Look", REG_BINARY, &d, sizeof(d));
+    }
+
+    void SaveCustomColors()
+    {
+        if (!persist)
+            return;
+        DWORD d[custom_color_count];
+        for (int i = 0; i < custom_color_count; i++)
+            d[i] = custom_colors[i] ? DWORD(*custom_colors[i] & 0xFFFFFF) : 0xFFFFFFFF;
+        reg::Write(registry_path, "CustomColors", REG_BINARY, d, sizeof(d));
     }
 
     void SaveGroupLook(Group g)
@@ -2970,6 +2989,25 @@ Look Engine::GetLook() const
 {
     std::lock_guard lock(impl->mutex);
     return impl->global;
+}
+
+CustomColors Engine::GetCustomColors() const
+{
+    std::lock_guard lock(impl->mutex);
+    return impl->custom_colors;
+}
+
+void Engine::SetCustomColor(int slot, std::optional<uint32_t> color)
+{
+    std::lock_guard lock(impl->mutex);
+    if (slot < 0 || slot >= custom_color_count)
+        return;
+    if (color)
+        *color &= 0xFFFFFF;
+    if (impl->custom_colors[slot] == color)
+        return;
+    impl->custom_colors[slot] = color;
+    impl->SaveCustomColors();
 }
 
 void Engine::SetLook(const Look& look)

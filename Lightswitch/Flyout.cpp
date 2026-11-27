@@ -1786,6 +1786,14 @@ struct Flyout::Impl
         Invalidate();
     }
 
+    /// The Lighting page's saved-colour slots have a menu
+    void OnRButtonUp(LPARAM lParam)
+    {
+        auto pt = ToDips(lParam);
+        if (panel && tab == 1 && !panel_capture && InViewport(pt.y))
+            panel->RButtonUp(pt.x, PanelY(pt.y));
+    }
+
     void OnLButtonUp(LPARAM lParam)
     {
         auto pt = ToDips(lParam);
@@ -1964,6 +1972,14 @@ struct Flyout::Impl
                 SetValue(ft.index, value);
             }
             return true;
+        case VK_APPS:
+        case VK_DELETE:
+            // A saved-colour slot: its menu, or empty it
+            if (ft.target == Target::Panel && panel && (key == VK_APPS ? panel->KeyMenu(ft.index) : panel->KeyDelete(ft.index))) {
+                show_focus = true;
+                return true;
+            }
+            return false;
         case VK_SPACE:
         case VK_RETURN:
             show_focus = true;
@@ -1997,6 +2013,24 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, Callbac
             POINT pt = { LONG(std::lround(panel_x * scale)), LONG(std::lround((panel_y - impl->scroll + impl->viewport_top) * scale)) };
             ClientToScreen(impl->hwnd(), &pt);
             impl->callbacks.show_presets(impl->hwnd(), pt);
+        };
+        panel_callbacks.slot_menu = [this](float panel_x, float panel_y, bool filled) -> int {
+            float scale = impl->Scale();
+            POINT pt = { LONG(std::lround(panel_x * scale)), LONG(std::lround((panel_y - impl->scroll + impl->viewport_top) * scale)) };
+            ClientToScreen(impl->hwnd(), &pt);
+            HMENU menu = CreatePopupMenu();
+            if (!menu)
+                return 0;
+            AppendMenuW(menu, MF_STRING, 1, filled ? L"&Replace with the current colour" : L"&Save the current colour here");
+            AppendMenuW(menu, MF_STRING | (filled ? 0u : MF_GRAYED), 2, L"R&emove");
+            int chosen;
+            {
+                modal::Scope menu_loop;
+                chosen = int(TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x,
+                                              pt.y, impl->hwnd(), nullptr));
+            }
+            DestroyMenu(menu);
+            return chosen;
         };
         panel_callbacks.install_openrgb = [this]() {
             Hide();
@@ -2238,6 +2272,9 @@ LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
         return 0;
     case WM_LBUTTONUP:
         impl->OnLButtonUp(lParam);
+        return 0;
+    case WM_RBUTTONUP:
+        impl->OnRButtonUp(lParam);
         return 0;
     case WM_CAPTURECHANGED:
         if (reinterpret_cast<HWND>(lParam) != hwnd) {

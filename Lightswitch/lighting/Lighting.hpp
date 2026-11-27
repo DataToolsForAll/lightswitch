@@ -63,6 +63,10 @@ inline bool IsAnimated(Effect e) { return e == Effect::Breathing || e == Effect:
 
 /// Colour, brightness, effect and speed: set once for everything, overridden per group (and,
 /// rarely, per zone)
+/// Colours the user saved for the colour editors (the second row of swatches)
+constexpr int custom_color_count = 10;
+using CustomColors = std::array<std::optional<uint32_t>, custom_color_count>;
+
 struct Look
 {
     int brightness = 100;           ///< 0-100
@@ -201,6 +205,9 @@ public:
     /// What a group shows
     Look EffectiveLook(Group group) const;
     void SetZoneLook(const std::string& zone_key, std::optional<Look> look);
+    /// The saved colours, the same in every colour editor. nullopt: an empty slot
+    CustomColors GetCustomColors() const;
+    void SetCustomColor(int slot, std::optional<uint32_t> color);
 
     // ---- Switches
     bool GetMaster() const;
