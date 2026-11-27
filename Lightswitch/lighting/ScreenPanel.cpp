@@ -1,0 +1,2157 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ScreenPanel.hpp"
+
+#include "WinSdk.h"
+#include "LianLi.hpp"
+#include "Log.hpp"
+#include "NvidiaDdc.hpp"
+#include "AmdGpu.hpp"
+#include "Sensors.hpp"
+#include "MemorySensors.h"
+#include "../Settings.hpp"
+
+#include <d2d1.h>
+#include <dxgi1_4.h>
+#include <dwrite.h>
+#include <wincodec.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
+#include <pdh.h>
+#include <pdhmsg.h>
+#include <wbemidl.h>
+#include <aclapi.h>
+#include <cmath>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <condition_variable>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
+
+namespace screen {
+
+namespace {
+
+constexpr UINT panel_w = 480, panel_h = 1920; // the LCD's own orientation
+constexpr size_t max_jpeg = 512000;           // the firmware rejects bigger frames
+constexpr size_t max_frames = 400;
+
+/// Minimal COM pointer
+template<typename T>
+struct Com
+{
+    T* p = nullptr;
+    Com() = default;
+    Com(const Com&) = delete;
+    Com& operator=(const Com&) = delete;
+    ~Com()
+    {
+        if (p)
+            p->Release();
+    }
+    T** operator&() { return &p; }
+    T* operator->() const { return p; }
+    explicit operator bool() const { return p != nullptr; }
+    void Reset()
+    {
+        if (p)
+            p->Release();
+        p = nullptr;
+    }
+};
+
+/// 32-bit premultiplied BGRA pixels
+struct Canvas
+{
+    UINT w = 0, h = 0;
+    std::vector<uint8_t> px;
+    Canvas() = default;
+    /// Refuses (bad_alloc, caught where pictures are prepared) a size whose bytes would overflow
+    /// or pass 1 GB: no picture this program makes or keeps is near that
+    Canvas(UINT width, UINT height, uint32_t fill = 0) : w(width), h(height), px(Bytes(width, height))
+    {
+        if (fill)
+            for (size_t i = 0; i < px.size(); i += 4)
+                memcpy(&px[i], &fill, 4);
+    }
+    static size_t Bytes(UINT width, UINT height)
+    {
+        uint64_t n = uint64_t(width) * height;
+        if (n > (uint64_t(1) << 28))
+            throw std::bad_alloc();
+        return size_t(n) * 4;
+    }
+    uint8_t* At(UINT x, UINT y) { return &px[(size_t(y) * w + x) * 4]; }
+    const uint8_t* At(UINT x, UINT y) const { return &px[(size_t(y) * w + x) * 4]; }
+};
+
+constexpr uint32_t opaque_black = 0xFF000000;
+
+/// Composite src (premultiplied) over dst at (left, top), clipped
+void Over(Canvas& dst, const Canvas& src, int left, int top)
+{
+    for (UINT y = 0; y < src.h; y++) {
+        int dy = top + int(y);
+        if (dy < 0 || dy >= int(dst.h))
+            continue;
+        for (UINT x = 0; x < src.w; x++) {
+            int dx = left + int(x);
+            if (dx < 0 || dx >= int(dst.w))
+                continue;
+            const uint8_t* s = src.At(x, y);
+            uint8_t* d = dst.At(UINT(dx), UINT(dy));
+            unsigned ia = 255 - s[3];
+            for (int c = 0; c < 4; c++)
+                d[c] = uint8_t(s[c] + (d[c] * ia + 127) / 255);
+        }
+    }
+}
+
+struct Frame
+{
+    std::shared_ptr<const std::vector<uint8_t>> jpeg;
+    unsigned delay_ms = 100;
+};
+
+/// Everything WIC/Direct2D, created on the worker thread
+struct Graphics
+{
+    Com<IWICImagingFactory> wic;
+    Com<ID2D1Factory> d2d;
+    Com<IDWriteFactory> dwrite;
+
+    bool Init()
+    {
+        if (!wic && FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory,
+                                           reinterpret_cast<void**>(&wic))))
+            return false;
+        if (!d2d && FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d)))
+            return false;
+        if (!dwrite
+            && FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                          reinterpret_cast<IUnknown**>(&dwrite))))
+            return false;
+        return true;
+    }
+
+    /// Scale src to fit (tw, th) keeping its shape, centered on black
+    bool Fit(const Canvas& src, UINT tw, UINT th, Canvas& out)
+    {
+        out = Canvas(tw, th, opaque_black);
+        if (!src.w || !src.h)
+            return false;
+        double scale = std::min(double(tw) / src.w, double(th) / src.h);
+        UINT sw = std::max<UINT>(1, UINT(std::lround(src.w * scale)));
+        UINT sh = std::max<UINT>(1, UINT(std::lround(src.h * scale)));
+        Com<IWICBitmap> bitmap;
+        if (FAILED(wic->CreateBitmapFromMemory(src.w, src.h, GUID_WICPixelFormat32bppPBGRA, src.w * 4, UINT(src.px.size()),
+                                               const_cast<BYTE*>(src.px.data()), &bitmap)))
+            return false;
+        Com<IWICBitmapScaler> scaler;
+        if (FAILED(wic->CreateBitmapScaler(&scaler))
+            || FAILED(scaler->Initialize(bitmap.p, sw, sh, WICBitmapInterpolationModeFant)))
+            return false;
+        Canvas scaled(sw, sh);
+        if (FAILED(scaler->CopyPixels(nullptr, sw * 4, UINT(scaled.px.size()), scaled.px.data())))
+            return false;
+        Over(out, scaled, int(tw - sw) / 2, int(th - sh) / 2);
+        return true;
+    }
+
+    /// Turn content into the panel's 480 x 1920 orientation
+    static Canvas ToPanel(const Canvas& c, Rotation r)
+    {
+        Canvas p(panel_w, panel_h, opaque_black);
+        if (r == Rotation::Right || r == Rotation::Left) {
+            if (c.w != panel_h || c.h != panel_w)
+                return p;
+            for (UINT ny = 0; ny < panel_h; ny++)
+                for (UINT nx = 0; nx < panel_w; nx++) {
+                    const uint8_t* s = r == Rotation::Right ? c.At(ny, c.h - 1 - nx) : c.At(c.w - 1 - ny, nx);
+                    memcpy(p.At(nx, ny), s, 4);
+                }
+        } else {
+            if (c.w != panel_w || c.h != panel_h)
+                return p;
+            if (r == Rotation::Upright)
+                return c;
+            for (UINT ny = 0; ny < panel_h; ny++)
+                for (UINT nx = 0; nx < panel_w; nx++)
+                    memcpy(p.At(nx, ny), c.At(c.w - 1 - nx, c.h - 1 - ny), 4);
+        }
+        return p;
+    }
+
+    std::shared_ptr<const std::vector<uint8_t>> EncodeJpeg(const Canvas& c, float quality)
+    {
+        // The panel wants 24-bit baseline JPEG; drop the alpha
+        std::vector<uint8_t> bgr(size_t(c.w) * c.h * 3);
+        for (size_t i = 0, n = size_t(c.w) * c.h; i < n; i++) {
+            bgr[i * 3] = c.px[i * 4];
+            bgr[i * 3 + 1] = c.px[i * 4 + 1];
+            bgr[i * 3 + 2] = c.px[i * 4 + 2];
+        }
+        for (int attempt = 0; attempt < 4; attempt++, quality *= 0.75f) {
+            Com<IStream> stream;
+            if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)))
+                return nullptr;
+            Com<IWICBitmapEncoder> enc;
+            Com<IWICBitmapFrameEncode> frame;
+            Com<IPropertyBag2> props;
+            if (FAILED(wic->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &enc))
+                || FAILED(enc->Initialize(stream.p, WICBitmapEncoderNoCache)) || FAILED(enc->CreateNewFrame(&frame, &props)))
+                return nullptr;
+            if (props) {
+                PROPBAG2 opt = {};
+                opt.pstrName = const_cast<LPOLESTR>(L"ImageQuality");
+                VARIANT v;
+                VariantInit(&v);
+                v.vt = VT_R4;
+                v.fltVal = quality;
+                props->Write(1, &opt, &v);
+                PROPBAG2 opt2 = {};
+                opt2.pstrName = const_cast<LPOLESTR>(L"JpegYCrCbSubsampling");
+                VARIANT v2;
+                VariantInit(&v2);
+                v2.vt = VT_UI1;
+                v2.bVal = WICJpegYCrCbSubsampling420;
+                props->Write(1, &opt2, &v2);
+            }
+            WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
+            if (FAILED(frame->Initialize(props.p)) || FAILED(frame->SetSize(c.w, c.h)) || FAILED(frame->SetPixelFormat(&fmt))
+                || FAILED(frame->WritePixels(c.h, c.w * 3, UINT(bgr.size()), bgr.data())) || FAILED(frame->Commit())
+                || FAILED(enc->Commit()))
+                return nullptr;
+            STATSTG st {};
+            stream->Stat(&st, STATFLAG_NONAME);
+            auto out = std::make_shared<std::vector<uint8_t>>(size_t(st.cbSize.QuadPart));
+            LARGE_INTEGER zero = {};
+            stream->Seek(zero, STREAM_SEEK_SET, nullptr);
+            ULONG read = 0;
+            if (FAILED(stream->Read(out->data(), ULONG(out->size()), &read)) || read != out->size())
+                return nullptr;
+            if (out->size() <= max_jpeg)
+                return out;
+        }
+        return nullptr;
+    }
+
+    /// Decode an image file; GIF frames are composited the way a viewer shows them. At most
+    /// `wanted` frames are kept, and fewer when keeping them would take too much memory.
+    bool Decode(const std::wstring& path, std::vector<Canvas>& frames, std::vector<unsigned>& delays, std::wstring& error,
+                size_t wanted = max_frames)
+    {
+        Com<IWICBitmapDecoder> decoder;
+        HRESULT hr = wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder);
+        if (FAILED(hr)) {
+            error = hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND)
+                ? L"file not found"
+                : L"not an image Windows can decode";
+            return false;
+        }
+        UINT count = 0;
+        decoder->GetFrameCount(&count);
+        if (!count) {
+            error = L"no frames";
+            return false;
+        }
+        GUID container {};
+        decoder->GetContainerFormat(&container);
+        bool gif = container == GUID_ContainerFormatGif;
+        UINT logical_w = 0, logical_h = 0;
+        if (gif) {
+            Com<IWICMetadataQueryReader> meta;
+            if (SUCCEEDED(decoder->GetMetadataQueryReader(&meta))) {
+                PROPVARIANT v;
+                PropVariantInit(&v);
+                if (SUCCEEDED(meta->GetMetadataByName(L"/logscrdesc/Width", &v)) && v.vt == VT_UI2)
+                    logical_w = v.uiVal;
+                PropVariantClear(&v);
+                if (SUCCEEDED(meta->GetMetadataByName(L"/logscrdesc/Height", &v)) && v.vt == VT_UI2)
+                    logical_h = v.uiVal;
+                PropVariantClear(&v);
+            }
+        }
+        // Every kept frame is a whole 32-bit canvas until it is fitted and encoded: cap the
+        // picture's size, and keep fewer frames of a big animation (a failed allocation would
+        // end the whole program)
+        constexpr uint64_t max_frame_bytes = 256ull << 20, max_total_bytes = 768ull << 20;
+        UINT first_w = 0, first_h = 0;
+        {
+            Com<IWICBitmapFrameDecode> f0;
+            if (SUCCEEDED(decoder->GetFrame(0, &f0)))
+                f0->GetSize(&first_w, &first_h);
+        }
+        UINT canvas_w = gif && logical_w ? logical_w : first_w, canvas_h = gif && logical_h ? logical_h : first_h;
+        uint64_t frame_bytes = uint64_t(std::max(canvas_w, 1u)) * std::max(canvas_h, 1u) * 4;
+        if (frame_bytes > max_frame_bytes || uint64_t(std::max(first_w, 1u)) * std::max(first_h, 1u) * 4 > max_frame_bytes) {
+            error = L"picture too large";
+            return false;
+        }
+        wanted = std::max<size_t>(1, std::min(wanted, max_frames));
+        UINT step = std::max<UINT>({ 1u, (count + UINT(wanted) - 1) / UINT(wanted),
+                                     UINT((frame_bytes * count) / max_total_bytes + 1) });
+        /* However the frames are thinned, each is still decoded and composited: limits on the work
+         * as well, so a crafted GIF (hundreds of thousands of tiny frames on a huge canvas) can't
+         * keep a core busy for hours. The frames decoded so far are kept. */
+        constexpr UINT max_decoded_frames = 2000;
+        constexpr uint64_t max_work_pixels = uint64_t(2) << 30; // pixels decoded, cleared and copied, all frames
+        auto work_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        uint64_t work = 0;
+        /* `step` is worked out from the first frame alone, and the frames of a picture that is not a
+         * GIF can each have a size of their own (a TIFF with a 1x1 first page and huge pages after
+         * it): the bytes really kept are counted against the same total as well */
+        uint64_t kept_bytes = 0;
+        Canvas canvas, previous;
+        unsigned disposal = 0;
+        int last_left = 0, last_top = 0;
+        UINT last_w = 0, last_h = 0;
+        for (UINT i = 0; i < count; i++) {
+            if (i >= max_decoded_frames || work > max_work_pixels || std::chrono::steady_clock::now() > work_deadline) {
+                hdrlog::Write("Screen: the picture has more frames than are prepared (%u of %u used)", i, count);
+                break;
+            }
+            Com<IWICBitmapFrameDecode> frame;
+            if (FAILED(decoder->GetFrame(i, &frame)))
+                break;
+            UINT fw = 0, fh = 0;
+            frame->GetSize(&fw, &fh);
+            if (uint64_t(fw) * fh * 4 > max_frame_bytes)
+                break; // a frame bigger than the picture said it would be
+            unsigned delay = 100;
+            int left = 0, top = 0;
+            unsigned next_disposal = 0;
+            if (gif) {
+                Com<IWICMetadataQueryReader> meta;
+                if (SUCCEEDED(frame->GetMetadataQueryReader(&meta))) {
+                    PROPVARIANT v;
+                    PropVariantInit(&v);
+                    if (SUCCEEDED(meta->GetMetadataByName(L"/grctlext/Delay", &v)) && v.vt == VT_UI2)
+                        delay = v.uiVal * 10;
+                    PropVariantClear(&v);
+                    if (SUCCEEDED(meta->GetMetadataByName(L"/grctlext/Disposal", &v)) && v.vt == VT_UI1)
+                        next_disposal = v.bVal;
+                    PropVariantClear(&v);
+                    if (SUCCEEDED(meta->GetMetadataByName(L"/imgdesc/Left", &v)) && v.vt == VT_UI2)
+                        left = v.uiVal;
+                    PropVariantClear(&v);
+                    if (SUCCEEDED(meta->GetMetadataByName(L"/imgdesc/Top", &v)) && v.vt == VT_UI2)
+                        top = v.uiVal;
+                    PropVariantClear(&v);
+                }
+            }
+            if (delay < 20)
+                delay = 100; // browsers treat 0/1 as "fast": 10 fps is the usual reading
+            delay = std::min(delay, 60000u); // a minute at most per frame
+            Com<IWICFormatConverter> conv;
+            if (FAILED(wic->CreateFormatConverter(&conv))
+                || FAILED(conv->Initialize(frame.p, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                           WICBitmapPaletteTypeCustom)))
+                break;
+            Canvas pixels(fw, fh);
+            if (FAILED(conv->CopyPixels(nullptr, fw * 4, UINT(pixels.px.size()), pixels.px.data())))
+                break;
+            work += uint64_t(fw) * fh;
+            if (!canvas.w) {
+                UINT cw = gif && logical_w ? logical_w : fw, ch = gif && logical_h ? logical_h : fh;
+                canvas = Canvas(cw, ch);
+            }
+            // Apply the previous frame's disposal before drawing this one
+            if (disposal == 2) {
+                for (UINT y = 0; y < last_h; y++)
+                    for (UINT x = 0; x < last_w; x++) {
+                        int cx = last_left + int(x), cy = last_top + int(y);
+                        if (cx >= 0 && cy >= 0 && cx < int(canvas.w) && cy < int(canvas.h))
+                            memset(canvas.At(UINT(cx), UINT(cy)), 0, 4);
+                    }
+            } else if (disposal == 3 && previous.w) {
+                canvas = previous;
+                work += uint64_t(canvas.w) * canvas.h;
+            }
+            if (next_disposal == 3) {
+                previous = canvas;
+                work += uint64_t(canvas.w) * canvas.h;
+            }
+            if (gif)
+                Over(canvas, pixels, left, top);
+            else
+                canvas = std::move(pixels);
+            disposal = next_disposal;
+            last_left = left, last_top = top, last_w = fw, last_h = fh;
+            if (i % step == 0) {
+                // (The first frame always fits: it passed max_frame_bytes)
+                if (!frames.empty() && kept_bytes + canvas.px.size() > max_total_bytes) {
+                    hdrlog::Write("Screen: the picture's frames would take too much memory (%u of %u used)", i, count);
+                    break;
+                }
+                kept_bytes += canvas.px.size();
+                frames.push_back(canvas);
+                delays.push_back(delay * step);
+                if (frames.size() >= wanted)
+                    break;
+            }
+        }
+        if (frames.empty()) {
+            error = L"couldn't decode the picture";
+            return false;
+        }
+        return true;
+    }
+};
+
+/// CPU load overall and per logical processor (NtQuerySystemInformation, like Task Manager),
+/// and which physical cores have a busy thread
+struct CpuMeter
+{
+    struct Proc
+    {
+        uint64_t idle = 0, total = 0;
+        int percent = 0;
+    };
+    struct PerfInfo // SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION
+    {
+        LARGE_INTEGER idle, kernel, user, dpc, interrupt;
+        ULONG interrupt_count;
+    };
+    typedef LONG(WINAPI* QueryFn)(ULONG, PVOID, ULONG, PULONG);
+    QueryFn query = nullptr;
+    std::vector<Proc> procs;
+    std::vector<uint64_t> core_masks;
+    uint64_t idle = 0, total = 0;
+    int percent = -1, threads = 0, cores = 0, threads_busy = 0, cores_busy = 0;
+
+    CpuMeter()
+    {
+        query = reinterpret_cast<QueryFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation"));
+        DWORD len = 0;
+        GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &len);
+        std::vector<uint8_t> buf(len);
+        if (len && GetLogicalProcessorInformationEx(RelationProcessorCore,
+                                                    reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data()), &len)) {
+            for (DWORD off = 0; off + 8 <= len;) { // entries are Size bytes each, smaller than the union
+                auto* info = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data() + off);
+                if (info->Relationship == RelationProcessorCore && info->Processor.GroupCount > 0)
+                    core_masks.push_back(info->Processor.GroupMask[0].Mask);
+                if (!info->Size)
+                    break;
+                off += info->Size;
+            }
+        }
+        cores = int(core_masks.size());
+    }
+
+    void Tick()
+    {
+        FILETIME i, k, u;
+        if (GetSystemTimes(&i, &k, &u)) {
+            auto ft = [](const FILETIME& f) { return (uint64_t(f.dwHighDateTime) << 32) | f.dwLowDateTime; };
+            uint64_t ni = ft(i), nt = ft(k) + ft(u);
+            if (total && nt > total)
+                percent = int(std::clamp(100.0 * (1.0 - double(ni - idle) / double(nt - total)), 0.0, 100.0));
+            idle = ni;
+            total = nt;
+        }
+        SYSTEM_INFO si;
+        GetSystemInfo(&si);
+        unsigned n = std::min<unsigned>(si.dwNumberOfProcessors, 64);
+        threads = int(n);
+        std::vector<PerfInfo> info(n);
+        ULONG ret = 0;
+        if (!query || query(8 /* SystemProcessorPerformanceInformation */, info.data(), ULONG(n * sizeof(PerfInfo)), &ret) != 0)
+            return;
+        procs.resize(n);
+        threads_busy = 0;
+        for (unsigned p = 0; p < n; p++) {
+            uint64_t id = uint64_t(info[p].idle.QuadPart), tot = uint64_t(info[p].kernel.QuadPart + info[p].user.QuadPart);
+            auto& pr = procs[p];
+            if (pr.total && tot > pr.total)
+                pr.percent = int(std::clamp(100.0 * (1.0 - double(id - pr.idle) / double(tot - pr.total)), 0.0, 100.0));
+            pr.idle = id;
+            pr.total = tot;
+            if (pr.percent >= 25)
+                threads_busy++;
+        }
+        cores_busy = 0;
+        for (uint64_t mask : core_masks) {
+            bool busy = false;
+            for (unsigned p = 0; p < n; p++)
+                if (((mask >> p) & 1) && procs[p].percent >= 25)
+                    busy = true;
+            cores_busy += busy;
+        }
+    }
+};
+
+/// Readings from MSI Afterburner's shared memory: a common sensor program that reads the CPU die
+/// temperature and clock (nothing in Windows itself does). NaN while it isn't running.
+struct AfterburnerReader
+{
+    HANDLE mapping = nullptr;
+    const uint8_t* view = nullptr;
+    uint64_t next_try = 0;
+
+    ~AfterburnerReader() { Close(); }
+
+    void Close()
+    {
+        if (view)
+            UnmapViewOfFile(view);
+        if (mapping)
+            CloseHandle(mapping);
+        view = nullptr;
+        mapping = nullptr;
+    }
+
+    /// A sensor by its source name ("CPU temperature", "CPU clock")
+    float Value(const char* name)
+    {
+        uint64_t now = GetTickCount64();
+        if (!view) {
+            if (now < next_try)
+                return NAN;
+            next_try = now + 10000;
+            mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, L"MAHMSharedMemory");
+            if (!mapping)
+                return NAN;
+            view = static_cast<const uint8_t*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0));
+            if (!view) {
+                Close();
+                return NAN;
+            }
+        }
+        // MAHM_SHARED_MEMORY_HEADER: signature 'MAHM', version, header size, entry count, entry size.
+        // Any process can create this mapping (it isn't in the Global namespace), so every
+        // offset is checked against what is really mapped.
+        // Only a committed, readable view: a section made with SEC_RESERVE and nothing committed
+        // would fault on the first read
+        MEMORY_BASIC_INFORMATION mbi {};
+        size_t size = VirtualQuery(view, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))
+            ? mbi.RegionSize
+            : 0;
+        if (size < 20) {
+            Close();
+            return NAN;
+        }
+        uint32_t sig, header_size, count, entry_size;
+        memcpy(&sig, view, 4);
+        memcpy(&header_size, view + 8, 4);
+        memcpy(&count, view + 12, 4);
+        memcpy(&entry_size, view + 16, 4);
+        if (sig != 0x4D41484D || header_size > size || entry_size < 1304 || entry_size > 65536 || count > 1024
+            || size_t(header_size) + size_t(count) * entry_size > size) {
+            Close(); // Afterburner quit and the mapping is stale, or not what we expect
+            return NAN;
+        }
+        for (uint32_t i = 0; i < count; i++) {
+            const uint8_t* e = view + header_size + size_t(i) * entry_size;
+            // szSrcName[260], szSrcUnits[260], szLocalizedSrcName[260], szLocalizedSrcUnits[260],
+            // szRecommendedFormat[260], float data
+            if (strncmp(reinterpret_cast<const char*>(e), name, 260) == 0) {
+                float value;
+                memcpy(&value, e + 1300, 4);
+                return value;
+            }
+        }
+        return NAN;
+    }
+
+    int CpuTemperature()
+    {
+        float v = Value("CPU temperature");
+        return std::isnan(v) || v < -100.f || v > 200.f ? -1 : int(std::lround(v));
+    }
+
+    int CpuClockMhz()
+    {
+        float v = Value("CPU clock");
+        return std::isnan(v) || v <= 0.f ? -1 : int(std::lround(v));
+    }
+
+    /// The fastest core right now ("CPU1 clock" ... "CPU64 clock")
+    int CpuMaxClockMhz()
+    {
+        float best = NAN;
+        for (int i = 1; i <= 64; i++) {
+            char name[32];
+            snprintf(name, sizeof(name), "CPU%d clock", i);
+            float v = Value(name);
+            if (std::isnan(v))
+                break;
+            if (std::isnan(best) || v > best)
+                best = v;
+        }
+        return std::isnan(best) || best <= 0.f ? -1 : int(std::lround(best));
+    }
+};
+
+/// CPU clock without Afterburner: base clock times the "% Processor Performance" counter
+struct CpuClockMeter
+{
+    HQUERY query = nullptr;
+    HCOUNTER counter = nullptr;
+    int base_mhz = 0;
+
+    CpuClockMeter()
+    {
+        DWORD mhz = 0, size = sizeof(mhz);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"~MHz", RRF_RT_REG_DWORD,
+                         nullptr, &mhz, &size)
+            == ERROR_SUCCESS)
+            base_mhz = int(mhz);
+        if (PdhOpenQueryW(nullptr, 0, &query) == ERROR_SUCCESS) {
+            if (PdhAddEnglishCounterW(query, L"\\Processor Information(_Total)\\% Processor Performance", 0, &counter) == ERROR_SUCCESS)
+                PdhCollectQueryData(query);
+            else
+                counter = nullptr;
+        }
+    }
+
+    ~CpuClockMeter()
+    {
+        if (query)
+            PdhCloseQuery(query);
+    }
+
+    int Mhz()
+    {
+        if (!query || !counter || !base_mhz)
+            return -1;
+        if (PdhCollectQueryData(query) != ERROR_SUCCESS)
+            return -1;
+        PDH_FMT_COUNTERVALUE v {};
+        if (PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE, nullptr, &v) != ERROR_SUCCESS)
+            return -1;
+        return int(std::lround(base_mhz * v.doubleValue / 100.0));
+    }
+};
+
+/// Memory speed, from Windows' SMBIOS data (one WMI query)
+struct RamInfo
+{
+    /// Written by the sensor thread, read by the panel thread: under the lock
+    mutable std::mutex m;
+    int clock_mhz = -1;
+    std::wstring name;   ///< "Corsair 32GB DDR5": maker, total size and type of the installed modules
+
+    void Get(std::wstring& n, int& clock) const
+    {
+        std::lock_guard g(m);
+        n = name;
+        clock = clock_mhz;
+    }
+
+    /// Tidy a module maker's name as Windows reports it ("G.Skill Intl" -> "G.SKILL")
+    static std::wstring Maker(std::wstring m)
+    {
+        while (!m.empty() && iswspace(m.back()))
+            m.pop_back();
+        std::wstring lower = m;
+        for (auto& c : lower)
+            c = towlower(c);
+        if (lower.find(L"skill") != std::wstring::npos)
+            return L"G.SKILL";
+        if (lower.empty() || lower == L"unknown" || lower.rfind(L"0x", 0) == 0 || lower.find(L"manufacturer") != std::wstring::npos)
+            return L"";
+        // The first word is the brand ("Corsair", "Kingston", "Crucial Technology" -> "Crucial")
+        size_t space = m.find(L' ');
+        return space == std::wstring::npos ? m : m.substr(0, space);
+    }
+
+    void Query()
+    {
+        IWbemLocator* locator = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator,
+                                    reinterpret_cast<void**>(&locator))))
+            return;
+        IWbemServices* wmi = nullptr;
+        BSTR ns = SysAllocString(L"ROOT\\CIMV2");
+        HRESULT hr = locator->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &wmi);
+        SysFreeString(ns);
+        locator->Release();
+        if (FAILED(hr))
+            return;
+        CoSetProxyBlanket(wmi, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
+                          nullptr, EOAC_NONE);
+        BSTR wql = SysAllocString(L"WQL");
+        BSTR q = SysAllocString(L"SELECT ConfiguredClockSpeed, Speed, Manufacturer, Capacity, SMBIOSMemoryType FROM Win32_PhysicalMemory");
+        IEnumWbemClassObject* e = nullptr;
+        hr = wmi->ExecQuery(wql, q, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &e);
+        SysFreeString(wql);
+        SysFreeString(q);
+        std::wstring maker;
+        unsigned long long total_bytes = 0;
+        int type = 0, clk = -1;
+        if (SUCCEEDED(hr) && e) {
+            IWbemClassObject* obj = nullptr;
+            ULONG got = 0;
+            while (e->Next(5000, 1, &obj, &got) == WBEM_S_NO_ERROR && got) {
+                for (const wchar_t* prop : { L"ConfiguredClockSpeed", L"Speed" }) {
+                    VARIANT v;
+                    VariantInit(&v);
+                    if (SUCCEEDED(obj->Get(prop, 0, &v, nullptr, nullptr)) && (v.vt == VT_I4 || v.vt == VT_UI4) && v.lVal > 0) {
+                        clk = std::max(clk, int(v.lVal));
+                        VariantClear(&v);
+                        break;
+                    }
+                    VariantClear(&v);
+                }
+                VARIANT v;
+                VariantInit(&v);
+                if (SUCCEEDED(obj->Get(L"Manufacturer", 0, &v, nullptr, nullptr)) && v.vt == VT_BSTR && v.bstrVal && maker.empty())
+                    maker = Maker(v.bstrVal);
+                VariantClear(&v);
+                VariantInit(&v);
+                // Capacity is a uint64, which WMI hands over as a string
+                if (SUCCEEDED(obj->Get(L"Capacity", 0, &v, nullptr, nullptr)) && v.vt == VT_BSTR && v.bstrVal)
+                    total_bytes += wcstoull(v.bstrVal, nullptr, 10);
+                VariantClear(&v);
+                VariantInit(&v);
+                if (SUCCEEDED(obj->Get(L"SMBIOSMemoryType", 0, &v, nullptr, nullptr)) && (v.vt == VT_I4 || v.vt == VT_UI4) && type == 0)
+                    type = int(v.lVal);
+                VariantClear(&v);
+                obj->Release();
+            }
+            e->Release();
+        }
+        wmi->Release();
+        std::wstring built;
+        if (!maker.empty())
+            built = maker;
+        if (total_bytes) {
+            wchar_t gb[16];
+            swprintf(gb, 16, L"%lluGB", (total_bytes + (1ull << 29)) >> 30);
+            built += (built.empty() ? L"" : L" ") + std::wstring(gb);
+        }
+        const wchar_t* type_name = type == 34 ? L"DDR5" : type == 26 ? L"DDR4" : type == 24 ? L"DDR3" : type == 21 ? L"DDR2"
+                                 : type == 20 ? L"DDR" : type == 35 ? L"LPDDR5" : type == 30 ? L"LPDDR4" : nullptr;
+        if (type_name)
+            built += (built.empty() ? L"" : L" ") + std::wstring(type_name);
+        std::lock_guard g(m);
+        name = built;
+        clock_mhz = clk;
+    }
+};
+
+/// GPU readings for any vendor, used where NVAPI isn't there: DXGI names the adapter and
+/// counts its memory, the "GPU Engine" performance counters give the 3D load. No temperature
+/// or clocks: those need the vendor's own interface.
+struct GenericGpuMeter
+{
+    IDXGIFactory1* factory = nullptr;
+    IDXGIAdapter3* adapter = nullptr;
+    std::wstring name;
+    int total_mb = -1;
+    PDH_HQUERY query = nullptr;
+    PDH_HCOUNTER counter = nullptr;
+    uint64_t next_try = 0;
+    bool logged = false;
+
+    ~GenericGpuMeter()
+    {
+        if (adapter)
+            adapter->Release();
+        if (factory)
+            factory->Release();
+        if (query)
+            PdhCloseQuery(query);
+    }
+
+    bool Init()
+    {
+        if (adapter)
+            return true;
+        uint64_t now = GetTickCount64();
+        if (now < next_try)
+            return false;
+        next_try = now + 10000;
+        if (!factory && FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory))))
+            return false;
+        // The adapter with the most memory of its own: a discrete card over an iGPU's carve-out
+        IDXGIAdapter1* a = nullptr;
+        SIZE_T best_memory = 0;
+        for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, &a)); i++) {
+            DXGI_ADAPTER_DESC1 desc {};
+            a->GetDesc1(&desc);
+            bool software = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || desc.VendorId == 0x1414; // Microsoft Basic Render Driver
+            IDXGIAdapter3* a3 = nullptr;
+            if (!software && desc.DedicatedVideoMemory > best_memory
+                && SUCCEEDED(a->QueryInterface(__uuidof(IDXGIAdapter3), reinterpret_cast<void**>(&a3)))) {
+                if (adapter)
+                    adapter->Release();
+                adapter = a3;
+                best_memory = desc.DedicatedVideoMemory;
+                name = desc.Description;
+                total_mb = int(desc.DedicatedVideoMemory / (1024 * 1024));
+            }
+            a->Release();
+        }
+        if (!adapter)
+            return false;
+        if (PdhOpenQueryW(nullptr, 0, &query) == ERROR_SUCCESS) {
+            if (PdhAddEnglishCounterW(query, L"\\GPU Engine(*engtype_3D)\\Utilization Percentage", 0, &counter) == ERROR_SUCCESS)
+                PdhCollectQueryData(query);
+            else {
+                PdhCloseQuery(query);
+                query = nullptr;
+            }
+        }
+        if (!logged)
+            hdrlog::Write("Screen: GPU readings through DXGI and the GPU Engine counters (%ls, %d MB%s)", name.c_str(), total_mb,
+                          query ? "" : "; no load counter");
+        logged = true;
+        return true;
+    }
+
+    void Read(nvddc::GpuStats& out)
+    {
+        if (!Init())
+            return;
+        out.name = name;
+        out.memory_total_mb = total_mb;
+        DXGI_QUERY_VIDEO_MEMORY_INFO mem {};
+        if (SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mem)))
+            out.memory_used_mb = int(mem.CurrentUsage / (1024 * 1024));
+        if (query && PdhCollectQueryData(query) == ERROR_SUCCESS) {
+            DWORD size = 0, count = 0;
+            PDH_STATUS st = PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &size, &count, nullptr);
+            if ((st == PDH_MORE_DATA || st == ERROR_SUCCESS) && size) {
+                std::vector<BYTE> buf(size);
+                auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
+                if (PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &size, &count, items) == ERROR_SUCCESS) {
+                    // One instance per process and engine; the 3D engines of all of them add up
+                    double sum = 0;
+                    for (DWORD i = 0; i < count; i++)
+                        if (items[i].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA || items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA)
+                            sum += items[i].FmtValue.doubleValue;
+                    out.utilization = int(std::lround(std::min(sum, 100.0)));
+                }
+            }
+        }
+    }
+};
+
+/* The memory modules' temperatures, as the helper lsw-sensors.exe publishes them (it runs as
+ * SYSTEM, from a scheduled task the user installed with "Memory temperatures"; this program never
+ * has the rights to read the SMBus itself). The block is untrusted input: the section's owner must
+ * be SYSTEM or Administrators, the view must be the block's size and committed, and every field
+ * is checked by memsensors::Validate. */
+struct MemorySensorReader
+{
+    HANDLE mapping = nullptr;
+    const uint8_t* view = nullptr;
+    uint64_t next_try = 0;
+    bool logged_open = false, logged_refused = false;
+
+    ~MemorySensorReader() { Close(); }
+
+    void Close()
+    {
+        if (view)
+            UnmapViewOfFile(view);
+        if (mapping)
+            CloseHandle(mapping);
+        view = nullptr;
+        mapping = nullptr;
+    }
+
+    static bool OwnedByAdministrators(HANDLE h)
+    {
+        PSID owner = nullptr;
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (GetSecurityInfo(h, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd) != ERROR_SUCCESS)
+            return false;
+        bool ok = owner && IsValidSid(owner)
+            && (IsWellKnownSid(owner, WinLocalSystemSid) || IsWellKnownSid(owner, WinBuiltinAdministratorsSid));
+        LocalFree(sd);
+        return ok;
+    }
+
+    bool Open()
+    {
+        if (view)
+            return true;
+        uint64_t now = GetTickCount64();
+        if (now < next_try)
+            return false;
+        next_try = now + 10000;
+        // In the helper's private namespace, which only SYSTEM can create (see MemorySensors.h)
+        mapping = settings::OpenSensorSection(FILE_MAP_READ | READ_CONTROL);
+        if (!mapping)
+            return false; // the helper isn't running (not installed, or not started yet)
+        if (!OwnedByAdministrators(mapping)) {
+            if (!std::exchange(logged_refused, true))
+                hdrlog::Write("Screen: the memory sensor block isn't owned by SYSTEM or Administrators; not read");
+            Close();
+            return false;
+        }
+        view = static_cast<const uint8_t*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(memsensors::Block)));
+        MEMORY_BASIC_INFORMATION mbi {};
+        if (!view || !VirtualQuery(view, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))
+            || mbi.RegionSize < sizeof(memsensors::Block)) {
+            Close();
+            return false;
+        }
+        if (!std::exchange(logged_open, true))
+            hdrlog::Write("Screen: reading the memory temperatures from the sensor helper");
+        return true;
+    }
+
+    /// The hottest module in degrees C, or -1
+    int HottestDegrees()
+    {
+        if (!Open())
+            return -1;
+        // A consistent copy: the helper makes the sequence odd while it writes
+        memsensors::Block b {};
+        for (int attempt = 0; attempt < 4; attempt++) {
+            uint32_t before = 0, after = 0;
+            memcpy(&before, view + offsetof(memsensors::Block, sequence), 4);
+            MemoryBarrier();
+            memcpy(&b, view, sizeof(b));
+            MemoryBarrier();
+            memcpy(&after, view + offsetof(memsensors::Block, sequence), 4);
+            if (before == after && !(before & 1)) {
+                uint64_t now = GetTickCount64();
+                memsensors::Reading r = memsensors::Validate(b, now);
+                if (!r.valid) {
+                    // Stale: the helper has stopped (uninstalled, or ended); look for it again later
+                    if (b.tick <= now && now - b.tick > memsensors::stale_ms)
+                        Close();
+                    return -1;
+                }
+                return r.HottestDegrees();
+            }
+            Sleep(1);
+        }
+        /* The sequence stayed odd: either a write is under way, or the helper was stopped in the
+         * middle of one (the task's Stop ends it at any point) and the block will never be whole
+         * again. In that case let go of it once its time is stale, as above, so a new helper's
+         * section is found and the old one is not kept alive by this program. */
+        uint64_t now = GetTickCount64();
+        if (b.tick <= now && now - b.tick > memsensors::stale_ms)
+            Close();
+        return -1;
+    }
+};
+
+/// Network throughput over all live adapters, with a minute of history for the graph
+struct NetMeter
+{
+    uint64_t in_octets = 0, out_octets = 0, when = 0;
+    double down_bps = 0, up_bps = 0;   // bits per second
+    uint64_t link_bps = 0;             // fastest live adapter
+    std::wstring adapter;              // its hardware name ("Realtek Gaming 2.5GbE")
+    std::vector<float> down_hist, up_hist; // bits per second, newest last (60 entries)
+
+    void Tick()
+    {
+        MIB_IF_TABLE2* table = nullptr;
+        if (GetIfTable2(&table) != NO_ERROR)
+            return;
+        uint64_t in = 0, out = 0, link = 0;
+        for (ULONG i = 0; i < table->NumEntries; i++) {
+            const MIB_IF_ROW2& r = table->Table[i];
+            if (r.OperStatus != IfOperStatusUp || r.Type == IF_TYPE_SOFTWARE_LOOPBACK || r.Type == IF_TYPE_TUNNEL
+                || !r.InterfaceAndOperStatusFlags.HardwareInterface)
+                continue;
+            in += r.InOctets;
+            out += r.OutOctets;
+            uint64_t speed = std::max(r.TransmitLinkSpeed, r.ReceiveLinkSpeed);
+            if (speed >= link) {
+                link = speed;
+                adapter = r.Description; // the hardware's name, not the user's label for the connection
+                for (const wchar_t* junk : { L"(R)", L"(TM)", L" Family Controller", L" Controller" })
+                    for (size_t q; (q = adapter.find(junk)) != std::wstring::npos;)
+                        adapter.erase(q, wcslen(junk));
+                size_t hash = adapter.find(L" #");
+                if (hash != std::wstring::npos)
+                    adapter.erase(hash);
+            }
+        }
+        FreeMibTable(table);
+        uint64_t now = GetTickCount64();
+        if (when && now > when) {
+            double s = (now - when) / 1000.0;
+            down_bps = in >= in_octets ? (in - in_octets) * 8.0 / s : 0;
+            up_bps = out >= out_octets ? (out - out_octets) * 8.0 / s : 0;
+            down_hist.push_back(float(down_bps));
+            up_hist.push_back(float(up_bps));
+            if (down_hist.size() > 60)
+                down_hist.erase(down_hist.begin());
+            if (up_hist.size() > 60)
+                up_hist.erase(up_hist.begin());
+        }
+        in_octets = in, out_octets = out, when = now;
+        link_bps = link;
+    }
+
+    /// "12.3 Mb/s", "870 kb/s"
+    static std::wstring Rate(double bps)
+    {
+        wchar_t buf[32];
+        if (bps >= 1e9)
+            swprintf(buf, 32, L"%.2f Gb/s", bps / 1e9);
+        else if (bps >= 1e7)
+            swprintf(buf, 32, L"%.0f Mb/s", bps / 1e6);
+        else if (bps >= 1e6)
+            swprintf(buf, 32, L"%.1f Mb/s", bps / 1e6);
+        else
+            swprintf(buf, 32, L"%.0f kb/s", bps / 1e3);
+        return buf;
+    }
+};
+
+
+std::wstring CpuName()
+{
+    wchar_t name[128] = {};
+    DWORD size = sizeof(name) - sizeof(wchar_t);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"ProcessorNameString",
+                     RRF_RT_REG_SZ, nullptr, name, &size)
+        != ERROR_SUCCESS)
+        return L"";
+    std::wstring s = name;
+    // "AMD Ryzen 7 9800X3D 8-Core Processor" -> "Ryzen 7 9800X3D"
+    for (const wchar_t* junk : { L"AMD ", L"Intel(R) ", L"(R)", L"(TM)", L" Processor", L" CPU" })
+        for (size_t p; (p = s.find(junk)) != std::wstring::npos;)
+            s.erase(p, wcslen(junk));
+    size_t core = s.find(L"-Core");
+    if (core != std::wstring::npos) {
+        size_t sp = s.rfind(L' ', core);
+        s.erase(sp == std::wstring::npos ? 0 : sp, std::wstring::npos);
+    }
+    while (!s.empty() && s.back() == L' ')
+        s.pop_back();
+    return s;
+}
+
+} // namespace
+
+const wchar_t* RotationName(Rotation r)
+{
+    switch (r) {
+    case Rotation::Right: return L"Horizontal, turned right";
+    case Rotation::Left: return L"Horizontal, turned left";
+    case Rotation::Upright: return L"Vertical";
+    case Rotation::UpsideDown: return L"Vertical, upside down";
+    }
+    return L"";
+}
+
+const wchar_t* ModeName(Mode m)
+{
+    switch (m) {
+    case Mode::Off: return L"Off (blank screen)";
+    case Mode::Picture: return L"Picture or GIF";
+    case Mode::Stats: return L"System stats";
+    }
+    return L"";
+}
+
+const wchar_t* StatsTileName(StatsTile t)
+{
+    switch (t) {
+    case StatsTile::Clock: return L"Clock and date";
+    case StatsTile::Cpu: return L"CPU";
+    case StatsTile::Gpu: return L"Graphics card";
+    case StatsTile::Memory: return L"Memory";
+    case StatsTile::Network: return L"Network";
+    case StatsTile::Count: break;
+    }
+    return L"";
+}
+
+static const wchar_t* const stats_tile_ids[] = { L"clock", L"cpu", L"gpu", L"ram", L"net" };
+
+std::wstring StatsOptions::EncodeTiles() const
+{
+    std::wstring s;
+    for (StatsTile t : tiles) {
+        if (int(t) < 0 || t >= StatsTile::Count)
+            continue;
+        if (!s.empty())
+            s += L',';
+        s += stats_tile_ids[int(t)];
+    }
+    return s;
+}
+
+std::vector<StatsTile> StatsOptions::DecodeTiles(const std::wstring& text)
+{
+    std::vector<StatsTile> out;
+    size_t pos = 0;
+    while (pos <= text.size()) {
+        size_t end = text.find(L',', pos);
+        if (end == std::wstring::npos)
+            end = text.size();
+        std::wstring id = text.substr(pos, end - pos);
+        for (int i = 0; i < int(StatsTile::Count); i++)
+            if (id == stats_tile_ids[i] && std::find(out.begin(), out.end(), StatsTile(i)) == out.end())
+                out.push_back(StatsTile(i));
+        pos = end + 1;
+    }
+    return out.empty() ? StatsOptions().tiles : out;
+}
+
+struct Panel::Impl
+{
+    lianli::Manager* lcd;           // null when rendering to a file only
+    mutable std::mutex mutex;
+    std::condition_variable cond;
+    bool quit = false;
+    bool changed = true;
+    Settings settings;
+    std::wstring status = L"Off";
+    std::thread thread;
+
+    // Worker
+    Graphics gfx;
+    std::vector<Frame> frames;
+    size_t frame_index = 0;
+    Canvas background;              // the chosen part of the background picture, at content size
+    std::wstring background_key;    // path + crop + rotation it was made for
+    CpuMeter cpu;
+    AfterburnerReader afterburner;
+    CpuClockMeter cpu_clock;
+    std::shared_ptr<RamInfo> ram = std::make_shared<RamInfo>();
+    /* The memory modules' name and speed (one WMI query, on a thread of its own) and their
+     * temperatures (from the sensor helper) start with the first stats page drawn for a screen
+     * that is there; never for a picture, a blank screen or a PC without the screen. */
+    bool ram_queried = false;
+    MemorySensorReader memory_sensors;
+    bool hardware = false;          // may talk to devices (false: rendering to a file only)
+    NetMeter net;
+    std::wstring cpu_name = CpuName();
+    GenericGpuMeter generic_gpu;    // for GPUs without NVAPI
+    sensors::External external;     // LibreHardwareMonitor / OHM, for temperatures nothing else gives
+    bool stats_logged = false;
+    bool stats_failed_logged = false;
+    float net_scale_down = 1e5f, net_scale_up = 1e5f; // the graph halves' full scale: follows the peak up at once, down slowly
+    bool graphics_logged = false;
+    std::wstring dump_path;
+    Com<IDWriteTextFormat> fmt_time, fmt_date, fmt_label, fmt_value, fmt_caption, fmt_line, fmt_small, fmt_label_left, fmt_name_right, fmt_tiny_right;
+
+    explicit Impl(lianli::Manager* l, bool run = true) : lcd(l), hardware(l != nullptr)
+    {
+        // Debugging: LIGHTSWITCH_SCREEN_DUMP=<file> keeps a copy of the latest frame there (this
+        // program runs as the user, so the user's variable can only name the user's own files)
+        wchar_t dump[1024] = {};
+        DWORD dump_len = GetEnvironmentVariableW(L"LIGHTSWITCH_SCREEN_DUMP", dump, 1024);
+        if (dump_len > 0 && dump_len < 1024)
+            dump_path = dump;
+        if (run)
+            thread = std::thread([this] { Run(); });
+    }
+
+    ~Impl()
+    {
+        {
+            std::lock_guard lock(mutex);
+            quit = true;
+        }
+        cond.notify_all();
+        if (thread.joinable())
+            thread.join();
+    }
+
+    void SetStatus(std::wstring s)
+    {
+        std::lock_guard lock(mutex);
+        status = std::move(s);
+    }
+
+    void Run()
+    {
+        SetThreadDescription(GetCurrentThread(), L"Lightswitch screen panel");
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        hdrlog::Write("Screen: panel thread running");
+        std::unique_lock lock(mutex);
+        while (!quit) {
+            Settings s = settings;
+            bool reload = std::exchange(changed, false);
+            lock.unlock();
+            unsigned wait_ms = 60000;
+            if (!gfx.Init()) {
+                SetStatus(L"Graphics unavailable");
+                if (!graphics_logged)
+                    hdrlog::Write("Screen: Direct2D/WIC/DirectWrite unavailable; nothing can be drawn");
+                graphics_logged = true;
+            } else {
+                if (reload) {
+                    try {
+                        Reload(s);
+                    } catch (const std::exception&) {
+                        frames.clear();
+                        background = Canvas();
+                        SetStatus(L"Picture: not enough memory for it");
+                        hdrlog::Write("Screen: out of memory preparing the picture");
+                    }
+                }
+                if (s.mode == Mode::Picture && !frames.empty()) {
+                    if (lcd)
+                        lcd->SetScreenPicture(frames[frame_index].jpeg);
+                    if (frames.size() > 1) {
+                        wait_ms = std::max(40u, frames[frame_index].delay_ms);
+                        frame_index = (frame_index + 1) % frames.size();
+                    }
+                } else if (s.mode == Mode::Stats) {
+                    if (!stats_logged && !stats_failed_logged)
+                        hdrlog::Write("Screen: rendering the first stats page");
+                    std::shared_ptr<const std::vector<uint8_t>> jpeg;
+                    try {
+                        jpeg = RenderStats(s.rotation, s.stats);
+                    } catch (const std::exception&) {
+                        jpeg = nullptr; // out of memory: logged once below
+                    }
+                    if (!jpeg && !stats_failed_logged) {
+                        stats_failed_logged = true;
+                        hdrlog::Write("Screen: the stats page couldn't be rendered");
+                    }
+                    if (jpeg) {
+                        if (!stats_logged) {
+                            stats_logged = true;
+                            hdrlog::Write("Screen: stats page is %zu bytes of JPEG", jpeg->size());
+                        }
+                        if (!dump_path.empty()) {
+                            // Debugging: LIGHTSWITCH_SCREEN_DUMP=<file> keeps a copy of the latest frame there
+                            if (FILE* f = _wfopen(dump_path.c_str(), L"wb")) {
+                                fwrite(jpeg->data(), 1, jpeg->size(), f);
+                                fclose(f);
+                            }
+                        }
+                        if (lcd)
+                            lcd->SetScreenPicture(std::move(jpeg));
+                    }
+                    wait_ms = 1000;
+                }
+            }
+            lock.lock();
+            cond.wait_for(lock, std::chrono::milliseconds(wait_ms), [this] { return quit || changed; });
+        }
+        lock.unlock();
+        frames.clear();
+        for (auto* f : { &fmt_time, &fmt_date, &fmt_label, &fmt_value, &fmt_caption, &fmt_line, &fmt_small, &fmt_label_left, &fmt_name_right, &fmt_tiny_right })
+            { if (*f) (*f)->Release(); *f = nullptr; }
+        gfx.wic.Reset(), gfx.d2d.Reset(), gfx.dwrite.Reset();
+        CoUninitialize();
+    }
+
+    static void ContentSize(Rotation r, UINT& w, UINT& h)
+    {
+        bool horizontal = r == Rotation::Right || r == Rotation::Left;
+        w = horizontal ? panel_h : panel_w;
+        h = horizontal ? panel_w : panel_h;
+    }
+
+    void Reload(const Settings& s)
+    {
+        frames.clear();
+        frame_index = 0;
+        // File names only in the log: full paths carry the user's name
+        auto file_name = [](const std::wstring& p) { return p.substr(p.find_last_of(L"\\/") + 1); };
+        hdrlog::Write("Screen: mode %d, rotation %d, picture \"%ls\", background \"%ls\"", int(s.mode), int(s.rotation),
+                      file_name(s.picture).c_str(), file_name(s.background).c_str());
+        if (s.mode == Mode::Off) {
+            // The panel keeps showing whatever it was last sent, so "off" is a black frame
+            if (lcd) {
+                UINT cw, ch;
+                ContentSize(s.rotation, cw, ch);
+                Canvas black(cw, ch, opaque_black);
+                if (auto jpeg = gfx.EncodeJpeg(Graphics::ToPanel(black, s.rotation), 0.5f))
+                    lcd->SetScreenPicture(std::move(jpeg));
+            }
+            SetStatus(L"Off");
+            return;
+        }
+        if (s.mode == Mode::Stats) {
+            LoadBackground(s);
+            SetStatus(background.w ? L"Stats on a picture" : L"Stats");
+            return;
+        }
+        if (s.picture.empty()) {
+            SetStatus(L"Picture: no file chosen");
+            return;
+        }
+        std::vector<Canvas> decoded;
+        std::vector<unsigned> delays;
+        std::wstring error;
+        auto t0 = std::chrono::steady_clock::now();
+        if (!gfx.Decode(s.picture, decoded, delays, error)) {
+            SetStatus(L"Picture: " + error);
+            hdrlog::Write("Screen: %ls: %ls", s.picture.substr(s.picture.find_last_of(L"\\/") + 1).c_str(), error.c_str());
+            return;
+        }
+        UINT cw, ch;
+        ContentSize(s.rotation, cw, ch);
+        for (size_t i = 0; i < decoded.size(); i++) {
+            Canvas fitted;
+            if (!gfx.Fit(decoded[i], cw, ch, fitted))
+                continue;
+            auto jpeg = gfx.EncodeJpeg(Graphics::ToPanel(fitted, s.rotation), 0.82f);
+            if (!jpeg)
+                continue;
+            frames.push_back({ std::move(jpeg), delays[i] });
+        }
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        std::wstring name = s.picture.substr(s.picture.find_last_of(L"\\/") + 1);
+        if (frames.empty()) {
+            SetStatus(L"Picture: " + name + L" couldn't be converted");
+            return;
+        }
+        size_t bytes = 0;
+        for (const auto& f : frames)
+            bytes += f.jpeg->size();
+        hdrlog::Write("Screen: %ls: %zu of %zu frames, %u x %u, %zu KB of JPEG, prepared in %lld ms", name.c_str(), frames.size(),
+                      decoded.size(), decoded[0].w, decoded[0].h, bytes / 1024, static_cast<long long>(ms));
+        SetStatus(L"Picture: " + name + (frames.size() > 1 ? L" (" + std::to_wstring(frames.size()) + L" frames)" : L""));
+    }
+
+    /// The background picture's chosen part, scaled to the content size (once per setting)
+    void LoadBackground(const Settings& s)
+    {
+        std::wstring key = s.background + L"|" + std::to_wstring(s.background_crop.x) + L"," + std::to_wstring(s.background_crop.y) + L","
+            + std::to_wstring(s.background_crop.w) + L"," + std::to_wstring(s.background_crop.h) + L"|" + std::to_wstring(int(s.rotation));
+        if (key == background_key)
+            return;
+        background_key = key;
+        background = Canvas();
+        if (s.background.empty())
+            return;
+        std::vector<Canvas> decoded;
+        std::vector<unsigned> delays;
+        std::wstring error;
+        if (!gfx.Decode(s.background, decoded, delays, error, 1) || decoded.empty()) {
+            hdrlog::Write("Screen: background %ls: %ls", s.background.substr(s.background.find_last_of(L"\\/") + 1).c_str(), error.c_str());
+            return;
+        }
+        const Canvas& img = decoded[0];
+        UINT cw, ch;
+        ContentSize(s.rotation, cw, ch);
+        Crop c = s.background_crop;
+        // (Checked when read from the registry; again here, since a bad crop scales by anything)
+        if (!std::isfinite(c.x) || !std::isfinite(c.y) || !std::isfinite(c.w) || !std::isfinite(c.h) || c.w < 1 || c.h < 1
+            || std::fabs(c.x) > 65536 || std::fabs(c.y) > 65536 || c.w > 65536 || c.h > 65536)
+            c = {};
+        if (c.w <= 0 || c.h <= 0) {
+            // Whole picture, cropped to the screen's shape around its centre
+            double aspect = double(cw) / ch;
+            if (img.w / double(img.h) > aspect)
+                c.h = img.h, c.w = img.h * aspect, c.x = (img.w - c.w) / 2, c.y = 0;
+            else
+                c.w = img.w, c.h = img.w / aspect, c.x = 0, c.y = (img.h - c.h) / 2;
+        }
+        double scale = cw / c.w;
+        // The part of the crop inside the picture, scaled and placed; the rest stays black
+        double ix0 = std::max(0.0, c.x), iy0 = std::max(0.0, c.y);
+        double ix1 = std::min(double(img.w), c.x + c.w), iy1 = std::min(double(img.h), c.y + c.h);
+        background = Canvas(cw, ch, opaque_black);
+        if (ix1 <= ix0 || iy1 <= iy0)
+            return;
+        Com<IWICBitmap> bitmap;
+        if (FAILED(gfx.wic->CreateBitmapFromMemory(img.w, img.h, GUID_WICPixelFormat32bppPBGRA, img.w * 4, UINT(img.px.size()),
+                                                   const_cast<BYTE*>(img.px.data()), &bitmap)))
+            return;
+        Com<IWICBitmapClipper> clipper;
+        WICRect rect = { int(ix0), int(iy0), std::max(1, int(ix1 - ix0)), std::max(1, int(iy1 - iy0)) };
+        if (FAILED(gfx.wic->CreateBitmapClipper(&clipper)) || FAILED(clipper->Initialize(bitmap.p, &rect)))
+            return;
+        // At most four times the screen each way: more can't show and only costs memory
+        double fw = std::clamp(rect.Width * scale, 1.0, 4.0 * cw), fh = std::clamp(rect.Height * scale, 1.0, 4.0 * ch);
+        UINT sw = UINT(std::lround(fw)), sh = UINT(std::lround(fh));
+        Com<IWICBitmapScaler> scaler;
+        if (FAILED(gfx.wic->CreateBitmapScaler(&scaler)) || FAILED(scaler->Initialize(clipper.p, sw, sh, WICBitmapInterpolationModeFant)))
+            return;
+        Canvas scaled(sw, sh);
+        if (FAILED(scaler->CopyPixels(nullptr, sw * 4, UINT(scaled.px.size()), scaled.px.data())))
+            return;
+        Over(background, scaled, int(std::lround((ix0 - c.x) * scale)), int(std::lround((iy0 - c.y) * scale)));
+        hdrlog::Write("Screen: background %ls, %u x %u, showing %.0f,%.0f %.0fx%.0f",
+                      s.background.substr(s.background.find_last_of(L"\\/") + 1).c_str(), img.w, img.h, c.x, c.y, c.w, c.h);
+    }
+
+    bool Formats()
+    {
+        if (fmt_time)
+            return true;
+        auto make = [&](Com<IDWriteTextFormat>& f, float size, DWRITE_FONT_WEIGHT weight) {
+            return SUCCEEDED(gfx.dwrite->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+                                                           DWRITE_FONT_STRETCH_NORMAL, size, L"en-us", &f));
+        };
+        bool ok = make(fmt_time, 150.f, DWRITE_FONT_WEIGHT_SEMI_BOLD) && make(fmt_date, 42.f, DWRITE_FONT_WEIGHT_NORMAL)
+            && make(fmt_label, 24.f, DWRITE_FONT_WEIGHT_SEMI_BOLD) && make(fmt_value, 72.f, DWRITE_FONT_WEIGHT_SEMI_BOLD)
+            && make(fmt_caption, 20.f, DWRITE_FONT_WEIGHT_NORMAL) && make(fmt_line, 28.f, DWRITE_FONT_WEIGHT_NORMAL)
+            && make(fmt_small, 22.f, DWRITE_FONT_WEIGHT_NORMAL) && make(fmt_label_left, 30.f, DWRITE_FONT_WEIGHT_SEMI_BOLD)
+            && make(fmt_name_right, 24.f, DWRITE_FONT_WEIGHT_NORMAL) && make(fmt_tiny_right, 18.f, DWRITE_FONT_WEIGHT_NORMAL);
+        if (ok) {
+            for (auto* f : { &fmt_time, &fmt_date, &fmt_label, &fmt_value, &fmt_caption, &fmt_line, &fmt_small, &fmt_label_left,
+                             &fmt_name_right, &fmt_tiny_right }) {
+                (*f)->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                (*f)->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                (*f)->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP); // one line: text shrinks instead of wrapping
+            }
+            fmt_label_left->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            fmt_name_right->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+            fmt_tiny_right->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+        return ok;
+    }
+
+    /// Draw a filled curve of up to 60 samples (newest right) scaled to `peak`
+    /// A smoothed, filled traffic curve growing from one edge of its box: upward from the bottom,
+    /// or hanging down from the top (the upload half of the mirrored graph)
+    void Area(ID2D1RenderTarget* rt, const std::vector<float>& hist, float peak, D2D1_RECT_F box, D2D1_COLOR_F color, bool downward)
+    {
+        if (hist.size() < 2)
+            return;
+        size_t n = hist.size();
+        std::vector<float> v(n); // three-sample average: the raw per-second values are too spiky to read
+        for (size_t i = 0; i < n; i++)
+            v[i] = (hist[i ? i - 1 : 0] + hist[i] + hist[i + 1 < n ? i + 1 : n - 1]) / 3.f;
+        float step = (box.right - box.left) / 59.f, span = box.bottom - box.top, base = downward ? box.top : box.bottom;
+        auto at = [&](size_t i) {
+            float x = box.right - step * float(n - 1 - i);
+            float f = std::min(1.f, v[i] / peak);
+            return D2D1::Point2F(x, downward ? base + span * f : base - span * f);
+        };
+        auto mid = [](D2D1_POINT_2F a, D2D1_POINT_2F b) { return D2D1::Point2F((a.x + b.x) / 2, (a.y + b.y) / 2); };
+        // The curve runs through the midpoints between samples, each sample steering it
+        auto trace = [&](ID2D1GeometrySink* sink) {
+            for (size_t i = 1; i + 1 < n; i++)
+                sink->AddQuadraticBezier(D2D1::QuadraticBezierSegment(at(i), mid(at(i), at(i + 1))));
+            sink->AddLine(at(n - 1));
+        };
+        Com<ID2D1PathGeometry> fill, line;
+        Com<ID2D1GeometrySink> sink;
+        if (FAILED(gfx.d2d->CreatePathGeometry(&fill)) || FAILED(fill->Open(&sink)))
+            return;
+        sink->BeginFigure(D2D1::Point2F(at(0).x, base), D2D1_FIGURE_BEGIN_FILLED);
+        sink->AddLine(at(0));
+        trace(sink.p);
+        sink->AddLine(D2D1::Point2F(at(n - 1).x, base));
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink->Close();
+        sink.Reset();
+        if (FAILED(gfx.d2d->CreatePathGeometry(&line)) || FAILED(line->Open(&sink)))
+            return;
+        sink->BeginFigure(at(0), D2D1_FIGURE_BEGIN_HOLLOW);
+        trace(sink.p);
+        sink->EndFigure(D2D1_FIGURE_END_OPEN);
+        sink->Close();
+        // Fade from the curve to the base line
+        Com<ID2D1GradientStopCollection> stops;
+        D2D1_COLOR_F strong = color, faint = color;
+        strong.a = 0.55f;
+        faint.a = 0.06f;
+        D2D1_GRADIENT_STOP gs[2] = { { 0.f, strong }, { 1.f, faint } };
+        Com<ID2D1LinearGradientBrush> gradient;
+        if (SUCCEEDED(rt->CreateGradientStopCollection(gs, 2, &stops))) {
+            D2D1_POINT_2F from = D2D1::Point2F(box.left, downward ? box.bottom : box.top), to = D2D1::Point2F(box.left, base);
+            rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(from, to), stops.p, &gradient);
+        }
+        Com<ID2D1SolidColorBrush> brush;
+        rt->CreateSolidColorBrush(color, &brush);
+        rt->FillGeometry(fill.p, gradient ? static_cast<ID2D1Brush*>(gradient.p) : brush.p);
+        rt->DrawGeometry(line.p, brush.p, 2.f);
+    }
+
+    void Curve(ID2D1RenderTarget* rt, const std::vector<float>& hist, float peak, D2D1_RECT_F area, D2D1_COLOR_F color,
+               bool fill)
+    {
+        if (hist.size() < 2)
+            return;
+        Com<ID2D1PathGeometry> path;
+        Com<ID2D1GeometrySink> sink;
+        if (FAILED(gfx.d2d->CreatePathGeometry(&path)) || FAILED(path->Open(&sink)))
+            return;
+        float step = (area.right - area.left) / 59.f;
+        size_t n = hist.size();
+        auto at = [&](size_t i) {
+            float x = area.right - step * float(n - 1 - i);
+            float y = area.bottom - (area.bottom - area.top) * std::min(1.f, hist[i] / peak);
+            return D2D1::Point2F(x, y);
+        };
+        sink->BeginFigure(fill ? D2D1::Point2F(at(0).x, area.bottom) : at(0), fill ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
+        for (size_t i = fill ? 0 : 1; i < n; i++)
+            sink->AddLine(at(i));
+        if (fill)
+            sink->AddLine(D2D1::Point2F(area.right, area.bottom));
+        sink->EndFigure(fill ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
+        sink->Close();
+        Com<ID2D1SolidColorBrush> brush;
+        if (fill) {
+            D2D1_COLOR_F faint = color;
+            faint.a = 0.28f;
+            rt->CreateSolidColorBrush(faint, &brush);
+            rt->FillGeometry(path.p, brush.p);
+            brush.Reset();
+        }
+        rt->CreateSolidColorBrush(color, &brush);
+        rt->DrawGeometry(path.p, brush.p, fill ? 2.5f : 3.f);
+    }
+
+    std::shared_ptr<const std::vector<uint8_t>> RenderStats(Rotation rotation, const StatsOptions& options)
+    {
+        // The first page's steps go to the log: a hang or failure then shows where
+        auto step = [&](const char* what, HRESULT hr = S_OK) {
+            if (!stats_logged && !stats_failed_logged)
+                hdrlog::Write("Screen: first stats page: %s (0x%08lx)", what, static_cast<unsigned long>(hr));
+        };
+        if (!Formats()) {
+            step("text formats couldn't be made");
+            return nullptr;
+        }
+        UINT cw, ch;
+        ContentSize(rotation, cw, ch);
+        Com<IWICBitmap> bitmap;
+        HRESULT hr = gfx.wic->CreateBitmap(cw, ch, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap);
+        if (FAILED(hr)) {
+            step("drawing bitmap couldn't be made", hr);
+            return nullptr;
+        }
+        Com<ID2D1RenderTarget> rt;
+        D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+        hr = gfx.d2d->CreateWicBitmapRenderTarget(bitmap.p, &props, &rt);
+        if (FAILED(hr)) {
+            step("Direct2D render target couldn't be made", hr);
+            return nullptr;
+        }
+        step("surface ready; reading the sensors");
+
+        // ---- Readings
+        cpu.Tick();
+        net.Tick();
+        MEMORYSTATUSEX mem = { sizeof(mem) };
+        GlobalMemoryStatusEx(&mem);
+        double ram_used_gb = double(mem.ullTotalPhys - mem.ullAvailPhys) / (1024.0 * 1024 * 1024);
+        double ram_total_gb = double(mem.ullTotalPhys) / (1024.0 * 1024 * 1024);
+        int ram_pct = int(std::lround(100.0 * ram_used_gb / std::max(ram_total_gb, 0.1)));
+        nvddc::GpuStats gpu;
+        if (!nvddc::GetGpuStats(gpu)) {
+            generic_gpu.Read(gpu);     // any vendor: name, memory, load
+            amdgpu::GetGpuStats(gpu);  // Radeon: temperature, clocks, load
+        }
+        int cpu_temp = afterburner.CpuTemperature();
+        if (cpu_temp < 0)
+            cpu_temp = external.CpuTemperature();
+        if (gpu.temperature < 0)
+            gpu.temperature = external.GpuTemperature();
+        // The modules' name and speed: once, on a thread of its own (WMI can take a while; the
+        // thread holds the RamInfo it fills, so it may outlive this page)
+        if (!ram_queried && hardware && lcd && lcd->HasScreen()) {
+            ram_queried = true;
+            std::thread([info = ram] {
+                SetThreadDescription(GetCurrentThread(), L"Lightswitch memory info");
+                CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+                info->Query();
+                CoUninitialize();
+            }).detach();
+        }
+        // Their temperatures, when the user installed the sensor helper ("Memory temperatures")
+        int ram_temp = hardware ? memory_sensors.HottestDegrees() : -1;
+        std::wstring ram_name;
+        int ram_clock = -1;
+        ram->Get(ram_name, ram_clock);
+        int cpu_mhz = afterburner.CpuClockMhz();
+        int cpu_max_mhz = afterburner.CpuMaxClockMhz();
+        if (cpu_mhz < 0)
+            cpu_mhz = cpu_clock.Mhz();
+        SYSTEMTIME now;
+        GetLocalTime(&now);
+        // Initialised: a call that fails (a long AM/PM marker) leaves an empty string, not garbage.
+        // The date in the user's own short format, after the weekday
+        wchar_t time_text[64] = {}, day_text[32] = {}, short_date[64] = {}, am_pm[32] = {};
+        if (options.clock == ClockFormat::Hours12) {
+            // The AM/PM marker small after the time, so the digits keep their size
+            GetTimeFormatEx(nullptr, 0, &now, L"h:mm", time_text, 64);
+            GetTimeFormatEx(nullptr, 0, &now, L"tt", am_pm, 32);
+        } else if (options.clock == ClockFormat::Hours24) {
+            GetTimeFormatEx(nullptr, 0, &now, L"HH:mm", time_text, 64);
+        } else {
+            GetTimeFormatEx(nullptr, TIME_NOSECONDS, &now, nullptr, time_text, 64);
+        }
+        GetDateFormatEx(nullptr, 0, &now, L"ddd'.'", day_text, 32, nullptr);
+        GetDateFormatEx(nullptr, DATE_SHORTDATE, &now, nullptr, short_date, 64, nullptr);
+        wchar_t date_text[100] = {};
+        swprintf(date_text, 100, L"%ls%ls%ls", day_text, day_text[0] && short_date[0] ? L" " : L"", short_date);
+
+        auto pct = [](int v) { return v < 0 ? std::wstring(L"--") : std::to_wstring(v) + L"%"; };
+        // Temperatures arrive in \u00B0C (below zero: no reading); the page shows the bare degree sign
+        bool fahrenheit = options.fahrenheit;
+        auto deg = [fahrenheit](int v) {
+            if (v < 0)
+                return std::wstring(L"--");
+            return std::to_wstring(fahrenheit ? int(std::lround(v * 9.0 / 5.0 + 32)) : v) + L"\u00B0";
+        };
+        auto mhz = [](int v) { return v < 0 ? std::wstring(L"-- MHz") : std::to_wstring(v) + L" MHz"; };
+        wchar_t buf[96];
+        std::wstring gpu_name = gpu.name;
+        for (const wchar_t* junk : { L"NVIDIA GeForce ", L"NVIDIA " })
+            if (gpu_name.rfind(junk, 0) == 0)
+                gpu_name = L"NVIDIA " + gpu_name.substr(wcslen(junk));
+        std::wstring vram_usage;
+        int vram_pct = -1;
+        if (gpu.memory_used_mb >= 0 && gpu.memory_total_mb > 0) {
+            swprintf(buf, 96, L"%.1f of %.0f GB  |  %.1f GB Free", gpu.memory_used_mb / 1024.0, gpu.memory_total_mb / 1024.0,
+                     (gpu.memory_total_mb - gpu.memory_used_mb) / 1024.0);
+            vram_usage = buf;
+            vram_pct = int(std::lround(100.0 * gpu.memory_used_mb / gpu.memory_total_mb));
+        }
+        swprintf(buf, 96, L"%d of %d threads  |  %d Idle", cpu.threads_busy, cpu.threads, cpu.threads - cpu.threads_busy);
+        std::wstring cpu_usage = buf;
+        swprintf(buf, 96, L"%.1f of %.0f GB  |  %.1f GB Free", ram_used_gb, ram_total_gb, ram_total_gb - ram_used_gb);
+        std::wstring ram_usage = buf;
+        // The network tile's name: the adapter's maker and the link speed ("Realtek 2.5GbE"),
+        // the adapter's full name when the speed is unknown
+        std::wstring net_name = net.adapter;
+        if (net.link_bps >= 1000000) {
+            wchar_t lb[32];
+            if (net.link_bps >= 1000000000) {
+                double g = net.link_bps / 1e9;
+                swprintf(lb, 32, g == std::floor(g) ? L"%.0fGbE" : L"%.1fGbE", g);
+            } else {
+                swprintf(lb, 32, L"%.0fMbE", net.link_bps / 1e6);
+            }
+            std::wstring maker = net.adapter.substr(0, net.adapter.find(L' '));
+            net_name = maker.empty() ? std::wstring(lb) : maker + L" " + lb;
+        }
+
+        using Cell = std::pair<std::wstring, std::wstring>; // value, caption
+        struct Tile
+        {
+            const wchar_t* label;
+            std::wstring name;              // right of the label
+            std::vector<Cell> row1, row2;   // big numbers with captions
+            int percent;                    // bar fill, -1 none
+            std::wstring usage;             // text under the bar
+            D2D1_COLOR_F color;
+            bool graph = false;
+            std::vector<int> bars;          // one small bar per entry instead of the single bar
+        };
+        std::vector<int> thread_bars;
+        for (const auto& pr : cpu.procs)
+            thread_bars.push_back(pr.percent);
+        // Load and temperature need no words (% and \u00B0 say it); clocks get a short qualifier
+        // after the number where there are two of them
+        auto ghz = [](int v) -> std::wstring {
+            if (v < 0)
+                return L"--";
+            wchar_t b[32];
+            swprintf(b, 32, L"%.1f GHz", v / 1000.0);
+            return b;
+        };
+        auto gbps = [](int v) -> std::wstring {
+            if (v < 0)
+                return L"--";
+            wchar_t b[32];
+            swprintf(b, 32, L"%.1f Gbps", v / 1000.0);
+            return b;
+        };
+        auto mts = [](int v) -> std::wstring {
+            if (v < 0)
+                return L"--";
+            wchar_t b[32];
+            swprintf(b, 32, L"%d MT/s", v);
+            return b;
+        };
+        std::vector<Cell> cpu_row2 = { { ghz(cpu_mhz), cpu_max_mhz >= 0 ? L"Avg" : L"" } };
+        if (cpu_max_mhz >= 0)
+            cpu_row2.push_back({ ghz(cpu_max_mhz), L"Max" });
+        std::vector<Tile> tiles = {
+            { L"CPU", cpu_name, { { pct(cpu.percent), L"Load" }, { deg(cpu_temp), L"Temp" } }, cpu_row2, cpu.percent, cpu_usage,
+              D2D1::ColorF(0.33f, 0.64f, 1.0f), false, thread_bars },
+            { L"GPU", gpu_name, { { pct(gpu.utilization), L"Load" }, { deg(gpu.temperature), L"Temp" } },
+              { { ghz(gpu.core_mhz), L"Core" }, { gpu.memory_is_data_rate ? gbps(gpu.memory_mhz) : mhz(gpu.memory_mhz), L"Memory" } }, vram_pct, vram_usage,
+              D2D1::ColorF(1.0f, 0.62f, 0.3f) },
+            { L"RAM", ram_name, { { pct(ram_pct), L"Load" }, { deg(ram_temp), L"Temp" } }, { { mts(ram_clock), L"Speed" } }, ram_pct,
+              ram_usage, D2D1::ColorF(0.45f, 0.88f, 0.52f) },
+            { L"NET", net_name, { { NetMeter::Rate(net.up_bps), L"Up" }, { NetMeter::Rate(net.down_bps), L"Down" } }, {},
+              -1, L"", D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
+        };
+        // One accent colour for every tile, if chosen. A very dark one is lifted so the numbers
+        // stay readable on the dark cards.
+        D2D1_COLOR_F up_color = D2D1::ColorF(0.62f, 0.86f, 0.98f); // the network graph's upload half
+        if (options.accent) {
+            uint32_t rgb = *options.accent & 0xFFFFFF;
+            D2D1_COLOR_F c = D2D1::ColorF(((rgb >> 16) & 0xFF) / 255.f, ((rgb >> 8) & 0xFF) / 255.f, (rgb & 0xFF) / 255.f);
+            auto luminance = [](D2D1_COLOR_F k) { return 0.2126f * k.r + 0.7152f * k.g + 0.0722f * k.b; };
+            auto mix = [](D2D1_COLOR_F a, D2D1_COLOR_F b, float f) {
+                return D2D1::ColorF(a.r + (b.r - a.r) * f, a.g + (b.g - a.g) * f, a.b + (b.b - a.b) * f);
+            };
+            const D2D1_COLOR_F white_c = D2D1::ColorF(1, 1, 1);
+            for (int i = 0; i < 10 && luminance(c) < 0.3f; i++)
+                c = mix(c, white_c, 0.15f);
+            for (Tile& t : tiles)
+                t.color = c;
+            // Upload in a tone apart from download: paler for a strong colour, deeper for a pale one
+            up_color = luminance(c) > 0.6f ? mix(c, D2D1::ColorF(0, 0, 0), 0.4f) : mix(c, white_c, 0.5f);
+        }
+
+        step("sensors read; drawing");
+        // ---- Drawing. Text is collected first so that every item of a kind (the big numbers,
+        // the clocks, the names...) gets one font size across all the cards: the size the
+        // tightest of them needs.
+        rt->BeginDraw();
+        rt->Clear(D2D1::ColorF(0.055f, 0.055f, 0.055f));
+        rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        bool on_picture = background.w == cw && background.h == ch;
+        if (on_picture) {
+            Com<ID2D1Bitmap> bg;
+            D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+            if (SUCCEEDED(rt->CreateBitmap(D2D1::SizeU(cw, ch), background.px.data(), cw * 4, bp, &bg))) {
+                rt->DrawBitmap(bg.p, D2D1::RectF(0, 0, float(cw), float(ch)));
+                // Toned down so the readings stay legible
+                Com<ID2D1SolidColorBrush> shade;
+                rt->CreateSolidColorBrush(D2D1::ColorF(0.03f, 0.03f, 0.03f, 0.38f), &shade);
+                rt->FillRectangle(D2D1::RectF(0, 0, float(cw), float(ch)), shade.p);
+            }
+        }
+        Com<ID2D1SolidColorBrush> white, dim, card, edge, track, accent;
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.96f, 0.96f, 0.96f), &white);
+        rt->CreateSolidColorBrush(on_picture ? D2D1::ColorF(0.76f, 0.76f, 0.76f) : D2D1::ColorF(0.57f, 0.57f, 0.57f), &dim);
+        rt->CreateSolidColorBrush(on_picture ? D2D1::ColorF(0.065f, 0.065f, 0.065f, 0.78f) : D2D1::ColorF(0.105f, 0.105f, 0.105f), &card);
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.18f, 0.18f, 0.18f), &edge);
+        // The bars' empty part: a step lighter than the card edge, so a bar reads as a gauge
+        rt->CreateSolidColorBrush(on_picture ? D2D1::ColorF(0.34f, 0.34f, 0.34f, 0.55f) : D2D1::ColorF(0.245f, 0.245f, 0.245f), &track);
+        rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &accent);
+
+        enum Kind { KindTime, KindDate, KindLabel, KindName, KindBig, KindCaption, KindClock, KindClockCaption, KindRate,
+                    KindUsage, KindRateLabel, KindCount };
+        struct Style { float size; DWRITE_FONT_WEIGHT weight; DWRITE_TEXT_ALIGNMENT align; const wchar_t* family; };
+        const wchar_t* text_face = L"Segoe UI";
+        const wchar_t* number_face = L"Bahnschrift"; // used semi-condensed: narrow digits, larger numbers in the same width
+        Style styles[KindCount] = {
+            { 168.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face }, // time
+            { 42.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // date
+            { 30.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, text_face },   // label
+            { 30.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, text_face },     // name (the label's size)
+            { 78.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // big numbers
+            { 24.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // their captions
+            { 56.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // clocks (number; the unit is the qualifier)
+            { 22.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // clock captions
+            { 78.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, number_face }, // network rates: the big-number size, as far as they fit
+            { 29.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // usage lines
+            { 24.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, text_face },     // "Up" / "Down" beside the rates
+        };
+        D2D1_COLOR_F col_white = D2D1::ColorF(0.96f, 0.96f, 0.96f);
+        D2D1_COLOR_F col_dim = on_picture ? D2D1::ColorF(0.76f, 0.76f, 0.76f) : D2D1::ColorF(0.57f, 0.57f, 0.57f);
+        struct Span { UINT32 start, length; D2D1_COLOR_F color; };
+        struct Item
+        {
+            Kind kind;
+            std::wstring text;
+            D2D1_RECT_F rect;
+            D2D1_COLOR_F color;
+            std::wstring qualifier;         // small text after the value ("GHz"), in `qualifier_color`
+            D2D1_COLOR_F qualifier_color;
+            std::vector<Span> spans;        // parts of `text` in their own colour (the peak line's arrows)
+            int baseline_link = -1;         // >= 0: items sharing a link sit on the first one's baseline
+        };
+        std::vector<Item> items;
+        auto add = [&](Kind k, const std::wstring& text, D2D1_RECT_F r, D2D1_COLOR_F c, const std::wstring& qualifier = L"",
+                       std::optional<D2D1_COLOR_F> qualifier_color = std::nullopt) -> Item* {
+            if (text.empty())
+                return nullptr;
+            items.push_back({ k, text, r, c, qualifier, qualifier_color.value_or(col_dim) });
+            return &items.back();
+        };
+        int baseline_links = 0;
+
+        /* Layout, from the chosen parts in their order. Horizontal: one row, the clock a column of
+         * 26 % of the width, the tiles sharing the rest. Vertical: the clock a band of 22 % of the
+         * height, the tiles in rows beneath and above it (four tiles side by side make a 2 x 2
+         * grid). With all five parts in the usual order this is the page as it always was. */
+        bool horizontal = cw > ch;
+        float W = float(cw), H = float(ch), m = 22.f, gap = 16.f;
+        std::vector<StatsTile> order;
+        for (StatsTile p : options.tiles)
+            if (int(p) >= 0 && p < StatsTile::Count && std::find(order.begin(), order.end(), p) == order.end())
+                order.push_back(p);
+        if (order.empty())
+            order = StatsOptions().tiles;
+        bool has_clock = std::find(order.begin(), order.end(), StatsTile::Clock) != order.end();
+        int tile_count = int(order.size()) - (has_clock ? 1 : 0);
+        D2D1_RECT_F clock_rect = {};
+        struct Placed { const Tile* tile; float x0, y0, w; };
+        std::vector<Placed> placed;
+        float th = 0;
+        if (horizontal) {
+            float clock_w = !has_clock ? 0.f : tile_count ? W * 0.26f - m : W - 2 * m;
+            float tw = tile_count ? (W - 2 * m - (has_clock ? clock_w + gap : 0.f) - gap * (tile_count - 1)) / tile_count : 0.f;
+            th = H - 2 * m;
+            // A tile no wider than 1.6 times its height; what is left over goes to the sides
+            float used = W - 2 * m;
+            if (tile_count && tw > th * 1.6f) {
+                used -= (tw - th * 1.6f) * tile_count;
+                tw = th * 1.6f;
+            }
+            float x = (W - used) / 2;
+            for (StatsTile p : order) {
+                if (p == StatsTile::Clock) {
+                    clock_rect = D2D1::RectF(x, m, x + clock_w, H - m);
+                    x += clock_w + gap;
+                } else {
+                    placed.push_back({ &tiles[int(p) - 1], x, m, tw });
+                    x += tw + gap;
+                }
+            }
+        } else {
+            // Runs of tiles between the clock; a run of four is a 2 x 2 grid, others one per row
+            std::vector<std::vector<StatsTile>> runs(1);
+            for (StatsTile p : order) {
+                if (p == StatsTile::Clock)
+                    runs.push_back({ StatsTile::Clock }), runs.emplace_back();
+                else
+                    runs.back().push_back(p);
+            }
+            int tile_rows = 0, blocks = 0;
+            for (const auto& run : runs) {
+                if (run.empty() || run[0] == StatsTile::Clock) {
+                    blocks += run.empty() ? 0 : 1;
+                    continue;
+                }
+                int r = run.size() == 4 ? 2 : int(run.size());
+                tile_rows += r, blocks += r;
+            }
+            float clock_h = !has_clock ? 0.f : tile_count ? H * 0.22f - m : H - 2 * m;
+            th = tile_rows ? (H - 2 * m - clock_h - gap * (blocks - 1)) / tile_rows : 0.f;
+            // A full-width tile no taller than 1.6 times its width; what is left over goes above and below
+            float used = H - 2 * m;
+            bool grid = std::any_of(runs.begin(), runs.end(), [](const auto& r) { return r.size() == 4; });
+            if (tile_rows && !grid && th > (W - 2 * m) * 1.6f) {
+                used -= (th - (W - 2 * m) * 1.6f) * tile_rows;
+                th = (W - 2 * m) * 1.6f;
+            }
+            float y = (H - used) / 2;
+            for (const auto& run : runs) {
+                if (run.empty())
+                    continue;
+                if (run[0] == StatsTile::Clock) {
+                    clock_rect = D2D1::RectF(m, y, W - m, y + clock_h);
+                    y += clock_h + gap;
+                    continue;
+                }
+                int cols = run.size() == 4 ? 2 : 1;
+                float tw = (W - 2 * m - gap * (cols - 1)) / cols;
+                for (size_t i = 0; i < run.size(); i++)
+                    placed.push_back({ &tiles[int(run[i]) - 1], m + (tw + gap) * (i % cols), y + (th + gap) * (i / cols), tw });
+                y += (th + gap) * ((run.size() + cols - 1) / cols);
+            }
+        }
+        if (has_clock && tile_count == 0) {
+            // The clock on its own: larger, in proportion to its area (the usual column is 477 x 436)
+            float f = std::clamp(std::min((clock_rect.right - clock_rect.left) / 477.f, (clock_rect.bottom - clock_rect.top) / 436.f), 1.f, 2.4f);
+            styles[KindTime].size *= f;
+            styles[KindDate].size *= f;
+        }
+        if (has_clock) {
+            float h = clock_rect.bottom - clock_rect.top;
+            // Time over date as one block, centred on the clock area's middle
+            add(KindTime, time_text, D2D1::RectF(clock_rect.left, clock_rect.top + h * 0.19f, clock_rect.right, clock_rect.top + h * 0.65f), col_white,
+                am_pm);
+            add(KindDate, date_text, D2D1::RectF(clock_rect.left, clock_rect.top + h * 0.65f, clock_rect.right, clock_rect.top + h * 0.81f), col_dim);
+        }
+
+        for (const Placed& pl : placed) {
+            const Tile& t = *pl.tile;
+            float x0 = pl.x0, y0 = pl.y0;
+            float tw = pl.w;
+            D2D1_ROUNDED_RECT rr = { D2D1::RectF(x0, y0, x0 + tw, y0 + th), 18.f, 18.f };
+            rt->FillRoundedRectangle(rr, card.p);
+            rt->DrawRoundedRectangle(rr, edge.p, 1.5f);
+            accent->SetColor(t.color);
+            float pad = std::max(14.f, tw * 0.06f);
+            float lx = x0 + pad, rx = x0 + tw - pad;
+            auto band = [&](float a, float b2) { return D2D1::RectF(lx, y0 + th * a, rx, y0 + th * b2); };
+            // Label line: accent mark, label, the part's name on the right
+            D2D1_RECT_F label = band(0.045f, 0.135f);
+            rt->FillRoundedRectangle({ D2D1::RectF(lx, label.top + (label.bottom - label.top) * 0.2f, lx + 6, label.bottom - (label.bottom - label.top) * 0.2f), 3, 3 }, accent.p);
+            float label_w = 0;
+            {
+                Com<IDWriteTextLayout> layout;
+                if (SUCCEEDED(gfx.dwrite->CreateTextLayout(t.label, UINT32(wcslen(t.label)), fmt_label_left.p, 1e6f, 1e6f, &layout))) {
+                    DWRITE_TEXT_METRICS mt {};
+                    layout->GetMetrics(&mt);
+                    label_w = mt.width;
+                }
+            }
+            add(KindLabel, t.label, D2D1::RectF(lx + 16, label.top, rx, label.bottom), col_dim);
+            add(KindName, t.name, D2D1::RectF(lx + 16 + label_w + 14, label.top, rx, label.bottom), col_white);
+            // A row of numbers with captions, evenly spaced
+            // A row of values, evenly spaced. With a caption band, each cell's word goes beneath
+            // its value; without one, it follows the value on the same line as a qualifier.
+            // With `split_unit`, a value like "174 Mb/s" is drawn as the number with its unit as
+            // the small qualifier, so the number can be as large as the load figures.
+            // A missing reading ("--") is drawn dim, so it doesn't pass for a value; a unit takes
+            // its value's colour.
+            auto row = [&](const std::vector<Cell>& cells, Kind value_kind, float top, float bottom, float caption_bottom = 0,
+                           const D2D1_COLOR_F* colors = nullptr, bool split_unit = false) {
+                float colw = (rx - lx) / std::max<size_t>(1, cells.size());
+                for (size_t c = 0; c < cells.size(); c++) {
+                    float cl = lx + colw * c + 8, cr = lx + colw * (c + 1) - 8;
+                    D2D1_COLOR_F color = colors ? colors[c] : t.color;
+                    std::wstring value = cells[c].first, unit;
+                    if (split_unit) {
+                        if (auto sp = value.find_last_of(L' '); sp != std::wstring::npos) {
+                            unit = value.substr(sp + 1);
+                            value = value.substr(0, sp);
+                        }
+                    }
+                    if (value == L"--")
+                        color = col_dim;
+                    if (caption_bottom > 0) {
+                        add(value_kind, value, D2D1::RectF(cl, y0 + th * top, cr, y0 + th * bottom), color, unit, color);
+                        add(KindCaption, cells[c].second, D2D1::RectF(cl, y0 + th * bottom, cr, y0 + th * caption_bottom), col_dim);
+                    } else {
+                        add(value_kind, value, D2D1::RectF(cl, y0 + th * top, cr, y0 + th * bottom), color, cells[c].second);
+                    }
+                }
+            };
+            if (t.graph) {
+                // Download in the tile's colour, upload in a paler tint; the graph is mirrored
+                // about a middle line: download grows up from it, upload hangs down from it.
+                // Upload above download, each "↑ 605 Mb/s" with its word at the right of the line
+                const D2D1_COLOR_F rate_colors[2] = { up_color, t.color };
+                const wchar_t* arrows[2] = { L"↑ ", L"↓ " };
+                for (size_t c = 0; c < t.row1.size() && c < 2; c++) {
+                    float top = 0.14f + 0.22f * c, bottom = top + 0.22f;
+                    std::wstring value = t.row1[c].first, unit;
+                    if (auto sp = value.find_last_of(L' '); sp != std::wstring::npos) {
+                        unit = value.substr(sp + 1);
+                        value = value.substr(0, sp);
+                    }
+                    float split = lx + (rx - lx) * 0.79f;
+                    // The word sits on the number's baseline, level with the unit
+                    int link = baseline_links++;
+                    if (auto* it = add(KindRate, arrows[c] + value, D2D1::RectF(lx, y0 + th * top, split, y0 + th * bottom), rate_colors[c], unit, rate_colors[c]))
+                        it->baseline_link = link;
+                    if (auto* it = add(KindRateLabel, t.row1[c].second, D2D1::RectF(split, y0 + th * top, rx, y0 + th * bottom), col_dim))
+                        it->baseline_link = link;
+                }
+                // Each half has its own scale (upload is usually a fraction of download), eased
+                // downwards so the graph doesn't jump every time a burst leaves the window
+                D2D1_RECT_F area = band(0.62f, 0.82f);
+                auto peak_of = [](const std::vector<float>& hist) {
+                    float peak = 1e5f; // 100 kb/s floor so idle noise isn't a mountain
+                    for (float v : hist)
+                        peak = std::max(peak, v);
+                    return peak;
+                };
+                float peak_down = peak_of(net.down_hist), peak_up = peak_of(net.up_hist);
+                net_scale_down = peak_down > net_scale_down ? peak_down : std::max(peak_down, net_scale_down * 0.97f);
+                net_scale_up = peak_up > net_scale_up ? peak_up : std::max(peak_up, net_scale_up * 0.97f);
+                float middle = (area.top + area.bottom) / 2;
+                Area(rt.p, net.down_hist, net_scale_down, D2D1::RectF(area.left, area.top, area.right, middle - 2), t.color, false);
+                Area(rt.p, net.up_hist, net_scale_up, D2D1::RectF(area.left, middle + 2, area.right, area.bottom), up_color, true);
+                rt->FillRectangle(D2D1::RectF(area.left, middle - 1, area.right, middle + 1), track.p);
+                // Peak line, its arrows in their graph's colours
+                std::wstring first = L"Peak  \u2193 " + NetMeter::Rate(peak_down) + L"  |  ";
+                if (auto* it = add(KindUsage, first + L"\u2191 " + NetMeter::Rate(peak_up), band(0.835f, 0.95f), col_dim)) {
+                    it->spans.push_back({ 6, 1, t.color });
+                    it->spans.push_back({ UINT32(first.size()), 1, up_color });
+                }
+                continue;
+            }
+            row(t.row1, KindBig, 0.15f, 0.375f, 0.44f);
+            // Clocks like the big numbers: number large, unit as the qualifier, word beneath
+            row(t.row2, KindClock, 0.465f, 0.59f, 0.66f, nullptr, true);
+            // Usage: one bar per thread for the CPU, otherwise a single bar; text beneath
+            // The usage band is the same for every tile: the CPU fills it with one bar per thread,
+            // the others with a single bar of the same height
+            float bar_y = y0 + th * 0.70f, bar_h = th * 0.10f;
+            if (!t.bars.empty()) {
+                float top = bar_y, bottom = bar_y + bar_h;
+                float slot = (rx - lx) / t.bars.size(), w = std::max(3.f, slot - 5.f);
+                for (size_t k = 0; k < t.bars.size(); k++) {
+                    float bl = lx + slot * k + (slot - w) / 2;
+                    rt->FillRoundedRectangle({ D2D1::RectF(bl, top, bl + w, bottom), 2, 2 }, track.p);
+                    float fill = bottom - (bottom - top) * std::clamp(t.bars[k], 0, 100) / 100.f;
+                    rt->FillRoundedRectangle({ D2D1::RectF(bl, std::min(fill, bottom - 4), bl + w, bottom), 2, 2 }, accent.p);
+                }
+            } else {
+                float radius = 6.f;
+                D2D1_ROUNDED_RECT bg = { D2D1::RectF(lx, bar_y, rx, bar_y + bar_h), radius, radius };
+                rt->FillRoundedRectangle(bg, track.p);
+                if (t.percent >= 0) {
+                    float fill = lx + (rx - lx) * std::clamp(t.percent, 0, 100) / 100.f;
+                    D2D1_ROUNDED_RECT fg = { D2D1::RectF(lx, bar_y, std::max(fill, lx + 2 * radius), bar_y + bar_h), radius, radius };
+                    rt->FillRoundedRectangle(fg, accent.p);
+                }
+            }
+            add(KindUsage, t.usage, D2D1::RectF(lx, y0 + th * 0.835f, rx, y0 + th * 0.95f), col_dim);
+        }
+        // The two cells of the clock row share the tile's width; a gap between a number's unit and
+        // the next number keeps "5.3 GHz  5.3 GHz" from running together
+        for (Item& it : items)
+            if (it.kind == KindClock && !it.qualifier.empty())
+                it.qualifier = L" " + it.qualifier;
+
+        // One size per kind: the largest that fits every item of that kind
+        float sizes[KindCount];
+        for (int k = 0; k < KindCount; k++)
+            sizes[k] = styles[k].size;
+        // A qualifier ("avg", "core") follows its value on the same line, small and dim
+        auto layout_for = [&](const Item& it, float size, float maxw, float maxh, Com<IDWriteTextLayout>& layout) -> bool {
+            Com<IDWriteTextFormat> f;
+            bool numbers = styles[it.kind].family == number_face;
+            if (FAILED(gfx.dwrite->CreateTextFormat(styles[it.kind].family, nullptr, styles[it.kind].weight, DWRITE_FONT_STYLE_NORMAL,
+                                                     numbers ? DWRITE_FONT_STRETCH_SEMI_CONDENSED : DWRITE_FONT_STRETCH_NORMAL, size, L"en-us", &f)))
+                return false;
+            f->SetTextAlignment(styles[it.kind].align);
+            f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            std::wstring text = it.qualifier.empty() ? it.text : it.text + L" " + it.qualifier;
+            if (FAILED(gfx.dwrite->CreateTextLayout(text.c_str(), UINT32(text.size()), f.p, maxw, maxh, &layout)))
+                return false;
+            if (!it.qualifier.empty()) {
+                DWRITE_TEXT_RANGE range = { UINT32(it.text.size() + 1), UINT32(it.qualifier.size()) };
+                layout->SetFontSize(std::max(12.f, std::floor(size * 0.42f)), range);
+                layout->SetFontWeight(DWRITE_FONT_WEIGHT_NORMAL, range);
+                layout->SetFontFamilyName(text_face, range);
+                layout->SetFontStretch(DWRITE_FONT_STRETCH_NORMAL, range);
+            }
+            return true;
+        };
+        auto measure = [&](const Item& it, float size, float& w, float& h) -> bool {
+            Com<IDWriteTextLayout> layout;
+            if (!layout_for(it, size, 1e6f, 1e6f, layout))
+                return false;
+            DWRITE_TEXT_METRICS mt {};
+            layout->GetMetrics(&mt);
+            w = mt.width, h = mt.height;
+            return true;
+        };
+        for (const Item& it : items) {
+            float w = 0, h = 0;
+            if (!measure(it, styles[it.kind].size, w, h))
+                continue;
+            float scale = std::min((it.rect.right - it.rect.left) * 0.96f / std::max(w, 1.f), (it.rect.bottom - it.rect.top) / std::max(h, 1.f));
+            if (scale < 1.f)
+                sizes[it.kind] = std::min(sizes[it.kind], std::max(11.f, std::floor(styles[it.kind].size * scale)));
+        }
+        // Network speeds aim at the big-number size but fit their own cell: a wide "174 kb/s"
+        // must never shrink the load and temperature numbers of the other tiles
+        sizes[KindRate] = std::min(sizes[KindRate], sizes[KindBig]);
+        // The part's name is as large as the tile's title: the two share a size
+        sizes[KindLabel] = sizes[KindName] = std::min(sizes[KindLabel], sizes[KindName]);
+        step("text laid out");
+        Com<ID2D1SolidColorBrush> brush;
+        rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &brush);
+        std::vector<ID2D1SolidColorBrush*> span_brushes; // kept until the layouts are drawn
+        std::map<int, float> baselines;                  // baseline_link -> baseline y
+        for (const Item& it : items) {
+            Com<IDWriteTextLayout> layout;
+            if (!layout_for(it, sizes[it.kind], it.rect.right - it.rect.left, it.rect.bottom - it.rect.top, layout))
+                continue;
+            auto colour_range = [&](UINT32 start, UINT32 length, D2D1_COLOR_F c) {
+                ID2D1SolidColorBrush* b = nullptr;
+                if (SUCCEEDED(rt->CreateSolidColorBrush(c, &b))) {
+                    layout->SetDrawingEffect(b, { start, length });
+                    span_brushes.push_back(b);
+                }
+            };
+            if (!it.qualifier.empty())
+                colour_range(UINT32(it.text.size() + 1), UINT32(it.qualifier.size()), it.qualifier_color);
+            for (const Span& s : it.spans)
+                colour_range(s.start, s.length, s.color);
+            D2D1_POINT_2F at = D2D1::Point2F(it.rect.left, it.rect.top);
+            if (it.baseline_link >= 0) {
+                DWRITE_TEXT_METRICS tm {};
+                DWRITE_LINE_METRICS lm {};
+                UINT32 lines = 0;
+                layout->GetMetrics(&tm);
+                layout->GetLineMetrics(&lm, 1, &lines);
+                auto found = baselines.find(it.baseline_link);
+                if (found == baselines.end()) {
+                    baselines[it.baseline_link] = it.rect.top + tm.top + lm.baseline;
+                } else {
+                    // Place this one's baseline on the first one's
+                    layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                    layout->SetMaxHeight(1e6f);
+                    at.y = found->second - lm.baseline;
+                }
+            }
+            brush->SetColor(it.color);
+            rt->DrawTextLayout(at, layout.p, brush.p, it.baseline_link >= 0 ? D2D1_DRAW_TEXT_OPTIONS_NONE : D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        }
+        for (auto* b : span_brushes)
+            b->Release();
+        hr = rt->EndDraw();
+        if (FAILED(hr)) {
+            step("drawing failed", hr);
+            return nullptr;
+        }
+        rt.Reset();
+        step("drawn; encoding the JPEG");
+
+        Canvas c(cw, ch);
+        if (FAILED(bitmap->CopyPixels(nullptr, cw * 4, UINT(c.px.size()), c.px.data())))
+            return nullptr;
+        return gfx.EncodeJpeg(Graphics::ToPanel(c, rotation), 0.85f);
+    }
+};
+
+Panel::Panel(lianli::Manager& lcd) : impl(std::make_unique<Impl>(&lcd)) { }
+
+bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options)
+{
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    Impl impl(nullptr, false);
+    if (!impl.gfx.Init())
+        return false;
+    impl.ram->Query(); // (no memory temperatures in a file render)
+    impl.cpu.Tick();
+    impl.net.Tick();
+    Sleep(1200); // the meters need two samples
+    // A made-up minute of traffic: a download burst, steady upload, some idle noise
+    impl.net.down_hist.clear();
+    impl.net.up_hist.clear();
+    for (int i = 0; i < 60; i++) {
+        float t = i / 59.f;
+        float burst = std::exp(-std::pow((t - 0.55f) / 0.12f, 2.f)) * 180e6f + std::exp(-std::pow((t - 0.2f) / 0.05f, 2.f)) * 40e6f;
+        float noise = 0.4e6f + 0.35e6f * std::sin(i * 1.7f) * std::sin(i * 0.37f);
+        impl.net.down_hist.push_back(burst + noise);
+        impl.net.up_hist.push_back(2.2e6f + 1.8e6f * std::sin(i * 0.5f) * std::sin(i * 0.5f) + (i > 40 && i < 46 ? 25e6f : 0.f));
+    }
+    impl.net.down_bps = impl.net.down_hist.back();
+    impl.net.up_bps = impl.net.up_hist.back();
+    auto jpeg = impl.RenderStats(rotation, options);
+    if (!jpeg)
+        return false;
+    FILE* f = _wfopen(path.c_str(), L"wb");
+    if (!f)
+        return false;
+    fwrite(jpeg->data(), 1, jpeg->size(), f);
+    fclose(f);
+    return true;
+}
+
+Panel::~Panel() = default;
+
+void Panel::Set(const Settings& settings)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        if (impl->settings == settings)
+            return;
+        impl->settings = settings;
+        impl->changed = true;
+    }
+    impl->cond.notify_all();
+}
+
+std::wstring Panel::Status() const
+{
+    std::lock_guard lock(impl->mutex);
+    return impl->status;
+}
+
+} // namespace screen

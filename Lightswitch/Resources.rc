@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+//
+// The tray program's resources: icons, the notification icon's menu, the string table and
+// (from the build folder) the version information. UTF-8, see the #pragma.
+#pragma code_page(65001)
+
+#include <windows.h>
+
+#include "ResourceIds.h"
+
+ICO_PROGRAM        ICON "icons/app.ico"
+ICO_TRAY_ON_DARK   ICON "icons/tray-on-dark.ico"
+ICO_TRAY_ON_LIGHT  ICON "icons/tray-on-light.ico"
+
+MENU_TRAY MENU
+BEGIN
+    POPUP "Notification icon"
+    BEGIN
+        MENUITEM "Use &HDR",                          CMD_HDR
+        MENUITEM SEPARATOR
+        MENUITEM "&Link all displays",                CMD_LINK_DISPLAYS
+        POPUP "In HDR &mode, adjust"
+        BEGIN
+            MENUITEM "&SDR content brightness",       CMD_HDR_SLIDER_SDR
+            MENUITEM "Monitor &backlight",            CMD_HDR_SLIDER_BACKLIGHT
+        END
+        MENUITEM "&Redetect displays",                CMD_REDETECT
+        MENUITEM "&Display settings…",                CMD_WINDOWS_DISPLAY_SETTINGS
+        MENUITEM SEPARATOR
+        MENUITEM "L&ighting…",                        CMD_LIGHTING_PAGE
+        MENUITEM "Lighting s&etup…",                  CMD_LIGHTING_SETUP
+        MENUITEM "Quick &guide…",                     CMD_GUIDE
+        MENUITEM "Open diagnostics l&og",             CMD_OPEN_LOG
+        MENUITEM SEPARATOR
+        MENUITEM "&Start when signing in",            CMD_SIGN_IN_START
+        MENUITEM "Memory &temperatures",              CMD_MEMORY_TEMPS
+        MENUITEM SEPARATOR
+        MENUITEM "&Quit Lightswitch",                 CMD_QUIT
+    END
+END
+
+STRINGTABLE
+BEGIN
+    TXT_PRODUCT                 "Lightswitch"
+    TXT_WINDOWS_TOO_OLD         "Lightswitch needs Windows 10 version 1803 or later."
+
+    TXT_TIP_HDR_ON              "HDR on"
+    TXT_TIP_HDR_OFF             "HDR off"
+    TXT_TIP_NO_HDR              "No HDR display"
+    TXT_TIP_BRIGHTNESS_UNKNOWN  "Brightness"
+    TXT_HDR_SWITCH_FAILED       "Windows did not switch HDR."
+
+    TXT_BRIGHTNESS              "Brightness"
+    TXT_ALL_DISPLAYS            "All displays"
+    TXT_DISPLAY_COUNT           "%d displays"
+    TXT_BUILT_IN                "Built-in"
+    TXT_VIA_DDC                 "Monitor backlight"
+    TXT_BACKLIGHT_IN_HDR        "Monitor backlight"
+    TXT_SDR_NITS                "SDR content · %d nits"
+    TXT_FIXED                   "Not adjustable"
+    TXT_DDC_OFF                 "Not adjustable (turn on DDC/CI in its menu)"
+    TXT_DETECTING               "Detecting displays…"
+    TXT_NO_DISPLAYS             "No adjustable displays found"
+    TXT_HDR_LABEL               "HDR"
+    TXT_STATE_ON                "On"
+    TXT_STATE_OFF               "Off"
+    TXT_STATE_UNAVAILABLE       "Not supported"
+    TXT_STATE_SWITCHING         "Switching…"
+END
+
+#include "version.rc"

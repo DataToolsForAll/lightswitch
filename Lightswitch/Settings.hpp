@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+#ifndef SETTINGS_HPP_
+#define SETTINGS_HPP_
+
+#include "WinSdk.h"
+
+#include <string>
+
+/// What the brightness slider controls on external displays while HDR is on
+enum class HDRBrightnessMode
+{
+    /// "SDR content brightness" (SDR white level) - works on any HDR display
+    SdrWhite = 0,
+    /// Monitor backlight via DDC/CI - many monitors lock this in HDR mode
+    Backlight = 1,
+};
+
+/**
+ * Persistent settings (HKCU\Software\<product>), autostart and the rights model.
+ *
+ * Rights: this program never runs with administrator rights (it refuses to: see Main.cpp). The
+ * one feature that needs them, the memory temperatures on the Universal Screen's stats page, is
+ * a separate helper, lsw-sensors.exe, installed beside it and started by a machine-wide
+ * scheduled task; this program only reads what the helper publishes. Switching the feature on
+ * or off runs the helper's "install" or "uninstall" through one UAC prompt. Whether it is on
+ * lives only in the task and an HKLM value the helper writes, never in HKCU.
+ * Autostart is a per-user Run entry without elevation.
+ */
+namespace settings {
+
+HDRBrightnessMode GetHDRBrightnessMode();
+void SetHDRBrightnessMode(HDRBrightnessMode mode);
+
+bool GetLinkDisplays();
+void SetLinkDisplays(bool link);
+
+/// Whether the first-start guide has been shown
+bool GetGuideShown();
+void SetGuideShown();
+
+/// Running with administrator rights (this program then refuses to run)
+bool IsElevated();
+
+/// This executable's full path
+std::wstring ExePath();
+
+/// The memory sensor helper (lsw-sensors.exe beside this program)
+enum class SensorHelper
+{
+    Available,      ///< there, in a folder only administrators can change
+    Missing,        ///< not there: the portable version
+    Untrusted,      ///< there, but its folder can be changed by others (see `problem`)
+};
+/// When Available, `checked_path` gets the final path the check judged (drive-letter form, no
+/// links on the way): the one path to start the helper by, never a rebuilt one
+SensorHelper SensorHelperAvailability(std::wstring* problem = nullptr, std::wstring* checked_path = nullptr);
+std::wstring SensorHelperPath();
+/// Opens the helper's section (see MemorySensors.h) with `access`; nullptr when the helper isn't running
+HANDLE OpenSensorSection(DWORD access);
+/// The helper's task is installed (HKLM\SOFTWARE\Lightswitch\MemorySensors = 1, written by the helper)
+bool MemorySensorsInstalled();
+
+bool StartsAtSignIn();
+/// Turns autostart (the per-user Run entry) on or off
+void SetStartAtSignIn(bool enable);
+/// At start: brings the Run entry in line with this copy (an entry left pointing at a moved
+/// or deleted program, an older form without --autostart)
+void RepairSignInEntry();
+
+/// The registry hive of the logged-on user's settings: HKEY_CURRENT_USER, unless this process was
+/// started in a way that leaves HKEY_CURRENT_USER pointing at the default hive (a scheduled task,
+/// a service's launcher); then the user's own hive under HKEY_USERS.
+HKEY UserHive();
+/// The user's SID as a string ("S-1-5-21-...")
+std::wstring UserSid();
+} // namespace settings
+
+#endif // SETTINGS_HPP_

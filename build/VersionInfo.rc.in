@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+//
+// Version information of every executable the project builds, filled in by CMake
+// (lightswitch_version_info in build/Version.cmake). Product name, both version numbers, company
+// and copyright come from one place, so they are the same in every file; only the description
+// and the file name differ.
+
+#include <winver.h>
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     @LIGHTSWITCH_VERSION_MAJOR@,@LIGHTSWITCH_VERSION_MINOR@,@LIGHTSWITCH_VERSION_PATCH@,@LIGHTSWITCH_VERSION_COMMITS@
+PRODUCTVERSION  @LIGHTSWITCH_VERSION_MAJOR@,@LIGHTSWITCH_VERSION_MINOR@,@LIGHTSWITCH_VERSION_PATCH@,@LIGHTSWITCH_VERSION_COMMITS@
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        // US English, Unicode
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "@LIGHTSWITCH_COMPANY@"
+            VALUE "FileDescription",  "@VI_DESCRIPTION@"
+            VALUE "FileVersion",      "@LIGHTSWITCH_FILE_VERSION@"
+            VALUE "InternalName",     "@VI_FILE_NAME@"
+            VALUE "LegalCopyright",   "@LIGHTSWITCH_COPYRIGHT@"
+            VALUE "OriginalFilename", "@VI_FILE_NAME@"
+            VALUE "ProductName",      "@LIGHTSWITCH_PRODUCT@"
+            VALUE "ProductVersion",   "@LIGHTSWITCH_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

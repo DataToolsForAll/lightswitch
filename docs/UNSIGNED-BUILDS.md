@@ -1,0 +1,30 @@
+# Unsigned builds
+
+Lightswitch's files (`Lightswitch.exe`, `lsw.exe`, `lsw-sensors.exe`, `libusb-1.0.dll`, the
+installer and its uninstaller) are not signed with a code-signing certificate. The project does
+not have one yet.
+
+## What that means for you
+
+- **Windows SmartScreen warns** when you start the installer ("Windows protected your PC",
+  publisher unknown). Choosing "More info" and then "Run anyway" starts it.
+- **The UAC prompts say "Unknown publisher".** Lightswitch shows a UAC prompt in three places
+  only: the installer and uninstaller, ticking or unticking **Memory temperatures** (the prompt is
+  for `lsw-sensors.exe`), and **Restart OpenRGB** when OpenRGB runs as a service (the prompt is
+  for Windows' own `cmd.exe`). It never asks at start-up or at sign-in. A prompt for
+  `Lightswitch.exe` itself is never Lightswitch's: the tray program never asks for
+  administrator rights. Decline such a prompt.
+- **You cannot tell from Windows that a file is the one this project built.** Download only from
+  the project's Releases page, and compare the file's SHA-256 with `SHA256SUMS.txt` there
+  (`Get-FileHash .\Lightswitch-0.9.0-Setup.exe` in PowerShell). The release files are built by
+  the project's public GitHub Actions workflow from the tagged source, with a public log.
+- Some antivirus programs are more suspicious of unsigned programs that talk to hardware.
+
+## What the project intends
+
+The project intends to apply for free code signing for open-source projects (for example
+through SignPath Foundation), so that releases are signed by a certificate tied to this project
+and built only by its public workflow. When that is in place, the release notes will say so,
+and this page will say how to check a signature. The policy those signed releases follow (who
+builds, reviews and approves them, and the privacy statement) is in
+[CODE-SIGNING-POLICY.md](CODE-SIGNING-POLICY.md).

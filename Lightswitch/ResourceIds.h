@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+//
+// Numbers of the resources in Resources.rc. Plain #defines, because the resource compiler
+// reads this file too.
+
+#pragma once
+
+// Icons. The program icon has the lowest number: Explorer shows that one for the executable.
+#define ICO_PROGRAM                   1
+#define ICO_TRAY_ON_DARK              2 /* light glyph, for a dark or coloured taskbar */
+#define ICO_TRAY_ON_LIGHT             3 /* dark glyph, for a light taskbar */
+
+// The notification icon's menu (its first popup is the menu that is shown)
+#define MENU_TRAY                     20
+
+// Menu commands, sent as WM_COMMAND. The installer posts CMD_QUIT to a running copy before it
+// replaces the files: keep installer/Lightswitch.nsi in step if this number ever changes.
+// (0x6000-0x64FF is taken by the lighting presets, see Presets.hpp.)
+#define CMD_QUIT                      0x4001
+#define CMD_HDR                       0x4010
+#define CMD_LINK_DISPLAYS             0x4020
+#define CMD_HDR_SLIDER_SDR            0x4021
+#define CMD_HDR_SLIDER_BACKLIGHT      0x4022
+#define CMD_REDETECT                  0x4023
+#define CMD_WINDOWS_DISPLAY_SETTINGS  0x4024
+#define CMD_LIGHTING_PAGE             0x4030
+#define CMD_LIGHTING_SETUP            0x4031
+#define CMD_SCREEN_PICTURE            0x4032
+#define CMD_SCREEN_BACKGROUND         0x4033
+#define CMD_GUIDE                     0x4040
+#define CMD_OPEN_LOG                  0x4041
+#define CMD_SIGN_IN_START             0x4050
+#define CMD_MEMORY_TEMPS              0x4051
+
+// Strings, by where they are shown
+#define TXT_PRODUCT                   300
+#define TXT_WINDOWS_TOO_OLD           301
+// the notification icon: tooltip, balloon and menu
+#define TXT_TIP_HDR_ON                310
+#define TXT_TIP_HDR_OFF               311
+#define TXT_TIP_NO_HDR                312
+#define TXT_TIP_BRIGHTNESS_UNKNOWN    313
+#define TXT_HDR_SWITCH_FAILED         314
+// the flyout
+#define TXT_BRIGHTNESS                320
+#define TXT_ALL_DISPLAYS              321
+#define TXT_DISPLAY_COUNT             322
+#define TXT_BUILT_IN                  323
+#define TXT_VIA_DDC                   324
+#define TXT_BACKLIGHT_IN_HDR          325
+#define TXT_SDR_NITS                  326
+#define TXT_FIXED                     327
+#define TXT_DDC_OFF                   328
+#define TXT_DETECTING                 329
+#define TXT_NO_DISPLAYS               330
+#define TXT_HDR_LABEL                 331
+#define TXT_STATE_ON                  332
+#define TXT_STATE_OFF                 333
+#define TXT_STATE_UNAVAILABLE         334
+#define TXT_STATE_SWITCHING           335

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Device problem that also happens in OpenRGB
+    url: https://gitlab.com/CalcProgrammer1/OpenRGB/-/work_items
+    about: If the device does not work in OpenRGB's own window either, please report it to OpenRGB.
+  - name: Security problem
+    url: https://docs.github.com/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability
+    about: Report it privately through this repository's Security tab ("Report a vulnerability"), not in an issue.

@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* Short, accurate pauses for pacing USB traffic.
+ *
+ * Sleep() and sleep_for() round up to the Windows timer tick: 15.6 ms by default, and a
+ * program without a visible window is not promised anything finer even when it asks. The
+ * device protocols here pace their packets with 1-2 ms gaps; rounded up to a tick each, a
+ * Strimer upload or a keyboard frame takes ten times as long as it should and everything
+ * queued behind it waits. */
+
+#ifndef LIGHTING_TIMING_HPP_
+#define LIGHTING_TIMING_HPP_
+
+namespace timing {
+
+/// Ask Windows for a 1 ms timer and measure what a short wait really costs. Once, at start.
+void Init();
+
+/// Wait `ms` milliseconds, to well under a millisecond: a timer wait for the part the timer
+/// can be trusted with, a spin for the rest
+void Pause(unsigned ms);
+
+/// What a 1 ms timer wait takes on this PC, in microseconds (0 before Init)
+unsigned GranularityUs();
+
+} // namespace timing
+
+#endif // LIGHTING_TIMING_HPP_

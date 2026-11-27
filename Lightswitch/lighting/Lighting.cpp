@@ -1,0 +1,3420 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* The lighting engine.
+ *
+ * Devices and zones are found at run time and filed under groups by the type their protocol
+ * reports. Each device and zone has a switch, kept per user under a key made from something
+ * stable (OpenRGB: controller name, serial or location, zone name; USB: VID, PID and serial or
+ * port). A device never seen before is off, and nothing is written to anything unless the
+ * master switch, its device switch and its zone switch are on. A device switched off is handed
+ * back to its own software where its driver can do that.
+ *
+ * Effects are rendered here and sent as plain colours, so they look the same on every backend.
+ * Devices without direct control (OpenRGB controllers with no direct or custom mode) get their
+ * own built-in modes instead. */
+#include "Lighting.hpp"
+#include "../Settings.hpp"
+#include "../ShellRun.hpp"
+
+#include "AlienwareMonitor.hpp"
+#include "AlienwareKey.hpp"
+#include "Environment.hpp"
+#include "LianLi.hpp"
+#include "RazerDock.hpp"
+#include "LampArray.hpp"
+#include "ScreenPanel.hpp"
+#include "Log.hpp"
+#include "OpenRGBClient.hpp"
+#include "RazerChroma.hpp"
+#include "KnownPaths.hpp"
+
+#include <shellapi.h>
+#include <shlobj.h>
+#include <tlhelp32.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cwctype>
+#include <condition_variable>
+#include <map>
+#include <set>
+#include <mutex>
+#include <thread>
+
+namespace lighting {
+
+static const wchar_t registry_path[] = L"Software\\Lightswitch\\Lighting";
+// Subkeys of the Lighting key
+static const wchar_t key_device_switches[] = L"DeviceSwitches"; // device key -> DWORD 0/1
+static const wchar_t key_zone_switches[] = L"ZoneSwitches";     // zone key -> DWORD 0/1
+static const wchar_t key_zone_looks[] = L"ZoneLooks";           // zone key -> look (binary)
+static const wchar_t key_led_counts[] = L"LedCounts";           // zone key -> DWORD
+static const wchar_t key_device_modes[] = L"DeviceModes";       // device key -> built-in mode name
+static const wchar_t key_groups[] = L"Groups";                  // group id -> look (binary)
+static constexpr DWORD scheme_version = 2;
+/* At most this many device switches, and as many zone switches, are stored and loaded. A PC
+ * has tens of devices and some hundreds of zones; the names come from devices and from
+ * whatever answers on OpenRGB's port, so without a limit a program posing as OpenRGB could
+ * have the user's registry fill up with names it makes up. */
+static constexpr size_t max_switches = 4096;
+/// Values an earlier run left in a switch key are read only this far (once: see LoadSwitches)
+static constexpr DWORD max_switch_scan = 65536;
+
+/* Razer devices driven by Lightswitch's own driver (stored as RazerViaOpenRGB). On unless
+ * switched off in Lighting setup: Synapse 4 accepts Chroma SDK effects and then shows nothing of
+ * them, so the SDK alone leaves the devices on whatever Synapse had. */
+static std::atomic<bool> razer_via_openrgb { true };
+
+//---------------------------------------------------------------------------
+// Names
+
+const wchar_t* GroupName(Group group)
+{
+    switch (group) {
+    case Group::Motherboard: return L"Motherboard";
+    case Group::Memory: return L"Memory";
+    case Group::Graphics: return L"Graphics card";
+    case Group::Cooling: return L"Cooling";
+    case Group::FansStrips: return L"Fans and strips";
+    case Group::Case: return L"Case";
+    case Group::Keyboard: return L"Keyboard";
+    case Group::Mouse: return L"Mouse";
+    case Group::Mousemat: return L"Mouse mat";
+    case Group::Headset: return L"Headset";
+    case Group::Monitor: return L"Monitor";
+    case Group::Screen: return L"Screen";
+    case Group::Other: return L"Other";
+    default: return L"";
+    }
+}
+
+const wchar_t* GroupId(Group group)
+{
+    switch (group) {
+    case Group::Motherboard: return L"motherboard";
+    case Group::Memory: return L"memory";
+    case Group::Graphics: return L"graphics";
+    case Group::Cooling: return L"cooling";
+    case Group::FansStrips: return L"fans-strips";
+    case Group::Case: return L"case";
+    case Group::Keyboard: return L"keyboard";
+    case Group::Mouse: return L"mouse";
+    case Group::Mousemat: return L"mousemat";
+    case Group::Headset: return L"headset";
+    case Group::Monitor: return L"monitor";
+    case Group::Screen: return L"screen";
+    case Group::Other: return L"other";
+    default: return L"";
+    }
+}
+
+const wchar_t* EffectName(Effect effect)
+{
+    switch (effect) {
+    case Effect::Off: return L"Off";
+    case Effect::Static: return L"Static colour";
+    case Effect::Breathing: return L"Breathing";
+    case Effect::ColorCycle: return L"Colour cycle";
+    case Effect::Rainbow: return L"Rainbow wave";
+    default: return L"";
+    }
+}
+
+const wchar_t* EffectShortName(Effect effect)
+{
+    switch (effect) {
+    case Effect::Off: return L"Off";
+    case Effect::Static: return L"Static";
+    case Effect::Breathing: return L"Breathe";
+    case Effect::ColorCycle: return L"Cycle";
+    case Effect::Rainbow: return L"Rainbow";
+    default: return L"";
+    }
+}
+
+const wchar_t* BackendName(Backend backend)
+{
+    switch (backend) {
+    case Backend::OpenRGB: return L"OpenRGB";
+    case Backend::Razer: return L"Razer";
+    case Backend::RazerSdk: return L"Razer Synapse";
+    case Backend::LampArray: return L"Windows Dynamic Lighting device";
+    case Backend::LianLi: return L"Lian Li";
+    case Backend::Alienware: return L"Alienware";
+    }
+    return L"";
+}
+
+//---------------------------------------------------------------------------
+// Strings and the registry
+
+static std::wstring Widen(const std::string& s)
+{
+    if (s.empty())
+        return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+    std::wstring w(n, 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
+    return w;
+}
+
+static std::string Narrow(const std::wstring& s)
+{
+    if (s.empty())
+        return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0, nullptr, nullptr);
+    std::string r(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, s.data(), int(s.size()), r.data(), n, nullptr, nullptr);
+    return r;
+}
+
+static std::wstring Lower(std::wstring s)
+{
+    for (auto& c : s)
+        c = static_cast<wchar_t>(towlower(c));
+    return s;
+}
+
+static bool ContainsI(const std::string& haystack, const char* needle)
+{
+    std::string h = haystack, n = needle;
+    std::transform(h.begin(), h.end(), h.begin(), ::tolower);
+    std::transform(n.begin(), n.end(), n.begin(), ::tolower);
+    return h.find(n) != std::string::npos;
+}
+
+static std::wstring SubPath(const wchar_t* sub)
+{
+    return std::wstring(registry_path) + L"\\" + sub;
+}
+
+namespace reg {
+
+struct Value
+{
+    std::string name; ///< UTF-8
+    DWORD type = 0;
+    std::vector<BYTE> data;
+};
+
+/// Every value of a key (wide API: names are UTF-8 in memory, UTF-16 in the registry), or the
+/// first `max_count` of them; `total` gets how many the key has
+static std::vector<Value> ReadAll(const std::wstring& path, DWORD max_count = MAXDWORD, DWORD* total = nullptr)
+{
+    std::vector<Value> out;
+    if (total)
+        *total = 0;
+    HKEY key;
+    if (RegOpenKeyExW(settings::UserHive(), path.c_str(), 0, KEY_READ, &key) != ERROR_SUCCESS)
+        return out;
+    DWORD count = 0, max_name = 0, max_data = 0;
+    if (RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &count, &max_name, &max_data, nullptr,
+                         nullptr)
+        == ERROR_SUCCESS) {
+        if (total)
+            *total = count;
+        std::vector<wchar_t> name(max_name + 2);
+        std::vector<BYTE> data(max_data + 2);
+        for (DWORD i = 0; i < count && i < max_count; i++) {
+            DWORD name_len = DWORD(name.size()), size = DWORD(data.size()), type = 0;
+            if (RegEnumValueW(key, i, name.data(), &name_len, nullptr, &type, data.data(), &size) != ERROR_SUCCESS)
+                continue;
+            Value v;
+            v.name = Narrow(std::wstring(name.data(), name_len));
+            v.type = type;
+            v.data.assign(data.begin(), data.begin() + size);
+            out.push_back(std::move(v));
+        }
+    }
+    RegCloseKey(key);
+    return out;
+}
+
+static void Write(const std::wstring& path, const std::string& name, DWORD type, const void* data, DWORD size)
+{
+    HKEY key;
+    if (RegCreateKeyExW(settings::UserHive(), path.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
+        return;
+    RegSetValueExW(key, Widen(name).c_str(), 0, type, static_cast<const BYTE*>(data), size);
+    RegCloseKey(key);
+}
+
+static void Delete(const std::wstring& path, const std::string& name)
+{
+    HKEY key;
+    if (RegOpenKeyExW(settings::UserHive(), path.c_str(), 0, KEY_SET_VALUE, &key) != ERROR_SUCCESS)
+        return;
+    RegDeleteValueW(key, Widen(name).c_str());
+    RegCloseKey(key);
+}
+
+/// A subkey with all its values (it has no subkeys of its own). False if it is still there.
+static bool DeleteKey(const std::wstring& path)
+{
+    LSTATUS st = RegDeleteKeyW(settings::UserHive(), path.c_str());
+    return st == ERROR_SUCCESS || st == ERROR_FILE_NOT_FOUND;
+}
+
+static void WriteDword(const std::wstring& path, const std::string& name, DWORD v)
+{
+    Write(path, name, REG_DWORD, &v, sizeof(v));
+}
+
+static void WriteString(const std::wstring& path, const std::string& name, const std::wstring& s)
+{
+    Write(path, name, REG_SZ, s.c_str(), DWORD((s.size() + 1) * sizeof(wchar_t)));
+}
+
+static bool ReadDword(const std::wstring& path, const wchar_t* name, DWORD& out)
+{
+    DWORD size = sizeof(out);
+    return RegGetValueW(settings::UserHive(), path.c_str(), name, RRF_RT_REG_DWORD, nullptr, &out, &size) == ERROR_SUCCESS;
+}
+
+static DWORD AsDword(const Value& v, DWORD fallback = 0)
+{
+    if (v.type != REG_DWORD || v.data.size() != 4)
+        return fallback;
+    DWORD d;
+    memcpy(&d, v.data.data(), 4);
+    return d;
+}
+
+static std::wstring AsString(const Value& v)
+{
+    if (v.type != REG_SZ || v.data.size() < 2)
+        return {};
+    std::wstring s(reinterpret_cast<const wchar_t*>(v.data.data()), v.data.size() / sizeof(wchar_t));
+    while (!s.empty() && s.back() == 0)
+        s.pop_back();
+    return s;
+}
+
+} // namespace reg
+
+//---------------------------------------------------------------------------
+// Looks and their storage
+
+struct LookData
+{
+    DWORD brightness, color, effect, speed;
+};
+
+static Look Sanitize(Look l)
+{
+    l.brightness = std::clamp(l.brightness, 0, 100);
+    l.color &= 0xFFFFFF;
+    if (int(l.effect) < 0 || int(l.effect) >= int(Effect::Count))
+        l.effect = Effect::Static;
+    l.speed = std::clamp(l.speed, 1, 100);
+    return l;
+}
+
+static bool DecodeLook(const std::vector<BYTE>& data, Look& out)
+{
+    if (data.size() != sizeof(LookData))
+        return false;
+    LookData d;
+    memcpy(&d, data.data(), sizeof(d));
+    out = Sanitize({ int(std::min<DWORD>(d.brightness, 100)), d.color, Effect(std::min<DWORD>(d.effect, DWORD(Effect::Count) - 1)),
+                     int(std::clamp<DWORD>(d.speed, 1, 100)) });
+    return true;
+}
+
+static LookData EncodeLook(const Look& l)
+{
+    return { DWORD(l.brightness), DWORD(l.color), DWORD(l.effect), DWORD(l.speed) };
+}
+
+//---------------------------------------------------------------------------
+// Effects
+
+static float Period(const Look& s)
+{
+    float k = std::clamp(s.speed, 1, 100) / 100.f;
+    switch (s.effect) {
+    case Effect::Breathing:
+        return 8.f - 6.5f * k;
+    case Effect::ColorCycle:
+        return 30.f - 27.f * k;
+    case Effect::Rainbow:
+        return 20.f - 18.f * k;
+    default:
+        return 5.f;
+    }
+}
+
+static uint32_t HueToRGB(float hue)
+{
+    hue = hue - std::floor(hue);
+    float h = hue * 6.f;
+    float x = 1.f - std::fabs(std::fmod(h, 2.f) - 1.f);
+    float r = 0, g = 0, b = 0;
+    switch (static_cast<int>(h) % 6) {
+    case 0: r = 1, g = x; break;
+    case 1: r = x, g = 1; break;
+    case 2: g = 1, b = x; break;
+    case 3: g = x, b = 1; break;
+    case 4: r = x, b = 1; break;
+    default: r = 1, b = x; break;
+    }
+    return (uint32_t(r * 255) << 16) | (uint32_t(g * 255) << 8) | uint32_t(b * 255);
+}
+
+static uint32_t Scale(uint32_t rgb, float factor)
+{
+    factor = std::clamp(factor, 0.f, 1.f);
+    uint32_t r = uint32_t(((rgb >> 16) & 0xFF) * factor + 0.5f);
+    uint32_t g = uint32_t(((rgb >> 8) & 0xFF) * factor + 0.5f);
+    uint32_t b = uint32_t((rgb & 0xFF) * factor + 0.5f);
+    return (r << 16) | (g << 8) | b;
+}
+
+/// Colour of a look at time t (seconds) and position x (0-1 along the zone)
+static uint32_t Render(const Look& s, double t, float x)
+{
+    // Perceptual brightness curve: LEDs are linear, eyes are not
+    float b = s.brightness / 100.f;
+    float level = b * b;
+    if (level <= 0.f || s.effect == Effect::Off)
+        return 0;
+    switch (s.effect) {
+    case Effect::Static:
+        return Scale(s.color, level);
+    case Effect::Breathing:
+        {
+            float phase = static_cast<float>(std::fmod(t, Period(s)) / Period(s));
+            float wave = 0.5f - 0.5f * std::cos(phase * 6.2831853f);
+            return Scale(s.color, level * (0.06f + 0.94f * wave * wave));
+        }
+    case Effect::ColorCycle:
+        return Scale(HueToRGB(static_cast<float>(t / Period(s))), level);
+    case Effect::Rainbow:
+        return Scale(HueToRGB(x - static_cast<float>(t / Period(s))), level);
+    default:
+        return 0;
+    }
+}
+
+//---------------------------------------------------------------------------
+// Type mapping
+
+static Group OpenRGBGroup(const orgb::Controller& c, const orgb::Zone& z)
+{
+    switch (c.type) {
+    case orgb::DEVICE_TYPE_MOTHERBOARD:
+        // A board's addressable headers drive fans and strips; the rest is the board's own lighting
+        if (ContainsI(z.name, "d_led") || ContainsI(z.name, "argb") || ContainsI(z.name, "header") || ContainsI(z.name, "digital")
+            || z.IsResizable())
+            return Group::FansStrips;
+        return Group::Motherboard;
+    case orgb::DEVICE_TYPE_DRAM: return Group::Memory;
+    case orgb::DEVICE_TYPE_GPU: return Group::Graphics;
+    case orgb::DEVICE_TYPE_COOLER: return Group::Cooling;
+    case orgb::DEVICE_TYPE_LEDSTRIP: return Group::FansStrips;
+    case orgb::DEVICE_TYPE_KEYBOARD: return Group::Keyboard;
+    case orgb::DEVICE_TYPE_MOUSE: return Group::Mouse;
+    case orgb::DEVICE_TYPE_MOUSEMAT: return Group::Mousemat;
+    case orgb::DEVICE_TYPE_HEADSET: return Group::Headset;
+    case orgb::DEVICE_TYPE_HEADSET_STAND: return Group::Headset;
+    case orgb::DEVICE_TYPE_CASE: return Group::Case;
+    case orgb::DEVICE_TYPE_KEYPAD: return Group::Keyboard;
+    case orgb::DEVICE_TYPE_MONITOR: return Group::Monitor;
+    // Gamepad, light, speaker, virtual, storage, microphone, accessory, laptop, unknown, and
+    // anything a newer OpenRGB adds
+    default: return Group::Other;
+    }
+}
+
+static const wchar_t* OpenRGBTypeName(int type)
+{
+    static const wchar_t* names[] = { L"Motherboard", L"DRAM", L"GPU", L"Cooler", L"LED strip", L"Keyboard", L"Mouse",
+                                      L"Mouse mat", L"Headset", L"Headset stand", L"Gamepad", L"Light", L"Speaker",
+                                      L"Virtual", L"Storage", L"Case", L"Microphone", L"Accessory", L"Keypad", L"Laptop",
+                                      L"Monitor", L"Unknown" };
+    return type >= 0 && type < int(std::size(names)) ? names[type] : L"Unknown";
+}
+
+static Group RazerGroup(razer_direct::Kind kind, const std::wstring& name)
+{
+    std::wstring n = Lower(name);
+    auto has = [&](const wchar_t* w) { return n.find(w) != std::wstring::npos; };
+    switch (kind) {
+    case razer_direct::Kind::Keyboard: return Group::Keyboard;
+    case razer_direct::Kind::Mouse: return Group::Mouse;
+    case razer_direct::Kind::Mousepad: return Group::Mousemat;
+    default: break;
+    }
+    if (has(L"dock"))
+        return Group::Mouse;
+    if (has(L"headset") || has(L"kraken") || has(L"barracuda") || has(L"blackshark") || has(L"nari") || has(L"base station"))
+        return Group::Headset;
+    if (has(L"keypad") || has(L"tartarus") || has(L"orbweaver"))
+        return Group::Keyboard;
+    return Group::Other;
+}
+
+static const wchar_t* RazerKindName(razer_direct::Kind kind)
+{
+    switch (kind) {
+    case razer_direct::Kind::Keyboard: return L"Keyboard";
+    case razer_direct::Kind::Mouse: return L"Mouse";
+    case razer_direct::Kind::Mousepad: return L"Mouse mat";
+    default: return L"Accessory";
+    }
+}
+
+static Group LampArrayGroup(lamparray::Kind kind)
+{
+    switch (kind) {
+    case lamparray::Kind::Keyboard: return Group::Keyboard;
+    case lamparray::Kind::Mouse: return Group::Mouse;
+    case lamparray::Kind::Chassis: return Group::Case;
+    default: return Group::Other;
+    }
+}
+
+static std::wstring LayoutText(unsigned rows, unsigned cols)
+{
+    if (rows > 1 && cols > 1)
+        return L"matrix " + std::to_wstring(rows) + L" x " + std::to_wstring(cols);
+    if (rows * cols > 1)
+        return L"linear";
+    if (rows * cols == 1)
+        return L"single";
+    return L"";
+}
+
+//---------------------------------------------------------------------------
+
+namespace {
+
+/**
+ * Synapse's Chroma SDK on its own thread. Its calls can block for a long time (or for good)
+ * when Synapse is in a bad state, and that must not stop the other peripherals or Quit.
+ * The lighting thread hands over colors; this thread talks to the SDK and publishes status.
+ */
+class RazerSdkWorker
+{
+public:
+    static constexpr int Categories = RazerChroma::CategoryCount;
+    static constexpr unsigned Samples = 64; // colors per category, by position 0..1
+
+    RazerSdkWorker() : thread([this] { Run(); }) { }
+    /// Tell the thread to hand the devices back and finish, without waiting
+    void AskStop()
+    {
+        {
+            std::lock_guard lock(mutex);
+            quit = true;
+        }
+        cond.notify_all();
+    }
+    /// Ends the thread; false when it didn't stop in time and was left behind, in which case
+    /// this object is still in use by it and must not be destroyed (leak it instead)
+    bool Stop(DWORD ms)
+    {
+        AskStop();
+        if (!thread.joinable())
+            return true;
+        if (WaitForSingleObject(static_cast<HANDLE>(thread.native_handle()), ms) == WAIT_OBJECT_0) {
+            thread.join();
+            return true;
+        }
+        hdrlog::Write("Razer: the Chroma SDK thread didn't stop in %lu s; leaving it behind", ms / 1000);
+        thread.detach();
+        return false;
+    }
+    ~RazerSdkWorker()
+    {
+        if (thread.joinable())
+            thread.join();
+    }
+
+    /// Colors for every category, Samples per category
+    void Submit(const std::array<std::array<uint32_t, Samples>, Categories>& colors)
+    {
+        {
+            std::lock_guard lock(mutex);
+            wanted = colors;
+            pending = true;
+        }
+        cond.notify_all();
+    }
+
+    /// Let go of the devices (Synapse shows its own lighting again)
+    void RequestShutdown()
+    {
+        {
+            std::lock_guard lock(mutex);
+            shutdown_wanted = true;
+            pending = false;
+        }
+        cond.notify_all();
+    }
+
+    bool IsActive() const { return active; }
+    bool IsStuck() const { return stuck; }
+    std::string Status() const
+    {
+        std::lock_guard lock(mutex);
+        return stuck ? "Synapse's Chroma SDK stopped answering (restart Synapse, or drive the devices directly)" : status;
+    }
+    long LastResult(int c) const { return results[c]; }
+
+private:
+    mutable std::mutex mutex;
+    std::condition_variable cond;
+    std::thread thread;
+    std::unique_ptr<RazerChroma> chroma = std::make_unique<RazerChroma>();
+    std::array<std::array<uint32_t, Samples>, Categories> wanted {};
+    bool pending = false, shutdown_wanted = false, quit = false;
+    std::string status;
+    std::atomic<bool> active { false }, stuck { false };
+    std::atomic<long> results[Categories];
+
+    void Run()
+    {
+        SetThreadDescription(GetCurrentThread(), L"Lightswitch Razer SDK");
+        for (auto& r : results)
+            r = -1;
+        std::unique_lock lock(mutex);
+        while (!quit) {
+            cond.wait(lock, [this] { return quit || pending || shutdown_wanted; });
+            if (quit)
+                break;
+            if (shutdown_wanted) {
+                shutdown_wanted = false;
+                lock.unlock();
+                if (chroma->IsActive())
+                    chroma->Shutdown();
+                lock.lock();
+                active = chroma->IsActive();
+                continue;
+            }
+            pending = false;
+            auto colors = wanted;
+            lock.unlock();
+            std::mutex watch_mutex;
+            std::condition_variable watch_cond;
+            bool done = false;
+            std::thread watchdog([&] {
+                std::unique_lock l(watch_mutex);
+                if (!watch_cond.wait_for(l, std::chrono::seconds(5), [&] { return done; })) {
+                    stuck = true;
+                    hdrlog::Write("Razer: a Chroma SDK call has been blocked for 5 s; other devices carry on without it");
+                }
+            });
+            chroma->Apply([&](int c, float x) {
+                unsigned i = std::min<unsigned>(Samples - 1, unsigned(std::lround(x * (Samples - 1))));
+                return colors[c][i];
+            });
+            {
+                std::lock_guard l(watch_mutex);
+                done = true;
+            }
+            watch_cond.notify_all();
+            watchdog.join();
+            if (stuck)
+                hdrlog::Write("Razer: the Chroma SDK answers again");
+            stuck = false;
+            for (int c = 0; c < Categories; c++)
+                results[c] = chroma->LastResult(c);
+            active = chroma->IsActive();
+            lock.lock();
+            status = chroma->Status();
+        }
+        lock.unlock();
+        chroma->Shutdown();
+    }
+};
+
+/// Whether a process with this exe name runs (any user's that we can see)
+static bool ProcessRunning(const wchar_t* exe_name)
+{
+    bool found = false;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return false;
+    PROCESSENTRY32W pe = { sizeof(pe) };
+    for (BOOL ok = Process32FirstW(snap, &pe); ok && !found; ok = Process32NextW(snap, &pe))
+        found = _wcsicmp(pe.szExeFile, exe_name) == 0;
+    CloseHandle(snap);
+    return found;
+}
+
+} // namespace
+
+//---------------------------------------------------------------------------
+
+struct Engine::Impl
+{
+    HWND notify_wnd;
+    UINT notify_msg;
+    bool drive_outputs = true;
+    bool persist = true; // settings are stored (not in diagnostics)
+
+    mutable std::mutex mutex;
+    std::condition_variable cond;
+    bool quit = false;
+    bool dirty = true;
+    bool dirty_orgb = true;
+    bool reconnect = false;
+    bool devices_changed = false;
+    bool switches_changed = true;   // allow lists and modes need a fresh look
+    bool resize = false;            // LED counts changed
+    uint64_t resize_at = 0;
+    bool openrgb_restarting = false;
+    bool conflicts_wanted = true;   // look for vendor programs now
+    std::map<uint32_t, uint64_t> last_slow_send; // controller -> tick of last update (SMBus devices)
+
+    // ---- Settings (mutex)
+    Look global;
+    std::array<std::optional<Look>, GroupCount> group_look;
+    std::map<std::string, Look> zone_look;
+    std::map<std::string, bool> device_on, zone_on;
+    // The keys of device_on and zone_on that are stored (the others are defaults of devices as
+    // they were found, and are forgotten when the device goes)
+    std::set<std::string> saved_device_switches, saved_zone_switches;
+    bool switch_cap_logged = false;
+    std::map<std::string, std::wstring> device_mode; // device -> built-in mode name
+    std::map<std::string, unsigned> led_counts;
+    std::atomic<bool> master { false };
+    int screen_backlight = 80;
+    screen::Settings screen_settings;
+    std::map<std::string, uint64_t> identify; // key -> until (tick)
+
+    bool Outputs() const { return drive_outputs && master; }
+
+    // ---- What was found (mutex)
+    std::vector<DeviceView> orgb_devices;    // OpenRGB thread
+    std::vector<DeviceView> native_devices;  // lighting thread
+    std::map<std::string, std::string> vendor_of; // device -> vendor text, for matching vendor programs
+    std::optional<Status> preview;
+    Status status;
+    std::vector<environment::VendorApp> vendor_apps; // lighting thread
+    bool trouble = false;                    // something refuses or keeps losing control
+    std::wstring openrgb_hint;               // lighting thread
+    environment::DynamicLighting dynamic_lighting = environment::DynamicLighting::Unavailable;
+
+    // ---- OpenRGB thread
+    orgb::Client openrgb;
+    std::vector<orgb::Controller> controllers;
+    std::vector<std::string> controller_keys; // device key of controllers[i]
+    std::map<std::string, std::vector<uint32_t>> last_zone_colors;
+    std::set<std::string> custom_mode_set;    // devices put in direct mode on this connection
+    std::map<std::string, std::pair<int, orgb::Mode>> orgb_original; // device -> mode it had before us
+    std::map<std::string, std::string> orgb_mode_sent; // device -> built-in mode settings last sent
+    std::atomic<bool> orgb_connected { false }, orgb_unresponsive { false };
+    std::atomic<bool> orgb_losing { false }; // devices are going missing from OpenRGB's list
+    std::atomic<size_t> orgb_count { 0 };
+    std::thread orgb_thread;
+    uint64_t last_connect_tick = 0;
+    uint64_t next_connect = 0;
+    int connect_failures = 0;
+    bool auto_started = false;
+    uint64_t last_controller_refresh = 0;
+    size_t orgb_peak = 0;
+    uint64_t orgb_short_since = 0, orgb_rescan_at = 0, orgb_unresponsive_since = 0, next_auto_restart = 0;
+    bool orgb_unresponsive_handled = false;
+    uint64_t orgb_settle_at = 0;
+    bool orgb_log_sends = false;
+    uint64_t rescan_due = 0;          // mutex
+    std::string rescan_why;           // mutex
+    uint64_t last_device_change = 0;  // mutex
+    bool lianli_reconnect = false;    // mutex
+    // The OpenRGB copy Lightswitch started itself (stopped again on quit)
+    HANDLE orgb_child = nullptr;
+    std::mutex child_mutex;
+
+    // ---- Lighting thread
+    std::unique_ptr<RazerSdkWorker> razer;
+    std::unique_ptr<lianli::Manager> lianli;
+    std::unique_ptr<alienware::Monitors> monitors;
+    std::unique_ptr<razer_direct::Devices> razer_direct_devs;
+    std::unique_ptr<lamparray::Devices> lamp_devs;
+    std::unique_ptr<screen::Panel> panel;
+    std::vector<razer_direct::UsbDevice> razer_usb;
+    lianli::Presence lianli_presence;
+    std::map<std::string, lianli::DeviceInfo> lianli_seen; // wireless devices seen this session
+    std::set<std::string> was_driven;      // native zones driven on the last pass (to hand back once)
+    bool razer_lock_was_stuck = false;
+    int razer_lock_busy_count = 0;
+    uint64_t next_razer_lock_check = 0;
+    bool sdk_session = false;
+
+    std::thread thread;
+    std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+
+    Impl(HWND wnd, UINT msg, bool drive) : notify_wnd(wnd), notify_msg(msg), drive_outputs(drive), persist(drive)
+    {
+        Load();
+    }
+
+    //------------------------------------------------------------------
+    // Persistence
+
+    void Load()
+    {
+        DWORD scheme = 0;
+        reg::ReadDword(registry_path, L"Scheme", scheme);
+        DWORD via = 1;
+        if (reg::ReadDword(registry_path, L"RazerViaOpenRGB", via))
+            razer_via_openrgb = via != 0;
+
+        for (const auto& v : reg::ReadAll(registry_path)) {
+            if (v.name == "Look")
+                DecodeLook(v.data, global);
+            else if (v.name == "OutputsEnabled")
+                master = reg::AsDword(v) == 1;
+            else if (v.name == "ScreenBacklight")
+                screen_backlight = int(std::min<DWORD>(reg::AsDword(v, 80), 100));
+        }
+        for (const auto& v : reg::ReadAll(SubPath(key_groups))) {
+            for (int g = 0; g < GroupCount; g++) {
+                Look l;
+                if (Widen(v.name) == GroupId(Group(g)) && DecodeLook(v.data, l))
+                    group_look[g] = l;
+            }
+        }
+        // The layout these settings are in, so a later version can tell what it reads
+        if (scheme < scheme_version && persist)
+            reg::WriteDword(registry_path, "Scheme", scheme_version);
+        LoadSwitches();
+        for (const auto& v : reg::ReadAll(SubPath(key_zone_looks))) {
+            Look l;
+            if (DecodeLook(v.data, l))
+                zone_look[v.name] = l;
+        }
+        for (const auto& v : reg::ReadAll(SubPath(key_led_counts))) {
+            DWORD n = reg::AsDword(v);
+            if (n > 0 && n <= 4096)
+                led_counts[v.name] = n;
+        }
+        for (const auto& v : reg::ReadAll(SubPath(key_device_modes)))
+            device_mode[v.name] = reg::AsString(v);
+
+        // The screen's picture settings
+        HKEY key;
+        if (RegOpenKeyExW(settings::UserHive(), registry_path, 0, KEY_READ, &key) == ERROR_SUCCESS) {
+            DWORD mode = 0, rotation = 0, size = sizeof(mode);
+            if (RegQueryValueExW(key, L"ScreenMode", nullptr, nullptr, reinterpret_cast<BYTE*>(&mode), &size) == ERROR_SUCCESS)
+                screen_settings.mode = static_cast<screen::Mode>(std::min<DWORD>(mode, DWORD(screen::Mode::Stats)));
+            size = sizeof(rotation);
+            if (RegQueryValueExW(key, L"ScreenRotation", nullptr, nullptr, reinterpret_cast<BYTE*>(&rotation), &size)
+                == ERROR_SUCCESS)
+                screen_settings.rotation = static_cast<screen::Rotation>(std::min<DWORD>(rotation, DWORD(screen::Rotation::UpsideDown)));
+            wchar_t path[1024] = {};
+            size = sizeof(path) - sizeof(wchar_t);
+            DWORD type = 0;
+            if (RegQueryValueExW(key, L"ScreenPicture", nullptr, &type, reinterpret_cast<BYTE*>(path), &size) == ERROR_SUCCESS
+                && type == REG_SZ)
+                screen_settings.picture = path;
+            memset(path, 0, sizeof(path));
+            size = sizeof(path) - sizeof(wchar_t);
+            if (RegQueryValueExW(key, L"ScreenBackground", nullptr, &type, reinterpret_cast<BYTE*>(path), &size) == ERROR_SUCCESS
+                && type == REG_SZ)
+                screen_settings.background = path;
+            // The crop, in picture pixels: finite, within a picture's possible size, at least one
+            // pixel wide and high; anything else means the whole picture
+            double crop[4] = {};
+            size = sizeof(crop);
+            if (RegQueryValueExW(key, L"ScreenBackgroundCrop", nullptr, &type, reinterpret_cast<BYTE*>(crop), &size) == ERROR_SUCCESS
+                && type == REG_BINARY && size == sizeof(crop)
+                && std::all_of(std::begin(crop), std::end(crop), [](double v) { return std::isfinite(v) && std::fabs(v) <= 65536; })
+                && crop[2] >= 1 && crop[3] >= 1)
+                screen_settings.background_crop = { crop[0], crop[1], crop[2], crop[3] };
+            // Stats page options (absent: the page as it always was)
+            memset(path, 0, sizeof(path));
+            size = sizeof(path) - sizeof(wchar_t);
+            if (RegQueryValueExW(key, L"StatsTiles", nullptr, &type, reinterpret_cast<BYTE*>(path), &size) == ERROR_SUCCESS
+                && type == REG_SZ)
+                screen_settings.stats.tiles = screen::StatsOptions::DecodeTiles(path);
+            DWORD dw = 0;
+            size = sizeof(dw);
+            if (RegQueryValueExW(key, L"StatsFahrenheit", nullptr, &type, reinterpret_cast<BYTE*>(&dw), &size) == ERROR_SUCCESS
+                && type == REG_DWORD)
+                screen_settings.stats.fahrenheit = dw == 1;
+            size = sizeof(dw);
+            if (RegQueryValueExW(key, L"StatsClock", nullptr, &type, reinterpret_cast<BYTE*>(&dw), &size) == ERROR_SUCCESS
+                && type == REG_DWORD && dw <= DWORD(screen::ClockFormat::Hours24))
+                screen_settings.stats.clock = screen::ClockFormat(dw);
+            size = sizeof(dw);
+            if (RegQueryValueExW(key, L"StatsAccent", nullptr, &type, reinterpret_cast<BYTE*>(&dw), &size) == ERROR_SUCCESS
+                && type == REG_DWORD && dw <= 0xFFFFFF)
+                screen_settings.stats.accent = uint32_t(dw);
+            RegCloseKey(key);
+        }
+        hdrlog::Write("Lighting: master %s, %zu device and %zu zone switches stored", master ? "on" : "off", device_on.size(),
+                      zone_on.size());
+    }
+
+    void SaveLook()
+    {
+        if (!persist)
+            return;
+        auto d = EncodeLook(global);
+        reg::Write(registry_path, "Look", REG_BINARY, &d, sizeof(d));
+    }
+
+    void SaveGroupLook(Group g)
+    {
+        if (!persist)
+            return;
+        std::string name = Narrow(GroupId(g));
+        if (!group_look[int(g)]) {
+            reg::Delete(SubPath(key_groups), name);
+            return;
+        }
+        auto d = EncodeLook(*group_look[int(g)]);
+        reg::Write(SubPath(key_groups), name, REG_BINARY, &d, sizeof(d));
+    }
+
+    void SaveSwitch(bool device, const std::string& key, bool on)
+    {
+        auto& saved = device ? saved_device_switches : saved_zone_switches;
+        if (!saved.count(key)) {
+            if (saved.size() >= max_switches)
+                PruneUnlistedSaved(device);
+            if (saved.size() >= max_switches) {
+                if (!std::exchange(switch_cap_logged, true))
+                    hdrlog::Write("Lighting: %zu %s switches are stored already; no more are kept", max_switches,
+                                  device ? "device" : "zone");
+                return;
+            }
+            saved.insert(key);
+        }
+        if (persist)
+            reg::WriteDword(SubPath(device ? key_device_switches : key_zone_switches), key, on ? 1 : 0);
+    }
+
+    /* At the cap: forgets the stored switches of OpenRGB devices and zones that are not listed
+     * now (mutex held). Without this, a server that keeps making up devices fills the cap for
+     * good and no switch the user sets later is kept. What is listed always fits, since one
+     * fetch is at most 128 controllers and 2048 zones; what is given up is the stored switch of
+     * a real OpenRGB device that happens to be unplugged when the cap is reached. Only stored
+     * entries other than the key being saved are erased, so a caller's iterator to that key,
+     * or its range-for over device_on or zone_on, stays valid. */
+    void PruneUnlistedSaved(bool device)
+    {
+        std::set<std::string> listed;
+        for (const auto* list : { &orgb_devices, &native_devices })
+            for (const auto& d : *list) {
+                listed.insert(d.key);
+                for (const auto& z : d.zones)
+                    listed.insert(z.key);
+            }
+        auto& saved = device ? saved_device_switches : saved_zone_switches;
+        auto& now = device ? device_on : zone_on;
+        for (auto it = saved.begin(); it != saved.end();) {
+            if (it->rfind("orgb|", 0) == 0 && !listed.count(*it)) {
+                if (persist)
+                    reg::Delete(SubPath(device ? key_device_switches : key_zone_switches), *it);
+                now.erase(*it);
+                it = saved.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    /* Stores the switch of every zone of a device as it is now. Called wherever the device's
+     * own switch is stored: a zone with nothing stored takes its device's switch when it is
+     * found, so without this, the other zones of a device that came on with one of its zones
+     * would come on too at the next start. (mutex held) */
+    void SaveZoneSwitches(const DeviceView& d)
+    {
+        for (const auto& z : d.zones) {
+            auto it = zone_on.find(z.key);
+            SaveSwitch(false, z.key, it != zone_on.end() && it->second);
+        }
+    }
+
+    void SaveZoneSwitches(const std::string& device_key)
+    {
+        for (const auto* list : { &orgb_devices, &native_devices })
+            for (const auto& d : *list)
+                if (d.key == device_key)
+                    SaveZoneSwitches(d);
+    }
+
+    /* The device and zone switches. Only what the user set is stored (with the zones of a device
+     * whose switch is stored), at most max_switches of each. A key that holds more anyway (one
+     * value for every device and zone ever seen, which a program posing as OpenRGB could make
+     * tens of thousands of long names, read back at every start and copied with every frame)
+     * is read at most max_switch_scan values far and cut down, once, to the switches that change
+     * anything: an off device, or an off zone of a device that is not on, is what a missing
+     * switch means anyway. */
+    void LoadSwitches()
+    {
+        DWORD device_total = 0, zone_total = 0;
+        auto devices = reg::ReadAll(SubPath(key_device_switches), max_switch_scan, &device_total);
+        auto zones = reg::ReadAll(SubPath(key_zone_switches), max_switch_scan, &zone_total);
+        if (device_total <= max_switches && zone_total <= max_switches) {
+            for (const auto& v : devices) {
+                device_on[v.name] = reg::AsDword(v) != 0;
+                saved_device_switches.insert(v.name);
+            }
+            for (const auto& v : zones) {
+                zone_on[v.name] = reg::AsDword(v) != 0;
+                saved_zone_switches.insert(v.name);
+            }
+            return;
+        }
+        for (const auto& v : devices) {
+            bool on = reg::AsDword(v) != 0;
+            if (on && device_on.size() < max_switches)
+                device_on[v.name] = on;
+        }
+        auto device_is_on = [&](const std::string& zone) { // a zone's key is its device's key + "|..."
+            for (size_t bar = zone.find('|'); bar != std::string::npos; bar = zone.find('|', bar + 1)) {
+                auto it = device_on.find(zone.substr(0, bar));
+                if (it != device_on.end())
+                    return it->second;
+            }
+            return false;
+        };
+        for (const auto& v : zones) {
+            bool on = reg::AsDword(v) != 0;
+            if ((on || device_is_on(v.name)) && zone_on.size() < max_switches)
+                zone_on[v.name] = on;
+        }
+        for (const auto& [k, on] : device_on)
+            saved_device_switches.insert(k);
+        for (const auto& [k, on] : zone_on)
+            saved_zone_switches.insert(k);
+        hdrlog::Write("Lighting: %lu device and %lu zone switches were stored; keeping the %zu and %zu that change anything",
+                      device_total, zone_total, device_on.size(), zone_on.size());
+        if (!persist)
+            return;
+        auto store = [&](const wchar_t* sub, const std::vector<reg::Value>& read, const std::map<std::string, bool>& kept) {
+            std::wstring path = SubPath(sub);
+            if (!reg::DeleteKey(path))
+                for (const auto& v : read) // the key can't go: the values that aren't kept, one by one
+                    if (!kept.count(v.name))
+                        reg::Delete(path, v.name);
+            for (const auto& [k, on] : kept)
+                reg::WriteDword(path, k, on ? 1 : 0);
+        };
+        store(key_device_switches, devices, device_on);
+        store(key_zone_switches, zones, zone_on);
+    }
+
+    /// Forgets the switches of OpenRGB devices and zones that are no longer listed and were
+    /// never stored (mutex held): a server that keeps making up devices would otherwise grow
+    /// these for as long as the tray runs
+    void ForgetUnlistedOpenRGBSwitches()
+    {
+        std::set<std::string> listed;
+        for (const auto& d : orgb_devices) {
+            listed.insert(d.key);
+            for (const auto& z : d.zones)
+                listed.insert(z.key);
+        }
+        auto unlisted = [&](const std::string& key) { return key.rfind("orgb|", 0) == 0 && !listed.count(key); };
+        std::erase_if(device_on, [&](const auto& e) { return unlisted(e.first) && !saved_device_switches.count(e.first); });
+        std::erase_if(zone_on, [&](const auto& e) { return unlisted(e.first) && !saved_zone_switches.count(e.first); });
+    }
+
+    void SaveZoneLook(const std::string& key)
+    {
+        if (!persist)
+            return;
+        auto it = zone_look.find(key);
+        if (it == zone_look.end()) {
+            reg::Delete(SubPath(key_zone_looks), key);
+            return;
+        }
+        auto d = EncodeLook(it->second);
+        reg::Write(SubPath(key_zone_looks), key, REG_BINARY, &d, sizeof(d));
+    }
+
+    void SaveMaster()
+    {
+        if (persist)
+            reg::WriteDword(registry_path, "OutputsEnabled", master ? 1 : 0);
+    }
+
+    /// Something was switched on: the master too (mutex held)
+    void MasterOnLocked()
+    {
+        if (master || !drive_outputs)
+            return;
+        master = true;
+        SaveMaster();
+        hdrlog::Write("Lighting: master switch on");
+        reconnect = true;
+    }
+
+    //------------------------------------------------------------------
+    // Switches and looks (mutex held)
+
+    Look GroupLookLocked(Group g) const
+    {
+        return group_look[int(g)] ? *group_look[int(g)] : global;
+    }
+
+    Look ZoneLookLocked(const std::string& key, Group g) const
+    {
+        auto it = zone_look.find(key);
+        return it != zone_look.end() ? it->second : GroupLookLocked(g);
+    }
+
+    /* A device (and its zones) as found: the stored switches, or for one never seen before the
+     * default (off; a new zone of a device that is on follows the device). A default is not
+     * stored: it is what a missing switch means, and the names come from the devices and from
+     * whatever answers on OpenRGB's port (one value per made-up name would fill the user's
+     * registry). */
+    void Resolve(DeviceView& d)
+    {
+        auto dev = device_on.find(d.key);
+        if (dev == device_on.end()) {
+            dev = device_on.emplace(d.key, false).first;
+            hdrlog::Write("Lighting: new device %ls (%ls, %s): off until switched on", d.name.c_str(), BackendName(d.backend),
+                          d.id_hash.c_str());
+        }
+        d.on = dev->second && d.supported;
+        for (auto& z : d.zones) {
+            auto zs = zone_on.find(z.key);
+            if (zs == zone_on.end())
+                zs = zone_on.emplace(z.key, dev->second).first;
+            z.on = zs->second;
+            auto lk = zone_look.find(z.key);
+            z.look = lk != zone_look.end() ? std::optional<Look>(lk->second) : std::nullopt;
+            z.driven = Outputs() && d.on && z.on;
+        }
+    }
+
+    bool DrivenLocked(const std::string& device, const std::string& zone) const
+    {
+        if (!Outputs())
+            return false;
+        auto d = device_on.find(device);
+        auto z = zone_on.find(zone);
+        return d != device_on.end() && d->second && z != zone_on.end() && z->second;
+    }
+
+    //------------------------------------------------------------------
+    // A frame's worth of settings, copied for the render threads
+
+    struct Snapshot
+    {
+        bool outputs = false;
+        Look global;
+        std::array<std::optional<Look>, GroupCount> groups;
+        std::map<std::string, Look> zone_look;
+        std::map<std::string, bool> device_on, zone_on;
+        std::map<std::string, uint64_t> identify;
+        std::map<std::string, std::wstring> device_mode;
+        int backlight = 80;
+        screen::Settings screen;
+
+        bool Driven(const std::string& device, const std::string& zone) const
+        {
+            if (!outputs)
+                return false;
+            auto d = device_on.find(device);
+            auto z = zone_on.find(zone);
+            return d != device_on.end() && d->second && z != zone_on.end() && z->second;
+        }
+        Look ZoneLook(const std::string& zone, Group g) const
+        {
+            auto it = zone_look.find(zone);
+            if (it != zone_look.end())
+                return it->second;
+            return groups[int(g)] ? *groups[int(g)] : global;
+        }
+        bool Identifying(const std::string& device, const std::string& zone, uint64_t now) const
+        {
+            for (const std::string* k : { &device, &zone }) {
+                auto it = identify.find(*k);
+                if (it != identify.end() && it->second > now)
+                    return true;
+            }
+            return false;
+        }
+        bool Animated(const std::string& zone, Group g) const
+        {
+            return IsAnimated(ZoneLook(zone, g).effect);
+        }
+        /// Colour of LED i of n in a zone
+        uint32_t Color(const std::string& zone, Group g, unsigned i, unsigned n, double t) const
+        {
+            return Render(ZoneLook(zone, g), t, n > 1 ? i / float(n - 1) : 0.f);
+        }
+    };
+
+    Snapshot TakeSnapshot()
+    {
+        std::lock_guard lock(mutex);
+        Snapshot s;
+        s.outputs = Outputs();
+        s.global = global;
+        s.groups = group_look;
+        s.zone_look = zone_look;
+        s.device_on = device_on;
+        s.zone_on = zone_on;
+        s.identify = identify;
+        s.device_mode = device_mode;
+        s.backlight = screen_backlight;
+        s.screen = screen_settings;
+        return s;
+    }
+
+    //------------------------------------------------------------------
+    // OpenRGB
+
+    static bool HasDirect(const orgb::Controller& c)
+    {
+        for (const auto& m : c.modes) {
+            std::string n = m.name;
+            std::transform(n.begin(), n.end(), n.begin(), ::tolower);
+            if (n == "direct" || n == "custom")
+                return true;
+        }
+        return false;
+    }
+
+    /// The device list from OpenRGB's controllers (OpenRGB thread)
+    void BuildOpenRGBDevices()
+    {
+        std::vector<DeviceView> list;
+        std::vector<std::string> keys;
+        std::map<std::string, std::string> vendors;
+        std::set<std::string> used;
+        for (const auto& c : controllers) {
+            DeviceView d;
+            d.backend = Backend::OpenRGB;
+            d.name = Widen(c.name);
+            while (!d.name.empty() && iswspace(d.name.back()))
+                d.name.pop_back();
+            d.kind = OpenRGBTypeName(c.type);
+            std::string id = c.serial.empty() ? c.location : c.serial;
+            d.key = "orgb|" + c.name + "|" + id;
+            if (used.count(d.key))
+                d.key += "|" + c.location; // two controllers with one serial: the place tells them apart
+            used.insert(d.key);
+            d.id_hash = environment::ShortHash(id);
+            d.direct = HasDirect(c);
+            d.can_identify = d.direct;
+            if (!d.direct)
+                for (const auto& m : c.modes)
+                    d.modes.push_back(Widen(m.name));
+            if (ContainsI(c.vendor, "razer") || ContainsI(c.name, "razer") || ContainsI(c.name, "lian li")
+                || ContainsI(c.vendor, "lian li") || ContainsI(c.vendor, "alienware") || ContainsI(c.name, "alienware"))
+                d.note = L"Lightswitch can also drive this device itself; switch on only one of the two";
+            std::set<std::string> zone_names;
+            Group first = Group::Other;
+            for (size_t zi = 0; zi < c.zones.size(); zi++) {
+                const auto& z = c.zones[zi];
+                ZoneView v;
+                std::string zname = z.name.empty() ? "zone " + std::to_string(zi + 1) : z.name;
+                if (!zone_names.insert(zname).second)
+                    zname += " #" + std::to_string(zi + 1);
+                v.key = d.key + "|" + zname;
+                v.name = Widen(zname);
+                v.group = OpenRGBGroup(c, z);
+                v.leds = z.leds_count;
+                v.layout = z.type == 0 ? L"single" : z.type == 2 ? L"matrix" : L"linear";
+                v.resizable = z.IsResizable();
+                v.leds_min = z.leds_min;
+                v.leds_max = z.leds_max;
+                if (zi == 0)
+                    first = v.group;
+                d.zones.push_back(std::move(v));
+            }
+            // A board's row sits under Motherboard even when its first zone is a header
+            d.group = c.type == orgb::DEVICE_TYPE_MOTHERBOARD ? Group::Motherboard : first;
+            if (c.zones.empty()) {
+                // No zone at all (some controllers have only modes): one for the whole device
+                ZoneView v;
+                v.key = d.key + "|device";
+                v.name = L"Whole device";
+                v.group = OpenRGBGroup(c, orgb::Zone {});
+                v.leds = c.num_leds;
+                d.group = v.group;
+                d.zones.push_back(std::move(v));
+            }
+            if (!d.direct)
+                d.state = L"Built-in modes only";
+            vendors[d.key] = c.vendor + " " + c.name;
+            keys.push_back(d.key);
+            list.push_back(std::move(d));
+        }
+        std::lock_guard lock(mutex);
+        for (size_t i = 0; i < list.size(); i++) {
+            const auto& c = controllers[i];
+            auto& d = list[i];
+            Resolve(d);
+            if (!d.direct) {
+                auto m = device_mode.find(d.key);
+                d.mode = c.active_mode;
+                if (m != device_mode.end())
+                    for (size_t k = 0; k < d.modes.size(); k++)
+                        if (d.modes[k] == m->second)
+                            d.mode = int(k);
+            }
+        }
+        orgb_devices = std::move(list);
+        controller_keys = std::move(keys);
+        ForgetUnlistedOpenRGBSwitches();
+        // (Only the devices listed now: the map was only ever looked up for those, and kept
+        // every name a server had ever sent)
+        vendor_of = std::move(vendors);
+    }
+
+    void RefreshControllers()
+    {
+        std::vector<orgb::Controller> list;
+        if (!openrgb.GetControllers(list)) {
+            controllers.clear();
+            controller_keys.clear();
+            last_zone_colors.clear();
+            custom_mode_set.clear();
+            orgb_mode_sent.clear();
+            return;
+        }
+        controllers = std::move(list);
+        last_zone_colors.clear();
+        custom_mode_set.clear();
+        orgb_mode_sent.clear();
+        last_controller_refresh = GetTickCount64();
+        hdrlog::Write("OpenRGB: %zu controllers", controllers.size());
+        for (const auto& c : controllers) {
+            hdrlog::Write("  [%d] %s | vendor %s | %zu modes, active %d%s", c.type, c.name.c_str(), c.vendor.c_str(), c.modes.size(),
+                          c.active_mode, HasDirect(c) ? "" : " | no direct mode");
+            for (const auto& z : c.zones)
+                hdrlog::Write("      zone '%s' type %d leds %u (%u-%u) flags %x", z.name.c_str(), z.type, z.leds_count, z.leds_min,
+                              z.leds_max, z.flags);
+        }
+        BuildOpenRGBDevices();
+        ApplyZoneSizes();
+        {
+            std::lock_guard lock(mutex);
+            switches_changed = true;
+        }
+    }
+
+    /// Saved LED counts for addressable headers that are driven, then the controller data again
+    void ApplyZoneSizes()
+    {
+        if (!Outputs())
+            return;
+        std::map<std::string, unsigned> wanted;
+        std::vector<DeviceView> devs;
+        {
+            std::lock_guard lock(mutex);
+            wanted = led_counts;
+            devs = orgb_devices;
+        }
+        bool resized = false;
+        for (uint32_t ci = 0; ci < controllers.size() && ci < devs.size(); ci++) {
+            const auto& c = controllers[ci];
+            for (uint32_t zi = 0; zi < c.zones.size() && zi < devs[ci].zones.size(); zi++) {
+                const auto& z = c.zones[zi];
+                const auto& v = devs[ci].zones[zi];
+                auto it = wanted.find(v.key);
+                if (v.driven && it != wanted.end() && z.IsResizable() && it->second != z.leds_count && it->second >= z.leds_min
+                    && it->second <= z.leds_max) {
+                    hdrlog::Write("OpenRGB: resizing %s / %s to %u LEDs", c.name.c_str(), z.name.c_str(), it->second);
+                    openrgb.ResizeZone(ci, zi, it->second);
+                    resized = true;
+                }
+            }
+        }
+        if (!resized)
+            return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        std::vector<orgb::Controller> again;
+        if (openrgb.GetControllers(again)) {
+            controllers = std::move(again);
+            last_zone_colors.clear();
+            BuildOpenRGBDevices();
+        }
+    }
+
+    /// The colour, brightness and speed of a built-in mode from a look
+    static orgb::Mode ModeWithLook(orgb::Mode m, const Look& look)
+    {
+        // OpenRGB 1.0 and later refuse a mode whose colours don't fit colors_min..colors_max
+        // (RGBController::SetModeValuesFromMode): a list that came empty is filled to the minimum
+        if ((m.flags & orgb::MODE_FLAG_HAS_MODE_SPECIFIC_COLOR) && m.colors.size() < m.colors_min && m.colors_min <= 64)
+            m.colors.resize(m.colors_min);
+        if ((m.flags & orgb::MODE_FLAG_HAS_MODE_SPECIFIC_COLOR) && !m.colors.empty()) {
+            uint32_t rgb = look.color;
+            uint32_t c = orgb::MakeColor(uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb));
+            for (auto& col : m.colors)
+                col = c;
+            m.color_mode = orgb::MODE_COLORS_MODE_SPECIFIC;
+        }
+        auto range = [](uint32_t lo, uint32_t hi, int percent) {
+            double v = double(lo) + (double(hi) - double(lo)) * std::clamp(percent, 0, 100) / 100.0;
+            return uint32_t(std::lround(v));
+        };
+        if (m.flags & orgb::MODE_FLAG_HAS_BRIGHTNESS)
+            m.brightness = range(m.brightness_min, m.brightness_max, look.effect == Effect::Off ? 0 : look.brightness);
+        if (m.flags & orgb::MODE_FLAG_HAS_SPEED)
+            m.speed = range(m.speed_min, m.speed_max, look.speed);
+        return m;
+    }
+
+    /* Direct mode for the controllers that are driven, the chosen built-in mode for those
+     * without direct control, and the mode they had before for those switched off again
+     * (OpenRGB thread). Nothing for a controller that was never switched on. */
+    void ApplyModes(const Snapshot& s)
+    {
+        std::vector<DeviceView> devs;
+        {
+            std::lock_guard lock(mutex);
+            devs = orgb_devices;
+        }
+        for (uint32_t ci = 0; ci < controllers.size() && ci < devs.size(); ci++) {
+            const auto& c = controllers[ci];
+            const auto& d = devs[ci];
+            bool driven = false;
+            Group g = d.group;
+            for (const auto& z : d.zones)
+                if (s.Driven(d.key, z.key)) {
+                    driven = true;
+                    g = z.group;
+                }
+            if (driven) {
+                if (!orgb_original.count(d.key) && c.active_mode >= 0 && size_t(c.active_mode) < c.modes.size())
+                    orgb_original[d.key] = { c.active_mode, c.modes[c.active_mode] };
+                if (d.direct) {
+                    if (!custom_mode_set.count(d.key)) {
+                        openrgb.SetCustomMode(ci);
+                        custom_mode_set.insert(d.key);
+                        hdrlog::Write("OpenRGB: %s in direct mode", c.name.c_str());
+                    }
+                } else if (d.mode >= 0 && size_t(d.mode) < c.modes.size()) {
+                    orgb::Mode m = ModeWithLook(c.modes[d.mode], s.ZoneLook(d.zones.empty() ? std::string() : d.zones[0].key, g));
+                    char sig[160];
+                    snprintf(sig, sizeof(sig), "%d|%u|%u|%u|%zu", d.mode, m.speed, m.brightness, m.colors.empty() ? 0 : m.colors[0],
+                             m.colors.size());
+                    if (orgb_mode_sent[d.key] != sig) {
+                        orgb_mode_sent[d.key] = sig;
+                        openrgb.UpdateMode(ci, d.mode, m);
+                        hdrlog::Write("OpenRGB: %s set to its own mode \"%s\"", c.name.c_str(), c.modes[d.mode].name.c_str());
+                    }
+                }
+            } else if (orgb_original.count(d.key)) {
+                HandBack(ci, d.key);
+            }
+        }
+    }
+
+    /// Put back the mode a controller had before Lightswitch drove it
+    void HandBack(uint32_t ci, const std::string& key)
+    {
+        auto it = orgb_original.find(key);
+        if (it == orgb_original.end())
+            return;
+        if (ci < controllers.size() && openrgb.IsConnected()) {
+            openrgb.UpdateMode(ci, it->second.first, it->second.second);
+            hdrlog::Write("OpenRGB: %s handed back (its mode \"%s\" again)", controllers[ci].name.c_str(), it->second.second.name.c_str());
+        }
+        orgb_original.erase(it);
+        custom_mode_set.erase(key);
+        orgb_mode_sent.erase(key);
+    }
+
+    void RescanOpenRGB(const char* why)
+    {
+        if (!Outputs()) {
+            std::lock_guard lock(mutex);
+            rescan_due = 0;
+            rescan_why.clear();
+            return;
+        }
+        bool ok = openrgb.RequestRescan();
+        hdrlog::Write("OpenRGB: %s: asking it to look for its devices again%s", why, ok ? "" : " (the request failed)");
+        orgb_rescan_at = GetTickCount64();
+        std::lock_guard lock(mutex);
+        rescan_due = 0;
+        rescan_why.clear();
+    }
+
+    bool AutoRestartOpenRGB(uint64_t now, const char* why)
+    {
+        if (now < next_auto_restart) {
+            hdrlog::Write("OpenRGB: %s; it was restarted less than an hour ago, so leaving it", why);
+            return false;
+        }
+        if (!Outputs()) {
+            hdrlog::Write("OpenRGB: %s; not restarting it (Lightswitch isn't driving lighting)", why);
+            return false;
+        }
+        bool ours = false;
+        {
+            std::lock_guard lock(child_mutex);
+            ours = orgb_child && WaitForSingleObject(orgb_child, 0) == WAIT_TIMEOUT;
+        }
+        if (!OpenRGBServiceExists() && !ours) {
+            hdrlog::Write("OpenRGB: %s; it runs as an app Lightswitch didn't start, so it has to be restarted by hand", why);
+            next_auto_restart = now + 60 * 60 * 1000;
+            return false;
+        }
+        if (!ours) {
+            // Its service: restarting it takes a UAC prompt, which is only shown when the user asks
+            hdrlog::Write("OpenRGB: %s; restarting its service needs administrator rights, so leaving it", why);
+            return false;
+        }
+        next_auto_restart = now + 60 * 60 * 1000;
+        hdrlog::Write("OpenRGB: %s; restarting it", why);
+        return RestartOpenRGB();
+    }
+
+    void WatchOpenRGB(uint64_t now, uint64_t device_change)
+    {
+        if (!openrgb.IsConnected()) {
+            orgb_short_since = orgb_unresponsive_since = 0;
+            return;
+        }
+        if (openrgb.IsUnresponsive()) {
+            if (!orgb_unresponsive_since)
+                orgb_unresponsive_since = now;
+            else if (now - orgb_unresponsive_since >= 30000 && !orgb_unresponsive_handled) {
+                orgb_unresponsive_handled = true;
+                AutoRestartOpenRGB(now, "OpenRGB stopped answering half a minute ago");
+            }
+            return;
+        }
+        orgb_unresponsive_since = 0;
+        orgb_unresponsive_handled = false;
+        size_t have = controllers.size();
+        if (have >= orgb_peak) {
+            orgb_peak = have;
+            orgb_short_since = 0;
+            return;
+        }
+        if (!orgb_short_since)
+            orgb_short_since = now;
+        if (orgb_rescan_at && now - orgb_rescan_at < 60000)
+            return;
+        char why[160];
+        snprintf(why, sizeof(why), "%zu of %zu devices gone from OpenRGB's list", orgb_peak - have, orgb_peak);
+        if (orgb_rescan_at < orgb_short_since) {
+            if (now - orgb_short_since < 20000)
+                return;
+            RescanOpenRGB(why);
+            return;
+        }
+        bool unplugged = device_change && (orgb_short_since > device_change ? orgb_short_since - device_change
+                                                                           : device_change - orgb_short_since) < 30000;
+        if (unplugged)
+            hdrlog::Write("OpenRGB: %s; a USB device came or went around then, so leaving it", why);
+        else if (AutoRestartOpenRGB(now, why)) {
+            orgb_short_since = 0;
+            return;
+        }
+        orgb_peak = have;
+        orgb_short_since = 0;
+    }
+
+    void MaintainOpenRGB(uint64_t now)
+    {
+        bool force_reconnect = false, do_resize = false;
+        uint64_t rescan_at = 0, device_change = 0;
+        std::string why;
+        {
+            std::lock_guard lock(mutex);
+            force_reconnect = std::exchange(reconnect, false);
+            if (resize && now >= resize_at) {
+                resize = false;
+                do_resize = true;
+            }
+            rescan_at = rescan_due;
+            device_change = last_device_change;
+            why = rescan_why;
+            if (rescan_at && now > rescan_at && now - rescan_at > 120000)
+                rescan_due = rescan_at = 0;
+        }
+        if (rescan_at && now >= rescan_at && openrgb.IsConnected() && !force_reconnect)
+            RescanOpenRGB(why.empty() ? "asked to" : why.c_str());
+        if (!force_reconnect && openrgb.IsConnected() && do_resize)
+            ApplyZoneSizes();
+        if (force_reconnect && openrgb.IsConnected() && now - last_connect_tick < 3000) {
+            std::lock_guard lock(mutex);
+            reconnect = true;
+            force_reconnect = false;
+        }
+        if (force_reconnect) {
+            openrgb.Disconnect();
+            next_connect = 0;
+        }
+        if (!openrgb.IsConnected()) {
+            if (!controllers.empty()) {
+                controllers.clear();
+                controller_keys.clear();
+                last_zone_colors.clear();
+                custom_mode_set.clear();
+                orgb_mode_sent.clear();
+                std::lock_guard lock(mutex);
+                orgb_devices.clear();
+            }
+            if (now >= next_connect) {
+                next_connect = now + 4000;
+                if (openrgb.Connect("127.0.0.1", 6742, 300)) {
+                    last_connect_tick = now;
+                    hdrlog::Write("OpenRGB: connected (after %d failed attempts)", connect_failures);
+                    connect_failures = 0;
+                    orgb_peak = 0;
+                    orgb_short_since = orgb_rescan_at = orgb_unresponsive_since = 0;
+                    orgb_settle_at = now + 5000;
+                    RefreshControllers();
+                    std::lock_guard lock(mutex);
+                    dirty_orgb = true;
+                } else if (++connect_failures == 1) {
+                    hdrlog::Write("OpenRGB: can't connect to 127.0.0.1:6742 (service %s, app %s)",
+                                  OpenRGBServiceExists() ? "installed" : "not installed",
+                                  FindOpenRGB().empty() ? "not found" : "found");
+                } else if (connect_failures >= 2 && !auto_started && Outputs()) {
+                    // Installed as an app (not a service) and not running: start its server in
+                    // the background, once the user has switched lighting on
+                    auto_started = true;
+                    if (!OpenRGBServiceExists() && !ProcessRunning(L"OpenRGB.exe") && !FindOpenRGB().empty())
+                        LaunchOpenRGB();
+                }
+            }
+        } else if (openrgb.CheckDeviceListChanged()) {
+            hdrlog::Write("OpenRGB: device list changed");
+            orgb_settle_at = now + 5000;
+            RefreshControllers();
+            std::lock_guard lock(mutex);
+            dirty_orgb = true;
+        } else if (orgb_settle_at && now >= orgb_settle_at) {
+            orgb_settle_at = 0;
+            if (!controllers.empty()) {
+                hdrlog::Write("OpenRGB: device list settled (%zu devices); direct mode and colors once more", controllers.size());
+                custom_mode_set.clear();
+                orgb_mode_sent.clear();
+                last_zone_colors.clear();
+                orgb_log_sends = true;
+                std::lock_guard lock(mutex);
+                dirty_orgb = true;
+            }
+        } else if (controllers.empty() && now - last_controller_refresh > 5000) {
+            RefreshControllers();
+            last_controller_refresh = now;
+            if (!controllers.empty()) {
+                std::lock_guard lock(mutex);
+                dirty_orgb = true;
+            }
+        }
+        if (!openrgb.IsConnected() && !controllers.empty())
+            hdrlog::Write("OpenRGB: connection lost");
+        WatchOpenRGB(now, device_change);
+    }
+
+    /// The OpenRGB part of a frame (OpenRGB thread). Returns whether anything animates.
+    bool RenderOpenRGB(const Snapshot& s, bool full, bool resend)
+    {
+        double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        uint64_t now = GetTickCount64();
+        bool animating = false;
+        bool log_sends = orgb_log_sends && full;
+        std::string sent_log;
+        if (!openrgb.IsConnected())
+            return false;
+        std::vector<DeviceView> devs;
+        {
+            std::lock_guard lock(mutex);
+            devs = orgb_devices;
+        }
+        for (uint32_t ci = 0; ci < controllers.size() && ci < devs.size(); ci++) {
+            const auto& c = controllers[ci];
+            const auto& d = devs[ci];
+            if (!d.direct)
+                continue; // its own mode does the work (ApplyModes)
+            for (uint32_t zi = 0; zi < c.zones.size() && zi < d.zones.size(); zi++) {
+                const auto& z = c.zones[zi];
+                const auto& v = d.zones[zi];
+                if (z.leds_count == 0 || !s.Driven(d.key, v.key))
+                    continue;
+                bool identifying = s.Identifying(d.key, v.key, now);
+                bool anim = s.Animated(v.key, v.group) || identifying;
+                animating |= anim;
+                if (!full && !anim)
+                    continue;
+                std::vector<uint32_t> colors(z.leds_count);
+                static const uint32_t ident_palette[] = { 0xFF0000, 0xFF8000, 0xFFFF00, 0x00FF00, 0x00FFFF,
+                                                          0x0000FF, 0x8000FF, 0xFF00FF, 0xFFFFFF };
+                bool ident_on = std::fmod(t, 1.0) < 0.75;
+                for (uint32_t i = 0; i < z.leds_count; i++) {
+                    uint32_t rgb;
+                    if (identifying) // each 12-LED fan a colour of its own, so the order along a chain shows
+                        rgb = ident_on ? ident_palette[(z.leds_count > 12 ? i / 12 : 8) % std::size(ident_palette)] : 0;
+                    else
+                        rgb = s.Color(v.key, v.group, i, z.leds_count, t);
+                    colors[i] = orgb::MakeColor(uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb));
+                }
+                // Only what changed: SMBus devices (RAM, board, GPU) are slow
+                auto& last = last_zone_colors[v.key];
+                if (!resend && last == colors)
+                    continue;
+                if (c.location.rfind("I2C", 0) == 0) {
+                    auto& t_last = last_slow_send[ci];
+                    if (!resend && now - t_last < 250 && !identifying) {
+                        animating = true;
+                        continue;
+                    }
+                    t_last = now;
+                }
+                last = colors;
+                bool sent = openrgb.UpdateZoneLEDs(ci, zi, colors);
+                if (log_sends) {
+                    uint32_t c0 = colors.empty() ? 0 : colors[0];
+                    char item[96];
+                    snprintf(item, sizeof(item), "%s%s #%02X%02X%02X%s", sent_log.empty() ? "" : ", ", z.name.c_str(), c0 & 0xFF,
+                             (c0 >> 8) & 0xFF, (c0 >> 16) & 0xFF, sent ? "" : " (failed)");
+                    sent_log += item;
+                }
+            }
+        }
+        if (log_sends) {
+            orgb_log_sends = false;
+            hdrlog::Write("OpenRGB: sent %s", sent_log.empty() ? "nothing (no zone switched on)" : sent_log.c_str());
+        }
+        return animating;
+    }
+
+    void RunOpenRGB()
+    {
+        SetThreadDescription(GetCurrentThread(), L"Lightswitch OpenRGB");
+        uint64_t next_full = 0, last_render = 0;
+        std::unique_lock lock(mutex);
+        while (!quit) {
+            bool was_dirty = std::exchange(dirty_orgb, false);
+            lock.unlock();
+            uint64_t now = GetTickCount64();
+            constexpr uint64_t min_frame_ms = 40;
+            if (now - last_render < min_frame_ms) {
+                Sleep(static_cast<DWORD>(min_frame_ms - (now - last_render)));
+                now = GetTickCount64();
+            }
+            last_render = now;
+            bool animating = false;
+            /* What the server sends is untrusted (any program may answer on the port). The client
+             * caps every size it reads; should building the device list still run out of memory,
+             * that server is dropped, not the whole program (an exception leaving a thread ends
+             * the process). */
+            try {
+                MaintainOpenRGB(now);
+                orgb_connected = openrgb.IsConnected();
+                orgb_unresponsive = openrgb.IsUnresponsive();
+                orgb_count = controllers.size();
+                orgb_losing = orgb_short_since != 0;
+                if (openrgb.IsConnected() && drive_outputs) {
+                    if (was_dirty) {
+                        // Switches may have changed: the devices' "driven" flags with them
+                        std::lock_guard l(mutex);
+                        for (size_t i = 0; i < orgb_devices.size(); i++)
+                            for (auto& z : orgb_devices[i].zones)
+                                z.driven = DrivenLocked(orgb_devices[i].key, z.key);
+                    }
+                    Snapshot s = TakeSnapshot();
+                    ApplyModes(s);
+                    bool resend = now >= next_full;
+                    if (resend)
+                        next_full = now + 10000;
+                    animating = RenderOpenRGB(s, was_dirty || resend, resend);
+                }
+            } catch (const std::bad_alloc&) {
+                hdrlog::Write("OpenRGB: not enough memory for what the server sent; disconnecting");
+                openrgb.Disconnect();
+                controllers.clear();
+                controllers.shrink_to_fit();
+                controller_keys.clear();
+                {
+                    std::lock_guard l(mutex);
+                    orgb_devices.clear();
+                }
+                orgb_connected = false;
+                orgb_count = 0;
+            }
+            lock.lock();
+            if (quit)
+                break;
+            cond.wait_for(lock, std::chrono::milliseconds(animating ? 33 : 1000), [this] { return quit || dirty_orgb; });
+        }
+        lock.unlock();
+        // Quitting: the devices go back to the modes they had
+        for (uint32_t ci = 0; ci < controller_keys.size(); ci++)
+            HandBack(ci, controller_keys[ci]);
+        openrgb.Disconnect();
+        StopOurOpenRGB();
+    }
+
+    bool RestartOpenRGB();
+
+    static bool OpenRGBServiceExists()
+    {
+        static std::mutex cache_mutex;
+        static bool cached = false;
+        static uint64_t next_lookup = 0;
+        std::lock_guard lock(cache_mutex);
+        uint64_t now = GetTickCount64();
+        if (now >= next_lookup) {
+            next_lookup = now + 30000;
+            SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+            bool exists = false;
+            if (scm) {
+                SC_HANDLE svc = OpenServiceW(scm, L"OpenRGB", SERVICE_QUERY_STATUS);
+                exists = svc != nullptr;
+                if (svc)
+                    CloseServiceHandle(svc);
+                CloseServiceHandle(scm);
+            }
+            cached = exists;
+        }
+        return cached;
+    }
+
+    /* OpenRGB's server, headless ("--server" without "--gui": no window, no tray icon), as the
+     * signed-in user. Lightswitch keeps a handle on the copy it started and stops it on quit;
+     * a copy the user started is never touched. */
+    bool LaunchOpenRGB()
+    {
+        auto exe = FindOpenRGB();
+        if (exe.empty())
+            return false;
+        auto dir = exe.substr(0, exe.find_last_of(L'\\'));
+        std::wstring cmd = L"\"" + exe + L"\" --server";
+        STARTUPINFOW si = { sizeof(si) };
+        PROCESS_INFORMATION pi = {};
+        if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) {
+            hdrlog::Write("OpenRGB: couldn't start its server (error %lu)", GetLastError());
+            return false;
+        }
+        CloseHandle(pi.hThread);
+        std::lock_guard lock(child_mutex);
+        if (orgb_child)
+            CloseHandle(orgb_child);
+        orgb_child = pi.hProcess;
+        hdrlog::Write("OpenRGB: started its server in the background");
+        return true;
+    }
+
+    void StopOurOpenRGB()
+    {
+        std::lock_guard lock(child_mutex);
+        if (!orgb_child)
+            return;
+        if (WaitForSingleObject(orgb_child, 0) == WAIT_TIMEOUT) {
+            TerminateProcess(orgb_child, 0);
+            hdrlog::Write("OpenRGB: stopped the server Lightswitch had started");
+        }
+        CloseHandle(orgb_child);
+        orgb_child = nullptr;
+    }
+
+    bool OurOpenRGBRunning()
+    {
+        std::lock_guard lock(child_mutex);
+        return orgb_child && WaitForSingleObject(orgb_child, 0) == WAIT_TIMEOUT;
+    }
+
+    /* OpenRGB.exe, where Lightswitch may start it: only a copy in a folder normal users can't
+     * write to (under Program Files, found there directly or through the machine-wide uninstall
+     * information). Looked up at most every 30 s. */
+    static std::wstring FindOpenRGB()
+    {
+        static std::mutex cache_mutex;
+        static std::wstring cached;
+        static uint64_t next_lookup = 0;
+        std::lock_guard lock(cache_mutex);
+        uint64_t now = GetTickCount64();
+        if (now < next_lookup)
+            return cached;
+        next_lookup = now + 30000;
+        cached = LookUpOpenRGB();
+        return cached;
+    }
+
+    static bool UnderProgramFiles(const std::wstring& path)
+    {
+        wchar_t full[MAX_PATH] = {};
+        DWORD n = GetFullPathNameW(path.c_str(), MAX_PATH, full, nullptr);
+        if (!n || n >= MAX_PATH)
+            return false;
+        std::wstring p = full;
+        for (const std::wstring& root : { paths::ProgramFiles(), paths::ProgramFilesX86() }) {
+            if (root.empty() || p.size() <= root.size() + 1)
+                continue;
+            if (_wcsnicmp(p.c_str(), root.c_str(), root.size()) == 0 && p[root.size()] == L'\\')
+                return true;
+        }
+        return false;
+    }
+
+    static std::wstring LookUpOpenRGB()
+    {
+        for (const std::wstring& root : { paths::ProgramFiles(), paths::ProgramFilesX86() }) {
+            if (root.empty())
+                continue;
+            std::wstring c = root + L"\\OpenRGB\\OpenRGB.exe";
+            if (GetFileAttributesW(c.c_str()) != INVALID_FILE_ATTRIBUTES)
+                return c;
+        }
+        const wchar_t* roots[] = { L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+                                   L"Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall" };
+        for (auto* root : roots) {
+            HKEY key;
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, root, 0, KEY_READ, &key) != ERROR_SUCCESS)
+                continue;
+            for (DWORD i = 0;; i++) {
+                wchar_t sub[256];
+                DWORD len = 256;
+                if (RegEnumKeyExW(key, i, sub, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+                    break;
+                wchar_t name[256] = {}, location[MAX_PATH] = {};
+                DWORD size = sizeof(name);
+                RegGetValueW(key, sub, L"DisplayName", RRF_RT_REG_SZ, nullptr, name, &size);
+                if (!wcsstr(name, L"OpenRGB"))
+                    continue;
+                size = sizeof(location);
+                if (RegGetValueW(key, sub, L"InstallLocation", RRF_RT_REG_SZ, nullptr, location, &size) == ERROR_SUCCESS
+                    && location[0]) {
+                    std::wstring exe = location;
+                    if (exe.back() != L'\\')
+                        exe += L'\\';
+                    exe += L"OpenRGB.exe";
+                    if (UnderProgramFiles(exe) && GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                        RegCloseKey(key);
+                        return exe;
+                    }
+                }
+            }
+            RegCloseKey(key);
+        }
+        return {};
+    }
+
+    //------------------------------------------------------------------
+    // The devices Lightswitch drives itself (lighting thread)
+
+    /// What was found on USB, with each device's switches; then the drivers' allow lists
+    void DiscoverNative(uint64_t now, bool force)
+    {
+        static uint64_t next_razer = 0, next_lianli = 0;
+        if (force || now >= next_razer) {
+            razer_usb = razer_direct::List();
+            next_razer = now + 10000;
+        }
+        if (force || now >= next_lianli) {
+            lianli_presence = lianli::Detect();
+            next_lianli = now + 5000;
+        }
+        dynamic_lighting = environment::GetDynamicLighting();
+        bool direct = razer_via_openrgb;
+        std::vector<DeviceView> list;
+
+        // Razer
+        auto probed = razer_direct_devs->Get();
+        std::vector<DeviceView> razer_list;
+        if (direct) {
+            for (const auto& u : razer_usb) {
+                DeviceView d;
+                d.key = "razer|" + u.key;
+                d.backend = Backend::Razer;
+                d.name = L"Razer " + u.name;
+                d.kind = RazerKindName(u.kind);
+                d.group = RazerGroup(u.kind, u.name);
+                d.id_hash = environment::ShortHash(u.key);
+                d.can_identify = true;
+                ZoneView z;
+                z.key = d.key + "|led";
+                z.name = L"Lighting";
+                z.group = d.group;
+                z.leds = u.rows * u.cols;
+                z.layout = LayoutText(u.rows, u.cols);
+                if (u.probe_needed)
+                    d.state = L"LED layout is read once switched on";
+                if (u.no_protocol_interface) {
+                    d.state = L"Can’t be reached on this USB connection";
+                    d.note = L"Windows lists the device but not its lighting interface. Plug it into another USB port, then Rescan.";
+                }
+                // (A dock opened only for its mouse is not probed until it is switched on itself:
+                // its layout is then still what the USB listing knows)
+                for (const auto& p : probed)
+                    if (p.id == u.key && p.probed) {
+                        z.leds = p.rows * p.cols;
+                        z.layout = LayoutText(p.rows, p.cols);
+                        d.state.clear();
+                    }
+                d.zones.push_back(z);
+                razer_list.push_back(std::move(d));
+                // What is reached through it (the mouse paired with a dock)
+                for (const auto& p : probed) {
+                    if (p.id.rfind(u.key + "/", 0) != 0)
+                        continue;
+                    DeviceView s;
+                    s.key = "razer|" + p.id;
+                    s.backend = Backend::Razer;
+                    s.name = L"Razer " + p.name;
+                    s.kind = RazerKindName(p.kind);
+                    s.group = RazerGroup(p.kind, p.name);
+                    s.id_hash = environment::ShortHash(p.id);
+                    s.can_identify = true;
+                    s.note = L"Reached through the Razer " + u.name;
+                    ZoneView sz;
+                    sz.key = s.key + "|led";
+                    sz.name = L"Lighting";
+                    sz.group = s.group;
+                    sz.leds = p.rows * p.cols;
+                    sz.layout = LayoutText(p.rows, p.cols);
+                    s.zones.push_back(sz);
+                    razer_list.push_back(std::move(s));
+                }
+            }
+        } else if (!razer_usb.empty()) {
+            // Synapse's SDK reaches every Razer device at once: one entry for all of them
+            DeviceView d;
+            d.key = "razersdk|synapse";
+            d.backend = Backend::RazerSdk;
+            d.name = L"Razer devices (through Synapse)";
+            d.kind = L"Chroma SDK";
+            d.group = Group::Other;
+            d.can_identify = true;
+            d.note = L"Synapse decides which devices show it";
+            ZoneView z;
+            z.key = d.key + "|all";
+            z.name = L"All Razer devices";
+            z.group = d.group;
+            d.zones.push_back(z);
+            razer_list.push_back(std::move(d));
+        }
+
+        // LampArray
+        auto lamps = lamp_devs->Get();
+        bool dl_on = dynamic_lighting == environment::DynamicLighting::On;
+        // Alienware, in a fixed order
+        auto mons = monitors->Get();
+        std::sort(mons.begin(), mons.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+        // Lian Li
+        auto lianli_devs = lianli->GetDevices();
+        for (const auto& w : lianli_devs)
+            if (w.wireless)
+                lianli_seen[w.id] = w;
+        std::string lianli_status = lianli->GetStatus();
+
+        std::lock_guard lock(mutex);
+        for (auto& d : razer_list) {
+            Resolve(d);
+            list.push_back(std::move(d));
+        }
+        for (const auto& l : lamps) {
+            DeviceView d;
+            d.key = "lamp|" + l.id;
+            d.backend = Backend::LampArray;
+            d.name = l.name;
+            while (!d.name.empty() && iswspace(d.name.back()))
+                d.name.pop_back();
+            d.kind = lamparray::KindName(l.kind);
+            if (l.kind == lamparray::Kind::Chassis || l.kind == lamparray::Kind::Scene)
+                d.note = L"Often the same lighting as a motherboard listed through OpenRGB: switch on only one of the two";
+            if (!d.kind.empty())
+                d.kind[0] = wchar_t(towupper(d.kind[0]));
+            d.group = LampArrayGroup(l.kind);
+            d.id_hash = environment::ShortHash(l.id);
+            d.can_identify = true;
+            ZoneView z;
+            z.key = d.key + "|lamps";
+            z.name = L"Lamps";
+            z.group = d.group;
+            z.leds = l.lamps;
+            z.layout = L"lamps, left to right";
+            d.zones.push_back(z);
+            Resolve(d);
+            if (dl_on) {
+                d.state = L"Windows Dynamic Lighting controls it";
+                d.note = L"Windows drives this device in the background. To light it from here, turn off "
+                         L"“Use Dynamic Lighting on my devices” in Settings > Personalization > Dynamic Lighting.";
+                for (auto& z2 : d.zones)
+                    z2.driven = false;
+            } else if (dynamic_lighting == environment::DynamicLighting::Unknown) {
+                d.note = L"If its colours flicker, turn Dynamic Lighting off for it in Settings > Personalization > Dynamic Lighting.";
+            }
+            list.push_back(std::move(d));
+        }
+        for (const auto& m : mons) {
+            DeviceView d;
+            d.key = "aw|" + m.id;
+            d.backend = Backend::Alienware;
+            d.name = L"Alienware " + m.name;
+            d.kind = L"Monitor";
+            d.group = Group::Monitor;
+            d.id_hash = environment::ShortHash(m.id);
+            d.supported = m.supported;
+            d.can_identify = m.supported;
+            if (m.needs_key) {
+                d.state = L"Needs Alienware Command Center’s key file";
+                d.note = (m.key_problem.empty() ? std::wstring() : m.key_problem + L". ")
+                    + L"Install Alienware Command Center, or copy its AW2725QF_ODMKey.bin to " + alienware::UserKeyPath()
+                    + L", then Rescan.";
+            } else if (!m.supported) {
+                d.state = L"Not supported in this version";
+                d.note = L"Its lighting needs a login this version doesn't do";
+            }
+            ZoneView z;
+            z.key = d.key + "|leds";
+            z.name = L"Logo, number and power button";
+            z.group = d.group;
+            z.leds = alienware::LedCount;
+            d.zones.push_back(z);
+            Resolve(d);
+            list.push_back(std::move(d));
+        }
+        if (lianli_presence.dongle || !lianli_seen.empty()) {
+            DeviceView d;
+            d.key = "lianli|dongle";
+            d.backend = Backend::LianLi;
+            d.name = L"Lian Li wireless receiver";
+            d.kind = L"Wireless receiver";
+            d.group = Group::FansStrips;
+            d.id_hash = environment::ShortHash("dongle");
+            for (const auto& [id, w] : lianli_seen) {
+                ZoneView z;
+                z.key = d.key + "|" + id;
+                z.name = Widen(w.model) + (w.verified ? L"" : L" (LED count unverified)");
+                z.group = w.kind == lianli::DeviceKind::Strimer ? Group::FansStrips : Group::Screen;
+                z.leds = w.LedCount();
+                z.layout = w.lanes > 1 ? std::to_wstring(w.lanes) + L" rows of " + std::to_wstring(w.leds_per_lane) : L"linear";
+                d.zones.push_back(z);
+            }
+            if (d.zones.empty())
+                d.state = L"Paired devices appear once switched on";
+            if (lianli_status.find("busy") != std::string::npos)
+                d.state = L"Busy: close L-Connect";
+            Resolve(d);
+            // A dongle switched on with nothing paired known yet is still "driven": it is opened
+            // to find out what is paired
+            list.push_back(std::move(d));
+        }
+        if (lianli_presence.ring || lianli_presence.lcd) {
+            DeviceView d;
+            d.key = "lianli|screen";
+            d.backend = Backend::LianLi;
+            d.name = L"Lian Li Universal Screen";
+            d.kind = L"Screen";
+            d.group = Group::Screen;
+            d.id_hash = environment::ShortHash("screen");
+            if (lianli_presence.ring) {
+                ZoneView z;
+                z.key = d.key + "|ring";
+                z.name = L"LED ring";
+                z.group = Group::Screen;
+                z.leds = 60;
+                z.layout = L"ring";
+                d.zones.push_back(z);
+                d.can_identify = true;
+            }
+            if (lianli_presence.lcd) {
+                ZoneView z;
+                z.key = d.key + "|lcd";
+                z.name = L"LCD";
+                z.group = Group::Screen;
+                z.layout = L"backlight";
+                z.backlight = true;
+                d.zones.push_back(z);
+            }
+            Resolve(d);
+            list.push_back(std::move(d));
+        }
+        native_devices = std::move(list);
+    }
+
+    /// Tell the drivers what they may touch (lighting thread)
+    void ApplyAllowLists()
+    {
+        std::set<std::string> razer_allowed, razer_on, lamp_allowed;
+        bool dongle = false, ring = false, lcd = false, sdk = false;
+        {
+            std::lock_guard lock(mutex);
+            bool dl_on = dynamic_lighting == environment::DynamicLighting::On;
+            for (const auto& d : native_devices) {
+                bool any = std::any_of(d.zones.begin(), d.zones.end(), [&](const ZoneView& z) { return DrivenLocked(d.key, z.key); });
+                bool device = Outputs() && device_on.count(d.key) && device_on.at(d.key) && d.supported;
+                switch (d.backend) {
+                case Backend::Razer:
+                    if (any) {
+                        std::string usb = d.key.substr(6); // after "razer|"
+                        razer_allowed.insert(usb.substr(0, usb.find('/'))); // a paired device needs its host
+                        razer_on.insert(usb); // but only this device itself gets the probe's writes
+                    }
+                    break;
+                case Backend::RazerSdk:
+                    sdk |= any;
+                    break;
+                case Backend::LampArray:
+                    if (any && !dl_on)
+                        lamp_allowed.insert(d.key.substr(5));
+                    break;
+                case Backend::LianLi:
+                    if (d.key == "lianli|dongle")
+                        dongle = device;
+                    else
+                        for (const auto& z : d.zones) {
+                            if (z.key == d.key + "|ring")
+                                ring = DrivenLocked(d.key, z.key);
+                            if (z.key == d.key + "|lcd")
+                                lcd = DrivenLocked(d.key, z.key);
+                        }
+                    break;
+                default:
+                    break;
+                }
+            }
+        }
+        razer_direct_devs->SetAllowed(razer_allowed, razer_on);
+        razer_direct_devs->SetEnabled(drive_outputs && razer_via_openrgb && !razer_allowed.empty());
+        lamp_devs->SetAllowed(lamp_allowed);
+        lamp_devs->SetEnabled(drive_outputs && !lamp_allowed.empty(), razer_via_openrgb);
+        lianli->SetEnabled(drive_outputs && dongle, drive_outputs && ring, drive_outputs && lcd);
+        // Synapse's SDK session: in SDK mode for the Razer devices; in direct mode it is kept
+        // open while Razer devices are driven, so Synapse stands back (Synapse 4 paints nothing
+        // through its broken SDK proxy while a Chroma app is registered)
+        bool want_session = drive_outputs && (sdk || !razer_allowed.empty());
+        if (!want_session && sdk_session) {
+            razer->RequestShutdown();
+            hdrlog::Write("Razer: Chroma SDK session closed (no Razer device switched on)");
+        }
+        sdk_session = want_session;
+    }
+
+    /// One frame for everything this thread drives. Returns whether anything animates.
+    bool RenderFrame(const Snapshot& s, bool full, bool resend)
+    {
+        double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        uint64_t now = GetTickCount64();
+        bool animating = false;
+        bool flash4 = static_cast<int>(t * 4) % 2 != 0;
+        std::set<std::string> driven_now;
+        std::vector<DeviceView> devs;
+        {
+            std::lock_guard lock(mutex);
+            devs = native_devices;
+        }
+        auto was = [&](const std::string& key) { return was_driven.count(key) != 0; };
+        bool sdk = false;
+        std::string sdk_zone;
+        for (const auto& d : devs) {
+            if (d.backend == Backend::RazerSdk && !d.zones.empty() && s.Driven(d.key, d.zones[0].key)) {
+                sdk = true;
+                sdk_zone = d.zones[0].key;
+            }
+        }
+
+        // Razer, Lightswitch's own driver (the probed devices: what the units found)
+        if (razer_via_openrgb) {
+            for (const auto& info : razer_direct_devs->Get()) {
+                std::string dk = "razer|" + info.id, zk = dk + "|led";
+                if (!s.Driven(dk, zk)) {
+                    if (was(zk))
+                        razer_direct_devs->SetColors(info.id, {}); // nothing more: Synapse paints it again
+                    continue;
+                }
+                driven_now.insert(zk);
+                Group g = RazerGroup(info.kind, info.name);
+                bool ident = s.Identifying(dk, zk, now);
+                bool anim = s.Animated(zk, g) || ident;
+                animating |= anim;
+                if (!(full || anim || !was(zk) || was(zk + "#ident")))
+                    continue;
+                if (ident)
+                    driven_now.insert(zk + "#ident");
+                std::vector<uint32_t> colors(info.rows * info.cols);
+                for (unsigned r = 0; r < info.rows; r++)
+                    for (unsigned c = 0; c < info.cols; c++)
+                        colors[r * info.cols + c] = ident ? (flash4 ? 0xFFFFFFu : 0u) : s.Color(zk, g, c, info.cols, t);
+                razer_direct_devs->SetColors(info.id, colors);
+            }
+        }
+        // Synapse's SDK: in SDK mode the colours; in direct mode only on the periodic resend,
+        // to keep the session that keeps Synapse aside
+        if (sdk_session && !razer->IsStuck()) {
+            bool ident = sdk && s.Identifying("razersdk|synapse", sdk_zone, now);
+            bool anim = sdk && (s.Animated(sdk_zone, Group::Other) || ident);
+            animating |= anim;
+            if (sdk ? (full || anim || was(sdk_zone + "#ident")) : resend) {
+                if (ident)
+                    driven_now.insert(sdk_zone + "#ident");
+                std::array<std::array<uint32_t, RazerSdkWorker::Samples>, RazerSdkWorker::Categories> colors;
+                for (int c = 0; c < RazerSdkWorker::Categories; c++)
+                    for (unsigned i = 0; i < RazerSdkWorker::Samples; i++)
+                        colors[c][i] = !sdk ? 0u : ident ? (flash4 ? 0xFFFFFFu : 0u) : s.Color(sdk_zone, Group::Other, i, RazerSdkWorker::Samples, t);
+                razer->Submit(colors);
+            }
+        }
+
+        // HID LampArray, one colour per lamp from left to right
+        for (const auto& l : lamp_devs->Get()) {
+            std::string dk = "lamp|" + l.id, zk = dk + "|lamps";
+            if (!l.allowed || !s.Driven(dk, zk))
+                continue; // (one taken off the allow list goes back to its own effects)
+            driven_now.insert(zk);
+            Group g = LampArrayGroup(l.kind);
+            bool ident = s.Identifying(dk, zk, now);
+            bool anim = s.Animated(zk, g) || ident;
+            animating |= anim;
+            if (!(full || anim || !was(zk) || was(zk + "#ident")))
+                continue;
+            if (ident)
+                driven_now.insert(zk + "#ident");
+            std::vector<uint32_t> colors(l.lamps);
+            for (unsigned c = 0; c < l.lamps; c++)
+                colors[c] = ident ? (flash4 ? 0xFFFFFFu : 0u) : s.Color(zk, g, c, l.lamps, t);
+            lamp_devs->SetColors(l.id, colors);
+        }
+
+        // Alienware monitors
+        for (const auto& m : monitors->Get()) {
+            std::string dk = "aw|" + m.id, zk = dk + "|leds";
+            if (!m.supported)
+                continue;
+            if (!s.Driven(dk, zk)) {
+                if (was(zk))
+                    monitors->Clear(m.id);
+                continue;
+            }
+            driven_now.insert(zk);
+            bool ident = s.Identifying(dk, zk, now);
+            bool anim = s.Animated(zk, Group::Monitor) || ident;
+            animating |= anim;
+            if (!(full || anim || !was(zk) || was(zk + "#ident")))
+                continue;
+            if (ident)
+                driven_now.insert(zk + "#ident");
+            std::array<uint32_t, alienware::LedCount> colors;
+            bool flash2 = static_cast<int>(t * 2) % 2 != 0; // slow: the monitor is slow to update
+            for (int l = 0; l < alienware::LedCount; l++)
+                colors[l] = ident ? (flash2 ? 0xFFFFFFu : 0u) : s.Color(zk, Group::Monitor, l, alienware::LedCount, t);
+            monitors->SetColors(m.id, colors);
+        }
+
+        // The Universal Screen's wired ring: streamed
+        {
+            std::string dk = "lianli|screen", zk = dk + "|ring";
+            if (s.Driven(dk, zk)) {
+                driven_now.insert(zk);
+                bool ident = s.Identifying(dk, zk, now);
+                bool anim = s.Animated(zk, Group::Screen) || ident;
+                animating |= anim;
+                if (full || anim || !was(zk) || was(zk + "#ident")) {
+                    if (ident)
+                        driven_now.insert(zk + "#ident");
+                    lianli::Content content;
+                    content.frames.emplace_back(60 * 3);
+                    auto& frame = content.frames[0];
+                    for (int i = 0; i < 60; i++) {
+                        uint32_t rgb = ident ? (flash4 ? 0xFFFFFFu : 0u) : s.Color(zk, Group::Screen, i, 60, t);
+                        frame[i * 3] = uint8_t(rgb >> 16);
+                        frame[i * 3 + 1] = uint8_t(rgb >> 8);
+                        frame[i * 3 + 2] = uint8_t(rgb);
+                    }
+                    lianli->SetContent("ring", std::move(content));
+                }
+            } else if (was(zk)) {
+                lianli->ClearContent("ring");
+            }
+            // The LCD backlight
+            std::string lk = dk + "|lcd";
+            if (s.Driven(dk, lk))
+                driven_now.insert(lk);
+        }
+        was_driven = std::move(driven_now);
+        return animating;
+    }
+
+    /// Wireless Lian Li devices store a looping animation; re-rendered only when settings change
+    void UpdateWirelessContent(const Snapshot& s)
+    {
+        for (const auto& dev : lianli->GetDevices()) {
+            if (!dev.wireless)
+                continue;
+            std::string dk = "lianli|dongle", zk = dk + "|" + dev.id;
+            if (!s.Driven(dk, zk)) {
+                lianli->ClearContent(dev.id);
+                continue;
+            }
+            Group g = dev.kind == lianli::DeviceKind::Strimer ? Group::FansStrips : Group::Screen;
+            Look eff = s.ZoneLook(zk, g);
+            unsigned leds = dev.LedCount();
+            lianli::Content content;
+            unsigned frame_count = 1;
+            float period = Period(eff);
+            if (eff.brightness > 0 && IsAnimated(eff.effect))
+                frame_count = eff.effect == Effect::Breathing ? 120 : 150; // compresses to a few KB
+            content.frame_ms = frame_count > 1 ? static_cast<unsigned>(period * 1000 / frame_count) : 5000;
+            for (unsigned f = 0; f < frame_count; f++) {
+                double t = frame_count > 1 ? period * f / frame_count : 0.0;
+                std::vector<uint8_t> frame(leds * 3);
+                for (unsigned lane = 0; lane < dev.lanes; lane++) {
+                    for (unsigned p = 0; p < dev.leds_per_lane; p++) {
+                        uint32_t rgb = s.Color(zk, g, p, dev.leds_per_lane, t);
+                        size_t idx = (lane * dev.leds_per_lane + p) * 3;
+                        frame[idx] = uint8_t(rgb >> 16);
+                        frame[idx + 1] = uint8_t(rgb >> 8);
+                        frame[idx + 2] = uint8_t(rgb);
+                    }
+                }
+                content.frames.push_back(std::move(frame));
+            }
+            lianli->SetContent(dev.id, std::move(content));
+        }
+    }
+
+    //------------------------------------------------------------------
+    // Status
+
+    void CheckVendorApps(uint64_t now, bool force)
+    {
+        static uint64_t next_check = 0;
+        if (!force && now < next_check)
+            return;
+        next_check = now + (trouble ? 60000 : 300000);
+        auto apps = environment::FindVendorApps();
+        std::set<std::wstring> before;
+        for (const auto& a : vendor_apps)
+            before.insert(a.name);
+        for (const auto& a : apps) {
+            if (!before.count(a.name))
+                hdrlog::Write("Lighting: %ls is running (%ls)", a.name.c_str(), a.found_as.c_str());
+        }
+        vendor_apps = std::move(apps);
+    }
+
+    void UpdateStatus(uint64_t now)
+    {
+        Status st;
+        st.openrgb_connected = orgb_connected;
+        st.openrgb_installed = !FindOpenRGB().empty();
+        st.openrgb_service = OpenRGBServiceExists();
+        st.openrgb_unresponsive = orgb_unresponsive;
+        st.openrgb_ours = OurOpenRGBRunning();
+        bool restarting;
+        {
+            std::lock_guard lock(mutex);
+            if (st.openrgb_connected && orgb_count > 0 && !st.openrgb_unresponsive)
+                openrgb_restarting = false;
+            restarting = openrgb_restarting;
+        }
+        if (restarting)
+            st.openrgb_status = L"Restarting OpenRGB…";
+        else if (st.openrgb_unresponsive)
+            st.openrgb_status = L"OpenRGB stopped responding";
+        else if (st.openrgb_connected)
+            st.openrgb_status = std::to_wstring(orgb_count.load()) + L" devices";
+        else
+            st.openrgb_status = st.openrgb_installed ? L"OpenRGB isn't running" : L"OpenRGB isn't installed";
+        st.razer_active = razer->IsActive();
+        st.razer_status = drive_outputs ? Widen(razer->Status()) : L"(not started in diagnostics mode)";
+        st.outputs_enabled = Outputs();
+        st.master = master;
+        if (razer_via_openrgb)
+            st.razer_status = L"driven by Lightswitch's own driver";
+        if (!razer_via_openrgb && GetTickCount64() >= next_razer_lock_check) {
+            next_razer_lock_check = GetTickCount64() + 5000;
+            bool busy = RazerChroma::DeviceLockBusy();
+            razer_lock_busy_count = busy ? razer_lock_busy_count + 1 : 0;
+            if (razer_lock_busy_count == 3)
+                hdrlog::Write("Razer: device lock has been held for 10+ s; Synapse can't update the devices");
+            razer_lock_was_stuck = razer_lock_busy_count >= 3;
+        }
+        if (razer_lock_was_stuck)
+            st.razer_status = L"Razer devices are locked by another program";
+        st.lianli_status = Widen(lianli->GetStatus());
+        st.screen_status = panel ? panel->Status() : L"";
+        st.dynamic_lighting = dynamic_lighting == environment::DynamicLighting::On;
+
+        // Trouble: a device refusing or control being lost (the vendor programs are looked for again)
+        bool now_trouble = st.lianli_status.find(L"busy") != std::wstring::npos || razer_lock_was_stuck || st.openrgb_unresponsive
+            || orgb_losing;
+        if (now_trouble && !trouble)
+            hdrlog::Write("Lighting: a device refuses or lost control; looking for vendor programs");
+        bool force_check = now_trouble && !trouble;
+        trouble = now_trouble;
+        {
+            std::lock_guard lock(mutex);
+            force_check |= std::exchange(conflicts_wanted, false);
+        }
+        CheckVendorApps(now, force_check);
+
+        std::lock_guard lock(mutex);
+        st.devices = orgb_devices;
+        st.devices.insert(st.devices.end(), native_devices.begin(), native_devices.end());
+        // The switches as they are now (the lists were made up to a second ago)
+        for (auto& d : st.devices) {
+            auto dev = device_on.find(d.key);
+            d.on = dev != device_on.end() && dev->second && d.supported;
+            for (auto& z : d.zones) {
+                auto zs = zone_on.find(z.key);
+                z.on = zs != zone_on.end() && zs->second;
+                auto lk = zone_look.find(z.key);
+                z.look = lk != zone_look.end() ? std::optional<Look>(lk->second) : std::nullopt;
+                z.driven = d.supported && DrivenLocked(d.key, z.key) && !(d.backend == Backend::LampArray && st.dynamic_lighting);
+            }
+        }
+        std::stable_sort(st.devices.begin(), st.devices.end(), [](const DeviceView& a, const DeviceView& b) {
+            if (a.group != b.group)
+                return int(a.group) < int(b.group);
+            return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0;
+        });
+        for (const auto& d : st.devices)
+            for (const auto& z : d.zones)
+                if (z.backlight)
+                    st.screen_lcd = true;
+        // Which vendor programs may hold which of the devices found
+        for (const auto& app : vendor_apps) {
+            Conflict c;
+            c.app = app.name;
+            c.holds = app.holds;
+            c.advice = app.advice;
+            for (auto& d : st.devices) {
+                std::wstring text = Lower(d.name + L" " + Widen(vendor_of.count(d.key) ? vendor_of.at(d.key) : std::string()));
+                bool match = app.everything;
+                for (const auto& b : app.brands)
+                    match |= text.find(b) != std::wstring::npos;
+                if (app.board_suite && d.backend == Backend::OpenRGB
+                    && (d.group == Group::Motherboard || d.group == Group::Memory || d.group == Group::FansStrips))
+                    match = true;
+                if (match) {
+                    c.relevant = true;
+                    if (d.vendor_app.empty())
+                        d.vendor_app = app.name;
+                }
+            }
+            // Synapse is expected next to Lightswitch's own Razer driver: only said when something is wrong
+            bool quiet = app.name == L"Razer Synapse" && razer_via_openrgb && !razer_lock_was_stuck;
+            if (c.relevant && !quiet)
+                st.conflicts.push_back(std::move(c));
+        }
+        // Hardware only OpenRGB reaches, and no OpenRGB
+        st.openrgb_hint_text = openrgb_hint;
+        st.openrgb_hint = !openrgb_hint.empty() && !st.openrgb_installed && !st.openrgb_service && !st.openrgb_connected;
+        bool changed = !(st == status);
+        status = std::move(st);
+        if (changed && notify_wnd)
+            PostMessageW(notify_wnd, notify_msg, 0, 0);
+    }
+
+    //------------------------------------------------------------------
+
+    void Run()
+    {
+        SetThreadDescription(GetCurrentThread(), L"Lightswitch lighting");
+        razer = std::make_unique<RazerSdkWorker>();
+        lianli = std::make_unique<lianli::Manager>(false); // each part opened once it is switched on
+        monitors = std::make_unique<alienware::Monitors>();
+        razer_direct_devs = std::make_unique<razer_direct::Devices>();
+        lamp_devs = std::make_unique<lamparray::Devices>();
+        // No panel in diagnostics: it reads sensors and feeds the LCD
+        if (drive_outputs)
+            panel = std::make_unique<screen::Panel>(*lianli);
+
+        uint64_t next_status = 0, next_full = 0, last_render = 0, next_discover = 0, next_hint = 0;
+        int last_screen = -1;
+        std::string last_wireless;
+        std::unique_lock lock(mutex);
+        while (!quit) {
+            bool was_dirty = std::exchange(dirty, false);
+            bool changed = std::exchange(devices_changed, false);
+            bool reopen_lianli = std::exchange(lianli_reconnect, false);
+            bool switches = std::exchange(switches_changed, false);
+            lock.unlock();
+            uint64_t now = GetTickCount64();
+            if (changed) {
+                razer_direct_devs->Rescan();
+                lamp_devs->Rescan();
+                monitors->Rescan();
+                lianli->Check(); // the Universal Screen's hub drops now and then: find out at once
+                next_hint = 0;
+            }
+            if (reopen_lianli)
+                lianli->Reconnect();
+            if (changed || switches || was_dirty || now >= next_discover) {
+                DiscoverNative(now, changed);
+                ApplyAllowLists();
+                next_discover = now + 1000;
+            }
+            if (now >= next_hint) {
+                // (only worth the look while OpenRGB is nowhere)
+                openrgb_hint = FindOpenRGB().empty() && !OpenRGBServiceExists() ? environment::OpenRGBHardwareHint() : L"";
+                next_hint = now + 60000;
+            }
+
+            constexpr uint64_t min_frame_ms = 40;
+            if (now - last_render < min_frame_ms) {
+                Sleep(static_cast<DWORD>(min_frame_ms - (now - last_render)));
+                now = GetTickCount64();
+            }
+            last_render = now;
+            Snapshot s = TakeSnapshot();
+
+            bool resend = now >= next_full;
+            if (resend)
+                next_full = now + 10000;
+            bool animating = false;
+            if (drive_outputs) {
+                animating = RenderFrame(s, was_dirty || resend, resend);
+                std::string wireless;
+                for (const auto& d : lianli->GetDevices())
+                    if (d.wireless)
+                        wireless += d.id + (s.Driven("lianli|dongle", "lianli|dongle|" + d.id) ? "+" : "-");
+                if (was_dirty || wireless != last_wireless) {
+                    UpdateWirelessContent(s);
+                    last_wireless = wireless;
+                }
+                bool lcd = s.Driven("lianli|screen", "lianli|screen|lcd");
+                if (lcd && panel)
+                    panel->Set(s.screen);
+                int screen = lcd ? (s.Identifying("lianli|screen", "lianli|screen|lcd", now) ? 100 : s.backlight) : -1;
+                if (screen >= 0 && screen != last_screen)
+                    lianli->SetScreenBrightness(screen);
+                last_screen = screen;
+            }
+
+            if (now >= next_status) {
+                UpdateStatus(now);
+                next_status = now + 1000;
+            }
+
+            lock.lock();
+            if (quit)
+                break;
+            cond.wait_for(lock, std::chrono::milliseconds(animating ? 33 : 1000), [this] { return quit || dirty; });
+        }
+        lock.unlock();
+
+        // Leave devices in a sane state: each driver hands its devices back as it closes. The
+        // SDK thread is told first so its shutdown runs while the others wind down.
+        if (razer)
+            razer->AskStop();
+        panel.reset();
+        lianli.reset();
+        monitors.reset();
+        razer_direct_devs.reset();
+        lamp_devs.reset();
+        if (razer && !razer->Stop(3000))
+            (void)razer.release();
+        else
+            razer.reset();
+    }
+
+    void Changed(bool switches)
+    {
+        dirty = dirty_orgb = true;
+        if (switches)
+            switches_changed = true;
+    }
+};
+
+//---------------------------------------------------------------------------
+
+Engine::Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs)
+    : impl(std::make_unique<Impl>(notify_wnd, notify_msg, drive_outputs))
+{
+    impl->thread = std::thread([this]() { impl->Run(); });
+    impl->orgb_thread = std::thread([this]() { impl->RunOpenRGB(); });
+}
+
+Engine::~Engine()
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        impl->quit = true;
+    }
+    impl->cond.notify_all();
+    bool left_behind = false;
+    auto join = [&left_behind](std::thread& t, const char* what) {
+        if (!t.joinable())
+            return;
+        if (WaitForSingleObject(static_cast<HANDLE>(t.native_handle()), 4000) == WAIT_OBJECT_0) {
+            t.join();
+        } else {
+            hdrlog::Write("Lighting: the %s thread didn't stop in 4 s; leaving it behind", what);
+            t.detach();
+            left_behind = true;
+        }
+    };
+    join(impl->thread, "lighting");
+    join(impl->orgb_thread, "OpenRGB");
+    if (left_behind)
+        (void)impl.release();
+}
+
+Look Engine::GetLook() const
+{
+    std::lock_guard lock(impl->mutex);
+    return impl->global;
+}
+
+void Engine::SetLook(const Look& look)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        Look l = Sanitize(look);
+        if (impl->global == l)
+            return;
+        impl->global = l;
+        impl->SaveLook();
+        impl->Changed(false);
+    }
+    impl->cond.notify_all();
+}
+
+std::optional<Look> Engine::GetGroupLook(Group group) const
+{
+    if (int(group) < 0 || int(group) >= GroupCount)
+        return std::nullopt;
+    std::lock_guard lock(impl->mutex);
+    return impl->group_look[int(group)];
+}
+
+void Engine::SetGroupLook(Group group, std::optional<Look> look)
+{
+    if (int(group) < 0 || int(group) >= GroupCount)
+        return;
+    {
+        std::lock_guard lock(impl->mutex);
+        if (look)
+            look = Sanitize(*look);
+        if (impl->group_look[int(group)] == look)
+            return;
+        impl->group_look[int(group)] = look;
+        impl->SaveGroupLook(group);
+        impl->Changed(false);
+    }
+    impl->cond.notify_all();
+}
+
+Look Engine::EffectiveLook(Group group) const
+{
+    std::lock_guard lock(impl->mutex);
+    return int(group) >= 0 && int(group) < GroupCount ? impl->GroupLookLocked(group) : impl->global;
+}
+
+void Engine::SetZoneLook(const std::string& zone_key, std::optional<Look> look)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        if (look)
+            impl->zone_look[zone_key] = Sanitize(*look);
+        else
+            impl->zone_look.erase(zone_key);
+        impl->SaveZoneLook(zone_key);
+        impl->Changed(true);
+    }
+    impl->cond.notify_all();
+}
+
+bool Engine::GetMaster() const
+{
+    return impl->master;
+}
+
+void Engine::SetMaster(bool on)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        if (impl->master == on || !impl->drive_outputs)
+            return;
+        impl->master = on;
+        impl->SaveMaster();
+        hdrlog::Write("Lighting: master switch %s", on ? "on" : "off (devices handed back)");
+        if (on)
+            impl->reconnect = true;
+        impl->Changed(true);
+    }
+    impl->cond.notify_all();
+}
+
+void Engine::SetDeviceOn(const std::string& device_key, bool on)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        impl->device_on[device_key] = on;
+        impl->SaveSwitch(true, device_key, on);
+        if (on) {
+            // A device whose zones are all off comes on whole
+            bool any = false;
+            std::vector<std::string> zones;
+            for (const auto* list : { &impl->orgb_devices, &impl->native_devices })
+                for (const auto& d : *list)
+                    if (d.key == device_key)
+                        for (const auto& z : d.zones) {
+                            zones.push_back(z.key);
+                            any |= impl->zone_on.count(z.key) && impl->zone_on.at(z.key);
+                        }
+            if (!any)
+                for (const auto& z : zones) {
+                    impl->zone_on[z] = true;
+                    impl->SaveSwitch(false, z, true);
+                }
+            impl->MasterOnLocked();
+        }
+        impl->SaveZoneSwitches(device_key);
+        hdrlog::Write("Lighting: device %s switched %s", environment::ShortHash(device_key).c_str(), on ? "on" : "off");
+        impl->Changed(true);
+    }
+    impl->cond.notify_all();
+}
+
+void Engine::SetZoneOn(const std::string& zone_key, bool on)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        impl->zone_on[zone_key] = on;
+        impl->SaveSwitch(false, zone_key, on);
+        if (on) {
+            // Its device comes on with it
+            for (const auto* list : { &impl->orgb_devices, &impl->native_devices })
+                for (const auto& d : *list)
+                    for (const auto& z : d.zones)
+                        if (z.key == zone_key && !(impl->device_on.count(d.key) && impl->device_on.at(d.key))) {
+                            impl->device_on[d.key] = true;
+                            impl->SaveSwitch(true, d.key, true);
+                            impl->SaveZoneSwitches(d); // the other zones stay as they are (off)
+                        }
+            impl->MasterOnLocked();
+        }
+        impl->Changed(true);
+    }
+    impl->cond.notify_all();
+}
+
+void Engine::SetGroupOn(Group group, bool on)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        for (const auto* list : { &impl->orgb_devices, &impl->native_devices }) {
+            for (const auto& d : *list) {
+                if (!d.supported)
+                    continue;
+                bool in_group = false, others_on = false;
+                for (const auto& z : d.zones) {
+                    if (z.group == group) {
+                        in_group = true;
+                        impl->zone_on[z.key] = on;
+                        impl->SaveSwitch(false, z.key, on);
+                    } else if (impl->zone_on.count(z.key) && impl->zone_on.at(z.key)) {
+                        others_on = true;
+                    }
+                }
+                if (in_group && (on || !others_on)) {
+                    impl->device_on[d.key] = on;
+                    impl->SaveSwitch(true, d.key, on);
+                    impl->SaveZoneSwitches(d);
+                }
+            }
+        }
+        if (on)
+            impl->MasterOnLocked();
+        hdrlog::Write("Lighting: group %ls switched %s", GroupName(group), on ? "on" : "off");
+        impl->Changed(true);
+    }
+    impl->cond.notify_all();
+}
+
+void Engine::SetDeviceMode(const std::string& device_key, int mode)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        for (auto& d : impl->orgb_devices) {
+            if (d.key != device_key || mode < 0 || size_t(mode) >= d.modes.size())
+                continue;
+            d.mode = mode;
+            impl->device_mode[device_key] = d.modes[mode];
+            if (impl->persist)
+                reg::WriteString(SubPath(key_device_modes), device_key, d.modes[mode]);
+        }
+        impl->Changed(false);
+    }
+    impl->cond.notify_all();
+}
+
+int Engine::GetScreenBacklight() const
+{
+    std::lock_guard lock(impl->mutex);
+    return impl->screen_backlight;
+}
+
+void Engine::SetScreenBacklight(int percent)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        percent = std::clamp(percent, 0, 100);
+        if (impl->screen_backlight == percent)
+            return;
+        impl->screen_backlight = percent;
+        if (impl->persist)
+            reg::WriteDword(registry_path, "ScreenBacklight", DWORD(percent));
+        impl->dirty = true;
+    }
+    impl->cond.notify_all();
+}
+
+bool Engine::GetRazerViaOpenRGB() const
+{
+    return razer_via_openrgb;
+}
+
+void Engine::SetRazerViaOpenRGB(bool on)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        razer_via_openrgb = on;
+        if (impl->persist)
+            reg::WriteDword(registry_path, "RazerViaOpenRGB", on ? 1 : 0);
+        impl->Changed(true);
+    }
+    impl->cond.notify_all();
+}
+
+screen::Settings Engine::GetScreen() const
+{
+    std::lock_guard lock(impl->mutex);
+    return impl->screen_settings;
+}
+
+void Engine::SetScreen(const screen::Settings& settings)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        impl->screen_settings = settings;
+        impl->dirty = true;
+        if (impl->persist) {
+            HKEY key;
+            if (RegCreateKeyExW(settings::UserHive(), registry_path, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr)
+                == ERROR_SUCCESS) {
+                DWORD mode = DWORD(settings.mode), rotation = DWORD(settings.rotation);
+                RegSetValueExW(key, L"ScreenMode", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&mode), sizeof(mode));
+                RegSetValueExW(key, L"ScreenRotation", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&rotation), sizeof(rotation));
+                RegSetValueExW(key, L"ScreenPicture", 0, REG_SZ, reinterpret_cast<const BYTE*>(settings.picture.c_str()),
+                               DWORD((settings.picture.size() + 1) * sizeof(wchar_t)));
+                RegSetValueExW(key, L"ScreenBackground", 0, REG_SZ, reinterpret_cast<const BYTE*>(settings.background.c_str()),
+                               DWORD((settings.background.size() + 1) * sizeof(wchar_t)));
+                double crop[4] = { settings.background_crop.x, settings.background_crop.y, settings.background_crop.w,
+                                   settings.background_crop.h };
+                RegSetValueExW(key, L"ScreenBackgroundCrop", 0, REG_BINARY, reinterpret_cast<const BYTE*>(crop), sizeof(crop));
+                std::wstring tiles = settings.stats.EncodeTiles();
+                RegSetValueExW(key, L"StatsTiles", 0, REG_SZ, reinterpret_cast<const BYTE*>(tiles.c_str()),
+                               DWORD((tiles.size() + 1) * sizeof(wchar_t)));
+                DWORD fahrenheit = settings.stats.fahrenheit ? 1 : 0, clock = DWORD(settings.stats.clock);
+                RegSetValueExW(key, L"StatsFahrenheit", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&fahrenheit), sizeof(fahrenheit));
+                RegSetValueExW(key, L"StatsClock", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&clock), sizeof(clock));
+                if (settings.stats.accent) {
+                    DWORD accent = *settings.stats.accent & 0xFFFFFF;
+                    RegSetValueExW(key, L"StatsAccent", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&accent), sizeof(accent));
+                } else {
+                    RegDeleteValueW(key, L"StatsAccent");
+                }
+                RegCloseKey(key);
+            }
+        }
+    }
+    impl->cond.notify_all();
+}
+
+Status Engine::GetStatus() const
+{
+    std::lock_guard lock(impl->mutex);
+    return impl->preview ? *impl->preview : impl->status;
+}
+
+void Engine::SetPreviewStatus(const Status& status)
+{
+    std::lock_guard lock(impl->mutex);
+    if (!impl->drive_outputs)
+        impl->preview = status;
+}
+
+void Engine::ResizeZone(const std::string& zone_key, unsigned leds)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        if (leds == 0 || leds > 4096)
+            return;
+        impl->led_counts[zone_key] = leds;
+        if (impl->persist)
+            reg::WriteDword(SubPath(key_led_counts), zone_key, leds);
+        impl->resize = true;
+        impl->resize_at = GetTickCount64() + 400;
+        impl->dirty = impl->dirty_orgb = true;
+    }
+    impl->cond.notify_all();
+}
+
+void Engine::Identify(const std::string& key)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        impl->identify[key] = GetTickCount64() + 10000;
+        impl->dirty = impl->dirty_orgb = true;
+    }
+    impl->cond.notify_all();
+}
+
+bool Engine::Impl::RestartOpenRGB()
+{
+    if (OpenRGBServiceExists()) {
+        /* Restart the background service. It sometimes hangs (stops answering and ignores
+         * stop requests), so force-close it. Needs admin rights: Windows asks. Every program by
+         * its full path in System32, run from there. */
+        wchar_t sys[MAX_PATH] = {};
+        UINT n = GetSystemDirectoryW(sys, MAX_PATH);
+        if (!n || n >= MAX_PATH)
+            return false;
+        std::wstring dir = sys, cmd = dir + L"\\cmd.exe";
+        auto tool = [&](const wchar_t* exe) { return L"\"" + dir + L"\\" + exe + L"\""; };
+        std::wstring params = L"/d /c \"" + tool(L"sc.exe") + L" stop OpenRGB & " + tool(L"timeout.exe") + L" /t 3 /nobreak >nul & "
+            + tool(L"taskkill.exe") + L" /F /IM OpenRGB.exe >nul 2>&1 & " + tool(L"timeout.exe") + L" /t 2 /nobreak >nul & "
+            + tool(L"sc.exe") + L" start OpenRGB\"";
+        bool ok = shell_run::RunElevated(cmd, params, dir, false, true);
+        hdrlog::Write("OpenRGB: restart requested (%s)", ok ? "started" : "cancelled");
+        if (ok) {
+            std::lock_guard lock(mutex);
+            openrgb_restarting = true;
+            reconnect = true;
+        }
+        cond.notify_all();
+        return ok;
+    }
+    // The copy Lightswitch started: stopped and started again. A copy the user started is left.
+    if (OurOpenRGBRunning())
+        StopOurOpenRGB();
+    else if (ProcessRunning(L"OpenRGB.exe")) {
+        hdrlog::Write("OpenRGB: a copy the user started is running; reconnecting to it");
+        std::lock_guard lock(mutex);
+        reconnect = true;
+        cond.notify_all();
+        return true;
+    }
+    bool ok = LaunchOpenRGB();
+    {
+        std::lock_guard lock(mutex);
+        reconnect = true;
+        if (ok)
+            openrgb_restarting = true;
+    }
+    cond.notify_all();
+    return ok;
+}
+
+void Engine::EnableOutputs()
+{
+    SetMaster(true);
+}
+
+bool Engine::OutputsEnabled() const
+{
+    return impl->Outputs();
+}
+
+bool Engine::StartOpenRGB()
+{
+    return impl->RestartOpenRGB();
+}
+
+bool Engine::InstallOpenRGB()
+{
+    /* winget, by its full path (the App Installer's alias in the user's WindowsApps folder), as
+     * the signed-in user without this program's rights: winget asks for its own elevation, and
+     * the user sees its console and answers its questions. No shell in between. */
+    std::wstring winget;
+    PWSTR local = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)) && local) {
+        winget = std::wstring(local) + L"\\Microsoft\\WindowsApps\\winget.exe";
+        CoTaskMemFree(local);
+    }
+    const std::wstring args = L"install --id OpenRGB.OpenRGB -e --source winget";
+    bool started = false;
+    if (!winget.empty() && GetFileAttributesW(winget.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        std::wstring cmd = L"\"" + winget + L"\" " + args;
+        STARTUPINFOW si = { sizeof(si) };
+        PROCESS_INFORMATION pi = {};
+        started = CreateProcessW(winget.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE, nullptr, nullptr, &si, &pi)
+            != FALSE;
+        if (started) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+    }
+    hdrlog::Write("OpenRGB: %s", started ? "winget install started" : "winget not available; opening openrgb.org");
+    if (!started)
+        started = shell_run::OpenAsUser(L"https://openrgb.org");
+    return started;
+}
+
+void Engine::OpenDynamicLightingSettings()
+{
+    shell_run::OpenAsUser(L"ms-settings:personalization-lighting");
+}
+
+void Engine::DevicesChanged()
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        impl->devices_changed = true;
+        impl->dirty = true;
+        impl->last_device_change = GetTickCount64();
+    }
+    impl->cond.notify_all();
+}
+
+void Engine::Resumed()
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        impl->devices_changed = true;
+        impl->dirty = true;
+        impl->lianli_reconnect = true;
+        impl->rescan_due = GetTickCount64() + 15000;
+        impl->rescan_why = "back from sleep";
+    }
+    impl->cond.notify_all();
+}
+
+void Engine::RescanDevices()
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        impl->devices_changed = true;
+        impl->dirty = true;
+        impl->lianli_reconnect = true;
+        impl->reconnect = true;
+        impl->conflicts_wanted = true;
+        impl->rescan_due = GetTickCount64() + 3000;
+        impl->rescan_why = "Rescan";
+    }
+    impl->cond.notify_all();
+}
+
+void Engine::Reconnect()
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        impl->reconnect = true;
+    }
+    impl->cond.notify_all();
+}
+
+//---------------------------------------------------------------------------
+// Presets: the lighting as it is now (master switch, main and group looks, zones' own looks,
+// every device and zone switch, built-in modes), saved under a name. One REG_SZ value per
+// preset under Lighting\Presets; the value's name is the preset's name. Applying one sets
+// exactly what it holds: a device or zone it doesn't name is switched off, so nothing is
+// written to a device that isn't on in the preset.
+
+static const wchar_t key_presets[] = L"Presets";
+
+namespace preset_text {
+
+static std::wstring Escape(const std::wstring& s)
+{
+    std::wstring o;
+    for (wchar_t c : s) {
+        if (c == L'\\')
+            o += L"\\\\";
+        else if (c == L'\t')
+            o += L"\\t";
+        else if (c == L'\n')
+            o += L"\\n";
+        else if (c == L'\r')
+            o += L"\\r";
+        else
+            o += c;
+    }
+    return o;
+}
+
+static std::wstring Unescape(const std::wstring& s)
+{
+    std::wstring o;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (s[i] != L'\\' || i + 1 == s.size()) {
+            o += s[i];
+            continue;
+        }
+        wchar_t n = s[++i];
+        o += n == L't' ? L'\t' : n == L'n' ? L'\n' : n == L'r' ? L'\r' : n;
+    }
+    return o;
+}
+
+static std::wstring LookText(const Look& l)
+{
+    wchar_t b[64];
+    swprintf(b, 64, L"%d\t%06X\t%d\t%d", l.brightness, unsigned(l.color & 0xFFFFFF), int(l.effect), l.speed);
+    return b;
+}
+
+static bool ParseLook(const std::vector<std::wstring>& f, size_t at, Look& out)
+{
+    if (f.size() < at + 4)
+        return false;
+    Look l;
+    l.brightness = _wtoi(f[at].c_str());
+    l.color = uint32_t(wcstoul(f[at + 1].c_str(), nullptr, 16));
+    l.effect = Effect(_wtoi(f[at + 2].c_str()));
+    l.speed = _wtoi(f[at + 3].c_str());
+    out = Sanitize(l);
+    return true;
+}
+
+static std::vector<std::wstring> Split(const std::wstring& line)
+{
+    std::vector<std::wstring> f;
+    size_t pos = 0;
+    while (true) {
+        size_t tab = line.find(L'\t', pos);
+        f.push_back(Unescape(line.substr(pos, tab == std::wstring::npos ? std::wstring::npos : tab - pos)));
+        if (tab == std::wstring::npos)
+            break;
+        pos = tab + 1;
+    }
+    return f;
+}
+
+} // namespace preset_text
+
+/// What a preset holds
+struct PresetData
+{
+    bool master = false;
+    Look global;
+    std::array<std::optional<Look>, GroupCount> groups;
+    std::map<std::string, Look> zone_look;
+    std::map<std::string, bool> device_on, zone_on;
+    std::map<std::string, std::wstring> device_mode;
+
+    std::wstring Encode() const
+    {
+        using namespace preset_text;
+        std::wstring t = L"lightswitch-preset\t1\n";
+        t += L"master\t" + std::wstring(master ? L"1" : L"0") + L"\n";
+        t += L"look\t" + LookText(global) + L"\n";
+        for (int g = 0; g < GroupCount; g++)
+            if (groups[g])
+                t += L"group\t" + std::wstring(GroupId(Group(g))) + L"\t" + LookText(*groups[g]) + L"\n";
+        for (const auto& [k, l] : zone_look)
+            t += L"zonelook\t" + Escape(Widen(k)) + L"\t" + LookText(l) + L"\n";
+        for (const auto& [k, on] : device_on)
+            t += L"device\t" + Escape(Widen(k)) + (on ? L"\t1\n" : L"\t0\n");
+        for (const auto& [k, on] : zone_on)
+            t += L"zone\t" + Escape(Widen(k)) + (on ? L"\t1\n" : L"\t0\n");
+        for (const auto& [k, m] : device_mode)
+            t += L"mode\t" + Escape(Widen(k)) + L"\t" + Escape(m) + L"\n";
+        return t;
+    }
+
+    bool Decode(const std::wstring& text)
+    {
+        using namespace preset_text;
+        *this = PresetData();
+        size_t pos = 0;
+        bool header = false;
+        while (pos < text.size()) {
+            size_t end = text.find(L'\n', pos);
+            std::wstring line = text.substr(pos, end == std::wstring::npos ? std::wstring::npos : end - pos);
+            pos = end == std::wstring::npos ? text.size() : end + 1;
+            auto f = Split(line);
+            if (f.empty())
+                continue;
+            if (!header) {
+                if (f[0] != L"lightswitch-preset")
+                    return false;
+                header = true;
+                continue;
+            }
+            Look l;
+            if (f[0] == L"master" && f.size() >= 2)
+                master = f[1] == L"1";
+            else if (f[0] == L"look")
+                ParseLook(f, 1, global);
+            else if (f[0] == L"group" && f.size() >= 2 && ParseLook(f, 2, l)) {
+                for (int g = 0; g < GroupCount; g++)
+                    if (f[1] == GroupId(Group(g)))
+                        groups[g] = l;
+            } else if (f[0] == L"zonelook" && f.size() >= 2 && ParseLook(f, 2, l))
+                zone_look[Narrow(f[1])] = l;
+            else if (f[0] == L"device" && f.size() >= 3)
+                device_on[Narrow(f[1])] = f[2] == L"1";
+            else if (f[0] == L"zone" && f.size() >= 3)
+                zone_on[Narrow(f[1])] = f[2] == L"1";
+            else if (f[0] == L"mode" && f.size() >= 3)
+                device_mode[Narrow(f[1])] = f[2];
+        }
+        return header;
+    }
+};
+
+std::wstring Engine::CleanPresetName(const std::wstring& name)
+{
+    std::wstring n;
+    for (wchar_t c : name)
+        if (c >= 0x20 && c != 0x7F)
+            n += c;
+    size_t a = n.find_first_not_of(L' '), b = n.find_last_not_of(L' ');
+    n = a == std::wstring::npos ? L"" : n.substr(a, b - a + 1);
+    if (n.size() > 60)
+        n.resize(60);
+    return n;
+}
+
+std::vector<std::wstring> Engine::ListPresets() const
+{
+    std::vector<std::wstring> names;
+    for (const auto& v : reg::ReadAll(SubPath(key_presets)))
+        if (v.type == REG_SZ && !v.name.empty())
+            names.push_back(Widen(v.name));
+    std::sort(names.begin(), names.end(), [](const std::wstring& a, const std::wstring& b) {
+        return CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE | SORT_DIGITSASNUMBERS, a.c_str(), int(a.size()),
+                               b.c_str(), int(b.size()), nullptr, nullptr, 0)
+            == CSTR_LESS_THAN;
+    });
+    return names;
+}
+
+bool Engine::SavePreset(const std::wstring& raw_name)
+{
+    std::wstring name = CleanPresetName(raw_name);
+    if (name.empty() || !impl->persist)
+        return false;
+    PresetData p;
+    {
+        std::lock_guard lock(impl->mutex);
+        p.master = impl->master;
+        p.global = impl->global;
+        p.groups = impl->group_look;
+        p.zone_look = impl->zone_look;
+        p.device_on = impl->device_on;
+        p.zone_on = impl->zone_on;
+        p.device_mode = impl->device_mode;
+    }
+    reg::WriteString(SubPath(key_presets), Narrow(name), p.Encode());
+    hdrlog::Write("Lighting: preset saved (%zu devices, %zu on)", p.device_on.size(),
+                  size_t(std::count_if(p.device_on.begin(), p.device_on.end(), [](const auto& d) { return d.second; })));
+    return true;
+}
+
+bool Engine::ApplyPreset(const std::wstring& name)
+{
+    if (!impl->drive_outputs)
+        return false;
+    std::wstring text;
+    for (const auto& v : reg::ReadAll(SubPath(key_presets)))
+        if (Widen(v.name) == name)
+            text = reg::AsString(v);
+    PresetData p;
+    if (text.empty() || !p.Decode(text)) {
+        hdrlog::Write("Lighting: a preset couldn't be read");
+        return false;
+    }
+    {
+        std::lock_guard lock(impl->mutex);
+        auto& m = *impl;
+        // Switches first: what the preset doesn't name is off
+        std::vector<std::string> devices_stored;
+        auto apply_switches = [&](std::map<std::string, bool>& now, const std::map<std::string, bool>& wanted, bool device) {
+            auto save = [&](const std::string& k, bool on) {
+                m.SaveSwitch(device, k, on);
+                if (device)
+                    devices_stored.push_back(k);
+            };
+            for (auto& [k, on] : now) {
+                auto w = wanted.find(k);
+                bool want = w != wanted.end() && w->second;
+                if (on != want) {
+                    on = want;
+                    save(k, want);
+                }
+            }
+            for (const auto& [k, on] : wanted)
+                if (!now.count(k)) {
+                    now[k] = on;
+                    save(k, on);
+                }
+        };
+        apply_switches(m.device_on, p.device_on, true);
+        apply_switches(m.zone_on, p.zone_on, false);
+        for (const auto& k : devices_stored) // (see SaveZoneSwitches)
+            m.SaveZoneSwitches(k);
+        m.global = p.global;
+        m.SaveLook();
+        for (int g = 0; g < GroupCount; g++) {
+            if (m.group_look[g] != p.groups[g]) {
+                m.group_look[g] = p.groups[g];
+                m.SaveGroupLook(Group(g));
+            }
+        }
+        std::vector<std::string> dropped;
+        for (const auto& [k, l] : m.zone_look)
+            if (!p.zone_look.count(k))
+                dropped.push_back(k);
+        for (const auto& k : dropped) {
+            m.zone_look.erase(k);
+            m.SaveZoneLook(k);
+        }
+        for (const auto& [k, l] : p.zone_look) {
+            m.zone_look[k] = l;
+            m.SaveZoneLook(k);
+        }
+        for (const auto& [k, mode] : p.device_mode) {
+            m.device_mode[k] = mode;
+            if (m.persist)
+                reg::WriteString(SubPath(key_device_modes), k, mode);
+            for (auto& d : m.orgb_devices)
+                if (d.key == k)
+                    for (size_t i = 0; i < d.modes.size(); i++)
+                        if (d.modes[i] == mode)
+                            d.mode = int(i);
+        }
+        if (m.master != p.master) {
+            m.master = p.master;
+            m.SaveMaster();
+            if (p.master)
+                m.reconnect = true;
+        }
+        hdrlog::Write("Lighting: preset applied (master %s, %zu devices on)", p.master ? "on" : "off",
+                      size_t(std::count_if(m.device_on.begin(), m.device_on.end(), [](const auto& d) { return d.second; })));
+        m.Changed(true);
+    }
+    impl->cond.notify_all();
+    return true;
+}
+
+bool Engine::RenamePreset(const std::wstring& from, const std::wstring& raw_to)
+{
+    std::wstring to = CleanPresetName(raw_to);
+    if (to.empty() || !impl->persist)
+        return false;
+    std::wstring text;
+    for (const auto& v : reg::ReadAll(SubPath(key_presets)))
+        if (Widen(v.name) == from)
+            text = reg::AsString(v);
+    if (text.empty())
+        return false;
+    // Value names ignore case: for a change of case only, the old value must go first
+    bool same_name = _wcsicmp(from.c_str(), to.c_str()) == 0;
+    if (same_name)
+        reg::Delete(SubPath(key_presets), Narrow(from));
+    reg::WriteString(SubPath(key_presets), Narrow(to), text);
+    if (!same_name)
+        reg::Delete(SubPath(key_presets), Narrow(from));
+    return true;
+}
+
+bool Engine::DeletePreset(const std::wstring& name)
+{
+    if (!impl->persist)
+        return false;
+    reg::Delete(SubPath(key_presets), Narrow(name));
+    return true;
+}
+
+} // namespace lighting

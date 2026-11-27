@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+#include "Settings.hpp"
+
+#include "WinSdk.h"
+
+#include "AppIds.h"
+#include "MemorySensors.h"
+#include "PathTrust.h"
+#include "lighting/Log.hpp"
+
+#include <sddl.h>
+
+#include <string>
+#include <vector>
+
+static const wchar_t* const kSettingsKey = app_ids::settings_key;
+static const wchar_t kRunKeyPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+static const wchar_t* const kRunValueName = app_ids::run_value;
+/// What autostart passes, so a start at sign-in never asks for anything or opens the flyout
+static const wchar_t kSignInArgument[] = L"--autostart";
+
+static DWORD ReadDword(const wchar_t* name, DWORD default_value)
+{
+    DWORD value = 0;
+    DWORD size = sizeof(value);
+    if (RegGetValueW(settings::UserHive(), kSettingsKey, name, RRF_RT_REG_DWORD, nullptr, &value, &size)
+        != ERROR_SUCCESS)
+        return default_value;
+    return value;
+}
+
+static void WriteDword(const wchar_t* name, DWORD value)
+{
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(settings::UserHive(), kSettingsKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr)
+        != ERROR_SUCCESS)
+        return;
+    RegSetValueExW(key, name, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
+    RegCloseKey(key);
+}
+
+/// Full, long form of a path, for comparing
+static std::wstring Normalized(const std::wstring& path)
+{
+    if (path.empty())
+        return {};
+    std::vector<wchar_t> full(MAX_PATH * 2);
+    DWORD n = GetFullPathNameW(path.c_str(), DWORD(full.size()), full.data(), nullptr);
+    if (n >= full.size()) {
+        full.resize(n + 1);
+        n = GetFullPathNameW(path.c_str(), DWORD(full.size()), full.data(), nullptr);
+    }
+    if (!n || n >= full.size())
+        return path;
+    std::wstring result(full.data(), n);
+    std::vector<wchar_t> long_path(MAX_PATH * 2);
+    n = GetLongPathNameW(result.c_str(), long_path.data(), DWORD(long_path.size()));
+    if (n && n < long_path.size())
+        result.assign(long_path.data(), n);
+    return result;
+}
+
+static bool SamePath(const std::wstring& a, const std::wstring& b)
+{
+    return !a.empty() && !b.empty() && _wcsicmp(Normalized(a).c_str(), Normalized(b).c_str()) == 0;
+}
+
+static bool FileExists(const std::wstring& path)
+{
+    DWORD attr = GetFileAttributesW(path.c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static std::wstring DirectoryOf(const std::wstring& path)
+{
+    auto slash = path.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? std::wstring() : path.substr(0, slash);
+}
+
+/// The program a command line starts: the quoted first part, or everything before " --"
+static std::wstring ProgramOf(const std::wstring& command)
+{
+    if (command.size() >= 2 && command.front() == L'"') {
+        auto end = command.find(L'"', 1);
+        return command.substr(1, end == std::wstring::npos ? std::wstring::npos : end - 1);
+    }
+    auto args = command.find(L" --");
+    return command.substr(0, args);
+}
+
+namespace settings {
+HDRBrightnessMode GetHDRBrightnessMode()
+{
+    return ReadDword(L"HDRBrightnessMode", 0) == 1 ? HDRBrightnessMode::Backlight : HDRBrightnessMode::SdrWhite;
+}
+
+void SetHDRBrightnessMode(HDRBrightnessMode mode)
+{
+    WriteDword(L"HDRBrightnessMode", static_cast<DWORD>(mode));
+}
+
+bool GetLinkDisplays()
+{
+    return ReadDword(L"LinkDisplays", 0) != 0;
+}
+
+void SetLinkDisplays(bool link)
+{
+    WriteDword(L"LinkDisplays", link ? 1 : 0);
+}
+
+bool GetGuideShown()
+{
+    return ReadDword(L"GuideShown", 0) != 0;
+}
+
+void SetGuideShown()
+{
+    WriteDword(L"GuideShown", 1);
+}
+
+std::wstring ExePath()
+{
+    std::wstring path(MAX_PATH, 0);
+    for (;;) {
+        DWORD len = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+        if (len == 0)
+            return {};
+        if (len < path.size()) {
+            path.resize(len);
+            break;
+        }
+        path.resize(path.size() * 2);
+    }
+    return path;
+}
+
+std::wstring SensorHelperPath()
+{
+    std::wstring exe = ExePath();
+    return DirectoryOf(exe) + L"\\" + memsensors::helper_exe;
+}
+
+SensorHelper SensorHelperAvailability(std::wstring* problem, std::wstring* checked_path)
+{
+    std::wstring helper = SensorHelperPath();
+    if (!FileExists(helper))
+        return SensorHelper::Missing;
+    // Its rights come from a UAC prompt for this very file: it must be one only administrators
+    // can change (decided from the permissions, not from the path; see PathTrust.h)
+    pathtrust::Result trust = pathtrust::CheckFile(helper);
+    if (!trust.ok || trust.final_path.empty()) {
+        if (problem)
+            *problem = trust.problem;
+        return SensorHelper::Untrusted;
+    }
+    /* The check follows links to the real file and judges that, so the caller must start that
+     * final path: this program may have been started through a junction its user owns, and the
+     * path built from it (SensorHelperPath) could be pointed elsewhere between the check and the
+     * UAC prompt. The final path has no link on the way and only administrators can change it. */
+    if (checked_path)
+        *checked_path = trust.final_path;
+    return SensorHelper::Available;
+}
+
+/// The boundary of the helper's private namespace: its name and the SYSTEM SID, as the helper builds it
+static HANDLE SensorBoundary()
+{
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    DWORD sid_size = sizeof(sid);
+    if (!CreateWellKnownSid(WinLocalSystemSid, nullptr, sid, &sid_size))
+        return nullptr;
+    HANDLE boundary = CreateBoundaryDescriptorW(memsensors::boundary_name, 0);
+    if (boundary && !AddSIDToBoundaryDescriptor(&boundary, sid)) {
+        DeleteBoundaryDescriptor(boundary);
+        return nullptr;
+    }
+    return boundary;
+}
+
+HANDLE OpenSensorSection(DWORD access)
+{
+    /* Only SYSTEM can create a namespace with this boundary, so whatever opens here was made by
+     * the helper (the reader still checks the section's owner and every field). The namespace is
+     * needed only to look the name up: it is closed again at once, so this program never keeps
+     * an ended helper's namespace around. */
+    HANDLE boundary = SensorBoundary();
+    if (!boundary)
+        return nullptr;
+    HANDLE ns = OpenPrivateNamespaceW(boundary, memsensors::namespace_prefix);
+    DeleteBoundaryDescriptor(boundary);
+    if (!ns)
+        return nullptr; // the helper isn't running (not installed, or not started yet)
+    HANDLE section = OpenFileMappingW(access, FALSE, memsensors::section_name);
+    ClosePrivateNamespace(ns, 0);
+    return section;
+}
+
+bool MemorySensorsInstalled()
+{
+    DWORD value = 0, size = sizeof(value);
+    return RegGetValueW(HKEY_LOCAL_MACHINE, app_ids::machine_key, memsensors::machine_value, RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY,
+                        nullptr, &value, &size)
+        == ERROR_SUCCESS
+        && value == 1;
+}
+
+// "<exe>" --autostart
+static std::wstring SignInCommand()
+{
+    return L"\"" + ExePath() + L"\" " + kSignInArgument;
+}
+
+static std::wstring ReadRunEntry()
+{
+    DWORD size = 0;
+    if (RegGetValueW(UserHive(), kRunKeyPath, kRunValueName, RRF_RT_REG_SZ, nullptr, nullptr, &size)
+        != ERROR_SUCCESS)
+        return {};
+    std::wstring value(size / sizeof(wchar_t) + 1, 0);
+    size = static_cast<DWORD>(value.size() * sizeof(wchar_t));
+    if (RegGetValueW(UserHive(), kRunKeyPath, kRunValueName, RRF_RT_REG_SZ, nullptr, value.data(), &size)
+        != ERROR_SUCCESS)
+        return {};
+    value.resize(wcslen(value.c_str()));
+    return value;
+}
+
+static void WriteRunEntry(bool enable)
+{
+    if (!enable) {
+        RegDeleteKeyValueW(UserHive(), kRunKeyPath, kRunValueName);
+        return;
+    }
+    const std::wstring command = SignInCommand();
+    const auto bytes = static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)); // with the terminator
+    RegSetKeyValueW(UserHive(), kRunKeyPath, kRunValueName, REG_SZ, command.c_str(), bytes);
+}
+
+bool StartsAtSignIn()
+{
+    return SamePath(ProgramOf(ReadRunEntry()), ExePath());
+}
+
+void SetStartAtSignIn(bool enable)
+{
+    WriteRunEntry(enable);
+    hdrlog::Write("Autostart: %s (Run entry)", enable ? "on" : "off");
+}
+
+void RepairSignInEntry()
+{
+    std::wstring exe = ExePath();
+    std::wstring run_value = ReadRunEntry();
+    std::wstring run_exe = ProgramOf(run_value);
+    if (run_value.empty())
+        return;
+    if (!FileExists(run_exe)) {
+        // The program has moved since (a new version extracted elsewhere): this copy takes over
+        hdrlog::Write("Autostart: the Run entry pointed at a program that's gone; now this one");
+        WriteRunEntry(true);
+        return;
+    }
+    if (!SamePath(run_exe, exe))
+        return; // another copy's entry
+    if (run_value != SignInCommand())
+        WriteRunEntry(true); // older form, without --autostart
+}
+
+std::wstring UserSid()
+{
+    static const std::wstring sid = [] {
+        std::wstring result;
+        HANDLE token = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+            return result;
+        BYTE buffer[SECURITY_MAX_SID_SIZE + sizeof(TOKEN_USER)] = {};
+        DWORD size = 0;
+        bool ok = GetTokenInformation(token, TokenUser, buffer, sizeof(buffer), &size);
+        CloseHandle(token);
+        LPWSTR text = nullptr;
+        if (ok && ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer)->User.Sid, &text)) {
+            result = text;
+            LocalFree(text);
+        }
+        return result;
+    }();
+    return sid;
+}
+
+HKEY UserHive()
+{
+    static HKEY hive = [] {
+        std::wstring sid = UserSid();
+        if (sid.empty())
+            return HKEY_CURRENT_USER;
+        HKEY key = nullptr;
+        LSTATUS status = RegOpenKeyExW(HKEY_USERS, sid.c_str(), 0, KEY_READ | KEY_WRITE, &key);
+        // Not the SID itself: users attach this log to public issues
+        if (status == ERROR_SUCCESS)
+            hdrlog::Write("Settings: user hive HKEY_USERS\\<account SID>");
+        else
+            hdrlog::Write("Settings: user hive HKEY_CURRENT_USER (HKEY_USERS\\<account SID>: error %ld)", static_cast<long>(status));
+        return status == ERROR_SUCCESS ? key : HKEY_CURRENT_USER;
+    }();
+    return hive;
+}
+
+bool IsElevated()
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return false;
+    TOKEN_ELEVATION elevation = {};
+    DWORD size = sizeof(elevation);
+    bool elevated = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size) && elevation.TokenIsElevated;
+    CloseHandle(token);
+    return elevated;
+}
+
+} // namespace settings

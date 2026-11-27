@@ -1,0 +1,106 @@
+# Code signing policy
+
+## Status
+
+Lightswitch releases are **not signed yet**. The project intends to apply for free code signing
+for open-source projects (SignPath Foundation's programme) once its first public release is out.
+Until then, [UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md) explains what an unsigned download means and
+how to check it against the published SHA-256 checksums.
+
+This page is the policy the signed releases will follow. When signing starts, the release notes
+will say from which version on.
+
+<!--
+  TO ADD ON APPROVAL (do not publish before SignPath Foundation has approved the project).
+  Put this line at the top of the "Status" section, replace the first paragraph with "Releases
+  from version X on are signed.", and add the same line to the README's "Code signing policy"
+  section:
+
+  Free code signing provided by [SignPath.io](https://signpath.io), certificate by
+  [SignPath Foundation](https://signpath.org).
+-->
+
+## Team roles
+
+| Role | Who | What the role does |
+|---|---|---|
+| Authors | the maintainer, [Data Tools for All](https://datatoolsforall.com) | may change the source in this repository directly |
+| Reviewers | the maintainer, [Data Tools for All](https://datatoolsforall.com) | review every change from anyone else (pull requests) before it is merged |
+| Approvers | the maintainer, [Data Tools for All](https://datatoolsforall.com) | approve each signing request, one per release, by hand |
+
+Every team member signs in to GitHub and to SignPath with multi-factor authentication.
+
+## How releases are built
+
+- Only by the GitHub Actions workflow in this repository, [`.github/workflows/build.yml`](../.github/workflows/build.yml),
+  from the public source, on GitHub-hosted runners. Nothing built on a personal computer is
+  released or signed.
+- A release starts with a `v<version>` tag on a commit whose `VERSION` file holds that number; the
+  workflow refuses a tag that doesn't match. Every build tool it downloads is pinned to a version
+  and checked against its SHA-256, and every action it uses is pinned to a commit.
+- With signing set up, the workflow sends the executables (`Lightswitch.exe`, `lsw.exe`,
+  `lsw-sensors.exe`) to SignPath first, builds the installer and the portable zip from the
+  signed files, then sends the installer. Each request waits until an approver has approved it.
+  The release files and their `SHA256SUMS.txt` are the run's artifacts, with a public log.
+- Every executable and the installer carry the same product name ("Lightswitch") and the same
+  product and file version, set in one place (`build/Version.cmake` and `build/VersionInfo.rc.in`).
+
+What is not signed by this project: `libusb-1.0.dll` (a third-party library built from its
+source in the same workflow), the uninstaller that NSIS generates inside the installer, and the
+portable zip as a file (the executables inside it are signed).
+
+## Privacy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
+What was checked in the source to say so (version 0.9.0):
+
+- **No network calls of its own.** The code has no HTTP client, no update check, no telemetry and
+  no crash reporting. The only socket it opens is to an OpenRGB server on this PC,
+  `127.0.0.1` port 6742 (`Lightswitch/lighting/Lighting.cpp`, `OpenRGBClient.cpp`), to drive
+  the lighting through OpenRGB; that connection never leaves the computer.
+- **Installing OpenRGB** happens only when the user clicks the button for it and confirms a
+  dialog that says what will run: Windows' package manager, `winget install --id OpenRGB.OpenRGB
+  -e --source winget`, which then downloads OpenRGB itself. If winget is missing, the same
+  confirmed action opens `https://openrgb.org` in the user's browser.
+- **The self-test report** is written to a local file only. Sharing it is up to the user, who
+  attaches it to an issue by hand; identifying details are removed from it first.
+- The command-line tool (`lsw.exe`) and the memory sensor helper (`lsw-sensors.exe`) open no
+  network connections at all.
+
+## For maintainers: turning signing on
+
+The workflow's signing steps do nothing until both repository **variables** are set:
+
+| Repository variable | Value |
+|---|---|
+| `SIGNPATH_ORGANIZATION_ID` | the organisation id from SignPath |
+| `SIGNPATH_PROJECT_SLUG` | the project's slug on SignPath |
+| `SIGNPATH_SIGNING_POLICY_SLUG` | optional; default `release-signing` |
+| `SIGNPATH_EXECUTABLES_CONFIGURATION` | optional; artifact configuration for the executables, default `executables` |
+| `SIGNPATH_INSTALLER_CONFIGURATION` | optional; artifact configuration for the installer, default `installer` |
+
+and the repository **secret** `SIGNPATH_API_TOKEN` holds the CI user's API token (it is only
+referenced in the workflow, never written into it). Both artifacts arrive at SignPath as the zip
+files GitHub makes of them. Artifact configurations that match what the workflow sends:
+
+```xml
+<!-- "executables" -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="Lightswitch.exe"><authenticode-sign /></pe-file>
+    <pe-file path="lsw.exe"><authenticode-sign /></pe-file>
+    <pe-file path="lsw-sensors.exe"><authenticode-sign /></pe-file>
+  </zip-file>
+</artifact-configuration>
+
+<!-- "installer" -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="Lightswitch-*-Setup.exe"><authenticode-sign /></pe-file>
+  </zip-file>
+</artifact-configuration>
+```
+
+Check these against SignPath's documentation when setting the project up; they are a starting
+point written before the project had access to SignPath.

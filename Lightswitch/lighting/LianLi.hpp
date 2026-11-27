@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+/* Lian Li devices, driven directly (no L-Connect needed):
+ *  - Strimer Wireless cables (and the wireless Universal Screen ring) through the
+ *    SL V3 wireless dongle pair (TX 0416:8040, RX 0416:8041).
+ *  - Universal Screen 8.8" (wired): LED ring (0416:8050) and LCD brightness (1CBE:A088).
+ *
+ * The wireless dongle code is adapted from openrgb-wireless-strimer-plugin by dejaeghered
+ * (GPL-2.0-or-later, used here under GPL-3.0-or-later)
+ * https://github.com/dejaeghered/openrgb-wireless-strimer-plugin; the Universal Screen
+ * protocol is from lian-li-linux by sgtaziz (MIT) https://github.com/sgtaziz/lian-li-linux.
+ * See LianLi.cpp and THIRD-PARTY-NOTICES.txt.
+ */
+
+#ifndef LIGHTING_LIANLI_HPP_
+#define LIGHTING_LIANLI_HPP_
+
+#include <condition_variable>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace lianli {
+
+enum class DeviceKind
+{
+    Strimer,        ///< Wireless Strimer cable
+    ScreenRing,     ///< Universal Screen LED ring (wired or wireless)
+};
+
+struct DeviceInfo
+{
+    std::string id;         ///< Stable ID (MAC for wireless, "ring" for the wired ring)
+    DeviceKind kind = DeviceKind::Strimer;
+    std::string model;
+    unsigned lanes = 1;     ///< LED rows (Strimer light guide pairs)
+    unsigned leds_per_lane = 0;
+    bool verified = true;   ///< LED count known to be right
+    bool wireless = true;
+    bool confirmed = false; ///< Last upload acknowledged
+    uint8_t device_type = 0;
+    unsigned LedCount() const { return lanes * leds_per_lane; }
+};
+
+/// One animation: frames of R,G,B bytes (LedCount() * 3 each), shown frame_ms apart, looping
+struct Content
+{
+    std::vector<std::vector<uint8_t>> frames;
+    unsigned frame_ms = 5000;
+    bool operator==(const Content&) const = default;
+};
+
+/// Which Lian Li USB devices Windows lists (nothing is opened to find out)
+struct Presence
+{
+    bool dongle = false; ///< the SL V3 wireless dongle pair (Strimer Wireless, wireless fans)
+    bool ring = false;   ///< the Universal Screen's wired LED ring
+    bool lcd = false;    ///< the Universal Screen's LCD
+};
+Presence Detect();
+
+class Manager
+{
+public:
+    /// `enabled` false: no USB device is opened or written to until SetEnabled(true)
+    explicit Manager(bool enabled = true);
+    ~Manager();
+    Manager(const Manager&) = delete;
+    Manager& operator=(const Manager&) = delete;
+
+    std::vector<DeviceInfo> GetDevices() const;
+    std::string GetStatus() const;
+    bool HasScreen() const;
+
+    /**
+     * Set what a device shows. Wireless devices store the whole loop and play it
+     * themselves, so animations cost no CPU or radio time once uploaded.
+     * The wired ring is streamed: set a single frame each time it changes.
+     */
+    void SetContent(const std::string& id, Content content);
+    /// Nothing more for this device (switched off): it keeps showing what it was last sent
+    void ClearContent(const std::string& id);
+    /// Universal Screen LCD backlight, 0-100
+    void SetScreenBrightness(int percent);
+    /**
+     * Picture for the Universal Screen LCD: a baseline JPEG, 480 wide by 1920 tall (the panel's
+     * own orientation), at most 512000 bytes. Sent once, and again whenever the panel is
+     * reopened. nullptr leaves the panel showing whatever it shows.
+     */
+    void SetScreenPicture(std::shared_ptr<const std::vector<uint8_t>> jpeg);
+    /// Pictures sent to the LCD so far (for diagnostics)
+    unsigned ScreenPicturesSent() const;
+    /// Release the devices (eg so L-Connect can be used for pairing)
+    void SetEnabled(bool enabled);
+    /// Each USB device on its own: one switched off is closed and never written to
+    void SetEnabled(bool dongle, bool ring, bool lcd);
+    /// Close the USB devices and open them again (after the PC resumed, or on Rescan): handles
+    /// left from before a suspend or a bus reset answer with errors or not at all
+    void Reconnect();
+    /// Something on USB came or went: make sure the ring and the LCD still answer, now, instead
+    /// of at the next periodic resend (a still picture is otherwise only checked every 30 s)
+    void Check();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+} // namespace lianli
+
+#endif // LIGHTING_LIANLI_HPP_

@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest something Lightswitch should do
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Support for a new device usually comes from OpenRGB. If your device is not in OpenRGB's list (https://openrgb.org/devices.html), please ask OpenRGB first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: Describe what you are trying to do, not only the feature you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could Lightswitch help?
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it today?
+      description: Another program, a workaround, or not at all.

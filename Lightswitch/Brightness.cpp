@@ -1,0 +1,867 @@
+#include "Brightness.hpp"
+
+#include "lighting/NvidiaDdc.hpp"
+#include "lighting/Log.hpp"
+#include "Theme.hpp"
+#include "WinBuild.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cwctype>
+
+#include <objbase.h>
+#include <oleauto.h>
+#include <wbemidl.h>
+#include <physicalmonitorenumerationapi.h>
+#include <lowlevelmonitorconfigurationapi.h>
+
+namespace brightness {
+
+using clock = std::chrono::steady_clock;
+
+// Minimal COM smart pointer
+template<typename T> class ComPtr
+{
+    T* p = nullptr;
+
+public:
+    ComPtr() = default;
+    ComPtr(const ComPtr&) = delete;
+    ComPtr& operator=(const ComPtr&) = delete;
+    ~ComPtr() { Reset(); }
+    void Reset()
+    {
+        if (p)
+            p->Release();
+        p = nullptr;
+    }
+    T** operator&()
+    {
+        Reset();
+        return &p;
+    }
+    T* operator->() const { return p; }
+    T* Get() const { return p; }
+    explicit operator bool() const { return p != nullptr; }
+};
+
+class Bstr
+{
+    BSTR str;
+
+public:
+    Bstr(const wchar_t* s) : str(SysAllocString(s)) { }
+    ~Bstr() { SysFreeString(str); }
+    Bstr(const Bstr&) = delete;
+    Bstr& operator=(const Bstr&) = delete;
+    operator BSTR() const { return str; }
+};
+
+class Variant
+{
+public:
+    VARIANT v;
+    Variant() { VariantInit(&v); }
+    ~Variant() { VariantClear(&v); }
+    Variant(const Variant&) = delete;
+    Variant& operator=(const Variant&) = delete;
+};
+
+static constexpr BYTE VCP_BRIGHTNESS = 0x10;
+// Minimum time between DDC/CI commands to the same monitor (per MCCS spec, 50ms)
+static constexpr auto ddc_command_interval = std::chrono::milliseconds(50);
+
+static std::wstring ToUpper(std::wstring s)
+{
+    for (auto& c : s)
+        c = static_cast<wchar_t>(std::towupper(c));
+    return s;
+}
+
+/* Turn a monitor device interface path ("\\?\DISPLAY#DEL41A3#5&1234&0&UID4353#{e6f07b5f-...}")
+ * into a device instance ID ("DISPLAY\DEL41A3\5&1234&0&UID4353"), as used for WMI instance names. */
+static std::wstring DevicePathToInstanceId(const std::wstring& path)
+{
+    std::wstring s = path;
+    if (s.starts_with(L"\\\\?\\"))
+        s = s.substr(4);
+    auto guid_pos = s.rfind(L"#{");
+    if (guid_pos != std::wstring::npos)
+        s = s.substr(0, guid_pos);
+    std::replace(s.begin(), s.end(), L'#', L'\\');
+    return ToUpper(s);
+}
+
+/* WMI instance names look like "DISPLAY\BOE0900\4&1234&0&UID8388688_0"; strip the "_0" suffix */
+static std::wstring WmiInstanceToInstanceId(const std::wstring& name)
+{
+    std::wstring s = name;
+    auto underscore = s.rfind(L'_');
+    if (underscore != std::wstring::npos && underscore > s.rfind(L'\\'))
+        s = s.substr(0, underscore);
+    return ToUpper(s);
+}
+
+struct Service::Worker
+{
+    struct Display
+    {
+        hdrctl::Screen info;
+        std::wstring key;
+
+        // DDC/CI
+        HANDLE physical_monitor = nullptr;
+        bool ddc_ok = false;
+        DWORD ddc_max = 100;
+        std::optional<int> ddc_percent; // Value read during detection
+        clock::time_point ddc_last_command;
+        /* Some monitors ignore DDC/CI brightness in HDR mode (eg Alienware QD-OLEDs in
+         * "HDR Peak 1000"): writes fail or don't stick. Then fall back to SDR white level. */
+        int ddc_hdr_failures = 0;
+        bool ddc_hdr_locked = false;
+        /* Windows' monitor API has failed on a monitor that answers the same DDC/CI request
+         * through the NVIDIA driver's I2C route (nvapi); then the raw route is used instead. */
+        bool ddc_via_nv = false;
+        nvddc::Display nv;
+        /* "SDR content brightness" is written with a request Windows doesn't document; where a
+         * build, driver or remote session refuses it, the display is shown as not adjustable
+         * (until the next detection) instead of a slider that snaps back. */
+        bool sdr_write_failed = false;
+
+        // WMI
+        std::wstring wmi_instance;
+
+        std::optional<int> percent;
+        float nits = 0;
+    };
+    std::vector<Display> displays;
+    std::vector<PHYSICAL_MONITOR> physical_monitors;
+
+    bool com_initialized = false;
+    bool wmi_connect_attempted = false;
+    ComPtr<IWbemServices> wmi;
+    ComPtr<IWbemClassObject> wmi_set_brightness_params;
+
+    Worker()
+    {
+        com_initialized = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+        if (com_initialized) {
+            // Ignore failure: may have been called already
+            CoInitializeSecurity(nullptr, -1, nullptr, nullptr, RPC_C_AUTHN_LEVEL_DEFAULT, RPC_C_IMP_LEVEL_IMPERSONATE,
+                                 nullptr, EOAC_NONE, nullptr);
+        }
+    }
+
+    ~Worker()
+    {
+        ReleasePhysicalMonitors();
+        wmi_set_brightness_params.Reset();
+        wmi.Reset();
+        if (com_initialized)
+            CoUninitialize();
+    }
+
+    void ReleasePhysicalMonitors()
+    {
+        if (!physical_monitors.empty())
+            DestroyPhysicalMonitors(static_cast<DWORD>(physical_monitors.size()), physical_monitors.data());
+        physical_monitors.clear();
+        for (auto& d : displays)
+            d.physical_monitor = nullptr;
+    }
+
+    //-----------------------------------------------------------------------
+    // WMI
+
+    bool ConnectWMI()
+    {
+        if (wmi)
+            return true;
+        if (wmi_connect_attempted || !com_initialized)
+            return false;
+        wmi_connect_attempted = true;
+
+        ComPtr<IWbemLocator> locator;
+        if (FAILED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator,
+                                    reinterpret_cast<void**>(&locator))))
+            return false;
+        Bstr ns(L"ROOT\\WMI");
+        if (FAILED(locator->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &wmi)))
+            return false;
+        CoSetProxyBlanket(wmi.Get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
+                          RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
+        return true;
+    }
+
+    // Query instance names and current brightness of all WMI-controllable displays
+    std::vector<std::pair<std::wstring, int>> QueryWMIBrightness()
+    {
+        std::vector<std::pair<std::wstring, int>> result;
+        if (!ConnectWMI())
+            return result;
+
+        ComPtr<IEnumWbemClassObject> enumerator;
+        Bstr wql(L"WQL");
+        Bstr query(L"SELECT InstanceName, CurrentBrightness, Active FROM WmiMonitorBrightness");
+        if (FAILED(wmi->ExecQuery(wql, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr,
+                                  &enumerator)))
+            return result;
+        CoSetProxyBlanket(enumerator.Get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
+                          RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
+
+        for (;;) {
+            ComPtr<IWbemClassObject> obj;
+            ULONG returned = 0;
+            if (enumerator->Next(5000, 1, &obj, &returned) != WBEM_S_NO_ERROR || returned == 0)
+                break;
+
+            Variant name, value, active;
+            if (FAILED(obj->Get(L"InstanceName", 0, &name.v, nullptr, nullptr)) || name.v.vt != VT_BSTR)
+                continue;
+            if (SUCCEEDED(obj->Get(L"Active", 0, &active.v, nullptr, nullptr)) && active.v.vt == VT_BOOL
+                && active.v.boolVal == VARIANT_FALSE)
+                continue;
+            if (FAILED(obj->Get(L"CurrentBrightness", 0, &value.v, nullptr, nullptr)))
+                continue;
+            if (FAILED(VariantChangeType(&value.v, &value.v, 0, VT_I4)))
+                continue;
+            result.emplace_back(name.v.bstrVal, static_cast<int>(value.v.lVal));
+        }
+        return result;
+    }
+
+    bool SetWMIBrightness(const std::wstring& instance, int percent)
+    {
+        if (!ConnectWMI())
+            return false;
+
+        if (!wmi_set_brightness_params) {
+            ComPtr<IWbemClassObject> cls;
+            Bstr cls_name(L"WmiMonitorBrightnessMethods");
+            if (FAILED(wmi->GetObject(cls_name, 0, nullptr, &cls, nullptr)))
+                return false;
+            ComPtr<IWbemClassObject> in_signature;
+            if (FAILED(cls->GetMethod(L"WmiSetBrightness", 0, &in_signature, nullptr)) || !in_signature)
+                return false;
+            if (FAILED(in_signature->SpawnInstance(0, &wmi_set_brightness_params)))
+                return false;
+        }
+
+        // Find the object path of the methods instance for this display
+        ComPtr<IEnumWbemClassObject> enumerator;
+        Bstr wql(L"WQL");
+        Bstr query(L"SELECT __PATH, InstanceName FROM WmiMonitorBrightnessMethods");
+        if (FAILED(wmi->ExecQuery(wql, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr,
+                                  &enumerator)))
+            return false;
+        CoSetProxyBlanket(enumerator.Get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
+                          RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
+
+        bool success = false;
+        for (;;) {
+            ComPtr<IWbemClassObject> obj;
+            ULONG returned = 0;
+            if (enumerator->Next(5000, 1, &obj, &returned) != WBEM_S_NO_ERROR || returned == 0)
+                break;
+            Variant name, path;
+            if (FAILED(obj->Get(L"InstanceName", 0, &name.v, nullptr, nullptr)) || name.v.vt != VT_BSTR)
+                continue;
+            if (_wcsicmp(name.v.bstrVal, instance.c_str()) != 0)
+                continue;
+            if (FAILED(obj->Get(L"__PATH", 0, &path.v, nullptr, nullptr)) || path.v.vt != VT_BSTR)
+                continue;
+
+            Variant timeout, brightness;
+            timeout.v.vt = VT_I4;
+            timeout.v.lVal = 0;
+            brightness.v.vt = VT_UI1;
+            brightness.v.bVal = static_cast<BYTE>(std::clamp(percent, 0, 100));
+            wmi_set_brightness_params->Put(L"Timeout", 0, &timeout.v, 0);
+            wmi_set_brightness_params->Put(L"Brightness", 0, &brightness.v, 0);
+            Bstr method(L"WmiSetBrightness");
+            success = SUCCEEDED(
+                wmi->ExecMethod(path.v.bstrVal, method, 0, nullptr, wmi_set_brightness_params.Get(), nullptr, nullptr));
+            break;
+        }
+        return success;
+    }
+
+    //-----------------------------------------------------------------------
+    // DDC/CI
+
+    void WaitDDC(Display& d)
+    {
+        auto next = d.ddc_last_command + ddc_command_interval;
+        auto now = clock::now();
+        if (now < next)
+            std::this_thread::sleep_for(next - now);
+    }
+
+    //-- Raw DDC/CI through the NVIDIA driver (MCCS "Get VCP Feature" / "Set VCP Feature")
+
+    static std::optional<std::pair<DWORD, DWORD>> NvReadVCP(const nvddc::Display& nv, int& status)
+    {
+        uint8_t msg[] = { 0x82, 0x01, VCP_BRIGHTNESS, 0x00 };
+        uint8_t chk = 0x6E ^ 0x51;
+        for (size_t i = 0; i + 1 < sizeof(msg); i++)
+            chk ^= msg[i];
+        msg[3] = chk;
+        status = nvddc::Write(nv, msg, sizeof(msg));
+        if (status != 0)
+            return std::nullopt;
+        std::this_thread::sleep_for(std::chrono::milliseconds(45));
+        uint8_t reply[12] = {};
+        status = nvddc::Read(nv, reply, sizeof(reply));
+        if (status != 0)
+            return std::nullopt;
+        // 6E 88 02 rc 10 type maxH maxL curH curL chk
+        if (reply[0] != 0x6E || reply[2] != 0x02 || reply[3] != 0x00 || reply[4] != VCP_BRIGHTNESS)
+            return std::nullopt;
+        DWORD maximum = DWORD(reply[6]) << 8 | reply[7], current = DWORD(reply[8]) << 8 | reply[9];
+        if (maximum == 0)
+            return std::nullopt;
+        return std::make_pair(current, maximum);
+    }
+
+    static bool NvWriteVCP(const nvddc::Display& nv, DWORD value)
+    {
+        uint8_t msg[] = { 0x84, 0x03, VCP_BRIGHTNESS, uint8_t(value >> 8), uint8_t(value), 0x00 };
+        uint8_t chk = 0x6E ^ 0x51;
+        for (size_t i = 0; i + 1 < sizeof(msg); i++)
+            chk ^= msg[i];
+        msg[5] = chk;
+        return nvddc::Write(nv, msg, sizeof(msg)) == 0;
+    }
+
+    /* Windows' route failed: is the monitor reachable over the GPU driver's I2C? (NVIDIA only)
+     * NVIDIA's list is matched by the EDID name. Two monitors of the same model have the same
+     * name, so then the EDID's PnP id must match this display's device path as well, and an
+     * output another display already uses is never taken twice. Still more than one: no guess. */
+    bool TryNvRoute(Display& d)
+    {
+        if (!nvddc::Available())
+            return false;
+        std::vector<nvddc::Display> candidates;
+        for (const auto& disp : nvddc::List()) {
+            if (!disp.active || disp.name.empty() || disp.name != d.info.name)
+                continue;
+            bool taken = std::any_of(displays.begin(), displays.end(), [&](const Display& o) {
+                return &o != &d && o.ddc_via_nv && o.nv.gpu == disp.gpu && o.nv.output == disp.output;
+            });
+            if (!taken)
+                candidates.push_back(disp);
+        }
+        if (candidates.size() > 1) {
+            std::vector<nvddc::Display> same_id;
+            std::wstring path = ToUpper(d.info.monitor_device_path);
+            for (const auto& disp : candidates) {
+                std::wstring pnp(disp.edid_id.begin(), disp.edid_id.end());
+                if (!pnp.empty() && path.find(L"#" + ToUpper(pnp) + L"#") != std::wstring::npos)
+                    same_id.push_back(disp);
+            }
+            if (same_id.size() != 1) {
+                hdrlog::Write("Brightness: %ls: %zu NVIDIA outputs with this name; not guessing which", d.info.name.c_str(),
+                              candidates.size());
+                return false;
+            }
+            candidates = std::move(same_id);
+        }
+        for (const auto& disp : candidates) {
+            int status = 0;
+            auto value = NvReadVCP(disp, status);
+            if (!value) {
+                hdrlog::Write("Brightness: %ls doesn't answer over the NVIDIA I2C route either (status %d)", d.info.name.c_str(),
+                              status);
+                return false;
+            }
+            d.nv = disp;
+            d.ddc_via_nv = true;
+            d.ddc_ok = true;
+            d.ddc_max = value->second;
+            d.ddc_percent = DDCToPercent(value->first, value->second);
+            hdrlog::Write("Brightness: %ls answers DDC/CI over the NVIDIA I2C route (%d of %lu); using that", d.info.name.c_str(),
+                          *d.ddc_percent, d.ddc_max);
+            return true;
+        }
+        return false;
+    }
+
+    std::optional<std::pair<DWORD, DWORD>> ReadDDC(Display& d, DWORD* last_error = nullptr)
+    {
+        if (d.ddc_via_nv) {
+            for (int attempt = 0; attempt < 3; attempt++) {
+                WaitDDC(d);
+                int status = 0;
+                auto value = NvReadVCP(d.nv, status);
+                d.ddc_last_command = clock::now();
+                if (value)
+                    return value;
+            }
+            return std::nullopt;
+        }
+        if (!d.physical_monitor)
+            return std::nullopt;
+        // DDC/CI is notoriously flaky; retry a few times
+        for (int attempt = 0; attempt < 3; attempt++) {
+            WaitDDC(d);
+            DWORD current = 0, maximum = 0;
+            SetLastError(0);
+            BOOL ok = GetVCPFeatureAndVCPFeatureReply(d.physical_monitor, VCP_BRIGHTNESS, nullptr, &current, &maximum);
+            if (!ok && last_error)
+                *last_error = GetLastError();
+            d.ddc_last_command = clock::now();
+            if (ok && maximum > 0)
+                return std::make_pair(current, maximum);
+        }
+        return std::nullopt;
+    }
+
+    bool WriteDDC(Display& d, int percent)
+    {
+        DWORD value = static_cast<DWORD>(std::lround(std::clamp(percent, 0, 100) * d.ddc_max / 100.0));
+        if (d.ddc_via_nv) {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                WaitDDC(d);
+                bool ok = NvWriteVCP(d.nv, value);
+                d.ddc_last_command = clock::now();
+                if (ok)
+                    return true;
+            }
+            return false;
+        }
+        if (!d.physical_monitor)
+            return false;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            WaitDDC(d);
+            BOOL ok = SetVCPFeature(d.physical_monitor, VCP_BRIGHTNESS, value);
+            d.ddc_last_command = clock::now();
+            if (ok)
+                return true;
+        }
+        return false;
+    }
+
+    static int DDCToPercent(DWORD current, DWORD maximum)
+    {
+        return std::clamp(static_cast<int>(std::lround(current * 100.0 / maximum)), 0, 100);
+    }
+
+    //-----------------------------------------------------------------------
+
+    /// An external monitor without any brightness route after the last detection (monitors
+    /// coming out of standby, or still handshaking at logon, often answer a little later)
+    bool ddc_missing = false;
+
+    void Detect()
+    {
+        // Keep previously known values, so the UI doesn't flicker
+        std::map<std::wstring, std::optional<int>> old_percent;
+        for (const auto& d : displays)
+            old_percent[d.key] = d.percent;
+
+        ReleasePhysicalMonitors();
+        displays.clear();
+        ddc_missing = false;
+
+        for (auto& info : hdrctl::ListScreens()) {
+            Display d;
+            d.key = !info.monitor_device_path.empty()
+                ? info.monitor_device_path
+                : info.gdi_device_name + L"/" + std::to_wstring(info.id.target_id);
+            d.info = std::move(info);
+            if (auto it = old_percent.find(d.key); it != old_percent.end())
+                d.percent = it->second;
+            displays.push_back(std::move(d));
+        }
+
+        // Physical monitors for DDC/CI, keyed by GDI device name
+        struct EnumContext
+        {
+            Worker* self;
+            std::map<std::wstring, std::vector<HANDLE>> physical_by_device;
+        } ctx { this, {} };
+        EnumDisplayMonitors(
+            nullptr, nullptr,
+            [](HMONITOR monitor, HDC, LPRECT, LPARAM param) -> BOOL {
+                auto* ctx = reinterpret_cast<EnumContext*>(param);
+                MONITORINFOEXW mi = {};
+                mi.cbSize = sizeof(mi);
+                if (!GetMonitorInfoW(monitor, &mi))
+                    return TRUE;
+                DWORD num = 0;
+                if (!GetNumberOfPhysicalMonitorsFromHMONITOR(monitor, &num) || num == 0)
+                    return TRUE;
+                std::vector<PHYSICAL_MONITOR> pm(num);
+                if (!GetPhysicalMonitorsFromHMONITOR(monitor, num, pm.data()))
+                    return TRUE;
+                auto& handles = ctx->physical_by_device[ToUpper(mi.szDevice)];
+                for (const auto& m : pm) {
+                    ctx->self->physical_monitors.push_back(m);
+                    handles.push_back(m.hPhysicalMonitor);
+                }
+                return TRUE;
+            },
+            reinterpret_cast<LPARAM>(&ctx));
+        auto& physical_by_device = ctx.physical_by_device;
+
+        for (auto& d : displays) {
+            if (d.info.internal)
+                continue; // Built-in panels don't do DDC/CI
+            auto it = physical_by_device.find(ToUpper(d.info.gdi_device_name));
+            if (it == physical_by_device.end() || it->second.empty())
+                continue;
+            d.physical_monitor = it->second.front();
+            it->second.erase(it->second.begin());
+
+            DWORD error = 0;
+            auto started = clock::now();
+            if (auto value = ReadDDC(d, &error)) {
+                d.ddc_ok = true;
+                d.ddc_max = value->second;
+                d.ddc_percent = DDCToPercent(value->first, value->second);
+            }
+            auto took = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - started).count();
+            if (d.ddc_ok)
+                hdrlog::Write("Brightness: %ls hdr=%d DDC/CI ok (%d of %lu)", d.info.name.c_str(),
+                              int(d.info.state == hdrctl::State::On), *d.ddc_percent, d.ddc_max);
+            else
+                hdrlog::Write("Brightness: %ls hdr=%d DDC/CI not available through Windows (error %lu after %lld ms%s)",
+                              d.info.name.c_str(), int(d.info.state == hdrctl::State::On), error, static_cast<long long>(took),
+                              d.physical_monitor ? "" : "; GetPhysicalMonitorsFromHMONITOR gave a null handle for it");
+            if (!d.ddc_ok)
+                TryNvRoute(d);
+            if (!d.ddc_ok)
+                ddc_missing = true;
+        }
+
+        // WMI brightness (built-in displays)
+        auto wmi_values = QueryWMIBrightness();
+        std::vector<bool> wmi_used(wmi_values.size());
+        for (auto& d : displays) {
+            auto instance_id = DevicePathToInstanceId(d.info.monitor_device_path);
+            for (size_t i = 0; i < wmi_values.size(); i++) {
+                if (!wmi_used[i] && WmiInstanceToInstanceId(wmi_values[i].first) == instance_id) {
+                    d.wmi_instance = wmi_values[i].first;
+                    wmi_used[i] = true;
+                    break;
+                }
+            }
+        }
+        // Fallback: if the instance names couldn't be matched, assume they belong to built-in displays
+        for (auto& d : displays) {
+            if (!d.info.internal || !d.wmi_instance.empty())
+                continue;
+            for (size_t i = 0; i < wmi_values.size(); i++) {
+                if (!wmi_used[i]) {
+                    d.wmi_instance = wmi_values[i].first;
+                    wmi_used[i] = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    Method GetMethod(const Display& d, HDRBrightnessMode hdr_mode) const
+    {
+        if (!d.wmi_instance.empty())
+            return Method::WMI;
+        if (d.info.state == hdrctl::State::On) {
+            if (hdr_mode == HDRBrightnessMode::Backlight && d.ddc_ok && !d.ddc_hdr_locked)
+                return Method::DDC;
+            return d.sdr_write_failed ? Method::None : Method::SdrWhite;
+        }
+        if (d.ddc_ok)
+            return Method::DDC;
+        return Method::None;
+    }
+
+    void ReadAll(HDRBrightnessMode hdr_mode)
+    {
+        struct ClearProbed
+        {
+            std::vector<Display>& displays;
+            ~ClearProbed()
+            {
+                for (auto& d : displays)
+                    d.ddc_percent.reset();
+            }
+        } clear_probed { displays };
+
+        std::vector<std::pair<std::wstring, int>> wmi_values;
+        bool wmi_queried = false;
+
+        for (auto& d : displays) {
+            switch (GetMethod(d, hdr_mode)) {
+            case Method::None:
+                d.percent.reset();
+                break;
+            case Method::WMI:
+                if (!wmi_queried) {
+                    wmi_values = QueryWMIBrightness();
+                    wmi_queried = true;
+                }
+                for (const auto& [name, value] : wmi_values) {
+                    if (name == d.wmi_instance)
+                        d.percent = std::clamp(value, 0, 100);
+                }
+                break;
+            case Method::DDC:
+                if (d.ddc_percent) {
+                    // Just read during detection
+                    d.percent = d.ddc_percent;
+                } else if (auto value = ReadDDC(d)) {
+                    d.ddc_max = value->second;
+                    d.percent = DDCToPercent(value->first, value->second);
+                }
+                break;
+            case Method::SdrWhite:
+                if (auto nits = hdrctl::ReadSdrWhite(d.info.id)) {
+                    d.nits = *nits;
+                    d.percent = std::clamp(static_cast<int>(std::lround((*nits - hdrctl::kSdrWhiteMinNits) * 100.f
+                                                                         / (hdrctl::kSdrWhiteMaxNits - hdrctl::kSdrWhiteMinNits))),
+                                           0, 100);
+                }
+                break;
+            }
+        }
+    }
+
+    bool Apply(const std::wstring& key, int percent, HDRBrightnessMode hdr_mode)
+    {
+        percent = std::clamp(percent, 0, 100);
+        for (auto& d : displays) {
+            if (d.key != key)
+                continue;
+            bool ok = false;
+            switch (GetMethod(d, hdr_mode)) {
+            case Method::None:
+                break;
+            case Method::WMI:
+                ok = SetWMIBrightness(d.wmi_instance, percent);
+                break;
+            case Method::DDC:
+                ok = WriteDDC(d, percent);
+                if (d.info.state == hdrctl::State::On) {
+                    // Check the monitor actually took the value
+                    auto back = ok ? ReadDDC(d) : std::nullopt;
+                    int got = back ? DDCToPercent(back->first, back->second) : -1;
+                    bool stuck = !ok || (back && std::abs(got - percent) > 2);
+                    if (stuck) {
+                        hdrlog::Write("Brightness: %ls DDC/CI in HDR: wrote %d%%, %s %d%%", d.info.name.c_str(), percent,
+                                      ok ? "read back" : "write failed, last", got);
+                        if (++d.ddc_hdr_failures >= 2) {
+                            d.ddc_hdr_locked = true;
+                            hdrlog::Write("Brightness: %ls ignores DDC/CI brightness in HDR mode, using SDR content brightness",
+                                          d.info.name.c_str());
+                            if (auto nits = hdrctl::ReadSdrWhite(d.info.id))
+                                d.nits = *nits;
+                            return Apply(key, percent, hdr_mode);
+                        }
+                        ok = false;
+                    } else {
+                        d.ddc_hdr_failures = 0;
+                    }
+                }
+                break;
+            case Method::SdrWhite:
+                {
+                    float nits = hdrctl::kSdrWhiteMinNits + percent * (hdrctl::kSdrWhiteMaxNits - hdrctl::kSdrWhiteMinNits) / 100.f;
+                    ok = hdrctl::WriteSdrWhite(d.info.id, nits);
+                    if (ok) {
+                        d.nits = nits;
+                    } else if (!d.sdr_write_failed) {
+                        d.sdr_write_failed = true;
+                        hdrlog::Write("Brightness: %ls: Windows refused the SDR content brightness request (build %lu); "
+                                      "shown as not adjustable",
+                                      d.info.name.c_str(), winbuild::Current());
+                    }
+                }
+                break;
+            }
+            if (ok)
+                d.percent = percent;
+            return ok;
+        }
+        return false;
+    }
+
+    std::vector<DisplayState> BuildState(HDRBrightnessMode hdr_mode) const
+    {
+        std::vector<DisplayState> result;
+        for (const auto& d : displays) {
+            DisplayState s;
+            s.key = d.key;
+            s.name = d.info.name;
+            s.internal = d.info.internal;
+            s.hdr_state = d.info.state;
+            s.method = GetMethod(d, hdr_mode);
+            s.percent = s.method != Method::None ? d.percent : std::nullopt;
+            s.nits = d.nits;
+            result.push_back(std::move(s));
+        }
+        return result;
+    }
+};
+
+Service::Service(HWND notify_wnd, UINT notify_msg)
+    : notify_wnd(notify_wnd), notify_msg(notify_msg), hdr_mode(settings::GetHDRBrightnessMode())
+{
+    thread = std::thread([this]() { ThreadFunc(); });
+}
+
+Service::~Service()
+{
+    {
+        std::lock_guard lock(mutex);
+        quit = true;
+    }
+    cond.notify_all();
+    if (thread.joinable())
+        thread.join();
+}
+
+void Service::Refresh(bool redetect)
+{
+    {
+        std::lock_guard lock(mutex);
+        want_refresh = true;
+        want_redetect |= redetect;
+    }
+    cond.notify_all();
+}
+
+void Service::SetBrightness(const std::wstring& key, int percent)
+{
+    {
+        std::lock_guard lock(mutex);
+        pending[key] = percent;
+        // Optimistically update the state, so readers see the new value right away
+        for (auto& s : state) {
+            if (s.key == key && s.method != Method::None)
+                s.percent = percent;
+        }
+    }
+    cond.notify_all();
+}
+
+void Service::SetBrightnessAll(int percent)
+{
+    {
+        std::lock_guard lock(mutex);
+        pending.clear();
+        pending_all = percent;
+        for (auto& s : state) {
+            if (s.method != Method::None)
+                s.percent = percent;
+        }
+    }
+    cond.notify_all();
+}
+
+void Service::SetHDRMode(HDRBrightnessMode mode)
+{
+    {
+        std::lock_guard lock(mutex);
+        hdr_mode = mode;
+        want_refresh = true;
+    }
+    cond.notify_all();
+}
+
+std::vector<DisplayState> Service::GetState() const
+{
+    std::lock_guard lock(mutex);
+    return state;
+}
+
+bool Service::IsReady() const
+{
+    std::lock_guard lock(mutex);
+    return ready;
+}
+
+void Service::PublishState(std::vector<DisplayState> new_state)
+{
+    {
+        std::lock_guard lock(mutex);
+        // Values that are still pending take precedence over what was read from the hardware
+        for (auto& s : new_state) {
+            if (auto it = pending.find(s.key); it != pending.end() && s.method != Method::None)
+                s.percent = it->second;
+            else if (pending_all && s.method != Method::None)
+                s.percent = *pending_all;
+        }
+        state = std::move(new_state);
+        ready = true;
+    }
+    PostMessageW(notify_wnd, notify_msg, 0, 0);
+}
+
+void Service::ThreadFunc()
+{
+    SetThreadDescription(GetCurrentThread(), L"Lightswitch brightness");
+    worker = std::make_unique<Worker>();
+
+    // A monitor that had no brightness route gets another look a little later (twice per
+    // requested detection)
+    int late_retries = 0;
+    std::optional<clock::time_point> retry_at;
+
+    for (;;) {
+        std::unique_lock lock(mutex);
+        auto wake = [this]() { return quit || want_redetect || want_refresh || !pending.empty() || pending_all; };
+        bool from_retry = false;
+        if (retry_at) {
+            if (!cond.wait_until(lock, *retry_at, wake)) {
+                retry_at.reset();
+                want_redetect = true;
+                from_retry = true;
+                hdrlog::Write("Brightness: looking again for a monitor that had no brightness control");
+            }
+        } else {
+            cond.wait(lock, wake);
+        }
+        if (quit)
+            break;
+        if (want_redetect && !from_retry)
+            late_retries = 2; // a requested detection: allow the late looks again
+
+        bool redetect = std::exchange(want_redetect, false);
+        bool refresh = std::exchange(want_refresh, false);
+        auto sets = std::move(pending);
+        pending.clear();
+        auto set_all = std::exchange(pending_all, std::nullopt);
+        auto mode = hdr_mode;
+        lock.unlock();
+
+        if (redetect) {
+            worker->Detect();
+            refresh = true;
+            if (worker->ddc_missing && late_retries > 0) {
+                late_retries--;
+                retry_at = clock::now() + std::chrono::seconds(late_retries == 1 ? 8 : 30);
+            } else {
+                retry_at.reset();
+            }
+        }
+        if (refresh)
+            worker->ReadAll(mode);
+        if (set_all) {
+            for (const auto& d : worker->displays)
+                sets[d.key] = *set_all;
+        }
+        for (const auto& [key, percent] : sets) {
+            worker->Apply(key, percent, mode);
+            // Publish after each change, gives quicker feedback with multiple slow displays
+            if (sets.size() > 1)
+                PublishState(worker->BuildState(mode));
+        }
+
+        PublishState(worker->BuildState(mode));
+    }
+
+    worker.reset();
+}
+
+} // namespace brightness

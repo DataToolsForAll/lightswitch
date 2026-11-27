@@ -1,0 +1,236 @@
+# How Lightswitch uses administrator rights
+
+Lightswitch talks to hardware, so it is fair to ask what it can do on your PC. This page says
+what runs with which rights and why, what the program writes and where, and what it connects
+to. To report a security problem, see [SECURITY.md](../SECURITY.md).
+
+## The short version
+
+- `Lightswitch.exe` (the tray program) and `lsw.exe` (the command-line tool) **never run with
+  administrator rights**. Their manifests ask for none (`asInvoker`), and if you start
+  `Lightswitch.exe` with "Run as administrator", it starts itself again as you and leaves.
+- The only feature that needs administrator rights is **Memory temperatures**. It is not done by
+  the tray program but by a small separate helper, `lsw-sensors.exe`, which only reads the
+  memory modules' temperature sensors and publishes the numbers. It is off by default, is only
+  in the installed version, and asks for rights once (one UAC prompt) when you switch it on or
+  off.
+- Lightswitch makes no internet connections. It connects only to OpenRGB on this PC
+  (127.0.0.1). The only download it can start is an OpenRGB install that you confirm, which
+  Windows' package manager (winget) does.
+- Nothing is sent to a lighting device until you switch that device on.
+
+## Why the tray program never has the rights
+
+A tray program reads a lot that any program you run can change: your settings in the registry,
+your environment, the pictures you choose for the Universal Screen, and whatever answers on
+OpenRGB's local port. If such a program ran as administrator, any bug in any of that reading
+would hand administrator rights to whatever wrote it, at every sign-in. So the tray program does
+everything as you, and the one job that needs more is done by a helper that reads nothing of
+the kind.
+
+## What runs with which rights
+
+| What | Rights | Why |
+|---|---|---|
+| `Lightswitch.exe` | Yours, always | HDR, brightness, lighting and the stats page need no more |
+| `lsw.exe` | Yours | Switching HDR needs no more |
+| `lsw-sensors.exe run` | SYSTEM, started by the scheduled task "Lightswitch memory sensors" | Reading the memory modules' sensors goes through PawnIO, which accepts only administrators |
+| `lsw-sensors.exe install` / `uninstall` | Administrator, one UAC prompt, when you tick or untick **Memory temperatures** | Creating or deleting a machine-wide scheduled task needs it |
+| The installer and the uninstaller | Administrator (one UAC prompt) | They write to Program Files and to the machine's list of installed programs |
+| "Restart OpenRGB", when OpenRGB runs as a Windows service | Administrator, one UAC prompt each time you press it | Stopping and starting a service needs it |
+
+### Memory temperatures: the helper
+
+Shown on the stats page of the Lian Li Universal Screen. The DDR5 memory modules carry
+temperature sensors on the SMBus; they are read through [PawnIO](https://pawnio.eu), a
+separately installed driver, with OpenRGB's SMBus module for AMD chipsets (`SmbusPIIX4.bin`).
+
+**Switching it on.** Tick **Memory temperatures** in the menu. Lightswitch first checks that
+`lsw-sensors.exe` and every folder above it can be changed by administrators only (see "The
+permission check" below), then starts `lsw-sensors.exe install` by the final path that check
+resolved and judged (never by a path built again afterwards, so a link the tray was started
+through cannot be pointed elsewhere before the prompt), through one UAC prompt, with nothing
+else on the command line. The helper checks the same again and then:
+
+- registers the scheduled task **Lightswitch memory sensors** (root folder of the Task
+  Scheduler): run as SYSTEM, highest run level, started at any user's sign-in, no time limit, not
+  stopped on battery, one copy at a time, running `"<install folder>\lsw-sensors.exe" run` with
+  the System32 folder as its working folder;
+- writes `HKLM\SOFTWARE\Lightswitch`, `MemorySensors` = 1 (only administrators can write there;
+  the tray reads it to show the tick);
+- starts the task at once, so the temperatures appear within a few seconds.
+
+**Switching it off.** Untick it. One UAC prompt for `lsw-sensors.exe uninstall`, which stops the
+task, waits up to five seconds for the helper to end, deletes the task and deletes the HKLM value.
+
+**Where the choice lives.** Only in that task and that HKLM value. Nothing in your user
+registry or your files can switch it on.
+
+**What the helper does, all of it.** Once it runs, it loads PawnIO's library from
+`%ProgramFiles%\PawnIO\PawnIOLib.dll` and the SMBus module from its own folder or from
+`%ProgramFiles%\OpenRGB\`, each only after the permission check has passed for that file, and
+by the final path the check judged (`%ProgramFiles%` read from the machine's registry, not from
+the environment). Every five
+seconds it takes the SMBus lock that every sensor program on Windows shares
+(`Global\Access_SMBUS.HTP.Method`; an abandoned lock counts as taken; it always releases it; it
+never touches the bus without it), reads each module's temperature, and publishes the numbers.
+
+**What the helper does not do.** It reads nothing from any user's registry or environment and no
+file from a folder users can write to. It takes no input: its command line is one of three fixed
+words (`run`, `install`, `uninstall`), and anything else is refused. It writes no files, opens
+no window, and makes no network connection. It loads system libraries from System32 only
+(`SetDefaultDllDirectories` before anything else; its imports are Windows' own known libraries).
+COM is used only by `install` and `uninstall`, for the Task Scheduler; `run` loads no COM, no
+shell and nothing from a user profile.
+
+**What it publishes.** A block of 64 bytes in the memory section `Block` inside a private
+namespace (`Lightswitch.MemorySensors`) whose boundary holds the SYSTEM account. Windows lets
+only a process running as SYSTEM create that namespace, so no other account can take its names
+first and keep the helper from starting. One copy runs at a time: the helper holds a mutex in
+the namespace for as long as it runs, which no user may open. When a new copy finds the namespace
+left by a copy that was stopped (a reader may still hold it), it can take that mutex, knows the
+old copy is gone, destroys the old namespace and makes a new one.
+Signed-in users may only look names up in the namespace, and the section can be written by
+SYSTEM and Administrators and only read by signed-in users. The block holds a version, the number of modules,
+each module's temperature in tenths of a degree, the time of the reading and a status. The
+layout is in [`common/MemorySensors.h`](../common/MemorySensors.h). The tray program treats it as
+untrusted: it checks that the section belongs to SYSTEM or Administrators and checks every field
+(version, size, count, value ranges, age) before it shows a number.
+
+**Without it.** The portable version has no helper: its menu item is greyed out and says so.
+Without PawnIO, or on a PC whose memory has no such sensors, the stats page shows "--".
+
+**The Universal Screen's USB recovery.** When the screen's USB hub comes up broken after a power
+cut, resetting its USB port would bring it back, but that needs administrator rights. The helper
+does not do it (it would have to act on a device chosen at the time, and it takes no input).
+Lightswitch recognises the problem, writes it to the log, and you unplug and replug the
+screen's USB cable.
+
+### The permission check
+
+Wherever Lightswitch decides that a file "only administrators can change", it decides from the
+permissions Windows enforces, not from the path. It opens the file, asks Windows for its final
+path (which resolves junctions, links, short names and `..`), then opens the file and every
+folder above it up to the drive root by that final path, without following links, and reads
+their owners and access lists. The file passes only if:
+
+- it is on a local fixed drive, has a single name (no hard links), and no folder on the way is a
+  link or mount point;
+- every owner is SYSTEM, Administrators or TrustedInstaller;
+- no other account may change the file, add or delete anything in the folder that holds it, or
+  delete, rename or change the permissions of any folder above it.
+
+(Being allowed to create a new folder in a folder above, as every signed-in user may in `C:\`,
+does not count: it cannot replace anything on the path.) The tray program runs this check on
+`lsw-sensors.exe` before it shows the UAC prompt, and the helper runs it on itself before
+`install` and before `run`, and on PawnIO's files before it loads them. The code is in
+[`common/PathTrust.cpp`](../common/PathTrust.cpp).
+
+The installer sets the install folder's access list explicitly (owner Administrators; SYSTEM and
+Administrators full control; Users and app packages read and run), so the check passes there
+even when the folder above was looser.
+
+### Started with "Run as administrator"
+
+`Lightswitch.exe` checks its rights before anything else. Started elevated, it asks Explorer
+(which runs as you) to start it again, passing on at most `--autostart`, and leaves. If Explorer
+itself runs with administrator rights (User Account Control switched off), it shows one message
+and leaves. The diagnostics modes (`--selftest`, `--render-*`) started elevated show the same
+message.
+
+## What it starts
+
+| Program | When | How |
+|---|---|---|
+| `OpenRGB.exe --server` | Lighting is on, OpenRGB is installed under Program Files and no OpenRGB server is running | As you, with no window. Stopped when Lightswitch quits. An OpenRGB found anywhere else is never started |
+| `winget install --id OpenRGB.OpenRGB -e --source winget` | You press **Install OpenRGB** and confirm | As you, in its own console window, by its full path. winget asks for its own rights and terms |
+| Your web browser, at https://openrgb.org | Instead of winget, when winget is not installed | Through Windows' default browser, as you |
+| `sc.exe`, `taskkill.exe` and `timeout.exe` in `cmd.exe` | You press **Restart OpenRGB** and OpenRGB runs as a service | Each by its full path in the Windows System32 folder, with fixed arguments, after a UAC prompt |
+| `lsw-sensors.exe install` or `uninstall` | You tick or untick **Memory temperatures** | By the final path the permission check judged (in the install folder, links resolved), through a UAC prompt |
+| Windows Settings pages (Display, Dynamic Lighting) | You click the button for them | As you |
+
+## What it connects to
+
+- **OpenRGB's server on this PC:** TCP to 127.0.0.1, port 6742. Lightswitch announces itself as
+  "Lightswitch", reads the device list and sends modes and colours to the devices you switched
+  on. Anything on that port is treated as untrusted: packet sizes, string lengths and the
+  numbers of devices, zones, modes, colours and LEDs are capped, every read has a deadline, and
+  a server that sends too much is disconnected rather than allowed to exhaust memory.
+- Nothing else. There is no update check, no telemetry and no crash upload.
+
+The OpenRGB install that you can start from the Lighting page is done by winget, which
+downloads from its own sources.
+
+## What it writes, and where
+
+### Files
+
+| Where | What |
+|---|---|
+| `%LOCALAPPDATA%\Lightswitch\Lightswitch.log` | The diagnostics log. It starts over when it passes about 2 MB. Every line passes through the same filter as the self-test report, so it holds no account SID, MAC address, serial number, user, computer or profile folder name |
+| `%LOCALAPPDATA%\Lightswitch\lcd-session.txt` | A small note about the Universal Screen's LCD connection |
+| `%LOCALAPPDATA%\Lightswitch\selftest.txt` and `selftest-*.png` | Only when you run `--selftest` (or into the folder you name) |
+| A file or folder you name | Only for `--render-stats` and `--render-flyout` |
+
+The log, the LCD note and the self-test report are opened in a way that does not follow links
+planted in the folder. Lightswitch writes nothing to its install folder. The helper writes no
+files at all.
+
+Lightswitch also reads, but never writes, `%APPDATA%\Lightswitch\keys\AW2725QF.bin`, a file you
+may place there yourself (see [DEVICES.md](DEVICES.md)).
+
+### Registry
+
+| Where | Written by | What |
+|---|---|---|
+| `HKCU\Software\Lightswitch` | Lightswitch, as you | All settings: brightness options, the guide, and under `Lighting` the switches, colours, presets and Universal Screen options. Only the device and zone switches you set are stored, at most 4096 of each, whatever an OpenRGB server reports |
+| `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Lightswitch` | Lightswitch, as you | Sign-in start, when you turn it on (`"<path>\Lightswitch.exe" --autostart`) |
+| `HKLM\SOFTWARE\Lightswitch`, value `MemorySensors` | `lsw-sensors.exe install` (removed by `uninstall`) | 1 while Memory temperatures are on |
+| Task Scheduler, `\Lightswitch memory sensors` | `lsw-sensors.exe install` (removed by `uninstall`) | Starts the helper at sign-in (see above) |
+| `HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Lightswitch` | The installer | The entry in Settings > Apps |
+
+Sign-in start is always the plain per-user Run entry, without administrator rights.
+
+### Devices
+
+- A device is written to only after Lightswitch has identified it and you have switched it on
+  (the master switch, the device and the zone must all be on). Listing devices only reads.
+- Razer brightness is set without saving it to the device. Lightswitch never asks OpenRGB to save
+  a mode to a device.
+- Alienware monitors and Lian Li wireless devices keep the last colours they were sent until
+  their own software sets them again.
+- When you switch a device off, or quit, each device is handed back to its own software.
+
+## Install and uninstall
+
+- The installer installs for all users, only into its own folder directly inside a Program Files
+  folder (the path is made full, must not contain `..` and must not be a link; never Program
+  Files itself or a folder deeper down). The folder must be new, or the installed version's
+  folder as recorded in HKLM: a folder that already exists for another reason is refused. It then
+  sets the folder's access list explicitly, as described above, and records the folder in HKLM
+  as soon as that has worked, so an install that stops halfway can be run again into it.
+- An upgrade stays in the installed version's folder; the folder page is not shown then.
+- On an upgrade with Memory temperatures on, it stops and removes the helper's task before
+  replacing the files and installs it again afterwards; whether it was on is read from HKLM. The
+  old helper is run only from the installed version's folder, never from any other folder.
+  Nothing per-user decides anything the installer does.
+- At the end, it starts Lightswitch through Explorer, so the program runs as you, not with the
+  installer's rights.
+- The uninstaller asks a running Lightswitch to quit (it hands devices back first), runs
+  `lsw-sensors.exe uninstall`, removes the sign-in entry of the account that runs the uninstaller
+  when it starts this installation, and removes the program files, the shortcuts and the entry in
+  Settings > Apps. A program file still in use, and the folder with it, is removed at the next
+  restart.
+- **The uninstaller does not delete your settings or the log.** It runs with administrator
+  rights, and an administrator's program deleting files in a folder you can write to can be
+  tricked into deleting something else. It tells you where they are: the registry key
+  `HKEY_CURRENT_USER\Software\Lightswitch` and the folder `%LOCALAPPDATA%\Lightswitch`, for
+  each account that used Lightswitch. Delete them yourself if you want them gone. Other
+  accounts' sign-in entries are left too (they point at a program that is no longer there and do
+  nothing).
+- The portable zip installs nothing and contains no helper. Delete the folder to remove it; the
+  settings in `HKCU\Software\Lightswitch` and the log folder stay until you delete them.
+
+## Unsigned files
+
+See [UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md).

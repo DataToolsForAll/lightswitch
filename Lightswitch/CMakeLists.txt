@@ -1,0 +1,80 @@
+add_executable(Lightswitch
+               Main.cpp
+               App.hpp
+               App.cpp
+               HdrWatch.hpp
+               HdrWatch.cpp
+               Tray.hpp
+               Tray.cpp
+               Resources.rc
+               ResourceIds.h
+               Lightswitch.manifest
+               Brightness.hpp
+               Brightness.cpp
+               Flyout.hpp
+               Flyout.cpp
+               FlyoutUI.hpp
+               LightingPanel.hpp
+               LightingPanel.cpp
+               LightingSetup.hpp
+               LightingSetup.cpp
+               Presets.hpp
+               Presets.cpp
+               ScreenBackground.hpp
+               ScreenBackground.cpp
+               SelfTest.hpp
+               SelfTest.cpp
+               Scrub.hpp
+               Scrub.cpp
+               Settings.hpp
+               Modal.hpp
+               Settings.cpp
+               ShellRun.hpp
+               ShellRun.cpp
+               Theme.hpp
+               Theme.cpp
+               lighting/Lighting.hpp
+               lighting/Lighting.cpp
+               lighting/Environment.hpp
+               lighting/Environment.cpp
+               lighting/RazerDock.hpp
+               lighting/RazerDock.cpp
+               lighting/LampArray.hpp
+               lighting/LampArray.cpp
+               lighting/AlienwareMonitor.hpp
+               lighting/AlienwareMonitor.cpp
+               lighting/AlienwareKey.hpp
+               lighting/AlienwareKey.cpp
+               lighting/NvidiaDdc.hpp
+               lighting/NvidiaDdc.cpp
+               lighting/AmdGpu.hpp
+               lighting/AmdGpu.cpp
+               lighting/Sensors.hpp
+               lighting/Sensors.cpp
+               FirstRun.hpp
+               FirstRun.cpp
+               lighting/LianLi.hpp
+               lighting/LianLi.cpp
+               lighting/ScreenPanel.hpp
+               lighting/ScreenPanel.cpp
+               lighting/Log.hpp
+               lighting/Log.cpp
+               lighting/Timing.hpp
+               lighting/Timing.cpp
+               lighting/OpenRGBClient.hpp
+               lighting/OpenRGBClient.cpp
+               lighting/RazerChroma.hpp
+               lighting/RazerChroma.cpp)
+target_compile_definitions(Lightswitch PRIVATE UNICODE _UNICODE)
+target_include_directories(Lightswitch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+lightswitch_version_info(Lightswitch "Lightswitch: HDR, brightness and lighting from the notification area" "Lightswitch.exe")
+target_link_libraries(Lightswitch PRIVATE common comctl32 comdlg32 iphlpapi pdh d2d1 dxgi dwrite dwmapi dxva2 shcore wbemuuid
+                      ole32 oleaut32 windowscodecs ws2_32 bcrypt hid setupapi cfgmgr32 version libusb tinyuz pathtrust)
+set_target_properties(Lightswitch PROPERTIES
+                      WIN32_EXECUTABLE ON
+                      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+if(MINGW)
+    # wWinMain entry point; the manifest goes in through a resource script
+    target_link_options(Lightswitch PRIVATE -municode)
+    target_sources(Lightswitch PRIVATE Lightswitch-manifest.rc)
+endif()

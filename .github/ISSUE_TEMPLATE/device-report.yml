@@ -1,0 +1,100 @@
+name: Device report
+description: A lighting device or display that does not work as expected (or that works, so we can list it)
+title: "[Device] "
+labels: ["device"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. A self-test report is the most useful thing you can send. The self-test only reads: it sends nothing to any device and changes no setting.
+
+        In a Command Prompt, run (installed copy):
+
+        ```
+        "C:\Program Files\Lightswitch\Lightswitch.exe" --selftest "%USERPROFILE%\Desktop"
+        ```
+
+        For the portable copy, run `Lightswitch.exe --selftest "%USERPROFILE%\Desktop"` in its folder. After about half a minute, `selftest.txt` appears on your desktop. Read it before you attach it.
+
+        If the device goes through OpenRGB, please check it in OpenRGB's own window first (quit Lightswitch). If it does not work there either, report it to OpenRGB: https://gitlab.com/CalcProgrammer1/OpenRGB/-/work_items
+  - type: dropdown
+    id: result
+    attributes:
+      label: Does it work?
+      options:
+        - It does not work
+        - It partly works
+        - It works (a report for the tested list)
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device
+      description: Brand and exact model, as printed on the box or in the vendor's software.
+      placeholder: e.g. Corsair Vengeance RGB DDR5, Logitech G915 X, ASUS ROG Strix B650E-F
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: How is it connected?
+      options:
+        - USB cable
+        - Wireless receiver or dock
+        - Motherboard RGB header
+        - Memory slot
+        - Graphics card
+        - Display cable (monitor)
+        - Other or not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: route
+    attributes:
+      label: Which route does Lightswitch show for it?
+      description: In Lighting setup, the "Connection and type" column. Choose "Not listed" if the device does not appear.
+      options:
+        - OpenRGB
+        - Windows Dynamic Lighting device
+        - Razer
+        - Razer Synapse
+        - Lian Li
+        - Alienware
+        - Display (HDR or brightness)
+        - Not listed
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: For example "listed, but stays on its own effect when switched on" or "not listed at all".
+    validations:
+      required: true
+  - type: textarea
+    id: other-software
+    attributes:
+      label: Other lighting software
+      description: Programs running at the same time (iCUE, Armoury Crate, Synapse, G HUB, SignalRGB...), and your OpenRGB version if you use it.
+  - type: textarea
+    id: selftest
+    attributes:
+      label: Self-test report
+      description: Attach selftest.txt by dragging it into this box.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Lightswitch version and Windows version
+      placeholder: e.g. Lightswitch 0.9.0 installer, Windows 11 24H2
+    validations:
+      required: true

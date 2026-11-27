@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#ifndef LIGHTING_LIGHTING_HPP_
+#define LIGHTING_LIGHTING_HPP_
+
+#include "WinSdk.h"
+
+#include <array>
+#include "ScreenPanel.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace lighting {
+
+/**
+ * Lighting groups, made from what is found: every device and zone goes into the group of its
+ * type (as its protocol reports it), and a group with nothing in it isn't shown. Anything the
+ * program can't classify goes under Other. The order is the order on the Lighting page.
+ */
+enum class Group : int
+{
+    Motherboard = 0,
+    Memory,
+    Graphics,
+    Cooling,
+    FansStrips,
+    Case,
+    Keyboard,
+    Mouse,
+    Mousemat,
+    Headset,
+    Monitor,
+    Screen,     ///< the Lian Li Universal Screen
+    Other,
+    Count
+};
+constexpr int GroupCount = static_cast<int>(Group::Count);
+const wchar_t* GroupName(Group group);
+/// Stable name for the registry ("motherboard", "fans-strips", ...)
+const wchar_t* GroupId(Group group);
+
+/// The one effect set, rendered by Lightswitch and sent as plain colours on every backend
+enum class Effect : int
+{
+    // (stored by number: the first four keep the numbers they had before)
+    Static = 0,
+    Breathing,
+    ColorCycle,
+    Rainbow,
+    Off,
+    Count
+};
+/// The order effects are offered in
+inline constexpr Effect effect_order[] = { Effect::Off, Effect::Static, Effect::Breathing, Effect::ColorCycle,
+                                           Effect::Rainbow };
+const wchar_t* EffectName(Effect effect);
+/// Short form for the flyout's effect chips
+const wchar_t* EffectShortName(Effect effect);
+inline bool IsAnimated(Effect e) { return e == Effect::Breathing || e == Effect::ColorCycle || e == Effect::Rainbow; }
+
+/// Colour, brightness, effect and speed: set once for everything, overridden per group (and,
+/// rarely, per zone)
+struct Look
+{
+    int brightness = 100;           ///< 0-100
+    uint32_t color = 0xFFFFFF;      ///< 0xRRGGBB
+    Effect effect = Effect::Static;
+    int speed = 50;                 ///< 1-100
+    bool operator==(const Look&) const = default;
+};
+
+enum class Backend
+{
+    OpenRGB,
+    Razer,      ///< Razer's protocol over USB, Lightswitch's own driver
+    RazerSdk,   ///< Synapse's Chroma SDK
+    LampArray,  ///< HID LampArray (the standard behind Windows Dynamic Lighting)
+    LianLi,
+    Alienware,
+};
+const wchar_t* BackendName(Backend backend);
+
+struct ZoneView
+{
+    std::string key;            ///< device key + "|" + zone
+    std::wstring name;
+    Group group = Group::Other;
+    unsigned leds = 0;          ///< 0: not known yet
+    std::wstring layout;        ///< "single", "linear", "matrix 6 x 22", "backlight"
+    bool on = false;            ///< the zone's own switch
+    bool driven = false;        ///< being written to right now (master, device and zone on)
+    std::optional<Look> look;   ///< a colour of its own (else the group's)
+    bool resizable = false;     ///< OpenRGB addressable header: the LED count can be set
+    unsigned leds_min = 0, leds_max = 0;
+    bool backlight = false;     ///< the Universal Screen's LCD: a brightness, not colours
+    bool operator==(const ZoneView&) const = default;
+};
+
+struct DeviceView
+{
+    std::string key;            ///< stable: backend, then controller name + serial/location, or VID/PID/serial
+    std::wstring name;
+    Backend backend = Backend::OpenRGB;
+    std::wstring kind;          ///< the type its protocol reports ("Keyboard", "DRAM", ...)
+    Group group = Group::Other; ///< where the device's row is (its zones may be elsewhere too)
+    bool on = false;            ///< the device's switch
+    bool supported = true;      ///< false: listed only (no switch)
+    bool direct = true;         ///< takes Lightswitch's effects; false: its own modes only
+    std::vector<std::wstring> modes; ///< built-in modes (devices without direct control)
+    int mode = -1;              ///< the built-in mode chosen (index into modes)
+    std::wstring state;         ///< one short line: "Connected", "Busy: close L-Connect", ...
+    std::wstring note;          ///< a longer hint (Windows controls it, also reachable another way)
+    std::wstring vendor_app;    ///< a running vendor program that may hold this device
+    bool can_identify = false;
+    std::string id_hash;        ///< short hash of serial/path for reports (never the serial itself)
+    std::vector<ZoneView> zones;
+    bool operator==(const DeviceView&) const = default;
+};
+
+/// A vendor's lighting program that is running and may hold devices
+struct Conflict
+{
+    std::wstring app;           ///< "Corsair iCUE"
+    std::wstring holds;         ///< "Corsair devices, memory and coolers"
+    std::wstring advice;        ///< what to do, in plain words
+    bool relevant = false;      ///< a device it may hold was found
+    bool operator==(const Conflict&) const = default;
+};
+
+struct Status
+{
+    bool openrgb_installed = false;
+    bool openrgb_connected = false;
+    bool openrgb_service = false;       ///< Installed as a Windows service
+    bool openrgb_unresponsive = false;  ///< Connected but not answering (hung)
+    bool openrgb_ours = false;          ///< Lightswitch started it (and stops it on quit)
+    /// Lighting hardware that OpenRGB may reach was found and OpenRGB isn't installed
+    bool openrgb_hint = false;
+    std::wstring openrgb_hint_text;
+    bool outputs_enabled = false;       ///< the master switch (and not diagnostics)
+    bool master = false;                ///< the master switch as stored
+    std::wstring openrgb_status;
+    bool razer_active = false;
+    std::wstring razer_status;
+    std::wstring lianli_status;
+    std::wstring screen_status;         ///< What the Universal Screen LCD shows ("Picture: cat.gif (24 frames)")
+    bool screen_lcd = false;            ///< a Universal Screen LCD is there
+    /// Windows Dynamic Lighting drives LampArray devices in the background (Lightswitch then
+    /// leaves them to it)
+    bool dynamic_lighting = false;
+    std::vector<DeviceView> devices;    ///< sorted by group, then name
+    std::vector<Conflict> conflicts;
+    bool operator==(const Status&) const = default;
+};
+
+/**
+ * Lighting engine: keeps the switches and looks, renders effects and drives the backends
+ * (OpenRGB, Razer, LampArray, Lian Li, Alienware) on worker threads. Nothing is written to a
+ * device unless the master switch, the device's switch and the zone's switch are all on.
+ */
+class Engine
+{
+public:
+    /// With drive_outputs = false nothing is sent to devices and no setting is stored (diagnostics)
+    Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs = true);
+    ~Engine();
+    Engine(const Engine&) = delete;
+    Engine& operator=(const Engine&) = delete;
+
+    // ---- Looks
+    Look GetLook() const;
+    void SetLook(const Look& look);
+    /// A group's own look, if it has one
+    std::optional<Look> GetGroupLook(Group group) const;
+    /// nullopt: back to the main look
+    void SetGroupLook(Group group, std::optional<Look> look);
+    /// What a group shows
+    Look EffectiveLook(Group group) const;
+    void SetZoneLook(const std::string& zone_key, std::optional<Look> look);
+
+    // ---- Switches
+    bool GetMaster() const;
+    void SetMaster(bool on);
+    /// Switching a device, zone or group on also switches the master on
+    void SetDeviceOn(const std::string& device_key, bool on);
+    void SetZoneOn(const std::string& zone_key, bool on);
+    void SetGroupOn(Group group, bool on);
+    /// A device without direct control: which of its own modes it shows
+    void SetDeviceMode(const std::string& device_key, int mode);
+    /// The Universal Screen's LCD backlight, 0-100
+    int GetScreenBacklight() const;
+    void SetScreenBacklight(int percent);
+
+    /**
+     * Drive Razer devices with Lightswitch's own driver (the default) instead of Synapse's
+     * Chroma SDK (for when Synapse doesn't show app lighting). Stored as RazerViaOpenRGB.
+     */
+    bool GetRazerViaOpenRGB() const;
+    void SetRazerViaOpenRGB(bool on);
+    /// What the Lian Li Universal Screen's LCD shows
+    screen::Settings GetScreen() const;
+    void SetScreen(const screen::Settings& settings);
+
+    // ---- Presets: the lighting saved under a name (master switch, looks, every device and
+    // zone switch, built-in modes). Applying one switches off whatever it doesn't name.
+    std::vector<std::wstring> ListPresets() const;
+    /// Overwrites a preset of the same name (names compare without case)
+    bool SavePreset(const std::wstring& name);
+    bool ApplyPreset(const std::wstring& name);
+    bool RenamePreset(const std::wstring& from, const std::wstring& to);
+    bool DeletePreset(const std::wstring& name);
+    /// Control characters out, spaces trimmed, at most 60 characters
+    static std::wstring CleanPresetName(const std::wstring& name);
+
+    Status GetStatus() const;
+    void ResizeZone(const std::string& zone_key, unsigned leds);
+    /// Flash a device or zone (switched on ones only) so it can be found
+    void Identify(const std::string& key);
+
+    /// The master switch, as the first-run guide calls it
+    void EnableOutputs();
+    bool OutputsEnabled() const;
+
+    /// Start OpenRGB in the background (SDK server, no window), or restart its service
+    bool StartOpenRGB();
+    /// winget install OpenRGB (unelevated, winget asks for its own rights); falls back to
+    /// opening openrgb.org. The UI asks the user first.
+    bool InstallOpenRGB();
+    void Reconnect();
+    /// A USB device came or went (WM_DEVICECHANGE, resume): look for peripherals again
+    void DevicesChanged();
+    /// The PC resumed from sleep: reopen the USB devices and have OpenRGB look for its devices
+    /// again once things have settled
+    void Resumed();
+    /// The Rescan button: look for every device again, reconnect, check for vendor programs
+    void RescanDevices();
+    /// Opens Windows' Dynamic Lighting settings (Settings > Personalization > Dynamic Lighting)
+    static void OpenDynamicLightingSettings();
+
+    /// Design aid for --render-flyout only (an engine made with drive_outputs = false): show
+    /// this status instead of what was found
+    void SetPreviewStatus(const Status& status);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+} // namespace lighting
+
+#endif // LIGHTING_LIGHTING_HPP_

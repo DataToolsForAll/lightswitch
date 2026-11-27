@@ -1,0 +1,25 @@
+# Build output (out\ holds the build, out\release and out\dist the release script's work)
+out/
+/build-*/
+/cmake-build-*/
+CMakeUserPresets.json
+
+# Release files, should one end up outside out\
+Lightswitch-*-Setup.exe
+Lightswitch-*-portable.zip
+SHA256SUMS.txt
+
+# Self-test and render output, if run from the repository
+selftest.txt
+selftest-*.png
+
+# Python (icon script)
+build/python_venv/
+__pycache__/
+
+# Editors
+.vs/
+.vscode/
+.idea/
+*.user
+*.swp

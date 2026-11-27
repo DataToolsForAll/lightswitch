@@ -1,0 +1,240 @@
+# Devices: what Lightswitch reaches, and how
+
+This page explains which hardware Lightswitch can control, how each route works, which
+programs get in the way, and how to read a self-test report. The short version is in the
+[README](../README.md#what-it-works-with).
+
+Version 0.9.0 is a beta. Only the devices listed in the README under "Tested during development"
+have been used with it. Everything else on this page is expected to work because it goes through
+the same code, but has not been tried.
+
+## Coverage by brand
+
+Most devices are reached through [OpenRGB](https://openrgb.org), a separate project.
+Lightswitch is not affiliated with or endorsed by OpenRGB. The counts below are the number of
+entries in OpenRGB's own published device list
+([supported_devices_1.0rc3.csv](https://openrgb.org/data/supported_devices_1.0rc3.csv),
+2,525 entries under 98 brand names), counted on 2026-11-26. One entry is one model or one
+controller variant, so the numbers show how deep the coverage is, not how many products you can
+buy. OpenRGB's list changes with each release; check your own device in
+[OpenRGB's supported device list](https://openrgb.org/devices.html).
+
+| Ecosystem | Entries in OpenRGB's list | How Lightswitch reaches it |
+|---|---|---|
+| MSI (boards, cards, Mystic Light) | 472 | OpenRGB |
+| ASUS (boards, cards, ROG, Aura) | 344 | OpenRGB; newer peripherals also through Windows Dynamic Lighting |
+| QMK keyboards (Keychron and others) | 244 | OpenRGB |
+| Gigabyte / Aorus (RGB Fusion) | 209 | OpenRGB |
+| Razer | 188 | Lightswitch's own driver, Razer Synapse's Chroma SDK, or OpenRGB |
+| Corsair (including the iCUE Link hub) | 101 | OpenRGB |
+| EVGA | 92 | OpenRGB |
+| SteelSeries | 71 | OpenRGB |
+| Logitech | 69 | OpenRGB; newer devices through Windows Dynamic Lighting |
+| Cooler Master | 58 | OpenRGB |
+| Thermaltake | 52 | OpenRGB |
+| HyperX | 34 | OpenRGB |
+| NZXT | 34 | OpenRGB |
+| Lian Li (hubs, Strimer L-Connect) | 28 | OpenRGB; the Strimer Wireless and the Universal Screen through Lightswitch's own driver only |
+| Graphics cards from Palit, Sapphire, Zotac, PNY, Gainward, Colorful | 19 to 39 each | OpenRGB |
+| Alienware and Dell | 6 | Monitors through Lightswitch's own driver (AW3225QF, AW3423DWF; AW2725QF with a key file, see below); OpenRGB also has the AW3423DWF and AW3225QF |
+| Memory (most DDR4 and DDR5 RGB kits) | 172 generic controller entries | OpenRGB, through its memory-bus driver |
+| ASRock | 5 | OpenRGB; thin coverage |
+
+By kind of device, OpenRGB's list has 667 graphics card entries, 525 keyboards,
+363 motherboards, 199 mice, 109 LED strips and controllers and 98 coolers.
+
+### Known gaps
+
+- **No direct control.** 218 of the 2,525 entries cannot be set LED by LED. Those devices can
+  only run their own built-in effects. Lightswitch lists them with "Built-in modes only" and
+  lets you pick one of their modes, with the colour, brightness and speed where the mode has
+  them.
+- **ASRock** boards are thinly covered.
+- **Smart lights** (Nanoleaf, Govee, WLED, Philips Hue) are not in the list and are not
+  supported. OpenRGB can reach some network lights with manual setup; this has not been tried.
+- **New devices** appear only after OpenRGB adds them.
+- **Memory and motherboard lighting** needs OpenRGB's low-level driver, which needs
+  administrator rights on OpenRGB's side. See OpenRGB's own documentation for how to set that
+  up. Lightswitch connects to an OpenRGB server that is already running, however it was
+  started.
+- **Vendor programs** running at the same time fight for the device. See
+  [Programs that get in the way](#programs-that-get-in-the-way).
+
+## How each route works
+
+### Displays
+
+HDR is switched through Windows' own display settings, for every display that supports it. It
+is the same switch as "Use HDR" in Settings > System > Display.
+
+Brightness has a slider per display:
+
+- Built-in screens (laptops) use the same control as the Windows brightness slider.
+- External monitors use DDC/CI, the standard way to set a monitor's own backlight over the
+  video cable. DDC/CI must be turned on in the monitor's own menu. Where Windows' DDC/CI route
+  fails on an NVIDIA card, Lightswitch tries NVIDIA's own I2C route instead.
+- With HDR on, most monitors lock their backlight. The slider then sets Windows' brightness for
+  SDR content (80 to 480 nits). Monitors that allow it can keep adjusting the backlight instead
+  (menu: "In HDR mode, adjust").
+
+### Windows Dynamic Lighting
+
+Windows 11 can drive lighting devices that follow Microsoft's standard (HID LampArray),
+whatever the brand. Lightswitch lists every such device. To list it, it only reads the device's
+description. It asks for the lamp positions, and sends colours, only after you switch the
+device on.
+
+If Dynamic Lighting is switched on in Windows (Settings > Personalization > Dynamic Lighting),
+Windows drives these devices in the background. Lightswitch then leaves them to Windows, says so
+on the Lighting page and offers a button to open those settings. Turn Dynamic Lighting off there
+if you want Lightswitch to drive them. On a PC where the setting was never touched, Lightswitch
+can drive the devices and notes that colours may flicker if Windows takes over.
+
+A Dynamic Lighting device of the "chassis" kind is often the same motherboard lighting that
+OpenRGB also lists. Lightswitch notes this; switch on only one of the two.
+
+### OpenRGB
+
+Lightswitch talks to OpenRGB's server on this PC (127.0.0.1, port 6742) using OpenRGB's network
+protocol. It understands the protocol up to version 6 (OpenRGB 1.0 and 1.1). The parts it uses
+were checked against OpenRGB 0.9 to 1.1.
+
+- If an OpenRGB server is already running (for example as a Windows service), Lightswitch
+  connects to it.
+- If OpenRGB is installed under Program Files and not running, Lightswitch starts it with
+  `--server` (no window, no tray icon) as the signed-in user once you switch lighting on, and
+  stops that copy when it quits. OpenRGB installed anywhere else is never started.
+- If hardware is found that only OpenRGB can reach and OpenRGB is not installed, the Lighting
+  page offers **Install OpenRGB**. It asks first, then runs `winget install OpenRGB.OpenRGB`;
+  without winget it opens openrgb.org.
+
+  <img src="images/lighting-nothing-found-dark.png" width="300" alt="The Lighting page with no devices found and an Install OpenRGB button">
+
+Each OpenRGB device is placed in a group by the type OpenRGB reports: motherboard, memory,
+graphics card, cooler, LED strip, keyboard, mouse, mouse mat, headset, case, monitor. Addressable
+headers on a motherboard go under "Fans and strips". Anything else goes under "Other". Nothing is
+dropped. LED counts and layouts are taken from OpenRGB.
+
+A device with a mode called "Direct" or "Custom" is driven LED by LED with Lightswitch's own
+effects. Other devices get their built-in modes. When you switch a device off, or quit,
+Lightswitch puts back the mode the device had before Lightswitch first touched it. Lightswitch
+never asks OpenRGB to save a mode to the device.
+
+### Lightswitch's own drivers
+
+A few devices are driven directly, where OpenRGB has no support or where a direct driver works
+better.
+
+- **Razer** keyboards, mice, mouse mats and docks that answer Razer's USB control protocol, plus
+  a few known devices that do not answer it (they are in a built-in list). A device that does not
+  answer and is not in that list is left alone. While driving, Lightswitch holds the same device
+  lock that Razer Synapse and OpenRGB use, so the programs do not send at the same time.
+  A wireless mouse is reached through its dock or receiver, so switching on one of them lets
+  Lightswitch ask the other for its firmware and serial number; lighting commands, including
+  the first look at how many LEDs a device has, go only to the device you switched on.
+  Brightness is set without saving it to the device. When a device is switched off, Lightswitch
+  stops sending and Synapse takes over again. As an alternative, Lighting setup can switch Razer
+  to Synapse's Chroma SDK, where Synapse decides which devices show the colours.
+- **Lian Li SL V3 wireless receiver** and the Strimer Wireless cables and other wireless devices
+  paired to it (one receiver pair per PC). The **Lian Li Universal Screen** 8.8 inch: its LED
+  ring and its LCD, over USB. Lian Li L-Connect must not be running.
+- **Alienware monitors**, by known product only: the AW3225QF and the AW3423DWF. The AW2725QF
+  needs a key that Alienware Command Center ships. Lightswitch does not include it. It reads
+  `AW2725QF_ODMKey.bin` from an installed Alienware Command Center, or from
+  `%APPDATA%\Lightswitch\keys\AW2725QF.bin` if you copy the file there, then Rescan. Without the
+  key the monitor is listed without a switch.
+
+Alienware monitors and Lian Li wireless devices keep the last colours they were sent until their
+own software sets them again.
+
+If a device is reachable both through OpenRGB and through Lightswitch's own driver, both are
+listed, with a note. Switch on only one of the two.
+
+## Programs that get in the way
+
+Only one program can drive a lighting device at a time. When Lightswitch sees one of these
+programs running, and it has found a device that program may hold, it names the program on the
+Lighting page and says what to do. It never closes them.
+
+| Program | May hold | What to do |
+|---|---|---|
+| Corsair iCUE | Corsair devices, memory and coolers | Quit iCUE from its tray icon, or turn off its control of those devices, then Rescan |
+| ASUS Armoury Crate | ASUS motherboard, graphics card and memory lighting, ROG devices | Turn off its lighting (Aura Sync), or quit Armoury Crate and its LightingService, then Rescan |
+| MSI Center / Mystic Light | MSI motherboard, graphics card and memory lighting | Remove or turn off Mystic Light in MSI Center, or quit it, then Rescan |
+| GIGABYTE Control Center / RGB Fusion | Gigabyte and Aorus motherboard, graphics card and memory lighting | Turn off RGB Fusion, or quit Control Center, then Rescan |
+| ASRock Polychrome RGB | ASRock motherboard lighting | Quit it, then Rescan |
+| Razer Synapse | Razer keyboards, mice, mats and headsets | Can stay running: Lightswitch drives Razer devices itself. If a device keeps going back to Synapse's effect, turn its lighting off in Synapse |
+| Logitech G HUB | Logitech keyboards, mice and headsets | Quit G HUB, or turn its lighting off for those devices, then Rescan |
+| SteelSeries GG | SteelSeries keyboards, mice and headsets | Quit SteelSeries GG (or its Engine/Prism lighting), then Rescan |
+| NZXT CAM | NZXT coolers, fans, hubs and cases | Quit NZXT CAM, then Rescan |
+| Lian Li L-Connect | Lian Li fans, Strimers and the Universal Screen | Quit L-Connect (it keeps the wireless receiver and the screen to itself), then Rescan |
+| Alienware Command Center | Alienware monitor and PC lighting | Turn its lighting (AlienFX) off for those devices, or quit it, then Rescan |
+| SignalRGB | Any device it supports | Quit SignalRGB, or remove the devices from it, then Rescan |
+
+Lightswitch finds these by their process and service names. A program that runs under another
+name is not detected, and the Lighting page cannot warn about it.
+
+## Reading a self-test report
+
+Run the self-test as described in the [README](../README.md#if-a-device-does-not-work). The
+report is a plain text file, `selftest.txt`. The self-test only reads. It sends nothing to any
+device, and it does not change brightness or settings. (`--selftest-full` adds a brightness
+write test; it is not needed for a device report.)
+
+The report has these parts, top to bottom:
+
+1. **Windows and theme:** the Windows build, dark or light mode, HDR status.
+2. **Displays:** each display, whether it supports HDR, and its SDR brightness level.
+3. **DDC/CI and brightness:** what each monitor answered over DDC/CI, and which brightness
+   method was chosen for it.
+4. **Lighting drivers:** whether Razer's device lock was busy, and the monitors as NVIDIA's
+   driver sees them.
+5. **Lighting**, written twice: right away, and again 15 seconds later, when OpenRGB has had
+   time to answer. This is the part that matters for a device report. It looks like this:
+
+   ```
+   Lighting (read only: nothing was sent to any device):
+     Master switch: off
+     OpenRGB: 4 devices (installed=1 service=1 connected=1)
+     Razer: driven by Lightswitch's own driver
+     Lian Li: Released
+     Windows Dynamic Lighting: off
+     Vendor lighting programs running:
+       - Razer Synapse (found as razerappengine.exe): may hold Razer keyboards, mice, mats and headsets
+     Devices found: 14
+     - ENE DRAM
+         backend: OpenRGB | type: DRAM | group: Memory | id: ffd54f87
+         LEDs: 8 | direct control: yes | switch: off
+         vendor program that may hold it: none running
+         zone 'DRAM': group Memory, 8 LEDs, linear, switch off
+   ```
+
+   - `OpenRGB:` how many devices OpenRGB reported, and whether OpenRGB is installed, running as
+     a service, and connected. If your device should come through OpenRGB and this line says
+     0 devices or `connected=0`, look at OpenRGB first.
+   - `Vendor lighting programs running:` programs that may hold your device.
+   - For each device: the route (`backend`), the type the device or OpenRGB reported, the group
+     it was placed in, a short code instead of its serial number or USB path (`id`), its LED
+     count, whether it can be set LED by LED (`direct control`; if not, its built-in modes are
+     listed), its switch, and any `state` or `note` line explaining a problem.
+   - For each zone: its group, LED count, layout and switch.
+6. **Memory sensor helper:** whether `lsw-sensors.exe` is there (installed version only),
+   whether Memory temperatures are on, and what its last reading said.
+7. **The end of Lightswitch's log.**
+
+Every line of the report, the log's lines included, goes through one filter before it is
+written. It replaces: user names, the account name, the PC name and the domain (of any length,
+wherever they stand as a word); paths in your user folders, in their long and short (`JOHNSM~1`)
+forms, and any other `\Users\<name>`; account SIDs (`S-1-5-...`); network (MAC) addresses;
+serial numbers; USB instance ids (`USB\VID_1532&PID_0083\<id>`: only the vendor and product id
+stay) and USB port locations; HID and other device paths (only `VID_xxxx&PID_xxxx` stays); and
+display device paths (only the monitor's model code stays, such as `<display DELA1CE>`). The
+`id` of each device is a short code made from its serial number, which can't be turned back
+into it. Display names and monitor models stay in, because they are needed. Read the file
+before you share it.
+
+The preview pictures (`selftest-*.png`) are drawn off screen: they show Lightswitch's flyout
+and nothing else that was on your screen.
+
+If a device is missing from the report altogether, say so in the issue, with its exact model
+name and how it is connected (USB, wireless receiver, motherboard header).

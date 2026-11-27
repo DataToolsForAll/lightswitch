@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+//
+// HDR on the displays Windows is driving right now: read it, switch it, and read or write the
+// "SDR content brightness" (SDR white level) that applies while HDR is on. Everything goes
+// through the DisplayConfig API; nothing here keeps state between calls.
+
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace hdrctl {
+
+/**
+ * What a display (or the PC as a whole) can do and is doing. The values are ordered: the
+ * state of the PC is the greatest state of its displays, so one display in HDR makes it On
+ * and one HDR-capable display makes it at least Off.
+ */
+enum class State : std::uint8_t
+{
+    Unavailable, ///< no HDR (an SDR panel, or one in Auto Color Management)
+    Off,
+    On,
+};
+
+/// One output of one graphics adapter, stable while the display stays connected
+struct OutputRef
+{
+    std::uint32_t adapter_low = 0;
+    std::int32_t adapter_high = 0;
+    std::uint32_t target_id = 0;
+
+    bool operator==(const OutputRef&) const = default;
+};
+
+/// An active display as the brightness and lighting code see it
+struct Screen
+{
+    std::wstring name;                ///< from the EDID; "Display 2" or "Built-in display" without one
+    State state = State::Unavailable;
+    OutputRef id;
+    bool internal = false;            ///< a laptop's own panel (or another embedded one)
+    std::wstring gdi_device_name;     ///< "\\.\DISPLAY1": what HMONITOR-based APIs call it
+    std::wstring monitor_device_path; ///< the monitor's device interface (for SetupAPI and WMI)
+};
+
+/// The state of the PC: the greatest state of any active display
+State SystemState();
+
+/**
+ * Turns HDR on or off on every display that has it, leaving the ones already in that state
+ * alone. Returns the resulting state of the PC as the displays now report it, or nothing when
+ * not one display could be switched.
+ */
+std::optional<State> SwitchAll(bool on);
+
+/// Off when anything is on, otherwise on; Unavailable (without trying) when no display has HDR
+std::optional<State> Flip();
+
+/// The active displays, with names and states, in DisplayConfig's order
+std::vector<Screen> ListScreens();
+
+/// The span of Windows' "SDR content brightness" slider, in nits
+inline constexpr float kSdrWhiteMinNits = 80.f;
+inline constexpr float kSdrWhiteMaxNits = 480.f;
+
+/// The SDR white level of one display, in nits (clamped to the slider's span when written)
+std::optional<float> ReadSdrWhite(const OutputRef& output);
+bool WriteSdrWhite(const OutputRef& output, float nits);
+
+} // namespace hdrctl

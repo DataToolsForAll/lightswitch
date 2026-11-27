@@ -1,0 +1,257 @@
+# Builds Lightswitch on Windows with llvm-mingw, CMake and Ninja.
+#   Pull requests and pushes to main: the plain build (Lightswitch.exe, lsw.exe, lsw-sensors.exe,
+#   libusb-1.0.dll).
+#   Tags v*: the installer and the portable zip, made by tools/Build-Release.ps1.
+#   Code signing (docs/CODE-SIGNING-POLICY.md): on a tag, and only when the repository variables
+#   SIGNPATH_ORGANIZATION_ID and SIGNPATH_PROJECT_SLUG are both set, the executables and then the
+#   installer are submitted to SignPath for signing before they are released. Without those
+#   variables the tag build is exactly the unsigned one.
+# Every downloaded tool is pinned by version and checked against its SHA-256, every action by
+# commit. The unsigned build uses no secrets and only reads the repository; artifacts are
+# uploaded with the run's own token. The signing steps use one secret, SIGNPATH_API_TOKEN, which
+# lives in the repository's settings, never in this file.
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # https://github.com/mstorsjo/llvm-mingw/releases/tag/20261020 (SHA-256 as shown on the release page)
+  LLVM_MINGW_VERSION: '20261020'
+  LLVM_MINGW_SHA256: 'fd5462b7f5d93b2ff981fcd3f9c7e427e47f3203c64ea91c27bcc444eebd74cd'
+  # https://github.com/ninja-build/ninja/releases/tag/v1.13.2 (SHA-256 as shown on the release page)
+  NINJA_VERSION: '1.13.2'
+  NINJA_SHA256: '07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65'
+  # https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/ (matches the MD5 SourceForge publishes)
+  NSIS_VERSION: '3.13'
+  NSIS_SHA256: 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    # Signing waits for a person to approve each request on SignPath, so it gets longer
+    timeout-minutes: ${{ (vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '') && 120 || 30 }}
+    permissions:
+      contents: read
+      actions: read   # the SignPath action fetches this run's artifacts with the run's token
+    env:
+      # 'true' only when SignPath is set up for this repository (see the header)
+      SIGNING: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0            # tags, for the version number
+          persist-credentials: false
+
+      - name: Get llvm-mingw and Ninja
+        shell: pwsh
+        run: |
+          function Get-Verified([string]$Url, [string]$File, [string]$Sha256) {
+            for ($i = 1; $i -le 3; $i++) {
+              try { Invoke-WebRequest -Uri $Url -OutFile $File -UseBasicParsing; break }
+              catch { if ($i -eq 3) { throw }; Start-Sleep -Seconds (5 * $i) }
+            }
+            $actual = (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $Sha256) { throw "SHA-256 mismatch for ${File}: expected $Sha256, got $actual" }
+            Write-Host "Verified $File ($actual)"
+          }
+          $tools = Join-Path $env:RUNNER_TEMP 'tools'
+          New-Item -ItemType Directory -Force -Path $tools | Out-Null
+
+          $llvm = "llvm-mingw-$env:LLVM_MINGW_VERSION-ucrt-x86_64"
+          $zip = Join-Path $tools "$llvm.zip"
+          Get-Verified "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW_VERSION/$llvm.zip" $zip $env:LLVM_MINGW_SHA256
+          7z x -y -bso0 "-o$tools" $zip
+          if ($LASTEXITCODE -ne 0) { throw "7z failed ($LASTEXITCODE)" }
+
+          $ninja = Join-Path $tools 'ninja'
+          $zip = Join-Path $tools 'ninja-win.zip'
+          Get-Verified "https://github.com/ninja-build/ninja/releases/download/v$env:NINJA_VERSION/ninja-win.zip" $zip $env:NINJA_SHA256
+          Expand-Archive -LiteralPath $zip -DestinationPath $ninja -Force
+
+          # GITHUB_PATH entries go in front of PATH, so these win over anything on the runner
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $tools "$llvm\bin")
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $ninja
+
+      - name: Get NSIS
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'tools'
+          $zip = Join-Path $tools "nsis-$env:NSIS_VERSION.zip"
+          $url = "https://downloads.sourceforge.net/project/nsis/NSIS%203/$env:NSIS_VERSION/nsis-$env:NSIS_VERSION.zip"
+          for ($i = 1; $i -le 3; $i++) {
+            try { Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing; break }
+            catch { if ($i -eq 3) { throw }; Start-Sleep -Seconds (5 * $i) }
+          }
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:NSIS_SHA256) { throw "SHA-256 mismatch for NSIS: expected $env:NSIS_SHA256, got $actual" }
+          Expand-Archive -LiteralPath $zip -DestinationPath $tools -Force
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value (Join-Path $tools "nsis-$env:NSIS_VERSION")
+
+      - name: Show tool versions
+        shell: pwsh
+        run: |
+          x86_64-w64-mingw32-clang++ --version
+          cmake --version
+          ninja --version
+
+      - name: Build
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        shell: pwsh
+        run: |
+          cmake -S . -B out -G Ninja -DCMAKE_TOOLCHAIN_FILE=build/mingw-toolchain.cmake -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { throw "configure failed" }
+          cmake --build out
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          out\lightswitch-tests.exe
+          if ($LASTEXITCODE -ne 0) { throw "unit tests failed ($LASTEXITCODE)" }
+
+      - name: Upload the build
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lightswitch-build-${{ github.sha }}
+          path: |
+            out/Lightswitch.exe
+            out/lsw.exe
+            out/lsw-sensors.exe
+            out/libusb-1.0.dll
+            out/version.txt
+            LICENSE
+            THIRD-PARTY-NOTICES.txt
+            CREDITS.md
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Check the tag against VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match VERSION ($version)" }
+
+      - name: Build the installer and the portable zip
+        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING != 'true'
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Release.ps1 -Clean
+          if ($LASTEXITCODE -ne 0) { throw "Build-Release.ps1 failed ($LASTEXITCODE)" }
+          $files = @(Get-ChildItem -LiteralPath out\dist -File)
+          $sums = $files | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          }
+          $sums | Set-Content -LiteralPath out\dist\SHA256SUMS.txt -Encoding ascii
+          $sums
+
+      # ---- Signed release: only with SignPath set up (env.SIGNING). Two rounds: the executables
+      # are signed first, so the installer and the zip are made from signed files; then the
+      # installer itself. Each round waits for the request to be approved on SignPath.
+
+      - name: Build and stage the release files
+        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Release.ps1 -Clean -StageOnly
+          if ($LASTEXITCODE -ne 0) { throw "Build-Release.ps1 -StageOnly failed ($LASTEXITCODE)" }
+
+      - name: Upload the executables for signing
+        id: unsigned-executables
+        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-executables-${{ github.ref_name }}
+          path: |
+            out/release/stage/Lightswitch.exe
+            out/release/stage/lsw.exe
+            out/release/stage/lsw-sensors.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign the executables
+        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2.3 (release v2)
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_EXECUTABLES_CONFIGURATION || 'executables' }}
+          github-artifact-id: ${{ steps.unsigned-executables.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3000
+          output-artifact-directory: out/release/signed-executables
+
+      - name: Put the signed executables in place and make the installer and the zip
+        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
+        shell: pwsh
+        run: |
+          foreach ($name in 'Lightswitch.exe', 'lsw.exe', 'lsw-sensors.exe') {
+            $signed = Join-Path 'out\release\signed-executables' $name
+            $status = (Get-AuthenticodeSignature -LiteralPath $signed).Status
+            if ($status -ne 'Valid') { throw "$name came back from signing with signature status $status" }
+            Copy-Item -LiteralPath $signed -Destination (Join-Path 'out\release\stage' $name) -Force
+          }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Release.ps1 -PackageOnly
+          if ($LASTEXITCODE -ne 0) { throw "Build-Release.ps1 -PackageOnly failed ($LASTEXITCODE)" }
+
+      - name: Upload the installer for signing
+        id: unsigned-installer
+        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-installer-${{ github.ref_name }}
+          path: out/dist/*-Setup.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign the installer
+        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2.3 (release v2)
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_INSTALLER_CONFIGURATION || 'installer' }}
+          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3000
+          output-artifact-directory: out/signed-installer
+
+      - name: Put the signed installer in place and write the checksums
+        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
+        shell: pwsh
+        run: |
+          $setup = @(Get-ChildItem -LiteralPath out\dist -Filter '*-Setup.exe' -File)
+          if ($setup.Count -ne 1) { throw "Expected one installer in out\dist, found $($setup.Count)" }
+          $signed = Join-Path 'out\signed-installer' $setup[0].Name
+          $status = (Get-AuthenticodeSignature -LiteralPath $signed).Status
+          if ($status -ne 'Valid') { throw "The installer came back from signing with signature status $status" }
+          Copy-Item -LiteralPath $signed -Destination $setup[0].FullName -Force
+          $files = @(Get-ChildItem -LiteralPath out\dist -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' })
+          $sums = $files | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
+          }
+          $sums | Set-Content -LiteralPath out\dist\SHA256SUMS.txt -Encoding ascii
+          $sums
+
+      - name: Upload the installer and the portable zip
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lightswitch-${{ github.ref_name }}
+          path: out/dist/*
+          if-no-files-found: error

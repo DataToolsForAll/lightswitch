@@ -1,0 +1,728 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+
+#include "App.hpp"
+
+#include "AppIds.h"
+#include "Brightness.hpp"
+#include "FirstRun.hpp"
+#include "Flyout.hpp"
+#include "HdrWatch.hpp"
+#include "LightingSetup.hpp"
+#include "Modal.hpp"
+#include "Presets.hpp"
+#include "ResourceIds.h"
+#include "Settings.hpp"
+#include "ShellRun.hpp"
+#include "Tray.hpp"
+#include "UiText.h"
+#include "WinBuild.h"
+#include "lighting/Lighting.hpp"
+#include "lighting/Log.hpp"
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <dbt.h>
+#include <windowsx.h>
+
+namespace app {
+
+namespace {
+
+// Messages the window posts to itself, or gets from its workers
+enum : UINT
+{
+    kMsgTrayIcon = WM_APP + 1, ///< the notification icon's callback
+    kMsgBrightness,            ///< the brightness service has a new state
+    kMsgHdrSwitched,           ///< the HDR worker is done
+    kMsgLighting,              ///< the lighting engine's devices or status changed
+    kMsgSensorHelper,          ///< the memory sensor helper's install or uninstall returned
+};
+
+// Timers on the window
+enum : UINT_PTR
+{
+    kTimerTrayRetry = 1,
+    kTimerHdrSettle,
+    kTimerHdrPoll,
+    kTimerRedetect,
+};
+
+/// Two events closer than this are one gesture (a click that closed the flyout, a double Enter)
+constexpr ULONGLONG kSameGestureMs = 300;
+
+class Controller
+{
+public:
+    explicit Controller(HWND window);
+    ~Controller();
+    Controller(const Controller&) = delete;
+    Controller& operator=(const Controller&) = delete;
+
+    LRESULT Handle(UINT message, WPARAM wparam, LPARAM lparam);
+
+private:
+    HWND window;
+    UINT show_flyout_message = 0;
+    bool stopped = false; ///< the session is ending or the program quits: nothing more is done
+
+    Tray tray;
+    HdrWatch hdr;
+    std::unique_ptr<brightness::Service> brightness;
+    std::unique_ptr<lighting::Engine> lighting;
+    std::unique_ptr<Flyout> flyout;
+
+    bool sensor_helper_busy = false;
+    std::wstring hdr_item_label; ///< the menu's HDR item as the resource has it
+
+    // Start and stop
+    void BuildFlyout();
+    void Stop();
+
+    // HDR
+    void ToggleHdr();
+    void HdrChanged();
+    void HdrSwitchDone(WPARAM wparam, LPARAM lparam);
+
+    // Notification icon and flyout
+    std::wstring Tooltip() const;
+    void RefreshTooltip();
+    void Balloon(const std::wstring& text, DWORD kind = NIIF_INFO);
+    void OpenFlyout(std::optional<POINT> click = std::nullopt);
+    void IconClicked(POINT at);
+
+    // Menus and commands
+    void FillMenu(HMENU menu);
+    void TrayMenu(HWND owner, POINT at, Tray::Anchor anchor);
+    void PresetsMenu(HWND owner, POINT at);
+    void Command(UINT id);
+    void Quit();
+
+    void MemoryTemperaturesClicked();
+    void MemoryTemperaturesDone(bool wanted, unsigned long exit_code);
+
+    void LookChanged();
+    void RedetectSoon(UINT delay_ms);
+};
+
+Controller::Controller(HWND window_)
+    : window(window_)
+    , tray({ window_, kMsgTrayIcon, kTimerTrayRetry })
+    , hdr({ window_, kMsgHdrSwitched, kTimerHdrSettle, kTimerHdrPoll })
+{
+    modal::SetQuitTarget(window, WM_COMMAND, CMD_QUIT);
+    show_flyout_message = RegisterWindowMessageW(app_ids::show_flyout_message);
+
+    settings::RepairSignInEntry();
+    hdrlog::Write("%ls " VERSION_STR " starting, Windows build %lu", app_ids::product, winbuild::Current());
+
+    brightness = std::make_unique<brightness::Service>(window, kMsgBrightness);
+    lighting = std::make_unique<lighting::Engine>(window, kMsgLighting);
+    BuildFlyout();
+
+    tray.Show(Tooltip());
+
+    // A first start opens the short guide, once the message loop runs
+    if (!settings::GetGuideShown())
+        PostMessageW(window, WM_COMMAND, CMD_GUIDE, 0);
+}
+
+Controller::~Controller()
+{
+    Stop();
+}
+
+void Controller::BuildFlyout()
+{
+    Flyout::Callbacks on;
+    on.toggle_hdr = [this] { ToggleHdr(); };
+    on.show_menu = [this](HWND owner, POINT at) { TrayMenu(owner, at, Tray::Anchor::AbovePoint); };
+    on.show_presets = [this](HWND owner, POINT at) { PresetsMenu(owner, at); };
+    // The flyout may be destroyed by what these do, so they arrive as commands, later
+    on.open_lighting_setup = [this] { PostMessageW(window, WM_COMMAND, CMD_LIGHTING_SETUP, 0); };
+    on.pick_screen_picture = [this] { PostMessageW(window, WM_COMMAND, CMD_SCREEN_PICTURE, 0); };
+    on.pick_screen_background = [this] { PostMessageW(window, WM_COMMAND, CMD_SCREEN_BACKGROUND, 0); };
+    on.return_focus = [this] { tray.ReturnFocus(); };
+    flyout = std::make_unique<Flyout>(*brightness, lighting.get(), std::move(on));
+    flyout->SetHdrState(hdr.Current(), false);
+    flyout->SetLinked(settings::GetLinkDisplays());
+}
+
+/// Gives the devices back and ends the worker threads, in the order they depend on each other
+void Controller::Stop()
+{
+    stopped = true;
+    lighting_setup::Close();
+    flyout.reset();
+    lighting.reset();
+    brightness.reset();
+    tray.Hide();
+}
+
+//---------------------------------------------------------------------------------------------
+// HDR
+
+void Controller::ToggleHdr()
+{
+    if (!hdr.BeginSwitch())
+        return;
+    if (flyout)
+        flyout->SetHdrState(hdr.Current(), true);
+}
+
+/// HDR is in a new state (switched here or elsewhere): everything that shows it, and the
+/// brightness service (which slider does what depends on HDR), catches up
+void Controller::HdrChanged()
+{
+    RefreshTooltip();
+    if (flyout)
+        flyout->SetHdrState(hdr.Current(), hdr.Switching());
+    if (brightness)
+        brightness->Refresh(true);
+}
+
+void Controller::HdrSwitchDone(WPARAM wparam, LPARAM lparam)
+{
+    if (!hdr.FinishSwitch(wparam, lparam))
+        tray.Notify(ui_text::View(TXT_PRODUCT), ui_text::View(TXT_HDR_SWITCH_FAILED), NIIF_ERROR);
+    RefreshTooltip();
+    if (flyout)
+        flyout->SetHdrState(hdr.Current(), false);
+    if (brightness)
+        brightness->Refresh(true);
+}
+
+//---------------------------------------------------------------------------------------------
+// Notification icon and flyout
+
+/// "HDR on" and the brightness of each display whose brightness is known, within the 127
+/// characters a notification icon's tooltip can hold
+std::wstring Controller::Tooltip() const
+{
+    unsigned hdr_line = TXT_TIP_NO_HDR;
+    if (hdr.Current() == hdrctl::State::On)
+        hdr_line = TXT_TIP_HDR_ON;
+    else if (hdr.Current() == hdrctl::State::Off)
+        hdr_line = TXT_TIP_HDR_OFF;
+    std::wstring text = ui_text::Get(hdr_line) + L"\n";
+
+    std::vector<brightness::DisplayState> known;
+    if (brightness) {
+        for (auto& display : brightness->GetState())
+            if (display.method != brightness::Method::None && display.percent)
+                known.push_back(std::move(display));
+    }
+    auto percent = [](const brightness::DisplayState& d) { return std::to_wstring(*d.percent) + L"%"; };
+    if (known.empty())
+        return text + ui_text::Get(TXT_TIP_BRIGHTNESS_UNKNOWN);
+    text += ui_text::Get(TXT_BRIGHTNESS);
+    if (known.size() == 1)
+        return text + L": " + percent(known.front());
+    for (const auto& display : known)
+        text += L"\n" + display.name + L": " + percent(display);
+    constexpr size_t kLimit = 127;
+    if (text.size() > kLimit)
+        text = text.substr(0, kLimit - 1) + L"…";
+    return text;
+}
+
+void Controller::RefreshTooltip()
+{
+    tray.SetTooltip(Tooltip());
+}
+
+void Controller::Balloon(const std::wstring& text, DWORD kind)
+{
+    tray.Notify(ui_text::View(TXT_PRODUCT), text, kind);
+}
+
+void Controller::OpenFlyout(std::optional<POINT> click)
+{
+    if (!flyout)
+        return;
+    // Anchored to the icon; when the shell can't say where that is, to the click (or the pointer)
+    RECT anchor {};
+    if (std::optional<RECT> icon = tray.Bounds()) {
+        anchor = *icon;
+    } else {
+        POINT at {};
+        if (click)
+            at = *click;
+        else
+            GetCursorPos(&at);
+        anchor = { at.x, at.y, at.x + 1, at.y + 1 };
+    }
+    // The brightness may have been changed elsewhere (keys, the monitor's own buttons)
+    brightness->Refresh(false);
+    flyout->SetHdrState(hdr.Current(), hdr.Switching());
+    flyout->Show(anchor);
+}
+
+void Controller::IconClicked(POINT at)
+{
+    if (!flyout)
+        return;
+    ULONGLONG now = GetTickCount64();
+    if (flyout->IsVisible()) {
+        // Enter on the focused icon arrives twice; the second is not a request to close
+        if (now - flyout->GetLastShowTime() >= kSameGestureMs)
+            flyout->Hide();
+        return;
+    }
+    // A click on the icon while the flyout is open first takes the focus from it, which hides
+    // it; that same click must not open it again
+    if (now - flyout->GetLastHideTime() >= kSameGestureMs)
+        OpenFlyout(at);
+}
+
+//---------------------------------------------------------------------------------------------
+// Menus and commands
+
+void Controller::FillMenu(HMENU menu)
+{
+    auto tick = [menu](UINT id, bool on) { CheckMenuItem(menu, id, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED)); };
+    tick(CMD_SIGN_IN_START, settings::StartsAtSignIn());
+    tick(CMD_LINK_DISPLAYS, settings::GetLinkDisplays());
+    bool backlight = settings::GetHDRBrightnessMode() == HDRBrightnessMode::Backlight;
+    CheckMenuRadioItem(menu, CMD_HDR_SLIDER_SDR, CMD_HDR_SLIDER_BACKLIGHT, backlight ? CMD_HDR_SLIDER_BACKLIGHT : CMD_HDR_SLIDER_SDR,
+                       MF_BYCOMMAND);
+
+    // A menu item's text and state in one call (SetMenuItemInfoW copies the text)
+    auto set_item = [menu](UINT id, std::wstring text, UINT state) {
+        MENUITEMINFOW item {};
+        item.cbSize = sizeof(item);
+        item.fMask = MIIM_STRING | MIIM_STATE;
+        item.fState = state;
+        item.dwTypeData = text.data();
+        SetMenuItemInfoW(menu, id, FALSE, &item);
+    };
+
+    // Memory temperatures come from the helper installed beside this program; where there is
+    // none, or it can't be trusted, the item is greyed and says why
+    switch (settings::SensorHelperAvailability()) {
+    case settings::SensorHelper::Available:
+        set_item(CMD_MEMORY_TEMPS, L"Memory &temperatures (asks for administrator rights)",
+                 (settings::MemorySensorsInstalled() ? MFS_CHECKED : MFS_UNCHECKED) | (sensor_helper_busy ? MFS_DISABLED : 0u));
+        break;
+    case settings::SensorHelper::Missing:
+        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures: not in the portable version (use the installer)", MFS_DISABLED);
+        break;
+    case settings::SensorHelper::Untrusted:
+        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures: off, the program folder can be changed by non-administrators",
+                 MFS_DISABLED);
+        break;
+    }
+
+    // The HDR item: ticked when on, greyed while switching; with no HDR display it says so
+    if (hdr_item_label.empty()) {
+        wchar_t label[128] = {};
+        GetMenuStringW(menu, CMD_HDR, label, int(std::size(label)), MF_BYCOMMAND);
+        hdr_item_label = label;
+    }
+    if (hdr.Current() == hdrctl::State::Unavailable)
+        set_item(CMD_HDR, ui_text::Get(TXT_TIP_NO_HDR), MFS_DISABLED);
+    else
+        set_item(CMD_HDR, hdr_item_label,
+                 (hdr.Current() == hdrctl::State::On ? MFS_CHECKED : MFS_UNCHECKED) | (hdr.Switching() ? MFS_DISABLED : MFS_ENABLED));
+}
+
+void Controller::TrayMenu(HWND owner, POINT at, Tray::Anchor anchor)
+{
+    HMENU menu = tray.Menu();
+    if (!menu)
+        return;
+    FillMenu(menu);
+
+    // "Lighting presets" goes right after "Lighting…", made fresh each time and taken out after
+    HMENU presets = nullptr;
+    UINT presets_at = 0;
+    if (lighting) {
+        for (int i = 0, n = GetMenuItemCount(menu); i < n; i++)
+            if (GetMenuItemID(menu, i) == CMD_LIGHTING_PAGE)
+                presets_at = UINT(i + 1);
+        if (presets_at) {
+            presets = presets_ui::BuildMenu(*lighting);
+            InsertMenuW(menu, presets_at, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(presets), L"Lighting &presets");
+        }
+    }
+
+    UINT chosen = 0;
+    {
+        modal::Scope menu_loop;
+        chosen = Tray::Track(menu, owner, at, anchor);
+    }
+    if (presets) {
+        RemoveMenu(menu, presets_at, MF_BYPOSITION);
+        DestroyMenu(presets);
+    }
+    // Carried out later: the owner may be the flyout, which some commands destroy
+    if (chosen)
+        PostMessageW(window, WM_COMMAND, chosen, 0);
+}
+
+/// The Lighting page's "Presets" button: the presets alone
+void Controller::PresetsMenu(HWND owner, POINT at)
+{
+    if (!lighting)
+        return;
+    HMENU menu = presets_ui::BuildMenu(*lighting);
+    UINT chosen = 0;
+    {
+        modal::Scope menu_loop;
+        chosen = Tray::Track(menu, owner, at, Tray::Anchor::BelowPoint);
+    }
+    DestroyMenu(menu);
+    if (chosen)
+        PostMessageW(window, WM_COMMAND, chosen, 0);
+}
+
+void Controller::Command(UINT id)
+{
+    if (id >= presets_ui::first_id && id <= presets_ui::last_id) {
+        if (!lighting)
+            return;
+        // A preset changes what the Lighting page shows; naming one opens a small dialog
+        if (flyout && flyout->IsVisible() && presets_ui::OpensDialog(id))
+            flyout->Hide();
+        presets_ui::Handle(id, window, *lighting);
+        if (flyout)
+            flyout->OnLightingChanged();
+        lighting_setup::Refresh();
+        return;
+    }
+    // Everything that opens a window of its own closes the flyout first
+    auto hide_flyout = [this] {
+        if (flyout)
+            flyout->Hide();
+    };
+    switch (id) {
+    case CMD_HDR:
+        ToggleHdr();
+        break;
+    case CMD_SIGN_IN_START:
+        settings::SetStartAtSignIn(!settings::StartsAtSignIn());
+        break;
+    case CMD_MEMORY_TEMPS:
+        MemoryTemperaturesClicked();
+        break;
+    case CMD_LINK_DISPLAYS: {
+        bool linked = !settings::GetLinkDisplays();
+        settings::SetLinkDisplays(linked);
+        if (flyout)
+            flyout->SetLinked(linked);
+        break;
+    }
+    case CMD_HDR_SLIDER_SDR:
+    case CMD_HDR_SLIDER_BACKLIGHT: {
+        HDRBrightnessMode mode = id == CMD_HDR_SLIDER_BACKLIGHT ? HDRBrightnessMode::Backlight : HDRBrightnessMode::SdrWhite;
+        settings::SetHDRBrightnessMode(mode);
+        brightness->SetHDRMode(mode);
+        break;
+    }
+    case CMD_REDETECT:
+        brightness->Refresh(true);
+        break;
+    case CMD_WINDOWS_DISPLAY_SETTINGS:
+        hide_flyout();
+        shell_run::OpenAsUser(L"ms-settings:display");
+        break;
+    case CMD_LIGHTING_SETUP:
+        hide_flyout();
+        if (lighting)
+            lighting_setup::Show(*lighting);
+        break;
+    case CMD_SCREEN_PICTURE:
+    case CMD_SCREEN_BACKGROUND:
+        hide_flyout();
+        if (lighting) {
+            modal::Scope picker_loop;
+            if (id == CMD_SCREEN_PICTURE)
+                lighting_setup::PickScreenPicture(window, *lighting);
+            else
+                lighting_setup::PickScreenBackground(window, *lighting);
+        }
+        break;
+    case CMD_OPEN_LOG:
+        hide_flyout();
+        shell_run::OpenAsUser(hdrlog::Path());
+        break;
+    case CMD_GUIDE: {
+        hide_flyout();
+        bool first_time = !settings::GetGuideShown();
+        settings::SetGuideShown();
+        modal::Scope guide_loop;
+        first_run::Show(window, first_time, lighting.get(), [this] {
+            if (lighting)
+                lighting_setup::Show(*lighting);
+        });
+        break;
+    }
+    case CMD_LIGHTING_PAGE:
+        if (flyout) {
+            flyout->SetTab(1);
+            OpenFlyout();
+        }
+        break;
+    case CMD_QUIT:
+        Quit();
+        break;
+    default:
+        break;
+    }
+}
+
+void Controller::Quit()
+{
+    if (modal::Active()) {
+        // A menu or dialog has its loop on the stack: the quit waits until it has returned
+        modal::RequestQuit();
+        return;
+    }
+    // The icon goes at once. The devices are handed back next, and a device driver or vendor
+    // SDK that hangs while doing so (Razer's is known to) must not keep the program alive: after
+    // a few seconds the process ends regardless.
+    tray.Hide();
+    std::thread([] {
+        Sleep(6000);
+        hdrlog::Write("Quit: shutdown took more than 6 s; ending the process");
+        TerminateProcess(GetCurrentProcess(), 0);
+    }).detach();
+    DestroyWindow(window);
+}
+
+/* Memory temperatures on or off: the helper beside this program installs or removes its own
+ * scheduled task, with administrator rights from one UAC prompt. The helper is started by the
+ * final path the permission check resolved and judged (links followed, every folder on it one
+ * only administrators can change), never by a path rebuilt afterwards, with nothing but the verb;
+ * this program itself never gets the rights. The prompt and the wait run on a thread of their
+ * own, so the tray stays responsive. */
+void Controller::MemoryTemperaturesClicked()
+{
+    std::wstring problem, helper;
+    if (sensor_helper_busy || settings::SensorHelperAvailability(&problem, &helper) != settings::SensorHelper::Available) {
+        if (!problem.empty())
+            hdrlog::Write("Memory temperatures: the helper isn't used (%ls)", problem.c_str());
+        return;
+    }
+    bool turn_on = !settings::MemorySensorsInstalled();
+    sensor_helper_busy = true;
+    hdrlog::Write("Memory temperatures: asking for administrator rights to %s the sensor helper", turn_on ? "install" : "remove");
+    wchar_t system32[MAX_PATH] = {};
+    UINT length = GetSystemDirectoryW(system32, MAX_PATH);
+    std::wstring work_dir = length && length < MAX_PATH ? std::wstring(system32, length) : std::wstring();
+    HWND reply_to = window;
+    std::thread([reply_to, helper, work_dir, turn_on] {
+        SetThreadDescription(GetCurrentThread(), L"Lightswitch sensor helper prompt");
+        unsigned long exit_code = ~0ul;
+        bool started = shell_run::RunElevated(helper, turn_on ? L"install" : L"uninstall", work_dir, true, true, 60000, &exit_code);
+        PostMessageW(reply_to, kMsgSensorHelper, (turn_on ? 1 : 0) | (started ? 2 : 0), LPARAM(exit_code));
+    }).detach();
+}
+
+void Controller::MemoryTemperaturesDone(bool wanted, unsigned long exit_code)
+{
+    sensor_helper_busy = false;
+    bool now_on = settings::MemorySensorsInstalled();
+    hdrlog::Write("Memory temperatures: the helper's %s ended with %lu; now %s", wanted ? "install" : "uninstall", exit_code,
+                  now_on ? "on" : "off");
+    if (wanted == now_on) {
+        Balloon(now_on ? L"Memory temperatures are on. They appear on the stats page within a few seconds."
+                       : L"Memory temperatures are off; the sensor helper and its task are removed.");
+        return;
+    }
+    const wchar_t* reason = L"They need administrator rights, which were not given.";
+    if (exit_code == 4)
+        reason = L"The program folder can be changed by accounts other than administrators, so the helper refused.";
+    else if (exit_code == 5)
+        reason = L"The Task Scheduler refused the change.";
+    Balloon(std::wstring(wanted ? L"Memory temperatures stay off. " : L"Memory temperatures are still on. ") + reason, NIIF_WARNING);
+}
+
+void Controller::LookChanged()
+{
+    tray.FollowTaskbarLook();
+    if (flyout)
+        flyout->OnThemeChanged();
+}
+
+/// Display and device notifications come in bursts: one redetection after the last of them
+void Controller::RedetectSoon(UINT delay_ms)
+{
+    SetTimer(window, kTimerRedetect, delay_ms, nullptr);
+}
+
+LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
+{
+    if (stopped)
+        return DefWindowProcW(window, message, wparam, lparam);
+    if (tray.Handles(message, wparam))
+        return 0;
+    if (show_flyout_message != 0 && message == show_flyout_message) {
+        // A second start of the program asks for this
+        OpenFlyout();
+        return 0;
+    }
+
+    switch (message) {
+    case WM_COMMAND:
+        Command(LOWORD(wparam));
+        return 0;
+
+    case kMsgTrayIcon: {
+        // Version 4 callbacks: the event in the low word of lParam, the position in wParam
+        POINT at { GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam) };
+        switch (LOWORD(lparam)) {
+        case WM_CONTEXTMENU:
+            if (flyout)
+                flyout->Hide();
+            TrayMenu(window, at, Tray::Anchor::AtPoint);
+            break;
+        case NIN_SELECT:
+        case NIN_KEYSELECT:
+            IconClicked(at);
+            break;
+        case WM_MBUTTONUP:
+            // Middle click switches HDR straight away
+            ToggleHdr();
+            break;
+        default:
+            break;
+        }
+        return 0;
+    }
+
+    case kMsgBrightness: {
+        // Only the newest state matters: drop any that queued up behind this one
+        MSG queued;
+        while (PeekMessageW(&queued, window, kMsgBrightness, kMsgBrightness, PM_REMOVE)) {
+        }
+        if (flyout)
+            flyout->OnBrightnessChanged();
+        // While the flyout is open (a slider being dragged) the tooltip can't be seen anyway
+        if (!flyout || !flyout->IsVisible())
+            RefreshTooltip();
+        return 0;
+    }
+
+    case kMsgHdrSwitched:
+        HdrSwitchDone(wparam, lparam);
+        return 0;
+
+    case kMsgSensorHelper:
+        MemoryTemperaturesDone((wparam & 1) != 0, (wparam & 2) ? static_cast<unsigned long>(lparam) : ~0ul);
+        return 0;
+
+    case kMsgLighting:
+        if (flyout)
+            flyout->OnLightingChanged();
+        lighting_setup::Refresh();
+        return 0;
+
+    case WM_DISPLAYCHANGE:
+        // The hidden window stays at the primary monitor's origin, so it keeps that monitor's DPI
+        // whatever the new layout is
+        SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        tray.FollowTaskbarDpi();
+        if (hdr.OnDisplayChange())
+            HdrChanged();
+        RedetectSoon(1000);
+        return 0;
+
+    case WM_DEVICECHANGE:
+        if (wparam == DBT_DEVNODES_CHANGED)
+            RedetectSoon(1500);
+        return TRUE;
+
+    case WM_POWERBROADCAST:
+        if (wparam == PBT_APMRESUMEAUTOMATIC || wparam == PBT_APMRESUMESUSPEND) {
+            RedetectSoon(3000);
+            if (lighting)
+                lighting->Resumed();
+        }
+        return TRUE;
+
+    case WM_ENDSESSION:
+        // Signing out or shutting down: Windows ends the process soon after this returns, so
+        // the devices are handed back now
+        if (wparam) {
+            hdrlog::Write("Session ending: shutting down");
+            Stop();
+        }
+        return 0;
+
+    case WM_SETTINGCHANGE:
+    case WM_DWMCOLORIZATIONCOLORCHANGED:
+    case WM_SYSCOLORCHANGE:
+        LookChanged();
+        return 0;
+
+    case WM_TIMER: {
+        bool hdr_moved = false;
+        if (hdr.OnTimer(wparam, hdr_moved)) {
+            if (hdr_moved)
+                HdrChanged();
+            // The regular read also brings the tooltip's brightness figures up to date
+            if (wparam == kTimerHdrPoll && (!flyout || !flyout->IsVisible()))
+                RefreshTooltip();
+            return 0;
+        }
+        switch (wparam) {
+        case kTimerRedetect:
+            KillTimer(window, kTimerRedetect);
+            brightness->Refresh(true);
+            // The same notifications cover USB peripherals coming and going
+            if (lighting)
+                lighting->DevicesChanged();
+            break;
+        default:
+            break;
+        }
+        return 0;
+    }
+
+    default:
+        break;
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+std::unique_ptr<Controller> running;
+
+LRESULT CALLBACK MainWindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    if (message == WM_CREATE) {
+        running = std::make_unique<Controller>(window);
+        return 0;
+    }
+    if (message == WM_DESTROY) {
+        running.reset();
+        PostQuitMessage(0);
+        return 0;
+    }
+    return running ? running->Handle(message, wparam, lparam) : DefWindowProcW(window, message, wparam, lparam);
+}
+
+} // namespace
+
+HWND CreateMainWindow()
+{
+    WNDCLASSEXW cls {};
+    cls.cbSize = sizeof(cls);
+    cls.lpfnWndProc = MainWindowProc;
+    cls.hInstance = g_module;
+    cls.hIcon = LoadIconW(g_module, MAKEINTRESOURCEW(ICO_PROGRAM));
+    cls.lpszClassName = app_ids::window_class;
+    if (!RegisterClassExW(&cls))
+        return nullptr;
+    // Never shown: it exists for its messages (the icon's, Explorer's broadcasts, the timers).
+    // A second start and the installer find the running program by its class.
+    std::wstring title = ui_text::Get(TXT_PRODUCT);
+    return CreateWindowExW(0, app_ids::window_class, title.c_str(), WS_OVERLAPPEDWINDOW, 0, 0, CW_USEDEFAULT, CW_USEDEFAULT,
+                           nullptr, nullptr, g_module, nullptr);
+}
+
+} // namespace app

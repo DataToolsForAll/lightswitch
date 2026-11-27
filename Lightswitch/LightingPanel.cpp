@@ -1,0 +1,1228 @@
+#include "LightingPanel.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+using lighting::DeviceView;
+using lighting::Effect;
+using lighting::Group;
+using lighting::Look;
+using lighting::ZoneView;
+
+static constexpr float pad_x = 16.f;
+static constexpr float thumb_outer = 10.f;
+static constexpr float toggle_w = 40.f, toggle_h = 20.f;
+
+static constexpr uint32_t swatches[] = { 0xFFFFFF, 0xFFB46B, 0xFF0000, 0xFF6A00, 0xFFD000,
+                                         0x00E640, 0x00D8FF, 0x0050FF, 0x8A2BE2, 0xFF2D95 };
+static constexpr int num_swatches = sizeof(swatches) / sizeof(swatches[0]);
+static constexpr int num_effects = int(std::size(lighting::effect_order));
+
+static constexpr wchar_t glyph_chevron_right[] = L"";
+static constexpr wchar_t glyph_chevron_down[] = L"";
+static constexpr wchar_t glyph_chevron_left[] = L"";
+static constexpr wchar_t glyph_brightness[] = L"";
+static constexpr wchar_t glyph_lightbulb[] = L"";
+static constexpr wchar_t glyph_warning[] = L"";
+static constexpr wchar_t glyph_info[] = L"";
+
+static uint32_t HueColor(float hue)
+{
+    hue = hue - std::floor(hue);
+    float h = hue * 6.f;
+    float x = 1.f - std::fabs(std::fmod(h, 2.f) - 1.f);
+    float r = 0, g = 0, b = 0;
+    switch (static_cast<int>(h) % 6) {
+    case 0: r = 1, g = x; break;
+    case 1: r = x, g = 1; break;
+    case 2: g = 1, b = x; break;
+    case 3: g = x, b = 1; break;
+    case 4: r = x, b = 1; break;
+    default: r = 1, b = x; break;
+    }
+    return (uint32_t(r * 255) << 16) | (uint32_t(g * 255) << 8) | uint32_t(b * 255);
+}
+
+static float ColorHue(uint32_t rgb)
+{
+    float r = ((rgb >> 16) & 0xFF) / 255.f, g = ((rgb >> 8) & 0xFF) / 255.f, b = (rgb & 0xFF) / 255.f;
+    float mx = std::max({ r, g, b }), mn = std::min({ r, g, b });
+    float d = mx - mn;
+    if (d <= 0.f)
+        return -1.f; // grey: no hue
+    float h;
+    if (mx == r)
+        h = std::fmod((g - b) / d, 6.f);
+    else if (mx == g)
+        h = (b - r) / d + 2.f;
+    else
+        h = (r - g) / d + 4.f;
+    h /= 6.f;
+    return h < 0 ? h + 1.f : h;
+}
+
+static int EffectIndex(Effect e)
+{
+    for (int i = 0; i < num_effects; i++)
+        if (lighting::effect_order[i] == e)
+            return i;
+    return 1;
+}
+
+LightingPanel::LightingPanel(lighting::Engine& engine, Callbacks callbacks)
+    : engine(engine), callbacks(std::move(callbacks))
+{
+    // A text format of its own, so notices can be wrapped and measured while laying out
+    if (SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&dwrite)))) {
+        const wchar_t* family = L"Segoe UI";
+        IDWriteFontCollection* fonts = nullptr;
+        if (SUCCEEDED(dwrite->GetSystemFontCollection(&fonts, FALSE)) && fonts) {
+            UINT32 index = 0;
+            BOOL exists = FALSE;
+            fonts->FindFamilyName(L"Segoe UI Variable Text", &index, &exists);
+            if (exists)
+                family = L"Segoe UI Variable Text";
+            fonts->Release();
+        }
+        if (SUCCEEDED(dwrite->CreateTextFormat(family, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                               DWRITE_FONT_STRETCH_NORMAL, 12.f, L"", &fmt_wrap))) {
+            fmt_wrap->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            fmt_wrap->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            fmt_wrap->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        }
+    }
+    Refresh();
+}
+
+LightingPanel::~LightingPanel()
+{
+    if (fmt_wrap)
+        fmt_wrap->Release();
+    if (dwrite)
+        dwrite->Release();
+}
+
+void LightingPanel::Refresh()
+{
+    status = engine.GetStatus();
+    main_look = engine.GetLook();
+    for (int g = 0; g < lighting::GroupCount; g++)
+        group_looks[g] = engine.GetGroupLook(Group(g));
+    backlight = engine.GetScreenBacklight();
+}
+
+void LightingPanel::OnStatusChanged()
+{
+    Refresh();
+    Changed(true);
+}
+
+void LightingPanel::ExpandAll(bool on)
+{
+    expanded.fill(on);
+    Changed(true);
+}
+
+void LightingPanel::Changed(bool relayout)
+{
+    if (relayout && callbacks.relayout)
+        callbacks.relayout();
+    else if (callbacks.invalidate)
+        callbacks.invalidate();
+}
+
+const DeviceView* LightingPanel::FindDevice(const std::string& key) const
+{
+    for (const auto& d : status.devices)
+        if (d.key == key)
+            return &d;
+    return nullptr;
+}
+
+const ZoneView* LightingPanel::FindZone(const std::string& key) const
+{
+    for (const auto& d : status.devices)
+        for (const auto& z : d.zones)
+            if (z.key == key)
+                return &z;
+    return nullptr;
+}
+
+Look LightingPanel::LookOf(Scope scope, Group group, const std::string& key) const
+{
+    switch (scope) {
+    case Scope::Group:
+        return group_looks[int(group)] ? *group_looks[int(group)] : main_look;
+    case Scope::Zone:
+        if (const auto* z = FindZone(key)) {
+            if (z->look)
+                return *z->look;
+            return group_looks[int(z->group)] ? *group_looks[int(z->group)] : main_look;
+        }
+        return main_look;
+    default:
+        return main_look;
+    }
+}
+
+void LightingPanel::ApplyLook(Scope scope, Group group, const std::string& key, const Look& look)
+{
+    Look before = LookOf(scope, group, key);
+    bool relayout = lighting::IsAnimated(before.effect) != lighting::IsAnimated(look.effect);
+    switch (scope) {
+    case Scope::Group:
+        relayout |= !group_looks[int(group)].has_value();
+        group_looks[int(group)] = look;
+        engine.SetGroupLook(group, look);
+        break;
+    case Scope::Zone:
+        for (auto& d : status.devices)
+            for (auto& z : d.zones)
+                if (z.key == key) {
+                    relayout |= !z.look.has_value();
+                    z.look = look;
+                }
+        engine.SetZoneLook(key, look);
+        break;
+    default:
+        main_look = look;
+        engine.SetLook(look);
+        break;
+    }
+    Changed(relayout);
+}
+
+//---------------------------------------------------------------------------
+// Layout
+
+float LightingPanel::NoticeHeight(const std::wstring& text, float w)
+{
+    if (!dwrite || !fmt_wrap)
+        return 18.f * (1.f + float(text.size()) * 6.f / std::max(60.f, w));
+    IDWriteTextLayout* layout = nullptr;
+    float h = 18.f;
+    if (SUCCEEDED(dwrite->CreateTextLayout(text.c_str(), UINT32(text.size()), fmt_wrap, w, 1000.f, &layout))) {
+        DWRITE_TEXT_METRICS m = {};
+        layout->GetMetrics(&m);
+        h = m.height;
+        layout->Release();
+    }
+    return h;
+}
+
+void LightingPanel::AddNotice(float& y, const std::wstring& text, bool warning, Action action, const std::wstring& button)
+{
+    float right = width - pad_x;
+    float text_left = pad_x + 24.f;
+    float h = NoticeHeight(text, right - text_left);
+    Element icon { Kind::Icon, D2D1::RectF(pad_x, y, pad_x + 18.f, y + 18.f) };
+    icon.text = warning ? glyph_warning : glyph_info;
+    icon.secondary = !warning;
+    elements.push_back(icon);
+    Element e { Kind::Notice, D2D1::RectF(text_left, y, right, y + h) };
+    e.text = text;
+    e.secondary = !warning;
+    elements.push_back(e);
+    y += h + 6.f;
+    if (action != Action::None && !button.empty()) {
+        float bw = std::min(right - text_left, 22.f + 7.f * float(button.size()));
+        Element b { Kind::Button, D2D1::RectF(text_left, y, text_left + bw, y + 28.f) };
+        b.text = button;
+        b.action = action;
+        b.interactive = true;
+        elements.push_back(b);
+        y += 28.f + 6.f;
+    }
+    y += 4.f;
+}
+
+void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::string& key, float left, float right,
+                              bool with_brightness)
+{
+    Look look = LookOf(scope, group, key);
+    // Swatches
+    float sw_size = 22.f;
+    float gap = ((right - left) - num_swatches * sw_size) / (num_swatches - 1);
+    for (int i = 0; i < num_swatches; i++) {
+        Element e { Kind::Swatch, D2D1::RectF(left + i * (sw_size + gap), y, left + i * (sw_size + gap) + sw_size, y + sw_size), scope,
+                    group, key };
+        e.index = i;
+        e.interactive = true;
+        elements.push_back(e);
+    }
+    y += sw_size + 10.f;
+
+    // Custom hue
+    Element hue { Kind::Hue, D2D1::RectF(left + thumb_outer, y, right - thumb_outer, y + 14.f), scope, group, key };
+    hue.interactive = true;
+    elements.push_back(hue);
+    y += 14.f + 12.f;
+
+    // Effects: Off, Static, Breathing, Colour cycle, Rainbow
+    float chip_w = (right - left) / num_effects;
+    for (int i = 0; i < num_effects; i++) {
+        Element e { Kind::Effect, D2D1::RectF(left + i * chip_w, y, left + (i + 1) * chip_w, y + 28.f), scope, group, key };
+        e.index = i;
+        e.text = lighting::EffectShortName(lighting::effect_order[i]);
+        e.interactive = true;
+        elements.push_back(e);
+    }
+    y += 28.f + 4.f;
+
+    auto slider_row = [&](Field field, const wchar_t* label, const wchar_t* icon) {
+        if (icon)
+            elements.push_back({ Kind::Icon, D2D1::RectF(left, y, left + 20.f, y + 32.f), scope, group, key, field, 0, Action::None, icon });
+        else
+            elements.push_back({ Kind::Caption, D2D1::RectF(left, y, left + 50.f, y + 32.f), scope, group, key, field, 0, Action::None,
+                                 label });
+        float sl = left + (icon ? 30.f : 56.f) + thumb_outer;
+        Element s { Kind::Slider, D2D1::RectF(sl, y, right - 40.f - thumb_outer, y + 32.f), scope, group, key, field };
+        s.interactive = true;
+        elements.push_back(s);
+        if (field == Field::Brightness)
+            elements.push_back({ Kind::Value, D2D1::RectF(right - 36.f, y, right, y + 32.f), scope, group, key, field });
+        y += 32.f;
+    };
+    if (with_brightness)
+        slider_row(Field::Brightness, L"Brightness", glyph_brightness);
+    if (lighting::IsAnimated(look.effect))
+        slider_row(Field::Speed, L"Speed", nullptr);
+
+    // Back to the parent's look
+    bool own = scope == Scope::Group ? group_looks[int(group)].has_value()
+        : scope == Scope::Zone       ? (FindZone(key) && FindZone(key)->look.has_value())
+                                     : false;
+    if (own) {
+        Element link { Kind::Link, D2D1::RectF(left, y, right, y + 22.f), scope, group, key };
+        link.action = Action::UseParent;
+        link.text = scope == Scope::Group ? L"Use the main colours" : L"Use the group's colours";
+        link.interactive = true;
+        elements.push_back(link);
+        y += 26.f;
+    }
+    y += 4.f;
+}
+
+void LightingPanel::AddGroup(float& y, Group g)
+{
+    float right = width - pad_x;
+    struct Member
+    {
+        const DeviceView* device;
+        std::vector<const ZoneView*> zones;
+    };
+    std::vector<Member> members;
+    int on = 0;
+    bool any_supported = false;
+    for (const auto& d : status.devices) {
+        Member m { &d, {} };
+        for (const auto& z : d.zones)
+            if (z.group == g)
+                m.zones.push_back(&z);
+        // (a device with no zone known yet, like a dongle before it is opened, under its own group)
+        if (m.zones.empty() && !(d.zones.empty() && d.group == g))
+            continue;
+        bool lit = d.on && (m.zones.empty() || std::any_of(m.zones.begin(), m.zones.end(), [](const ZoneView* z) { return z->on; }));
+        on += lit ? 1 : 0;
+        any_supported |= d.supported;
+        members.push_back(std::move(m));
+    }
+    if (members.empty())
+        return;
+
+    // Header: chevron, name, caption, colour swatch, switch
+    float top = y, row = 40.f, cy = top + row / 2;
+    Element chev { Kind::Chevron, D2D1::RectF(pad_x - 4.f, cy - 12.f, pad_x + 20.f, cy + 12.f), Scope::Group, g };
+    chev.interactive = true;
+    chev.on = expanded[int(g)];
+    elements.push_back(chev);
+    float name_left = pad_x + 24.f;
+    float tog_left = right - toggle_w;
+    float dot_left = tog_left - 36.f;
+    Element name { Kind::Name, D2D1::RectF(name_left, top + 2.f, dot_left - 4.f, top + 22.f), Scope::Group, g };
+    name.text = lighting::GroupName(g);
+    elements.push_back(name);
+    wchar_t caption[96];
+    size_t n = members.size();
+    if (on == 0)
+        swprintf(caption, 96, L"%zu device%s · not controlled", n, n == 1 ? L"" : L"s");
+    else if (size_t(on) == n)
+        swprintf(caption, 96, L"%zu device%s · %s", n, n == 1 ? L"" : L"s", status.master ? L"on" : L"on (lighting off)");
+    else
+        swprintf(caption, 96, L"%zu devices · %d on", n, on);
+    Element cap { Kind::Caption, D2D1::RectF(name_left, top + 21.f, dot_left - 4.f, top + 37.f), Scope::Group, g };
+    cap.text = caption;
+    cap.secondary = true;
+    elements.push_back(cap);
+    Element dot { Kind::ColorDot, D2D1::RectF(dot_left, cy - 14.f, dot_left + 28.f, cy + 14.f), Scope::Group, g };
+    dot.interactive = true;
+    dot.on = editor_scope == Scope::Group && editor_group == g;
+    elements.push_back(dot);
+    Element tog { Kind::Toggle, D2D1::RectF(tog_left, cy - toggle_h / 2, right, cy + toggle_h / 2), Scope::Group, g };
+    tog.on = on > 0;
+    tog.enabled = any_supported;
+    tog.interactive = true;
+    elements.push_back(tog);
+    y += row;
+
+    if (editor_scope == Scope::Group && editor_group == g) {
+        y += 4.f;
+        AddEditor(y, Scope::Group, g, {}, pad_x + 24.f, right, true);
+    }
+    if (!expanded[int(g)])
+        return;
+
+    for (const auto& m : members) {
+        const DeviceView& d = *m.device;
+        bool single = d.zones.size() == 1 && !m.zones.empty() && !m.zones[0]->backlight;
+        // The second line: why it isn't driven, or what it is
+        std::wstring line = d.state;
+        if (line.empty() && single) {
+            const ZoneView& z = *m.zones[0];
+            if (z.leds)
+                line = std::to_wstring(z.leds) + (z.leds == 1 ? L" LED" : L" LEDs") + (z.layout.empty() ? L"" : L" · " + z.layout);
+            else if (z.resizable)
+                line = L"Set its LED count in Lighting setup";
+        }
+        if (line.empty() && !single && !m.zones.empty())
+            line = std::to_wstring(m.zones.size()) + (m.zones.size() == 1 ? L" zone" : L" zones");
+        if (!d.vendor_app.empty() && d.state.empty())
+            line += L" · " + d.vendor_app + L" is running";
+        float left = pad_x + 24.f;
+        float drow = 42.f;
+        float dcy = y + drow / 2;
+        float dtog_left = right - toggle_w;
+        float ddot_left = dtog_left - 34.f;
+        Element dn { Kind::Name, D2D1::RectF(left, y + 3.f, (single ? ddot_left : dtog_left) - 6.f, y + 22.f), Scope::Device, g, d.key };
+        dn.text = d.name;
+        dn.enabled = d.supported;
+        elements.push_back(dn);
+        Element dc { Kind::Caption, D2D1::RectF(left, y + 22.f, (single ? ddot_left : dtog_left) - 6.f, y + 38.f), Scope::Device, g, d.key };
+        dc.text = line;
+        dc.secondary = true;
+        elements.push_back(dc);
+        if (single && d.direct && d.supported) {
+            Element zd { Kind::ColorDot, D2D1::RectF(ddot_left, dcy - 13.f, ddot_left + 26.f, dcy + 13.f), Scope::Zone, g, m.zones[0]->key };
+            zd.interactive = true;
+            zd.on = editor_scope == Scope::Zone && editor_key == m.zones[0]->key;
+            elements.push_back(zd);
+        }
+        Element dt { Kind::Toggle, D2D1::RectF(dtog_left, dcy - toggle_h / 2, right, dcy + toggle_h / 2), Scope::Device, g, d.key };
+        dt.on = d.on;
+        dt.enabled = d.supported;
+        dt.interactive = d.supported;
+        elements.push_back(dt);
+        y += drow;
+        if (single && editor_scope == Scope::Zone && editor_key == m.zones[0]->key) {
+            y += 2.f;
+            AddEditor(y, Scope::Zone, g, m.zones[0]->key, left, right, true);
+        }
+        // A device without direct control: its own modes
+        if (!d.direct && !d.modes.empty()) {
+            int mode = std::clamp(d.mode, 0, int(d.modes.size()) - 1);
+            float mrow = 30.f, mcy = y + mrow / 2;
+            elements.push_back({ Kind::Caption, D2D1::RectF(left, y, left + 84.f, y + mrow), Scope::Device, g, d.key, Field::None, 0,
+                                 Action::None, L"Built-in mode", true, false, false, true });
+            Element prev { Kind::ModePrev, D2D1::RectF(left + 90.f, mcy - 12.f, left + 114.f, mcy + 12.f), Scope::Device, g, d.key };
+            prev.interactive = true;
+            elements.push_back(prev);
+            Element mn { Kind::ModeName, D2D1::RectF(left + 116.f, y, right - 30.f, y + mrow), Scope::Device, g, d.key };
+            mn.text = d.modes[mode];
+            mn.interactive = true;
+            elements.push_back(mn);
+            Element next { Kind::ModeNext, D2D1::RectF(right - 26.f, mcy - 12.f, right - 2.f, mcy + 12.f), Scope::Device, g, d.key };
+            next.interactive = true;
+            elements.push_back(next);
+            y += mrow;
+        }
+        if (single)
+            continue;
+        for (const ZoneView* zp : m.zones) {
+            const ZoneView& z = *zp;
+            float zleft = left + 16.f;
+            float zrow = 30.f, zcy = y + zrow / 2;
+            float ztog_left = right - toggle_w;
+            float zdot_left = ztog_left - 32.f;
+            std::wstring zcap = z.leds ? std::to_wstring(z.leds) : (z.backlight ? L"" : L"—");
+            float cap_w = z.backlight ? 0.f : 44.f;
+            Element zn { Kind::Name, D2D1::RectF(zleft, y, zdot_left - cap_w - 4.f, y + zrow), Scope::Zone, g, z.key };
+            zn.text = z.name;
+            zn.secondary = true; // zones in the lighter weight
+            elements.push_back(zn);
+            if (cap_w > 0.f) {
+                Element zc { Kind::Caption, D2D1::RectF(zdot_left - cap_w - 2.f, y, zdot_left - 4.f, y + zrow), Scope::Zone, g, z.key };
+                zc.text = zcap;
+                zc.secondary = true;
+                elements.push_back(zc);
+            }
+            if (!z.backlight && d.direct && d.supported) {
+                Element zd { Kind::ColorDot, D2D1::RectF(zdot_left, zcy - 12.f, zdot_left + 24.f, zcy + 12.f), Scope::Zone, g, z.key };
+                zd.interactive = true;
+                zd.on = editor_scope == Scope::Zone && editor_key == z.key;
+                elements.push_back(zd);
+            }
+            Element zt { Kind::Toggle, D2D1::RectF(ztog_left, zcy - toggle_h / 2, right, zcy + toggle_h / 2), Scope::Zone, g, z.key };
+            zt.on = z.on;
+            zt.enabled = d.supported;
+            zt.interactive = d.supported;
+            elements.push_back(zt);
+            y += zrow;
+            if (z.backlight && z.on) {
+                // The LCD's backlight: a brightness, not colours
+                elements.push_back({ Kind::Icon, D2D1::RectF(zleft, y, zleft + 20.f, y + 30.f), Scope::Zone, g, z.key,
+                                     Field::Backlight, 0, Action::None, glyph_brightness });
+                Element s { Kind::Slider, D2D1::RectF(zleft + 28.f + thumb_outer, y, right - 40.f - thumb_outer, y + 30.f), Scope::Zone, g,
+                            z.key, Field::Backlight };
+                s.interactive = true;
+                elements.push_back(s);
+                elements.push_back({ Kind::Value, D2D1::RectF(right - 36.f, y, right, y + 30.f), Scope::Zone, g, z.key, Field::Backlight });
+                y += 30.f;
+            }
+            if (editor_scope == Scope::Zone && editor_key == z.key) {
+                y += 2.f;
+                AddEditor(y, Scope::Zone, g, z.key, zleft, right, true);
+            }
+        }
+        y += 4.f;
+    }
+}
+
+float LightingPanel::Layout(float new_width)
+{
+    width = new_width;
+    bool had_drag = drag >= 0 && drag < static_cast<int>(elements.size());
+    Element dragged = had_drag ? elements[drag] : Element { Kind::Slider, {} };
+    elements.clear();
+    float y = 10.f;
+    float right = width - pad_x;
+
+    // ---- One-line notices: what is missing, what is in the way
+    bool any_on = false;
+    size_t lamp_devices = 0;
+    for (const auto& d : status.devices) {
+        for (const auto& z : d.zones)
+            any_on |= d.on && z.on;
+        if (d.backend == lighting::Backend::LampArray)
+            lamp_devices++;
+    }
+    if (status.devices.empty())
+        AddNotice(y, L"No lighting devices found yet. They appear here as they are found; Rescan looks again.", false);
+    if (status.openrgb_hint)
+        AddNotice(y, L"Lighting here (" + status.openrgb_hint_text + L") may be reachable through OpenRGB, which isn't installed.",
+                  false, Action::InstallOpenRGB, L"Install OpenRGB");
+    else if (status.openrgb_unresponsive)
+        AddNotice(y, L"OpenRGB stopped responding.", true);
+    else if (status.openrgb_installed && !status.openrgb_connected && !status.openrgb_service)
+        AddNotice(y, status.master ? L"Starting OpenRGB, which reaches the motherboard, memory and more…"
+                                   : L"OpenRGB is installed but not running. It reaches the motherboard, memory and more.",
+                  false, status.master ? Action::None : Action::StartOpenRGB, L"Start OpenRGB");
+    for (const auto& c : status.conflicts)
+        AddNotice(y, c.app + L" is running and may hold " + c.holds + L". " + c.advice, true);
+    if (status.dynamic_lighting && lamp_devices > 0)
+        AddNotice(y,
+                  L"Windows Dynamic Lighting drives " + std::to_wstring(lamp_devices) + (lamp_devices == 1 ? L" device" : L" devices")
+                      + L" in the background, so Lightswitch leaves " + (lamp_devices == 1 ? L"it" : L"them") + L" to Windows.",
+                  false, Action::DynamicLightingSettings, L"Open Dynamic Lighting settings");
+    if (!status.devices.empty() && !any_on)
+        AddNotice(y, L"Nothing is controlled until you switch it on. Until then every device keeps its own lighting.", false);
+    else if (any_on && !status.master)
+        AddNotice(y, L"Lighting control is off: every device keeps its own lighting.", false);
+
+    // ---- The master card: switch, brightness, the main look
+    float card_top = y;
+    float inner_left = pad_x + 12.f, inner_right = right - 12.f;
+    size_t card_index = elements.size();
+    elements.push_back({ Kind::Card, D2D1::RectF(pad_x, card_top, right, card_top) });
+    y += 10.f;
+    Element bulb { Kind::Icon, D2D1::RectF(inner_left, y, inner_left + 20.f, y + 26.f), Scope::Master };
+    bulb.text = glyph_lightbulb;
+    bulb.on = true;
+    elements.push_back(bulb);
+    Element name { Kind::Name, D2D1::RectF(inner_left + 26.f, y, inner_right - toggle_w - 8.f, y + 26.f), Scope::Master };
+    name.text = L"Lighting";
+    elements.push_back(name);
+    Element master { Kind::Toggle, D2D1::RectF(inner_right - toggle_w, y + 3.f, inner_right, y + 3.f + toggle_h), Scope::Master };
+    master.on = status.master;
+    master.interactive = true;
+    elements.push_back(master);
+    y += 30.f;
+    elements.push_back({ Kind::Icon, D2D1::RectF(inner_left, y, inner_left + 20.f, y + 34.f), Scope::Master, Group::Other, {},
+                         Field::Brightness, 0, Action::None, glyph_brightness });
+    Element slider { Kind::Slider, D2D1::RectF(inner_left + 30.f + thumb_outer, y, inner_right - 40.f - thumb_outer, y + 34.f),
+                     Scope::Master, Group::Other, {}, Field::Brightness };
+    slider.interactive = true;
+    elements.push_back(slider);
+    elements.push_back({ Kind::Value, D2D1::RectF(inner_right - 36.f, y, inner_right, y + 34.f), Scope::Master, Group::Other, {},
+                         Field::Brightness });
+    y += 38.f;
+    AddEditor(y, Scope::Master, Group::Other, {}, inner_left, inner_right, false);
+    y += 2.f;
+    elements[card_index].rect.bottom = y;
+    y += 12.f;
+
+    // ---- The groups made from what was found
+    bool first = true;
+    for (int g = 0; g < lighting::GroupCount; g++) {
+        size_t before = elements.size();
+        if (!first)
+            elements.push_back({ Kind::Separator, D2D1::RectF(pad_x, y + 2.f, right, y + 3.f) });
+        float y0 = y;
+        y += first ? 0.f : 6.f;
+        size_t mark = elements.size();
+        AddGroup(y, Group(g));
+        if (elements.size() == mark) {
+            // Nothing in this group: no separator either
+            elements.resize(before);
+            y = y0;
+            continue;
+        }
+        first = false;
+    }
+
+    y += 8.f;
+    Element setup { Kind::Link, D2D1::RectF(pad_x, y, right, y + 24.f) };
+    setup.action = Action::Setup;
+    setup.text = L"Lighting setup…";
+    setup.interactive = true;
+    // Presets on the same line, at the right: a small menu (save, apply, rename, delete)
+    Element presets { Kind::Link, D2D1::RectF((pad_x + right) / 2, y, right, y + 24.f) };
+    presets.action = Action::Presets;
+    presets.text = L"Presets…";
+    presets.interactive = true;
+    presets.secondary = true; // right-aligned
+    // Rescan in the middle: looks for every lighting device again
+    float third = (right - pad_x) / 3;
+    Element rescan { Kind::Link, D2D1::RectF(pad_x + third, y, pad_x + 2 * third, y + 24.f) };
+    rescan.action = Action::Rescan;
+    rescan.text = L"Rescan";
+    rescan.interactive = true;
+    setup.rect.right = rescan.rect.left - 4.f;
+    presets.rect.left = rescan.rect.right + 4.f;
+    {
+        // centred: the link draws from its left edge
+        float w = 60.f;
+        float mid = (rescan.rect.left + rescan.rect.right) / 2;
+        rescan.rect.left = mid - w / 2;
+    }
+    elements.push_back(setup);
+    elements.push_back(rescan);
+    elements.push_back(presets);
+    y += 30.f;
+
+    height = y;
+    hover = pressed = -1;
+    drag = -1;
+    for (size_t i = 0; had_drag && i < elements.size(); i++) {
+        const auto& e = elements[i];
+        if (e.kind == dragged.kind && e.scope == dragged.scope && e.group == dragged.group && e.key == dragged.key
+            && e.field == dragged.field) {
+            drag = static_cast<int>(i);
+            break;
+        }
+    }
+    int count = FocusCount();
+    if (focus >= count)
+        focus = count - 1;
+    return height;
+}
+
+//---------------------------------------------------------------------------
+// Drawing
+
+void LightingPanel::Draw(const UiContext& ui)
+{
+    const auto& c = *ui.c;
+    ID2D1GradientStopCollection* stops = nullptr;
+    {
+        D2D1_GRADIENT_STOP s[7];
+        for (int i = 0; i < 7; i++) {
+            s[i].position = i / 6.f;
+            s[i].color = UiRGB(HueColor(i / 6.f));
+        }
+        ui.rt->CreateGradientStopCollection(s, 7, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &stops);
+    }
+    auto rainbow_brush = [&](const D2D1_RECT_F& r) -> ID2D1LinearGradientBrush* {
+        ID2D1LinearGradientBrush* b = nullptr;
+        if (stops) {
+            auto props = D2D1::LinearGradientBrushProperties(D2D1::Point2F(r.left, 0), D2D1::Point2F(r.right, 0));
+            ui.rt->CreateLinearGradientBrush(&props, nullptr, stops, &b);
+        }
+        return b;
+    };
+    auto dot = [&](float x, float cy, float r, const Look& look) {
+        if (look.effect == Effect::ColorCycle || look.effect == Effect::Rainbow) {
+            auto rr = D2D1::RectF(x - r, cy - r, x + r, cy + r);
+            if (auto* b = rainbow_brush(rr)) {
+                auto el = D2D1::Ellipse(D2D1::Point2F(x, cy), r, r);
+                ui.rt->FillEllipse(&el, b);
+                b->Release();
+            }
+        } else if (look.effect == Effect::Off) {
+            ui.FillCircle(x, cy, r, c.background);
+            ui.Color(c.text_secondary);
+            ui.rt->DrawLine(D2D1::Point2F(x - r * 0.6f, cy + r * 0.6f), D2D1::Point2F(x + r * 0.6f, cy - r * 0.6f), ui.brush, 1.2f);
+        } else {
+            ui.FillCircle(x, cy, r, UiRGB(look.color));
+        }
+        // (a ring that shows on both themes, white included)
+        ui.StrokeCircle(x, cy, r + 0.5f, UiAlpha(c.text_secondary, 0.6f));
+    };
+    auto focusable = Focusable();
+    int focused = show_focus && focus >= 0 && focus < int(focusable.size()) ? focusable[focus] : -1;
+
+    for (size_t i = 0; i < elements.size(); i++) {
+        const auto& e = elements[i];
+        bool hot = static_cast<int>(i) == hover;
+        bool down = static_cast<int>(i) == pressed;
+        float cy = (e.rect.top + e.rect.bottom) / 2;
+        Look look = LookOf(e.scope, e.group, e.key);
+        switch (e.kind) {
+        case Kind::Card:
+            ui.FillRound(e.rect, 8.f, c.card);
+            break;
+        case Kind::Separator:
+            ui.FillRect(e.rect, c.separator);
+            break;
+        case Kind::Notice:
+            if (fmt_wrap) {
+                ui.Color(e.secondary ? c.text_secondary : c.text);
+                ui.rt->DrawText(e.text.c_str(), UINT32(e.text.size()), fmt_wrap, &e.rect, ui.brush, D2D1_DRAW_TEXT_OPTIONS_NONE,
+                                DWRITE_MEASURING_MODE_NATURAL);
+            }
+            break;
+        case Kind::Button:
+            {
+                float w = std::min(e.rect.right - e.rect.left, ui.Measure(e.text, ui.fmt_small) + 24.f);
+                auto r = D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + w, e.rect.bottom);
+                ui.FillRound(r, 4.f, down ? UiAlpha(c.accent, 0.8f) : (hot ? UiAlpha(c.accent, 0.9f) : c.accent));
+                ui.Text(e.text, ui.fmt_small, r, c.text_on_accent);
+            }
+            break;
+        case Kind::Link:
+            {
+                float w = ui.Measure(e.text, ui.fmt_message) + 2.f;
+                auto r = e.rect;
+                if (e.secondary) // right-aligned
+                    r.left = std::max(r.left, r.right - w);
+                else
+                    r.right = std::min(r.right, r.left + w);
+                ui.Text(e.text, ui.fmt_message, r, hot ? UiAlpha(c.accent, 0.8f) : c.accent);
+            }
+            break;
+        case Kind::Name:
+            if (e.secondary)
+                ui.Text(e.text, ui.fmt_message, e.rect, e.enabled ? c.text : c.text_disabled);
+            else
+                ui.Text(e.text, ui.fmt_name, e.rect, e.enabled ? c.text : c.text_disabled);
+            break;
+        case Kind::Caption:
+            {
+                // Leading, trimmed: the caption format is trailing, so a layout of the caption's width
+                float w = std::min(ui.Measure(e.text, ui.fmt_caption) + 1.f, e.rect.right - e.rect.left);
+                bool trailing = e.scope == Scope::Zone; // LED counts line up at the right
+                auto r = trailing ? e.rect : D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + w, e.rect.bottom);
+                if (!trailing && ui.Measure(e.text, ui.fmt_caption) + 1.f > e.rect.right - e.rect.left)
+                    ui.Text(e.text, ui.fmt_message, e.rect, c.text_secondary); // (trimmed with an ellipsis)
+                else
+                    ui.Text(e.text, ui.fmt_caption, r, c.text_secondary);
+            }
+            break;
+        case Kind::Icon:
+            ui.Text(e.text, ui.fmt_icon_small, e.rect, e.on ? c.accent : (e.secondary ? c.text_secondary : c.text));
+            break;
+        case Kind::Chevron:
+            ui.ButtonBack(e.rect, hot, down);
+            ui.Text(e.on ? glyph_chevron_down : glyph_chevron_right, ui.fmt_icon_small, e.rect, c.text_secondary);
+            break;
+        case Kind::Toggle:
+            ui.Toggle(e.rect, e.on ? 1.f : 0.f, e.enabled, hot && e.enabled, hot && e.enabled ? 12.f : 10.f);
+            break;
+        case Kind::Slider:
+            {
+                float value = e.field == Field::Speed ? look.speed / 100.f
+                    : e.field == Field::Backlight     ? backlight / 100.f
+                                                      : look.brightness / 100.f;
+                bool active = static_cast<int>(i) == drag;
+                float r = active ? 5.f : (hot ? 7.f : 6.f);
+                D2D1_COLOR_F fill = c.accent;
+                if (e.field == Field::Brightness && look.effect != Effect::ColorCycle && look.effect != Effect::Rainbow
+                    && look.color != 0xFFFFFF)
+                    fill = UiRGB(look.color);
+                ui.Slider(e.rect.left, e.rect.right, cy, value, true, r, &fill);
+            }
+            break;
+        case Kind::Value:
+            ui.Text(std::to_wstring(e.field == Field::Backlight ? backlight : look.brightness), ui.fmt_value, e.rect, c.text);
+            break;
+        case Kind::ColorDot:
+            {
+                float x = (e.rect.left + e.rect.right) / 2;
+                float r = std::min(e.rect.right - e.rect.left, e.rect.bottom - e.rect.top) / 2;
+                ui.ButtonBack(D2D1::RectF(x - r, cy - r, x + r, cy + r), hot || e.on, down, r);
+                bool own = e.scope == Scope::Group ? group_looks[int(e.group)].has_value()
+                                                   : (FindZone(e.key) && FindZone(e.key)->look.has_value());
+                dot(x, cy, e.scope == Scope::Zone ? 6.f : 7.f, look);
+                if (own)
+                    ui.FillCircle(x + 7.f, cy - 7.f, 2.5f, c.accent); // a colour of its own
+            }
+            break;
+        case Kind::Swatch:
+            {
+                float x = (e.rect.left + e.rect.right) / 2;
+                float r = (e.rect.right - e.rect.left) / 2;
+                uint32_t col = swatches[e.index];
+                bool selected = look.color == col && (look.effect == Effect::Static || look.effect == Effect::Breathing);
+                ui.FillCircle(x, cy, r - (hot ? 1.f : 2.f), UiRGB(col));
+                ui.StrokeCircle(x, cy, r - 2.f, c.thumb_border);
+                if (selected)
+                    ui.StrokeCircle(x, cy, r + 1.f, c.text, 2.f);
+            }
+            break;
+        case Kind::Hue:
+            {
+                auto bar = D2D1::RectF(e.rect.left - thumb_outer, cy - 4.f, e.rect.right + thumb_outer, cy + 4.f);
+                if (auto* b = rainbow_brush(bar)) {
+                    auto rr = D2D1::RoundedRect(bar, 4.f, 4.f);
+                    ui.rt->FillRoundedRectangle(&rr, b);
+                    b->Release();
+                }
+                float hue = ColorHue(look.color);
+                if (hue >= 0.f) {
+                    float x = e.rect.left + (e.rect.right - e.rect.left) * hue;
+                    ui.FillCircle(x, cy, 7.f, c.thumb);
+                    ui.FillCircle(x, cy, 5.f, UiRGB(look.color));
+                }
+            }
+            break;
+        case Kind::Effect:
+            {
+                bool selected = EffectIndex(look.effect) == e.index;
+                float radius = 4.f;
+                if (e.index == 0) {
+                    auto track = D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + (e.rect.right - e.rect.left) * num_effects,
+                                             e.rect.bottom);
+                    ui.FillRound(track, radius, c.control_fill);
+                    ui.StrokeRound(track, radius, c.thumb_border);
+                }
+                auto chip = D2D1::RectF(e.rect.left + 2.f, e.rect.top + 2.f, e.rect.right - 2.f, e.rect.bottom - 2.f);
+                if (selected)
+                    ui.FillRound(chip, radius - 1.f, c.accent);
+                else
+                    ui.ButtonBack(chip, hot, down, radius - 1.f);
+                ui.Text(e.text, ui.fmt_small, e.rect, selected ? c.text_on_accent : c.text);
+            }
+            break;
+        case Kind::ModePrev:
+        case Kind::ModeNext:
+            ui.ButtonBack(e.rect, hot, down);
+            ui.Text(e.kind == Kind::ModePrev ? glyph_chevron_left : glyph_chevron_right, ui.fmt_icon_small, e.rect, c.text_secondary);
+            break;
+        case Kind::ModeName:
+            ui.ButtonBack(e.rect, hot, down);
+            ui.Text(e.text, ui.fmt_small, e.rect, c.text);
+            break;
+        }
+        if (static_cast<int>(i) == focused) {
+            float radius = e.kind == Kind::Toggle ? toggle_h / 2 : e.kind == Kind::ColorDot ? 12.f : 4.f;
+            auto r = e.rect;
+            if (e.kind == Kind::Slider || e.kind == Kind::Hue) {
+                r.left -= thumb_outer;
+                r.right += thumb_outer;
+                r.top = cy - 12.f;
+                r.bottom = cy + 12.f;
+            } else if (e.kind == Kind::Link) {
+                float w = ui.Measure(e.text, ui.fmt_message) + 2.f;
+                if (e.secondary)
+                    r.left = std::max(r.left, r.right - w);
+                else
+                    r.right = std::min(r.right, r.left + w);
+            } else if (e.kind == Kind::Button) {
+                r.right = std::min(r.right, r.left + ui.Measure(e.text, ui.fmt_small) + 24.f);
+            }
+            ui.FocusRect(r, radius);
+        }
+    }
+    if (stops)
+        stops->Release();
+}
+
+//---------------------------------------------------------------------------
+// Input
+
+int LightingPanel::HitTest(float x, float y) const
+{
+    for (int i = static_cast<int>(elements.size()) - 1; i >= 0; i--) {
+        const auto& e = elements[i];
+        if (!e.interactive)
+            continue;
+        auto r = e.rect;
+        if (e.kind == Kind::Slider || e.kind == Kind::Hue) {
+            r.left -= thumb_outer + 4.f;
+            r.right += thumb_outer + 4.f;
+            r.top = std::min(r.top, (r.top + r.bottom) / 2 - 14.f);
+            r.bottom = std::max(r.bottom, (r.top + r.bottom) / 2 + 14.f);
+        }
+        if (e.kind == Kind::Toggle) {
+            r.left -= 6.f;
+            r.right += 4.f;
+            r.top -= 8.f;
+            r.bottom += 8.f;
+        }
+        if (UiContains(r, x, y))
+            return i;
+    }
+    return -1;
+}
+
+void LightingPanel::MouseMove(float x, float y)
+{
+    if (drag >= 0) {
+        DragTo(elements[drag], x);
+        return;
+    }
+    int hit = HitTest(x, y);
+    if (hit >= 0 && !elements[hit].enabled)
+        hit = -1;
+    if (hit != hover) {
+        hover = hit;
+        Changed(false);
+    }
+}
+
+void LightingPanel::MouseLeave()
+{
+    if (hover != -1 && drag < 0) {
+        hover = -1;
+        Changed(false);
+    }
+}
+
+void LightingPanel::DragTo(const Element& e, float x)
+{
+    float t = std::clamp((x - e.rect.left) / std::max(1.f, e.rect.right - e.rect.left), 0.f, 1.f);
+    if (e.kind == Kind::Slider && e.field == Field::Backlight) {
+        int v = static_cast<int>(std::lround(t * 100.f));
+        if (v != backlight) {
+            backlight = v;
+            engine.SetScreenBacklight(v);
+            Changed(false);
+        }
+        return;
+    }
+    Look look = LookOf(e.scope, e.group, e.key);
+    Look l = look;
+    if (e.kind == Kind::Slider) {
+        int v = static_cast<int>(std::lround(t * 100.f));
+        if (e.field == Field::Speed)
+            l.speed = std::max(1, v);
+        else
+            l.brightness = v;
+    } else if (e.kind == Kind::Hue) {
+        l.color = HueColor(t);
+        if (l.effect != Effect::Static && l.effect != Effect::Breathing)
+            l.effect = Effect::Static;
+    }
+    if (!(l == look))
+        ApplyLook(e.scope, e.group, e.key, l);
+}
+
+bool LightingPanel::LButtonDown(float x, float y)
+{
+    int hit = HitTest(x, y);
+    if (hit < 0)
+        return false;
+    const auto& e = elements[hit];
+    if (!e.enabled)
+        return false;
+    pressed = hit;
+    show_focus = false;
+    if (e.kind == Kind::Slider || e.kind == Kind::Hue) {
+        drag = hit;
+        DragTo(e, x);
+    }
+    Changed(false);
+    return true;
+}
+
+void LightingPanel::LButtonUp(float x, float y)
+{
+    int was_pressed = pressed;
+    bool was_drag = drag >= 0;
+    pressed = -1;
+    drag = -1;
+    if (!was_drag && was_pressed >= 0 && was_pressed < int(elements.size()) && HitTest(x, y) == was_pressed)
+        Activate(elements[was_pressed]);
+    else
+        Changed(false);
+}
+
+void LightingPanel::Activate(const Element& e)
+{
+    if (!e.enabled)
+        return;
+    switch (e.kind) {
+    case Kind::Button:
+        if (e.action == Action::StartOpenRGB)
+            engine.StartOpenRGB();
+        else if (e.action == Action::InstallOpenRGB && callbacks.install_openrgb)
+            callbacks.install_openrgb();
+        else if (e.action == Action::DynamicLightingSettings)
+            lighting::Engine::OpenDynamicLightingSettings();
+        Changed(false);
+        break;
+    case Kind::Link:
+        if (e.action == Action::Setup && callbacks.open_setup)
+            callbacks.open_setup();
+        else if (e.action == Action::Rescan) {
+            engine.RescanDevices();
+            Changed(false);
+        } else if (e.action == Action::Presets && callbacks.show_presets)
+            callbacks.show_presets(e.rect.right - 140.f, e.rect.bottom);
+        else if (e.action == Action::UseParent) {
+            if (e.scope == Scope::Group) {
+                group_looks[int(e.group)].reset();
+                engine.SetGroupLook(e.group, std::nullopt);
+            } else if (e.scope == Scope::Zone) {
+                for (auto& d : status.devices)
+                    for (auto& z : d.zones)
+                        if (z.key == e.key)
+                            z.look.reset();
+                engine.SetZoneLook(e.key, std::nullopt);
+            }
+            Changed(true);
+        }
+        break;
+    case Kind::Chevron:
+        expanded[int(e.group)] = !expanded[int(e.group)];
+        Changed(true);
+        break;
+    case Kind::Toggle:
+        {
+            bool on = !e.on;
+            switch (e.scope) {
+            case Scope::Master:
+                engine.SetMaster(on);
+                status.master = on;
+                break;
+            case Scope::Group:
+                engine.SetGroupOn(e.group, on);
+                for (auto& d : status.devices) {
+                    bool in = false, others = false;
+                    for (auto& z : d.zones) {
+                        if (z.group == e.group) {
+                            z.on = on;
+                            in = true;
+                        } else {
+                            others |= z.on;
+                        }
+                    }
+                    if (in && d.supported && (on || !others))
+                        d.on = on;
+                }
+                if (on)
+                    status.master = true;
+                break;
+            case Scope::Device:
+                engine.SetDeviceOn(e.key, on);
+                for (auto& d : status.devices)
+                    if (d.key == e.key) {
+                        d.on = on;
+                        if (on && std::none_of(d.zones.begin(), d.zones.end(), [](const ZoneView& z) { return z.on; }))
+                            for (auto& z : d.zones)
+                                z.on = true;
+                    }
+                if (on)
+                    status.master = true;
+                break;
+            case Scope::Zone:
+                engine.SetZoneOn(e.key, on);
+                for (auto& d : status.devices)
+                    for (auto& z : d.zones)
+                        if (z.key == e.key) {
+                            z.on = on;
+                            if (on)
+                                d.on = true;
+                        }
+                if (on)
+                    status.master = true;
+                break;
+            default:
+                break;
+            }
+            Changed(true);
+        }
+        break;
+    case Kind::ColorDot:
+        if (editor_scope == e.scope && editor_group == e.group && editor_key == e.key) {
+            editor_scope = Scope::None;
+        } else {
+            editor_scope = e.scope;
+            editor_group = e.group;
+            editor_key = e.key;
+        }
+        Changed(true);
+        break;
+    case Kind::Swatch:
+        {
+            Look l = LookOf(e.scope, e.group, e.key);
+            l.color = swatches[e.index];
+            if (l.effect != Effect::Static && l.effect != Effect::Breathing)
+                l.effect = Effect::Static;
+            ApplyLook(e.scope, e.group, e.key, l);
+        }
+        break;
+    case Kind::Effect:
+        {
+            Look l = LookOf(e.scope, e.group, e.key);
+            l.effect = lighting::effect_order[e.index];
+            ApplyLook(e.scope, e.group, e.key, l);
+        }
+        break;
+    case Kind::ModePrev:
+    case Kind::ModeNext:
+    case Kind::ModeName:
+        Step(e, e.kind == Kind::ModePrev ? -1 : 1);
+        break;
+    default:
+        Changed(false);
+        break;
+    }
+}
+
+void LightingPanel::Step(const Element& e, int delta)
+{
+    switch (e.kind) {
+    case Kind::Slider:
+        {
+            if (e.field == Field::Backlight) {
+                int v = std::clamp(backlight + delta, 0, 100);
+                backlight = v;
+                engine.SetScreenBacklight(v);
+                Changed(false);
+                break;
+            }
+            Look l = LookOf(e.scope, e.group, e.key);
+            if (e.field == Field::Speed)
+                l.speed = std::clamp(l.speed + delta, 1, 100);
+            else
+                l.brightness = std::clamp(l.brightness + delta, 0, 100);
+            ApplyLook(e.scope, e.group, e.key, l);
+        }
+        break;
+    case Kind::Hue:
+        {
+            Look l = LookOf(e.scope, e.group, e.key);
+            float hue = std::max(0.f, ColorHue(l.color));
+            hue += std::clamp(delta, -100, 100) / 100.f;
+            l.color = HueColor(hue - std::floor(hue));
+            if (l.effect != Effect::Static && l.effect != Effect::Breathing)
+                l.effect = Effect::Static;
+            ApplyLook(e.scope, e.group, e.key, l);
+        }
+        break;
+    case Kind::Effect:
+        {
+            Look l = LookOf(e.scope, e.group, e.key);
+            int i = std::clamp(EffectIndex(l.effect) + (delta > 0 ? 1 : -1), 0, num_effects - 1);
+            l.effect = lighting::effect_order[i];
+            ApplyLook(e.scope, e.group, e.key, l);
+        }
+        break;
+    case Kind::ModePrev:
+    case Kind::ModeNext:
+    case Kind::ModeName:
+        if (const auto* d = FindDevice(e.key); d && !d->modes.empty()) {
+            int n = int(d->modes.size());
+            int mode = ((std::max(d->mode, 0) + (delta > 0 ? 1 : -1)) % n + n) % n;
+            engine.SetDeviceMode(e.key, mode);
+            for (auto& dv : status.devices)
+                if (dv.key == e.key)
+                    dv.mode = mode;
+            Changed(true);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+bool LightingPanel::Wheel(float x, float y, int delta)
+{
+    int hit = HitTest(x, y);
+    if (hit < 0 || elements[hit].kind != Kind::Slider || !elements[hit].enabled)
+        return false;
+    wheel_accum += delta;
+    int steps = wheel_accum / WHEEL_DELTA;
+    if (steps == 0)
+        return true;
+    wheel_accum -= steps * WHEEL_DELTA;
+    Step(elements[hit], steps * 5);
+    return true;
+}
+
+//---------------------------------------------------------------------------
+// Keyboard
+
+std::vector<int> LightingPanel::Focusable() const
+{
+    std::vector<int> list;
+    for (int i = 0; i < int(elements.size()); i++) {
+        const auto& e = elements[i];
+        // (the mode name and the arrows are one stop: the name)
+        if (e.interactive && e.enabled && e.kind != Kind::ModePrev && e.kind != Kind::ModeNext)
+            list.push_back(i);
+    }
+    return list;
+}
+
+int LightingPanel::FocusCount() const
+{
+    return int(Focusable().size());
+}
+
+void LightingPanel::SetFocus(int index, bool show)
+{
+    if (focus == index && show_focus == show)
+        return;
+    focus = index;
+    show_focus = show;
+}
+
+D2D1_RECT_F LightingPanel::FocusRect(int index) const
+{
+    auto list = Focusable();
+    if (index < 0 || index >= int(list.size()))
+        return {};
+    return elements[list[index]].rect;
+}
+
+void LightingPanel::KeyActivate(int index)
+{
+    auto list = Focusable();
+    if (index < 0 || index >= int(list.size()))
+        return;
+    Element e = elements[list[index]];
+    if (e.kind == Kind::Slider || e.kind == Kind::Hue)
+        return;
+    Activate(e);
+}
+
+bool LightingPanel::KeyStep(int index, int delta)
+{
+    auto list = Focusable();
+    if (index < 0 || index >= int(list.size()))
+        return false;
+    Element e = elements[list[index]];
+    switch (e.kind) {
+    case Kind::Slider:
+    case Kind::Hue:
+        Step(e, delta);
+        return true;
+    case Kind::Effect:
+    case Kind::ModeName:
+        Step(e, delta);
+        return true;
+    default:
+        return false;
+    }
+}

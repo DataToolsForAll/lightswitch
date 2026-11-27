@@ -1,0 +1,410 @@
+#include "ScreenBackground.hpp"
+
+#include "WinSdk.h"
+
+#include <commctrl.h>
+#include <d2d1.h>
+#include <wincodec.h>
+#include <windowsx.h>
+
+#include <algorithm>
+#include <cmath>
+
+namespace screen_background {
+
+namespace {
+
+const wchar_t class_name[] = L"LightswitchScreenBackground";
+
+enum
+{
+    ID_USE = 100,
+    ID_REMOVE,
+    ID_CANCEL,
+    ID_HINT,
+};
+
+struct Picker
+{
+    HWND hwnd = nullptr;
+    HINSTANCE hinst = nullptr;
+    HFONT font = nullptr;
+    bool horizontal = true;
+    Result result = Result::Cancelled;
+    screen::Crop crop;              // in picture pixels
+    UINT img_w = 0, img_h = 0;
+    IWICImagingFactory* wic = nullptr;
+    IWICBitmap* source = nullptr;   // decoded picture, 32bpp PBGRA
+    ID2D1Factory* d2d = nullptr;
+    ID2D1HwndRenderTarget* rt = nullptr;
+    ID2D1Bitmap* bitmap = nullptr;
+    // View: picture pixel (px, py) shows at (ox + px * scale, oy + py * scale)
+    double scale = 1, ox = 0, oy = 0;
+    bool dragging = false;
+    POINT drag_start {};
+    double drag_ox = 0, drag_oy = 0;
+    int dpi = 96;
+
+    int S(int v) const { return MulDiv(v, dpi, 96); }
+
+    RECT ViewArea() const
+    {
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        rc.bottom -= S(64); // buttons and hint
+        return rc;
+    }
+
+    /// The frame: the screen's shape, as large as fits the view with a margin
+    D2D1_RECT_F Frame() const
+    {
+        RECT v = ViewArea();
+        float vw = float(v.right - v.left) - 2.f * S(24), vh = float(v.bottom - v.top) - 2.f * S(24);
+        float aspect = horizontal ? 4.f : 0.25f;
+        float fw = vw, fh = fw / aspect;
+        if (fh > vh)
+            fh = vh, fw = fh * aspect;
+        float cx = (v.left + v.right) / 2.f, cy = (v.top + v.bottom) / 2.f;
+        return D2D1::RectF(cx - fw / 2, cy - fh / 2, cx + fw / 2, cy + fh / 2);
+    }
+
+    bool Load(const std::wstring& path)
+    {
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory,
+                                    reinterpret_cast<void**>(&wic))))
+            return false;
+        IWICBitmapDecoder* decoder = nullptr;
+        if (FAILED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder)))
+            return false;
+        IWICBitmapFrameDecode* frame = nullptr;
+        IWICFormatConverter* conv = nullptr;
+        bool ok = SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(wic->CreateFormatConverter(&conv))
+            && SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                          WICBitmapPaletteTypeCustom))
+            && SUCCEEDED(wic->CreateBitmapFromSource(conv, WICBitmapCacheOnLoad, &source));
+        if (conv)
+            conv->Release();
+        if (frame)
+            frame->Release();
+        decoder->Release();
+        if (ok)
+            source->GetSize(&img_w, &img_h);
+        return ok && img_w && img_h;
+    }
+
+    /// Start with the current crop, or the picture filling the frame
+    void InitialView()
+    {
+        D2D1_RECT_F f = Frame();
+        float fw = f.right - f.left, fh = f.bottom - f.top;
+        if (crop.w > 0 && crop.h > 0) {
+            scale = fw / crop.w;
+            ox = f.left - crop.x * scale;
+            oy = f.top - crop.y * scale;
+        } else {
+            scale = std::max(fw / img_w, fh / img_h);
+            ox = (f.left + f.right) / 2 - img_w * scale / 2;
+            oy = (f.top + f.bottom) / 2 - img_h * scale / 2;
+        }
+    }
+
+    void Accept()
+    {
+        D2D1_RECT_F f = Frame();
+        crop.x = (f.left - ox) / scale;
+        crop.y = (f.top - oy) / scale;
+        crop.w = (f.right - f.left) / scale;
+        crop.h = (f.bottom - f.top) / scale;
+        result = Result::Chosen;
+        DestroyWindow(hwnd);
+    }
+
+    void EnsureTarget()
+    {
+        if (rt)
+            return;
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        // Everything here is computed in client pixels (GetClientRect, mouse positions), so the
+        // target must map one DIP to one pixel. Left at the default it took the desktop's DPI,
+        // and at 125-150 % scaling the picture and the frame were drawn that much too large,
+        // with the frame running off the window (and the saved crop didn't match what was shown).
+        auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(), 96.f, 96.f);
+        if (FAILED(d2d->CreateHwndRenderTarget(props, D2D1::HwndRenderTargetProperties(hwnd, D2D1::SizeU(rc.right, rc.bottom)),
+                                               &rt)))
+            return;
+        if (source)
+            rt->CreateBitmapFromWicBitmap(source, nullptr, &bitmap);
+    }
+
+    void Paint()
+    {
+        EnsureTarget();
+        if (!rt)
+            return;
+        RECT v = ViewArea();
+        rt->BeginDraw();
+        rt->Clear(D2D1::ColorF(0.09f, 0.1f, 0.12f));
+        if (bitmap) {
+            D2D1_RECT_F dst = D2D1::RectF(float(ox), float(oy), float(ox + img_w * scale), float(oy + img_h * scale));
+            rt->PushAxisAlignedClip(D2D1::RectF(0, 0, float(v.right), float(v.bottom)), D2D1_ANTIALIAS_MODE_ALIASED);
+            rt->DrawBitmap(bitmap, dst, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            // Everything outside the frame darkened
+            D2D1_RECT_F f = Frame();
+            ID2D1SolidColorBrush* shade = nullptr;
+            rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0.6f), &shade);
+            float W = float(v.right), H = float(v.bottom);
+            rt->FillRectangle(D2D1::RectF(0, 0, W, f.top), shade);
+            rt->FillRectangle(D2D1::RectF(0, f.bottom, W, H), shade);
+            rt->FillRectangle(D2D1::RectF(0, f.top, f.left, f.bottom), shade);
+            rt->FillRectangle(D2D1::RectF(f.right, f.top, W, f.bottom), shade);
+            shade->Release();
+            ID2D1SolidColorBrush* line = nullptr;
+            rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.9f), &line);
+            rt->DrawRectangle(f, line, 2.f);
+            line->Release();
+            rt->PopAxisAlignedClip();
+        }
+        // The strip with the buttons
+        ID2D1SolidColorBrush* bar = nullptr;
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.13f, 0.14f, 0.16f), &bar);
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        rt->FillRectangle(D2D1::RectF(0, float(v.bottom), float(rc.right), float(rc.bottom)), bar);
+        bar->Release();
+        if (rt->EndDraw() == D2DERR_RECREATE_TARGET) {
+            if (bitmap)
+                bitmap->Release();
+            bitmap = nullptr;
+            rt->Release();
+            rt = nullptr;
+        }
+    }
+
+    void Layout()
+    {
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        if (rt)
+            rt->Resize(D2D1::SizeU(rc.right, rc.bottom));
+        int y = rc.bottom - S(52), bw = S(110), bh = S(30), gap = S(8), m = S(12);
+        MoveWindow(GetDlgItem(hwnd, ID_HINT), m, y, rc.right - 3 * (bw + gap) - 2 * m, S(44), TRUE);
+        int x = rc.right - m - bw;
+        MoveWindow(GetDlgItem(hwnd, ID_CANCEL), x, y + S(6), bw, bh, TRUE);
+        x -= bw + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_REMOVE), x, y + S(6), bw, bh, TRUE);
+        x -= bw + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_USE), x, y + S(6), bw, bh, TRUE);
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+
+    void Create()
+    {
+        dpi = GetDpiForWindow(hwnd);
+        NONCLIENTMETRICSW ncm = { sizeof(ncm) };
+        SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
+        font = CreateFontIndirectW(&ncm.lfMessageFont);
+        auto child = [&](const wchar_t* cls, const wchar_t* text, DWORD style, int id) {
+            HWND h = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 10, 10, hwnd,
+                                     reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), hinst, nullptr);
+            SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+            return h;
+        };
+        child(L"STATIC",
+              L"Drag the picture to move it and scroll to zoom. The frame is what the Universal Screen shows, with the "
+              L"readings drawn over it.",
+              0, ID_HINT);
+        child(WC_BUTTONW, L"Use", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_USE);
+        child(WC_BUTTONW, L"No background", BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
+        child(WC_BUTTONW, L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, ID_CANCEL);
+        D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d);
+        InitialView();
+    }
+
+    void Release()
+    {
+        if (bitmap)
+            bitmap->Release();
+        if (rt)
+            rt->Release();
+        if (d2d)
+            d2d->Release();
+        if (source)
+            source->Release();
+        if (wic)
+            wic->Release();
+        if (font)
+            DeleteObject(font);
+        bitmap = nullptr, rt = nullptr, d2d = nullptr, source = nullptr, wic = nullptr, font = nullptr;
+    }
+};
+
+Picker* current = nullptr;
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    Picker* p = current;
+    switch (msg) {
+    case WM_CREATE:
+        p->hwnd = hwnd;
+        p->Create();
+        p->Layout();
+        return 0;
+    case WM_SIZE:
+        if (p) {
+            D2D1_RECT_F before = p->Frame();
+            p->Layout();
+            D2D1_RECT_F after = p->Frame();
+            // Keep the same part of the picture in the frame
+            float k = (after.right - after.left) / std::max(1.f, before.right - before.left);
+            p->ox = after.left + (p->ox - before.left) * k;
+            p->oy = after.top + (p->oy - before.top) * k;
+            p->scale *= k;
+        }
+        return 0;
+    case WM_GETMINMAXINFO:
+        {
+            UINT dpi = GetDpiForWindow(hwnd);
+            if (!dpi)
+                dpi = 96;
+            reinterpret_cast<MINMAXINFO*>(lParam)->ptMinTrackSize = { MulDiv(520, dpi, 96), MulDiv(320, dpi, 96) };
+        }
+        return 0;
+    case WM_PAINT:
+        {
+            PAINTSTRUCT ps;
+            BeginPaint(hwnd, &ps);
+            if (p)
+                p->Paint();
+            EndPaint(hwnd, &ps);
+        }
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_LBUTTONDOWN:
+        if (p) {
+            p->dragging = true;
+            p->drag_start = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            p->drag_ox = p->ox, p->drag_oy = p->oy;
+            SetCapture(hwnd);
+        }
+        return 0;
+    case WM_MOUSEMOVE:
+        if (p && p->dragging) {
+            p->ox = p->drag_ox + (GET_X_LPARAM(lParam) - p->drag_start.x);
+            p->oy = p->drag_oy + (GET_Y_LPARAM(lParam) - p->drag_start.y);
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    case WM_LBUTTONUP:
+        if (p && p->dragging) {
+            p->dragging = false;
+            ReleaseCapture();
+        }
+        return 0;
+    case WM_MOUSEWHEEL:
+        if (p) {
+            POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            ScreenToClient(hwnd, &pt);
+            double k = std::pow(1.1, GET_WHEEL_DELTA_WPARAM(wParam) / 120.0);
+            double new_scale = std::clamp(p->scale * k, 0.02, 40.0);
+            k = new_scale / p->scale;
+            p->ox = pt.x - (pt.x - p->ox) * k;
+            p->oy = pt.y - (pt.y - p->oy) * k;
+            p->scale = new_scale;
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
+        return 0;
+    case WM_COMMAND:
+        if (p) {
+            switch (LOWORD(wParam)) {
+            case ID_USE:
+                p->Accept();
+                break;
+            case ID_REMOVE:
+                p->result = Result::Removed;
+                DestroyWindow(hwnd);
+                break;
+            case ID_CANCEL:
+            case IDCANCEL:
+                DestroyWindow(hwnd);
+                break;
+            }
+        }
+        return 0;
+    case WM_CLOSE:
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        if (p)
+            p->Release();
+        return 0; // ends Pick's loop (no WM_QUIT: that one belongs to the application)
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+} // namespace
+
+Result Pick(HWND owner, const std::wstring& path, bool horizontal, screen::Crop& crop)
+{
+    Picker picker;
+    picker.hinst = GetModuleHandleW(nullptr);
+    picker.horizontal = horizontal;
+    picker.crop = crop;
+    if (!picker.Load(path)) {
+        MessageBoxW(owner, L"That picture can't be opened.", L"Screen background", MB_ICONINFORMATION);
+        picker.Release();
+        return Result::Cancelled;
+    }
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW wc = { sizeof(wc) };
+        wc.lpfnWndProc = WndProc;
+        wc.hInstance = picker.hinst;
+        wc.hCursor = LoadCursor(nullptr, IDC_SIZEALL);
+        wc.lpszClassName = class_name;
+        registered = RegisterClassExW(&wc) != 0;
+    }
+    current = &picker;
+    UINT dpi = owner ? GetDpiForWindow(owner) : GetDpiForSystem();
+    int w = MulDiv(horizontal ? 1000 : 640, dpi, 96), h = MulDiv(horizontal ? 420 : 760, dpi, 96);
+    RECT area = { 0, 0, 0, 0 };
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Screen background", WS_OVERLAPPEDWINDOW,
+                                (area.left + area.right - w) / 2, (area.top + area.bottom - h) / 2, w, h, owner, nullptr,
+                                picker.hinst, nullptr);
+    if (!hwnd) {
+        current = nullptr;
+        picker.Release();
+        return Result::Cancelled;
+    }
+    ShowWindow(hwnd, SW_SHOW);
+    if (owner)
+        EnableWindow(owner, FALSE);
+    MSG msg;
+    while (IsWindow(hwnd)) {
+        BOOL r = GetMessageW(&msg, nullptr, 0, 0);
+        if (r <= 0) {
+            // The application is quitting: hand its WM_QUIT back to the main loop
+            if (r == 0)
+                PostQuitMessage(static_cast<int>(msg.wParam));
+            if (IsWindow(hwnd))
+                DestroyWindow(hwnd);
+            break;
+        }
+        if (!IsDialogMessageW(hwnd, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if (owner && IsWindow(owner)) {
+        EnableWindow(owner, TRUE);
+        SetForegroundWindow(owner);
+    }
+    current = nullptr;
+    if (picker.result == Result::Chosen)
+        crop = picker.crop;
+    return picker.result;
+}
+
+} // namespace screen_background

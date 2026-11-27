@@ -1,0 +1,87 @@
+#ifndef FLYOUT_HPP_
+#define FLYOUT_HPP_
+
+#include "WinSdk.h"
+#include "Brightness.hpp"
+#include "DisplayHdr.h"
+#include "lighting/Lighting.hpp"
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+/**
+ * Brightness flyout: a Windows 11 style popup above the notification area
+ * with a brightness slider per display and an HDR toggle.
+ */
+class Flyout
+{
+public:
+    struct Callbacks
+    {
+        /// HDR toggle switch was clicked
+        std::function<void()> toggle_hdr;
+        /// Settings button was clicked; show options menu at given screen position
+        std::function<void(HWND owner, POINT pos)> show_menu;
+        /// The Lighting page's "Presets" was clicked; show the presets menu at this screen position
+        std::function<void(HWND owner, POINT pos)> show_presets;
+        /// "Lighting setup..." clicked
+        std::function<void()> open_lighting_setup;
+        /// "Picture…" / "Background…" for the Universal Screen clicked (the flyout hides first)
+        std::function<void()> pick_screen_picture;
+        std::function<void()> pick_screen_background;
+        /// Esc closed the flyout: give the keyboard focus back to the notification area
+        std::function<void()> return_focus;
+    };
+
+    Flyout(brightness::Service& service, lighting::Engine* lighting, Callbacks callbacks);
+    ~Flyout();
+    Flyout(const Flyout&) = delete;
+    Flyout& operator=(const Flyout&) = delete;
+
+    /// Show flyout, anchored to the given rectangle (notification icon area)
+    void Show(const RECT& anchor);
+    void Hide();
+    bool IsVisible() const;
+    /// Tick count when the flyout was hidden the last time
+    uint64_t GetLastHideTime() const { return last_hide_time; }
+    /// Tick count when the flyout was shown the last time
+    uint64_t GetLastShowTime() const { return last_show_time; }
+
+    /// Brightness service reports new state
+    void OnBrightnessChanged();
+    /// HDR status was changed
+    void SetHdrState(hdrctl::State status, bool switching);
+    /// Linked displays setting was changed
+    void SetLinked(bool linked);
+    /// System theme or accent color changed
+    void OnThemeChanged();
+    /// Lighting engine reports changed devices/status
+    void OnLightingChanged();
+    /// Design aid: show the Universal Screen section with a sample state, whatever the engine says
+    /// Design aid: open every group on the Lighting page
+    void PreviewLightingExpanded(bool expanded);
+    void PreviewScreenSection();
+    /// 0 = displays page, 1 = lighting page
+    void SetTab(int tab);
+    int GetTab() const;
+
+    HWND GetHwnd() const { return hwnd; }
+
+    /// Render flyout contents to a PNG file (testing aid)
+    bool RenderPreview(const wchar_t* path, UINT dpi, bool dark);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+    HWND hwnd = nullptr;
+    uint64_t last_hide_time = 0;
+    uint64_t last_show_time = 0;
+
+    static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
+    LRESULT WndProc(UINT message, WPARAM wParam, LPARAM lParam);
+};
+
+#endif // FLYOUT_HPP_

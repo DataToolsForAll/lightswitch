@@ -1,0 +1,2152 @@
+#include "Flyout.hpp"
+
+#include "FlyoutUI.hpp"
+#include "LightingPanel.hpp"
+#include "Modal.hpp"
+
+#include "UiText.h"
+#include "ResourceIds.h"
+#include "Theme.hpp"
+#include "WinBuild.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cwchar>
+
+#include <d2d1.h>
+#include <dwmapi.h>
+#include <dwrite.h>
+#include <shellapi.h>
+#include <shellscalingapi.h>
+#include <wincodec.h>
+#include <windowsx.h>
+
+// Not in all SDK headers
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+#ifndef DWMWA_SYSTEMBACKDROP_TYPE
+#define DWMWA_SYSTEMBACKDROP_TYPE 38
+#endif
+static constexpr DWORD corner_round = 2;     // DWMWCP_ROUND
+static constexpr DWORD backdrop_none = 1;    // DWMSBT_NONE
+static constexpr DWORD backdrop_acrylic = 3; // DWMSBT_TRANSIENTWINDOW
+
+using steady_clock = std::chrono::steady_clock;
+
+static const wchar_t flyout_class_name[] = L"LightswitchFlyout";
+
+static constexpr UINT_PTR TIMER_ANIMATE = 1;
+
+// Layout constants, in DIPs
+static constexpr float flyout_width = 360.f;
+static constexpr float pad_x = 16.f;
+static constexpr float pad_top = 14.f;
+static constexpr float pad_bottom = 14.f;
+static constexpr float header_height = 22.f;
+static constexpr float slider_row_height = 36.f;
+static constexpr float item_gap = 10.f;
+static constexpr float message_height = 56.f;
+static constexpr float footer_height = 60.f;
+static constexpr float thumb_outer_radius = 10.f;
+static constexpr float rail_height = 4.f;
+static constexpr float toggle_width = 40.f;
+static constexpr float toggle_height = 20.f;
+static constexpr float button_size = 36.f;
+static constexpr float screen_margin = 12.f;
+static constexpr float slide_distance = 28.f;
+static constexpr auto slide_duration = std::chrono::milliseconds(220);
+// Ignore value updates from hardware for a while after the user changed a slider
+static constexpr auto user_change_grace = std::chrono::milliseconds(1500);
+
+// Glyphs in "Segoe Fluent Icons" / "Segoe MDL2 Assets"
+static constexpr wchar_t glyph_brightness[] = L"";
+static constexpr wchar_t glyph_settings[] = L"";
+static constexpr wchar_t glyph_monitor[] = L"";
+static constexpr wchar_t glyph_laptop[] = L"";
+static constexpr wchar_t glyph_all_displays[] = L"";
+
+template<typename T> static void SafeRelease(T*& p)
+{
+    if (p) {
+        p->Release();
+        p = nullptr;
+    }
+}
+
+static D2D1_COLOR_F RGBColor(uint32_t rgb, float alpha = 1.f)
+{
+    return D2D1::ColorF(((rgb >> 16) & 0xff) / 255.f, ((rgb >> 8) & 0xff) / 255.f, (rgb & 0xff) / 255.f, alpha);
+}
+
+static D2D1_COLOR_F SysColor(int index, float alpha = 1.f)
+{
+    COLORREF c = GetSysColor(index);
+    return D2D1::ColorF(GetRValue(c) / 255.f, GetGValue(c) / 255.f, GetBValue(c) / 255.f, alpha);
+}
+
+static D2D1_COLOR_F WithAlpha(D2D1_COLOR_F c, float alpha)
+{
+    c.a *= alpha;
+    return c;
+}
+
+static float EaseOutQuart(float t)
+{
+    t = std::clamp(t, 0.f, 1.f);
+    float inv = 1.f - t;
+    return 1.f - inv * inv * inv * inv;
+}
+
+namespace {
+
+enum class Target
+{
+    None,
+    Slider,
+    Toggle,
+    Settings,
+    OpenRGB,          // bottom bar: start / restart OpenRGB
+    ScreenMode,       // display page: Off / Picture / Stats (index = mode)
+    ScreenPicture,    // display page: "Picture…"
+    ScreenBackground, // display page: "Background…"
+    Tab,              // the Display / Lighting tabs (index = tab)
+    Panel,            // a control on the Lighting page (index = its place in the page's focus order)
+};
+
+struct HitResult
+{
+    Target target = Target::None;
+    int index = -1; // slider index
+
+    bool operator==(const HitResult&) const = default;
+};
+
+struct Item
+{
+    std::wstring key; // empty: all displays
+    std::wstring name;
+    bool internal = false;
+    bool all = false;
+    int display_count = 0;
+    brightness::Method method = brightness::Method::None;
+    hdrctl::State hdr_state = hdrctl::State::Unavailable;
+    bool enabled = false;
+    bool has_value = false;
+    int value = 0;
+    steady_clock::time_point last_user_change;
+
+    // Animation state
+    float thumb_radius = 6.f;
+    float shown_value = 0.f;
+
+    // Layout
+    D2D1_RECT_F header {};
+    D2D1_RECT_F row {};
+    float rail_x0 = 0, rail_x1 = 0;
+};
+
+using Colors = UiColors;
+
+} // anonymous namespace
+
+struct Flyout::Impl
+{
+    Flyout& owner;
+    brightness::Service& service;
+    Callbacks callbacks;
+
+    // Graphics
+    ID2D1Factory* d2d_factory = nullptr;
+    IDWriteFactory* dwrite_factory = nullptr;
+    ID2D1HwndRenderTarget* hwnd_target = nullptr;
+    ID2D1RenderTarget* render_target = nullptr; // target currently drawn to
+    ID2D1SolidColorBrush* brush = nullptr;
+    IDWriteTextFormat* fmt_name = nullptr;
+    IDWriteTextFormat* fmt_caption = nullptr;
+    IDWriteTextFormat* fmt_value = nullptr;
+    IDWriteTextFormat* fmt_icon = nullptr;
+    IDWriteTextFormat* fmt_icon_small = nullptr;
+    IDWriteTextFormat* fmt_message = nullptr;
+    IDWriteTextFormat* fmt_small = nullptr;
+    IDWriteInlineObject* ellipsis = nullptr;
+
+    // Lighting page
+    lighting::Engine* lighting = nullptr;
+    std::unique_ptr<LightingPanel> panel;
+    int tab = 0;                 // 0 = displays, 1 = lighting
+    int tab_hover = -1;
+    D2D1_RECT_F tab_rects[2] {};
+    float viewport_top = 0.f;
+    float viewport_height = 0.f;
+    float panel_height = 0.f;
+    float scroll = 0.f;
+    float max_height = 2000.f;   // available height on the monitor, DIPs
+    bool panel_capture = false;
+
+    // Appearance
+    Colors colors;
+    bool dark = true;
+    bool use_backdrop = false;
+    bool is_win11 = false;
+    UINT dpi = 96;
+
+    // Content
+    std::vector<Item> items;
+    bool ready = false;
+    bool linked = false;
+    hdrctl::State hdr_state = hdrctl::State::Unavailable;
+    bool hdr_switching = false;
+
+    // Universal Screen section of the display page, and the lighting buttons of the bottom bar
+    bool show_screen = false;
+    bool preview_screen = false; // sample state for the design preview
+    int screen_mode = 0;
+    std::wstring screen_status;
+    bool openrgb_installed = false;
+    bool openrgb_service = false;
+    /// OpenRGB is in use and Lightswitch can restart it (its service, or a copy Lightswitch
+    /// started): only then does the bottom bar offer "Restart OpenRGB"
+    bool openrgb_restartable = false;
+    D2D1_RECT_F screen_header {};
+    D2D1_RECT_F screen_mode_rects[3] {};
+    D2D1_RECT_F screen_picture_rect {};
+    D2D1_RECT_F screen_background_rect {};
+    D2D1_RECT_F openrgb_rect {};
+
+    // Layout
+    float height = 200.f;
+    float footer_top = 0.f;
+    D2D1_RECT_F message_rect {};
+    D2D1_RECT_F toggle_rect {};
+    D2D1_RECT_F settings_rect {};
+
+    // Interaction
+    HitResult hover;
+    HitResult pressed;
+    int focus = -1; // index into focus order
+    bool show_focus = false;
+    int dragging = -1;
+    bool tracking_mouse = false;
+    int wheel_accum = 0;
+
+    // Animation
+    float toggle_pos = 0.f;    // 0 = off, 1 = on
+    float toggle_knob = 12.f;  // knob diameter
+    float settings_hover = 0.f;
+    bool sliding = false;
+    steady_clock::time_point slide_start;
+    POINT slide_from {}, slide_to {};
+    bool timer_running = false;
+    steady_clock::time_point last_frame;
+
+    // Positioning
+    RECT anchor {};
+    bool positioning = false;
+
+    Impl(Flyout& owner, brightness::Service& service, Callbacks callbacks)
+        : owner(owner), service(service), callbacks(std::move(callbacks))
+    {
+        D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr,
+                          reinterpret_cast<void**>(&d2d_factory));
+        DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                            reinterpret_cast<IUnknown**>(&dwrite_factory));
+        is_win11 = winbuild::Current() >= winbuild::Win11_21H2;
+        CreateTextFormats();
+        UpdateColors();
+    }
+
+    ~Impl()
+    {
+        DiscardDeviceResources();
+        SafeRelease(ellipsis);
+        SafeRelease(fmt_name);
+        SafeRelease(fmt_caption);
+        SafeRelease(fmt_value);
+        SafeRelease(fmt_icon);
+        SafeRelease(fmt_icon_small);
+        SafeRelease(fmt_message);
+        SafeRelease(fmt_small);
+        SafeRelease(dwrite_factory);
+        SafeRelease(d2d_factory);
+    }
+
+    HWND hwnd() const { return owner.hwnd; }
+    float Scale() const { return dpi / 96.f; }
+
+    //-----------------------------------------------------------------------
+    // Resources
+
+    bool HasFontFamily(const wchar_t* name)
+    {
+        IDWriteFontCollection* collection = nullptr;
+        if (!dwrite_factory || FAILED(dwrite_factory->GetSystemFontCollection(&collection, FALSE)))
+            return false;
+        UINT32 index = 0;
+        BOOL exists = FALSE;
+        collection->FindFamilyName(name, &index, &exists);
+        collection->Release();
+        return exists != FALSE;
+    }
+
+    IDWriteTextFormat* MakeFormat(const wchar_t* family, float size, DWRITE_FONT_WEIGHT weight,
+                                  DWRITE_TEXT_ALIGNMENT align, bool trim)
+    {
+        IDWriteTextFormat* fmt = nullptr;
+        if (!dwrite_factory
+            || FAILED(dwrite_factory->CreateTextFormat(family, nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+                                                       DWRITE_FONT_STRETCH_NORMAL, size, L"", &fmt)))
+            return nullptr;
+        fmt->SetTextAlignment(align);
+        fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        if (trim) {
+            if (!ellipsis)
+                dwrite_factory->CreateEllipsisTrimmingSign(fmt, &ellipsis);
+            DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+            fmt->SetTrimming(&trimming, ellipsis);
+        }
+        return fmt;
+    }
+
+    void CreateTextFormats()
+    {
+        const wchar_t* text_font = L"Segoe UI";
+        if (HasFontFamily(L"Segoe UI Variable Text"))
+            text_font = L"Segoe UI Variable Text";
+        const wchar_t* icon_font = HasFontFamily(L"Segoe Fluent Icons") ? L"Segoe Fluent Icons" : L"Segoe MDL2 Assets";
+
+        fmt_name = MakeFormat(text_font, 14.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+        fmt_caption = MakeFormat(text_font, 12.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, false);
+        fmt_value = MakeFormat(text_font, 14.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, false);
+        fmt_icon = MakeFormat(icon_font, 16.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
+        fmt_icon_small = MakeFormat(icon_font, 14.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
+        fmt_message = MakeFormat(text_font, 14.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+        fmt_small = MakeFormat(text_font, 12.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
+    }
+
+    void CreateDeviceResources()
+    {
+        if (hwnd_target || !d2d_factory || !hwnd())
+            return;
+        RECT rc;
+        GetClientRect(hwnd(), &rc);
+        auto props = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), static_cast<float>(dpi),
+            static_cast<float>(dpi));
+        auto hwnd_props = D2D1::HwndRenderTargetProperties(
+            hwnd(), D2D1::SizeU(std::max<LONG>(1, rc.right - rc.left), std::max<LONG>(1, rc.bottom - rc.top)));
+        if (FAILED(d2d_factory->CreateHwndRenderTarget(&props, &hwnd_props, &hwnd_target)))
+            return;
+        render_target = hwnd_target;
+        render_target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        D2D1_COLOR_F black = D2D1::ColorF(0, 0, 0, 1);
+        render_target->CreateSolidColorBrush(&black, nullptr, &brush);
+    }
+
+    void DiscardDeviceResources()
+    {
+        SafeRelease(brush);
+        SafeRelease(hwnd_target);
+        render_target = nullptr;
+    }
+
+    //-----------------------------------------------------------------------
+    // Theme
+
+    void UpdateColors(std::optional<bool> force_dark = std::nullopt)
+    {
+        dark = force_dark.value_or(theme::IsSystemDark());
+        bool high_contrast = !force_dark && theme::IsHighContrast();
+        use_backdrop = !force_dark && winbuild::Current() >= winbuild::Win11_22H2 && theme::TransparencyEnabled() && !high_contrast;
+        auto accent = theme::GetAccentColors();
+
+        Colors& c = colors;
+        if (high_contrast) {
+            c.fill_background = true;
+            c.background = SysColor(COLOR_WINDOW);
+            c.footer = SysColor(COLOR_WINDOW);
+            c.separator = SysColor(COLOR_WINDOWTEXT);
+            c.border = SysColor(COLOR_WINDOWTEXT);
+            c.text = SysColor(COLOR_WINDOWTEXT);
+            c.text_secondary = SysColor(COLOR_WINDOWTEXT);
+            c.text_disabled = SysColor(COLOR_GRAYTEXT);
+            c.accent = SysColor(COLOR_HIGHLIGHT);
+            c.text_on_accent = SysColor(COLOR_HIGHLIGHTTEXT);
+            c.rail = SysColor(COLOR_WINDOWTEXT);
+            c.thumb = SysColor(COLOR_WINDOW);
+            c.thumb_border = SysColor(COLOR_WINDOWTEXT);
+            c.control_fill = SysColor(COLOR_WINDOW);
+            c.hover_fill = SysColor(COLOR_HIGHLIGHT, 0.3f);
+            c.pressed_fill = SysColor(COLOR_HIGHLIGHT, 0.5f);
+            c.focus = SysColor(COLOR_WINDOWTEXT);
+            c.card = SysColor(COLOR_WINDOW);
+        } else if (dark) {
+            c.fill_background = !use_backdrop;
+            c.background = RGBColor(0x2C2C2C);
+            c.footer = RGBColor(0x000000, use_backdrop ? 0.22f : 0.25f);
+            c.separator = RGBColor(0x000000, 0.35f);
+            c.border = RGBColor(0x454545);
+            c.text = RGBColor(0xFFFFFF);
+            c.text_secondary = RGBColor(0xFFFFFF, 0.786f);
+            c.text_disabled = RGBColor(0xFFFFFF, 0.363f);
+            c.accent = RGBColor(accent.light2);
+            c.text_on_accent = RGBColor(0x000000);
+            c.rail = RGBColor(0xFFFFFF, 0.545f);
+            c.thumb = RGBColor(0x454545);
+            c.thumb_border = RGBColor(0xFFFFFF, 0.094f);
+            c.control_fill = RGBColor(0xFFFFFF, 0.06f);
+            c.hover_fill = RGBColor(0xFFFFFF, 0.084f);
+            c.pressed_fill = RGBColor(0xFFFFFF, 0.054f);
+            c.focus = RGBColor(0xFFFFFF);
+            c.card = RGBColor(0xFFFFFF, 0.05f);
+        } else {
+            c.fill_background = !use_backdrop;
+            c.background = RGBColor(0xF9F9F9);
+            c.footer = RGBColor(0x000000, 0.04f);
+            c.separator = RGBColor(0x000000, 0.08f);
+            c.border = RGBColor(0xD6D6D6);
+            c.text = RGBColor(0x000000, 0.896f);
+            c.text_secondary = RGBColor(0x000000, 0.606f);
+            c.text_disabled = RGBColor(0x000000, 0.361f);
+            c.accent = RGBColor(accent.dark1);
+            c.text_on_accent = RGBColor(0xFFFFFF);
+            c.rail = RGBColor(0x000000, 0.446f);
+            c.thumb = RGBColor(0xFFFFFF);
+            c.thumb_border = RGBColor(0x000000, 0.12f);
+            c.control_fill = RGBColor(0x000000, 0.024f);
+            c.hover_fill = RGBColor(0x000000, 0.037f);
+            c.pressed_fill = RGBColor(0x000000, 0.024f);
+            c.focus = RGBColor(0x000000, 0.896f);
+            c.card = RGBColor(0xFFFFFF, use_backdrop ? 0.5f : 0.7f);
+        }
+
+        ApplyWindowAttributes();
+    }
+
+    void ApplyWindowAttributes()
+    {
+        if (!hwnd())
+            return;
+        BOOL dark_mode = dark ? TRUE : FALSE;
+        DwmSetWindowAttribute(hwnd(), DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_mode, sizeof(dark_mode));
+        if (is_win11) {
+            DWORD corner = corner_round;
+            DwmSetWindowAttribute(hwnd(), DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+        }
+        if (winbuild::Current() >= winbuild::Win11_22H2) {
+            DWORD backdrop = use_backdrop ? backdrop_acrylic : backdrop_none;
+            DwmSetWindowAttribute(hwnd(), DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
+        }
+        MARGINS margins = { use_backdrop ? -1 : 0, use_backdrop ? -1 : 0, use_backdrop ? -1 : 0, use_backdrop ? -1 : 0 };
+        DwmExtendFrameIntoClientArea(hwnd(), &margins);
+    }
+
+    //-----------------------------------------------------------------------
+    // Content
+
+    static std::wstring CaptionFor(const Item& item)
+    {
+        if (item.all) {
+            return ui_text::WithNumber(TXT_DISPLAY_COUNT, item.display_count);
+        }
+        switch (item.method) {
+        case brightness::Method::None:
+            if (!item.internal && item.hdr_state != hdrctl::State::On)
+                return ui_text::Get(TXT_DDC_OFF);
+            return ui_text::Get(TXT_FIXED);
+        case brightness::Method::WMI:
+            return ui_text::Get(TXT_BUILT_IN);
+        case brightness::Method::DDC:
+            if (item.hdr_state == hdrctl::State::On)
+                return ui_text::Get(TXT_BACKLIGHT_IN_HDR);
+            return ui_text::Get(TXT_VIA_DDC);
+        case brightness::Method::SdrWhite:
+            {
+                int nits = static_cast<int>(std::lround(hdrctl::kSdrWhiteMinNits
+                                                        + item.value * (hdrctl::kSdrWhiteMaxNits - hdrctl::kSdrWhiteMinNits) / 100.f));
+                return ui_text::WithNumber(TXT_SDR_NITS, nits);
+            }
+        }
+        return {};
+    }
+
+    /// What the lighting engine knows that the display page and the bottom bar show; true
+    /// when the layout changes (the screen section comes or goes, a button's text changes)
+    bool ReadLightingState()
+    {
+        if (!lighting)
+            return false;
+        auto st = lighting->GetStatus();
+        bool in_use = st.openrgb_installed && (st.openrgb_connected || st.openrgb_unresponsive || st.openrgb_ours);
+        bool restartable = in_use && (st.openrgb_service || st.openrgb_ours);
+        bool changed = restartable != openrgb_restartable;
+        openrgb_restartable = restartable;
+        if (preview_screen)
+            return changed; // (--render-flyout: the screen section is staged)
+        auto scr = lighting->GetScreen();
+        bool new_show = st.screen_lcd || scr.mode != screen::Mode::Off;
+        changed |= new_show != show_screen;
+        show_screen = new_show;
+        screen_mode = int(scr.mode);
+        screen_status = st.screen_status;
+        openrgb_installed = st.openrgb_installed;
+        openrgb_service = st.openrgb_service;
+        return changed;
+    }
+
+    std::wstring OpenRgbButtonText() const { return L"Restart OpenRGB"; }
+
+    std::wstring HdrStatusText() const
+    {
+        int status_id = TXT_STATE_UNAVAILABLE;
+        if (hdr_switching)
+            status_id = TXT_STATE_SWITCHING;
+        else if (hdr_state == hdrctl::State::On)
+            status_id = TXT_STATE_ON;
+        else if (hdr_state == hdrctl::State::Off)
+            status_id = TXT_STATE_OFF;
+        return ui_text::Get(status_id);
+    }
+
+    void UpdateItems()
+    {
+        ready = service.IsReady();
+        auto state = service.GetState();
+        auto now = steady_clock::now();
+
+        std::vector<Item> new_items;
+        /* With more displays than the screen has room for (docks, capture cards, virtual
+         * displays), the page would push the HDR switch and the menu button off screen: then
+         * one "All displays" slider is shown instead. */
+        float needed = pad_top + state.size() * (header_height + slider_row_height + item_gap) + pad_bottom
+            + (panel ? tab_bar_height : 0.f) + footer_height + (show_screen ? 70.f : 0.f);
+        bool combine = linked || needed > max_height;
+        if (combine && state.size() > 1) {
+            Item item;
+            item.all = true;
+            item.name = ui_text::Get(TXT_ALL_DISPLAYS);
+            item.display_count = static_cast<int>(state.size());
+            for (const auto& s : state) {
+                if (s.method == brightness::Method::None)
+                    continue;
+                item.enabled = true;
+                item.method = s.method;
+                if (s.percent && !item.has_value) {
+                    item.has_value = true;
+                    item.value = *s.percent;
+                }
+            }
+            new_items.push_back(std::move(item));
+        } else {
+            for (const auto& s : state) {
+                Item item;
+                item.key = s.key;
+                item.name = s.name;
+                item.internal = s.internal;
+                item.method = s.method;
+                item.hdr_state = s.hdr_state;
+                item.enabled = s.method != brightness::Method::None;
+                item.has_value = s.percent.has_value();
+                item.value = s.percent.value_or(0);
+                new_items.push_back(std::move(item));
+            }
+        }
+
+        // Carry over interaction & animation state
+        for (auto& item : new_items) {
+            for (size_t i = 0; i < items.size(); i++) {
+                const auto& old = items[i];
+                if (old.key != item.key || old.all != item.all)
+                    continue;
+                item.thumb_radius = old.thumb_radius;
+                item.shown_value = old.shown_value;
+                item.last_user_change = old.last_user_change;
+                bool busy = dragging == static_cast<int>(i) || (now - old.last_user_change) < user_change_grace;
+                if (busy && old.has_value) {
+                    item.value = old.value;
+                    item.has_value = true;
+                }
+                if (!old.has_value && item.has_value)
+                    item.shown_value = static_cast<float>(item.value);
+                break;
+            }
+        }
+        for (auto& item : new_items) {
+            if (item.shown_value == 0.f && item.has_value && item.value != 0)
+                item.shown_value = static_cast<float>(item.value);
+        }
+
+        bool layout_changed = new_items.size() != items.size();
+        // A drag follows its display, not its position in the list (displays come and go)
+        bool had_drag = dragging >= 0 && dragging < static_cast<int>(items.size());
+        std::wstring drag_key = had_drag ? items[dragging].key : std::wstring();
+        bool drag_all = had_drag && items[dragging].all;
+        items = std::move(new_items);
+        layout_changed |= ReadLightingState();
+        if (had_drag) {
+            dragging = -1;
+            for (size_t i = 0; i < items.size(); i++)
+                if (items[i].key == drag_key && items[i].all == drag_all)
+                    dragging = static_cast<int>(i);
+            if (dragging < 0) {
+                pressed = {};
+                if (GetCapture() == hwnd())
+                    ReleaseCapture();
+            }
+        } else if (dragging >= static_cast<int>(items.size())) {
+            dragging = -1;
+        }
+        int focus_count = FocusCount();
+        if (focus >= focus_count)
+            focus = focus_count - 1;
+
+        if (layout_changed && owner.IsVisible())
+            Reposition(false);
+        else
+            Layout();
+        StartAnimation();
+        Invalidate();
+    }
+
+    //-----------------------------------------------------------------------
+    // Layout
+
+    // The Display / Lighting tabs sit just above the bottom bar, where the mouse already is
+    static constexpr float tab_bar_height = 42.f;
+    static constexpr float control_height = 30.f;
+
+    void Layout()
+    {
+        float right = flyout_width - pad_x;
+        float y = pad_top;
+        float below = (panel ? tab_bar_height : 0.f) + footer_height; // under the content
+        bool screen_section = tab == 0 && show_screen && lighting;
+        if (tab == 1 && panel) {
+            y = 0.f;
+            panel_height = panel->Layout(flyout_width);
+            viewport_top = 0.f;
+            viewport_height = std::max(80.f, std::min(panel_height, max_height - below));
+            scroll = std::clamp(scroll, 0.f, std::max(0.f, panel_height - viewport_height));
+            y += viewport_height;
+        } else if (items.empty()) {
+            message_rect = D2D1::RectF(pad_x, y, right, y + message_height);
+            y += message_height;
+        } else {
+            for (size_t i = 0; i < items.size(); i++) {
+                auto& item = items[i];
+                if (i > 0)
+                    y += item_gap;
+                item.header = D2D1::RectF(pad_x, y, right, y + header_height);
+                y += header_height;
+                item.row = D2D1::RectF(pad_x, y, right, y + slider_row_height);
+                float slider_left = pad_x + 30.f;
+                float slider_right = right - 44.f;
+                item.rail_x0 = slider_left + thumb_outer_radius;
+                item.rail_x1 = slider_right - thumb_outer_radius;
+                y += slider_row_height;
+            }
+        }
+        if (screen_section) {
+            // Universal Screen: header like a display's, then Off / Picture / Stats and the two pickers
+            y += item_gap;
+            screen_header = D2D1::RectF(pad_x, y, right, y + header_height);
+            y += header_height + 6.f;
+            float bg_w = MeasureText(L"Background…", fmt_small, 300.f) + 22.f;
+            float pic_w = MeasureText(L"Picture…", fmt_small, 300.f) + 22.f;
+            screen_background_rect = D2D1::RectF(right - bg_w, y, right, y + control_height);
+            screen_picture_rect = D2D1::RectF(screen_background_rect.left - 8.f - pic_w, y, screen_background_rect.left - 8.f,
+                                              y + control_height);
+            float seg_w = (screen_picture_rect.left - 12.f - pad_x) / 3;
+            for (int i = 0; i < 3; i++)
+                screen_mode_rects[i] = D2D1::RectF(pad_x + i * seg_w, y, pad_x + (i + 1) * seg_w, y + control_height);
+            y += control_height;
+        }
+        if (tab != 1 || !panel)
+            y += pad_bottom;
+        if (panel) {
+            float tab_w = (flyout_width - 2 * pad_x) / 2;
+            float ty = y + (tab_bar_height - control_height) / 2;
+            for (int i = 0; i < 2; i++)
+                tab_rects[i] = D2D1::RectF(pad_x + i * tab_w, ty, pad_x + (i + 1) * tab_w, ty + control_height);
+            y += tab_bar_height;
+        }
+        footer_top = y;
+        height = footer_top + footer_height;
+
+        /* Bottom bar: HDR label and its switch at the left; "Restart OpenRGB" (only while OpenRGB
+         * is in use and Lightswitch can restart it) and the menu button at the right. Rescan is on
+         * the Lighting page (lighting devices) and in the menu (displays). */
+        float button_left = flyout_width - 12.f - button_size;
+        float footer_center = footer_top + footer_height / 2;
+        settings_rect = D2D1::RectF(button_left, footer_center - button_size / 2, button_left + button_size,
+                                    footer_center + button_size / 2);
+        float x = button_left - 10.f;
+        if (lighting && openrgb_restartable) {
+            float bh = 28.f;
+            float ow = MeasureText(OpenRgbButtonText(), fmt_small, 300.f) + 20.f;
+            openrgb_rect = D2D1::RectF(x - ow, footer_center - bh / 2, x, footer_center + bh / 2);
+            x = openrgb_rect.left;
+        } else {
+            openrgb_rect = {};
+        }
+        float label_w = std::max(MeasureText(ui_text::Get(TXT_HDR_LABEL), fmt_name, 300.f), MeasureText(HdrStatusText(), fmt_caption, 300.f));
+        label_w = std::min(label_w, x - 8.f - toggle_width - 12.f - pad_x);
+        float toggle_left = pad_x + label_w + 12.f;
+        toggle_rect = D2D1::RectF(toggle_left, footer_center - toggle_height / 2, toggle_left + toggle_width,
+                                  footer_center + toggle_height / 2);
+    }
+
+    void Relayout()
+    {
+        if (owner.IsVisible())
+            Reposition(false);
+        else
+            Layout();
+        Invalidate();
+    }
+
+    UiContext MakeUiContext() const
+    {
+        UiContext ui;
+        ui.rt = render_target;
+        ui.brush = brush;
+        ui.dwrite = dwrite_factory;
+        ui.fmt_name = fmt_name;
+        ui.fmt_caption = fmt_caption;
+        ui.fmt_value = fmt_value;
+        ui.fmt_icon = fmt_icon;
+        ui.fmt_icon_small = fmt_icon_small;
+        ui.fmt_message = fmt_message;
+        ui.fmt_small = fmt_small;
+        ui.c = &colors;
+        ui.scale = Scale();
+        return ui;
+    }
+
+    void DrawTabs()
+    {
+        if (!panel)
+            return;
+        UiContext ui = MakeUiContext();
+        auto track = D2D1::RectF(tab_rects[0].left, tab_rects[0].top, tab_rects[1].right, tab_rects[1].bottom);
+        ui.FillRound(track, 6.f, colors.control_fill);
+        static const wchar_t* labels[2] = { L"\uE706  Display", L"\uEA80  Lighting" };
+        static const wchar_t* icons[2] = { L"\uE706", L"\uEA80" };
+        static const wchar_t* texts[2] = { L"Display", L"Lighting" };
+        (void)labels;
+        for (int i = 0; i < 2; i++) {
+            auto r = D2D1::RectF(tab_rects[i].left + 2.f, tab_rects[i].top + 2.f, tab_rects[i].right - 2.f, tab_rects[i].bottom - 2.f);
+            if (tab == i)
+                ui.FillRound(r, 5.f, colors.card.a > 0.f ? colors.thumb : colors.background);
+            else if (tab_hover == i)
+                ui.FillRound(r, 5.f, colors.hover_fill);
+            float text_w = ui.Measure(texts[i], fmt_small) + 24.f;
+            float cx = (r.left + r.right) / 2;
+            auto icon_r = D2D1::RectF(cx - text_w / 2, r.top, cx - text_w / 2 + 18.f, r.bottom);
+            auto text_r = D2D1::RectF(icon_r.right + 4.f, r.top, cx + text_w / 2 + 2.f, r.bottom);
+            D2D1_COLOR_F col = tab == i ? colors.text : colors.text_secondary;
+            ui.Text(icons[i], fmt_icon_small, icon_r, tab == i ? colors.accent : col);
+            ui.Text(texts[i], fmt_small, text_r, col);
+            if (show_focus && FocusTarget() == HitResult { Target::Tab, i })
+                DrawFocusRect(r, 5.f);
+        }
+    }
+
+    /// The focused control on the Lighting page into view
+    void ScrollToFocus()
+    {
+        auto ft = FocusTarget();
+        if (ft.target != Target::Panel || !panel)
+            return;
+        auto r = panel->FocusRect(ft.index);
+        float max_scroll = std::max(0.f, panel_height - viewport_height);
+        if (r.top - 8.f < scroll)
+            scroll = std::max(0.f, r.top - 8.f);
+        else if (r.bottom + 8.f > scroll + viewport_height)
+            scroll = std::min(max_scroll, r.bottom + 8.f - viewport_height);
+    }
+
+    void DrawPanel()
+    {
+        UiContext ui = MakeUiContext();
+        {
+            auto ft = FocusTarget();
+            panel->SetFocus(ft.target == Target::Panel ? ft.index : -1, show_focus);
+        }
+        auto clip = D2D1::RectF(0, viewport_top, flyout_width, viewport_top + viewport_height);
+        render_target->PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+        render_target->SetTransform(D2D1::Matrix3x2F::Translation(0, viewport_top - scroll));
+        panel->Draw(ui);
+        render_target->SetTransform(D2D1::Matrix3x2F::Identity());
+        render_target->PopAxisAlignedClip();
+        // Scroll indicator
+        if (panel_height > viewport_height + 1.f) {
+            float track_h = viewport_height - 8.f;
+            float thumb_h = std::max(24.f, track_h * viewport_height / panel_height);
+            float t = scroll / (panel_height - viewport_height);
+            float y0 = viewport_top + 4.f + (track_h - thumb_h) * t;
+            ui.FillRound(D2D1::RectF(flyout_width - 6.f, y0, flyout_width - 3.f, y0 + thumb_h), 1.5f, colors.text_disabled);
+        }
+    }
+
+    bool InViewport(float y) const { return tab == 1 && panel && y >= viewport_top && y < viewport_top + viewport_height; }
+    float PanelY(float y) const { return y - viewport_top + scroll; }
+
+    void SetTab(int new_tab)
+    {
+        if (!panel || new_tab == tab)
+            return;
+        tab = new_tab;
+        scroll = 0.f;
+        hover = {};
+        focus = -1;
+        Relayout();
+    }
+
+    D2D1_RECT_F SliderHitRect(const Item& item) const
+    {
+        return D2D1::RectF(item.rail_x0 - thumb_outer_radius - 4.f, item.row.top, item.rail_x1 + thumb_outer_radius + 4.f,
+                           item.row.bottom);
+    }
+
+    static bool Contains(const D2D1_RECT_F& r, float x, float y)
+    {
+        return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+    }
+
+    bool ScreenSectionShown() const { return tab == 0 && show_screen && lighting; }
+
+    HitResult HitTest(float x, float y) const
+    {
+        for (size_t i = 0; tab == 0 && i < items.size(); i++) {
+            if (Contains(SliderHitRect(items[i]), x, y))
+                return { Target::Slider, static_cast<int>(i) };
+        }
+        if (ScreenSectionShown()) {
+            for (int i = 0; i < 3; i++)
+                if (Contains(screen_mode_rects[i], x, y))
+                    return { Target::ScreenMode, i };
+            if (Contains(screen_picture_rect, x, y))
+                return { Target::ScreenPicture, -1 };
+            if (Contains(screen_background_rect, x, y))
+                return { Target::ScreenBackground, -1 };
+        }
+        auto toggle_hit = toggle_rect;
+        toggle_hit.left -= 6;
+        toggle_hit.right += 6;
+        toggle_hit.top -= 8;
+        toggle_hit.bottom += 8;
+        if (Contains(toggle_hit, x, y))
+            return { Target::Toggle, -1 };
+        if (lighting && Contains(openrgb_rect, x, y))
+            return { Target::OpenRGB, -1 };
+        if (Contains(settings_rect, x, y))
+            return { Target::Settings, -1 };
+        return {};
+    }
+
+    // Focus order: enabled sliders, the screen controls, toggle, the bottom bar's buttons
+    std::vector<HitResult> FocusOrder() const
+    {
+        std::vector<HitResult> order;
+        if (panel) {
+            order.push_back({ Target::Tab, 0 });
+            order.push_back({ Target::Tab, 1 });
+            // The Lighting page's own controls, in the order they are on the page
+            for (int i = 0; tab == 1 && i < panel->FocusCount(); i++)
+                order.push_back({ Target::Panel, i });
+        }
+        for (size_t i = 0; tab == 0 && i < items.size(); i++) {
+            if (items[i].enabled)
+                order.push_back({ Target::Slider, static_cast<int>(i) });
+        }
+        if (ScreenSectionShown()) {
+            for (int i = 0; i < 3; i++)
+                order.push_back({ Target::ScreenMode, i });
+            order.push_back({ Target::ScreenPicture, -1 });
+            order.push_back({ Target::ScreenBackground, -1 });
+        }
+        if (hdr_state != hdrctl::State::Unavailable)
+            order.push_back({ Target::Toggle, -1 });
+        if (lighting && openrgb_restartable)
+            order.push_back({ Target::OpenRGB, -1 });
+        order.push_back({ Target::Settings, -1 });
+        return order;
+    }
+
+    /// Whether a press on this target does anything right now
+    bool Enabled(HitResult hit) const
+    {
+        switch (hit.target) {
+        case Target::Slider: return hit.index >= 0 && hit.index < int(items.size()) && items[hit.index].enabled;
+        case Target::Toggle: return hdr_state != hdrctl::State::Unavailable && !hdr_switching;
+        case Target::OpenRGB: return lighting && openrgb_restartable;
+        case Target::None: return false;
+        default: return true;
+        }
+    }
+
+    void SetScreenMode(int mode)
+    {
+        if (!lighting || mode < 0 || mode > int(screen::Mode::Stats))
+            return;
+        auto scr = lighting->GetScreen();
+        if (screen::Mode(mode) == screen::Mode::Picture && scr.picture.empty()) {
+            if (callbacks.pick_screen_picture)
+                callbacks.pick_screen_picture();
+            return;
+        }
+        scr.mode = screen::Mode(mode);
+        lighting->SetScreen(scr);
+        screen_mode = mode;
+        Invalidate();
+    }
+
+    /// A click or Enter on a control
+    void Activate(HitResult hit)
+    {
+        if (!Enabled(hit))
+            return;
+        switch (hit.target) {
+        case Target::Toggle:
+            ActivateToggle();
+            break;
+        case Target::Settings:
+            ShowMenu();
+            break;
+        case Target::OpenRGB:
+            lighting->StartOpenRGB();
+            break;
+        case Target::ScreenMode:
+            SetScreenMode(hit.index);
+            break;
+        case Target::ScreenPicture:
+            if (callbacks.pick_screen_picture)
+                callbacks.pick_screen_picture();
+            break;
+        case Target::ScreenBackground:
+            if (callbacks.pick_screen_background)
+                callbacks.pick_screen_background();
+            break;
+        case Target::Panel:
+            if (panel)
+                panel->KeyActivate(hit.index);
+            break;
+        case Target::Tab:
+            {
+                bool had_focus = show_focus;
+                SetTab(hit.index);
+                // Keep the keyboard on the tab just chosen
+                show_focus = had_focus;
+                focus = hit.index;
+                Invalidate();
+            }
+            break;
+        default:
+            break;
+        }
+    }
+    int FocusCount() const { return static_cast<int>(FocusOrder().size()); }
+    HitResult FocusTarget() const
+    {
+        auto order = FocusOrder();
+        if (focus < 0 || focus >= static_cast<int>(order.size()))
+            return {};
+        return order[focus];
+    }
+
+    //-----------------------------------------------------------------------
+    // Positioning
+
+    void Reposition(bool animate, int depth = 0)
+    {
+        positioning = true;
+        HMONITOR monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi = { sizeof(mi) };
+        GetMonitorInfoW(monitor, &mi);
+        UINT dpi_x = 96, dpi_y = 96;
+        if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y)))
+            dpi_x = GetDpiForSystem();
+        SetDpi(dpi_x);
+        max_height = (mi.rcWork.bottom - mi.rcWork.top) / Scale() - 2 * screen_margin;
+        Layout();
+
+        float scale = Scale();
+        int w = static_cast<int>(std::ceil(flyout_width * scale));
+        int h = static_cast<int>(std::ceil(height * scale));
+        int margin = static_cast<int>(std::lround(screen_margin * scale));
+        int slide = static_cast<int>(std::lround(slide_distance * scale));
+
+        const RECT& work = mi.rcWork;
+        const RECT& full = mi.rcMonitor;
+
+        // Find taskbar edge
+        enum { Bottom, Top, Left, Right } edge = Bottom;
+        if (work.bottom < full.bottom)
+            edge = Bottom;
+        else if (work.top > full.top)
+            edge = Top;
+        else if (work.left > full.left)
+            edge = Left;
+        else if (work.right < full.right)
+            edge = Right;
+
+        // The usable area; excludes an (auto-hide) taskbar on this monitor
+        RECT area = work;
+        APPBARDATA abd = { sizeof(abd) };
+        if (SHAppBarMessage(ABM_GETTASKBARPOS, &abd)) {
+            RECT intersection;
+            if (IntersectRect(&intersection, &abd.rc, &full)) {
+                if (work.left == full.left && work.right == full.right && work.top == full.top
+                    && work.bottom == full.bottom) {
+                    // Auto-hide taskbar
+                    switch (abd.uEdge) {
+                    case ABE_TOP:
+                        edge = Top;
+                        break;
+                    case ABE_LEFT:
+                        edge = Left;
+                        break;
+                    case ABE_RIGHT:
+                        edge = Right;
+                        break;
+                    default:
+                        edge = Bottom;
+                        break;
+                    }
+                }
+                switch (edge) {
+                case Bottom:
+                    area.bottom = std::min(area.bottom, abd.rc.top);
+                    break;
+                case Top:
+                    area.top = std::max(area.top, abd.rc.bottom);
+                    break;
+                case Left:
+                    area.left = std::max(area.left, abd.rc.right);
+                    break;
+                case Right:
+                    area.right = std::min(area.right, abd.rc.left);
+                    break;
+                }
+            }
+        }
+
+        // Anchor horizontally (or vertically) at the icon, but always place next to the taskbar
+        int anchor_cx = (anchor.left + anchor.right) / 2;
+        int anchor_cy = (anchor.top + anchor.bottom) / 2;
+        int x = 0, y = 0;
+        POINT from_offset = {};
+        switch (edge) {
+        case Bottom:
+            x = anchor_cx - w / 2;
+            y = area.bottom - margin - h;
+            from_offset = { 0, slide };
+            break;
+        case Top:
+            x = anchor_cx - w / 2;
+            y = area.top + margin;
+            from_offset = { 0, -slide };
+            break;
+        case Left:
+            x = area.left + margin;
+            y = anchor_cy - h / 2;
+            from_offset = { -slide, 0 };
+            break;
+        case Right:
+            x = area.right - margin - w;
+            y = anchor_cy - h / 2;
+            from_offset = { slide, 0 };
+            break;
+        }
+        x = std::clamp(x, static_cast<int>(area.left + margin), std::max(static_cast<int>(area.left + margin), static_cast<int>(area.right - margin - w)));
+        y = std::clamp(y, static_cast<int>(area.top + margin), std::max(static_cast<int>(area.top + margin), static_cast<int>(area.bottom - margin - h)));
+
+        slide_to = { x, y };
+        if (animate) {
+            slide_from = { x + from_offset.x, y + from_offset.y };
+            sliding = true;
+            slide_start = steady_clock::now();
+        } else {
+            slide_from = slide_to;
+            sliding = false;
+        }
+        SetWindowPos(hwnd(), HWND_TOPMOST, slide_from.x, slide_from.y, w, h, SWP_NOACTIVATE);
+
+        // Window might've moved to a monitor with a different DPI
+        UINT window_dpi = GetDpiForWindow(hwnd());
+        // (once only: a window that straddles two monitors could otherwise go back and forth for ever)
+        if (window_dpi && window_dpi != dpi && depth == 0) {
+            SetDpi(window_dpi);
+            positioning = false;
+            Reposition(animate, 1);
+            return;
+        }
+
+        if (hwnd_target) {
+            RECT rc;
+            GetClientRect(hwnd(), &rc);
+            hwnd_target->Resize(D2D1::SizeU(rc.right - rc.left, rc.bottom - rc.top));
+        }
+        positioning = false;
+        if (animate)
+            StartAnimation();
+    }
+
+    void SetDpi(UINT new_dpi)
+    {
+        dpi = new_dpi ? new_dpi : 96;
+        if (render_target)
+            render_target->SetDpi(static_cast<float>(dpi), static_cast<float>(dpi));
+    }
+
+    //-----------------------------------------------------------------------
+    // Animation
+
+    bool UpdateAnimations()
+    {
+        auto now = steady_clock::now();
+        float dt = std::chrono::duration<float>(now - last_frame).count();
+        last_frame = now;
+        dt = std::clamp(dt, 0.f, 0.1f);
+        float k = 1.f - std::exp(-dt * 22.f);
+        bool active = false;
+
+        auto approach = [&](float& value, float target, float epsilon = 0.01f) {
+            if (std::abs(value - target) < epsilon) {
+                value = target;
+                return;
+            }
+            value += (target - value) * k;
+            active = true;
+        };
+
+        for (size_t i = 0; i < items.size(); i++) {
+            auto& item = items[i];
+            float target_radius = 6.f;
+            if (!item.enabled)
+                target_radius = 5.f;
+            else if (dragging == static_cast<int>(i))
+                target_radius = 5.f;
+            else if (hover.target == Target::Slider && hover.index == static_cast<int>(i))
+                target_radius = 7.f;
+            approach(item.thumb_radius, target_radius);
+            // Value changes from outside glide; direct manipulation is immediate
+            if (dragging == static_cast<int>(i))
+                item.shown_value = static_cast<float>(item.value);
+            else
+                approach(item.shown_value, static_cast<float>(item.value), 0.05f);
+        }
+
+        approach(toggle_pos, hdr_state == hdrctl::State::On ? 1.f : 0.f, 0.002f);
+        float knob_target = 12.f;
+        if (pressed.target == Target::Toggle)
+            knob_target = 14.f;
+        else if (hover.target == Target::Toggle && hdr_state != hdrctl::State::Unavailable && !hdr_switching)
+            knob_target = 14.f;
+        approach(toggle_knob, knob_target);
+        approach(settings_hover, hover.target == Target::Settings ? 1.f : 0.f);
+
+        if (sliding) {
+            float t = std::chrono::duration<float>(now - slide_start) / std::chrono::duration<float>(slide_duration);
+            float e = EaseOutQuart(t);
+            int x = static_cast<int>(std::lround(slide_from.x + (slide_to.x - slide_from.x) * e));
+            int y = static_cast<int>(std::lround(slide_from.y + (slide_to.y - slide_from.y) * e));
+            SetWindowPos(hwnd(), nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            if (t >= 1.f)
+                sliding = false;
+            else
+                active = true;
+        }
+        return active;
+    }
+
+    void StartAnimation()
+    {
+        if (timer_running || !hwnd())
+            return;
+        last_frame = steady_clock::now();
+        timer_running = true;
+        SetTimer(hwnd(), TIMER_ANIMATE, 10, nullptr);
+    }
+
+    void OnTimer()
+    {
+        bool active = UpdateAnimations();
+        Invalidate();
+        if (!active) {
+            KillTimer(hwnd(), TIMER_ANIMATE);
+            timer_running = false;
+        }
+    }
+
+    void Invalidate()
+    {
+        if (hwnd())
+            InvalidateRect(hwnd(), nullptr, FALSE);
+    }
+
+    //-----------------------------------------------------------------------
+    // Rendering
+
+    void SetColor(const D2D1_COLOR_F& c) { brush->SetColor(&c); }
+
+    void DrawTextIn(const std::wstring& text, IDWriteTextFormat* fmt, const D2D1_RECT_F& rect, const D2D1_COLOR_F& color)
+    {
+        if (!fmt || text.empty())
+            return;
+        SetColor(color);
+        render_target->DrawText(text.c_str(), static_cast<UINT32>(text.size()), fmt, &rect, brush,
+                                D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+    }
+
+    float MeasureText(const std::wstring& text, IDWriteTextFormat* fmt, float max_width)
+    {
+        if (!fmt || text.empty() || !dwrite_factory)
+            return 0.f;
+        IDWriteTextLayout* layout = nullptr;
+        if (FAILED(dwrite_factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), fmt, max_width,
+                                                    100.f, &layout)))
+            return 0.f;
+        DWRITE_TEXT_METRICS metrics = {};
+        layout->GetMetrics(&metrics);
+        layout->Release();
+        return metrics.widthIncludingTrailingWhitespace;
+    }
+
+    void DrawFocusRect(const D2D1_RECT_F& rect, float radius)
+    {
+        SetColor(colors.focus);
+        auto rr = D2D1::RoundedRect(D2D1::RectF(rect.left - 3, rect.top - 3, rect.right + 3, rect.bottom + 3),
+                                    radius + 3, radius + 3);
+        render_target->DrawRoundedRectangle(&rr, brush, 2.f, nullptr);
+    }
+
+    void DrawItem(size_t index)
+    {
+        auto& item = items[index];
+        const auto& c = colors;
+
+        // Header: icon, name, caption
+        auto icon_rect = D2D1::RectF(item.header.left, item.header.top, item.header.left + 20.f, item.header.bottom);
+        const wchar_t* glyph = item.all ? glyph_all_displays : (item.internal ? glyph_laptop : glyph_monitor);
+        DrawTextIn(glyph, fmt_icon_small, icon_rect, c.text_secondary);
+
+        auto caption = CaptionFor(item);
+        float caption_width = MeasureText(caption, fmt_caption, flyout_width);
+        auto caption_rect = D2D1::RectF(item.header.right - caption_width - 1.f, item.header.top, item.header.right,
+                                        item.header.bottom);
+        DrawTextIn(caption, fmt_caption, caption_rect, c.text_secondary);
+
+        auto name_rect = D2D1::RectF(item.header.left + 26.f, item.header.top, caption_rect.left - 10.f, item.header.bottom);
+        DrawTextIn(item.name, fmt_name, name_rect, item.enabled ? c.text : c.text_disabled);
+
+        // Slider row
+        auto sun_rect = D2D1::RectF(item.row.left, item.row.top, item.row.left + 20.f, item.row.bottom);
+        DrawTextIn(glyph_brightness, fmt_icon, sun_rect, item.enabled ? c.text : c.text_disabled);
+
+        float cy = (item.row.top + item.row.bottom) / 2;
+        float fraction = std::clamp(item.shown_value / 100.f, 0.f, 1.f);
+        if (!item.has_value)
+            fraction = 0.f;
+        float thumb_x = item.rail_x0 + (item.rail_x1 - item.rail_x0) * fraction;
+
+        // Rail (full width, then filled part)
+        auto rail = D2D1::RoundedRect(D2D1::RectF(item.rail_x0 - thumb_outer_radius + 2.f, cy - rail_height / 2,
+                                                  item.rail_x1 + thumb_outer_radius - 2.f, cy + rail_height / 2),
+                                      rail_height / 2, rail_height / 2);
+        SetColor(item.enabled ? c.rail : WithAlpha(c.text_disabled, 0.6f));
+        render_target->FillRoundedRectangle(&rail, brush);
+        if (item.enabled && item.has_value) {
+            auto filled = rail;
+            filled.rect.right = thumb_x;
+            if (filled.rect.right > filled.rect.left) {
+                SetColor(c.accent);
+                render_target->FillRoundedRectangle(&filled, brush);
+            }
+        }
+
+        // Thumb
+        if (item.has_value || !item.enabled) {
+            auto outer = D2D1::Ellipse(D2D1::Point2F(thumb_x, cy), thumb_outer_radius, thumb_outer_radius);
+            SetColor(c.thumb);
+            render_target->FillEllipse(&outer, brush);
+            SetColor(c.thumb_border);
+            auto outer_border = D2D1::Ellipse(D2D1::Point2F(thumb_x, cy), thumb_outer_radius - 0.5f, thumb_outer_radius - 0.5f);
+            render_target->DrawEllipse(&outer_border, brush, 1.f, nullptr);
+            auto inner = D2D1::Ellipse(D2D1::Point2F(thumb_x, cy), item.thumb_radius, item.thumb_radius);
+            SetColor(item.enabled ? c.accent : c.text_disabled);
+            render_target->FillEllipse(&inner, brush);
+        }
+
+        // Value
+        auto value_rect = D2D1::RectF(item.row.right - 36.f, item.row.top, item.row.right, item.row.bottom);
+        std::wstring value_text = item.has_value && item.enabled ? std::to_wstring(item.value) : L"–";
+        DrawTextIn(value_text, fmt_value, value_rect, item.enabled ? c.text : c.text_disabled);
+
+        if (show_focus) {
+            auto ft = FocusTarget();
+            if (ft.target == Target::Slider && ft.index == static_cast<int>(index))
+                DrawFocusRect(D2D1::RectF(item.rail_x0 - thumb_outer_radius, cy - thumb_outer_radius - 4.f,
+                                          item.rail_x1 + thumb_outer_radius, cy + thumb_outer_radius + 4.f),
+                              6.f);
+        }
+    }
+
+    void DrawFooter()
+    {
+        const auto& c = colors;
+        auto footer = D2D1::RectF(0, footer_top, flyout_width, height + 1.f);
+        SetColor(c.footer);
+        render_target->FillRectangle(&footer, brush);
+        SetColor(c.separator);
+        auto line = D2D1::RectF(0, footer_top, flyout_width, footer_top + 1.f / Scale());
+        render_target->FillRectangle(&line, brush);
+
+        // HDR label & status
+        bool supported = hdr_state != hdrctl::State::Unavailable;
+        float label_left = pad_x;
+        float center = footer_top + footer_height / 2;
+        auto label_rect = D2D1::RectF(label_left, center - 19.f, toggle_rect.left - 8.f, center + 1.f);
+        DrawTextIn(ui_text::Get(TXT_HDR_LABEL), fmt_name, label_rect, supported ? c.text : c.text_disabled);
+        auto status_rect = D2D1::RectF(label_left, center + 1.f, toggle_rect.left - 8.f, center + 18.f);
+        // fmt_caption is right aligned; draw left aligned via layout trick: measure and place
+        auto status = HdrStatusText();
+        float status_width = MeasureText(status, fmt_caption, flyout_width);
+        status_rect.right = std::min(status_rect.right, status_rect.left + status_width + 1.f);
+        DrawTextIn(status, fmt_caption, status_rect, c.text_secondary);
+
+        // Toggle switch
+        bool toggle_enabled = supported && !hdr_switching;
+        auto& tr = toggle_rect;
+        float r = toggle_height / 2;
+        auto pill = D2D1::RoundedRect(tr, r, r);
+        if (toggle_pos > 0.001f) {
+            // "On" background fades in
+            SetColor(WithAlpha(toggle_enabled ? c.accent : c.text_disabled, toggle_pos));
+            render_target->FillRoundedRectangle(&pill, brush);
+        }
+        if (toggle_pos < 0.999f) {
+            SetColor(WithAlpha(hover.target == Target::Toggle && toggle_enabled ? c.hover_fill : c.control_fill,
+                               1.f - toggle_pos));
+            render_target->FillRoundedRectangle(&pill, brush);
+            auto border = D2D1::RoundedRect(D2D1::RectF(tr.left + 0.5f, tr.top + 0.5f, tr.right - 0.5f, tr.bottom - 0.5f),
+                                            r - 0.5f, r - 0.5f);
+            SetColor(WithAlpha(toggle_enabled ? c.text_secondary : c.text_disabled, 1.f - toggle_pos));
+            render_target->DrawRoundedRectangle(&border, brush, 1.f, nullptr);
+        }
+        float knob_r = toggle_knob / 2;
+        float knob_x0 = tr.left + r;
+        float knob_x1 = tr.right - r;
+        float knob_x = knob_x0 + (knob_x1 - knob_x0) * toggle_pos;
+        // Stretch the knob horizontally while pressed, like WinUI
+        float stretch = pressed.target == Target::Toggle ? 3.f : 0.f;
+        auto knob = D2D1::RoundedRect(D2D1::RectF(knob_x - knob_r - stretch * (1 - toggle_pos), center - knob_r,
+                                                  knob_x + knob_r + stretch * toggle_pos, center + knob_r),
+                                      knob_r, knob_r);
+        D2D1_COLOR_F knob_off = toggle_enabled ? c.text_secondary : c.text_disabled;
+        D2D1_COLOR_F knob_on = toggle_enabled ? c.text_on_accent : c.background;
+        D2D1_COLOR_F knob_color = D2D1::ColorF(knob_off.r + (knob_on.r - knob_off.r) * toggle_pos,
+                                               knob_off.g + (knob_on.g - knob_off.g) * toggle_pos,
+                                               knob_off.b + (knob_on.b - knob_off.b) * toggle_pos,
+                                               knob_off.a + (knob_on.a - knob_off.a) * toggle_pos);
+        SetColor(knob_color);
+        render_target->FillRoundedRectangle(&knob, brush);
+
+        // Settings button
+        if (settings_hover > 0.001f || pressed.target == Target::Settings) {
+            auto bg = D2D1::RoundedRect(settings_rect, 4.f, 4.f);
+            SetColor(pressed.target == Target::Settings ? c.pressed_fill : WithAlpha(c.hover_fill, settings_hover));
+            render_target->FillRoundedRectangle(&bg, brush);
+        }
+        DrawTextIn(glyph_settings, fmt_icon, settings_rect,
+                   pressed.target == Target::Settings ? c.text_secondary : c.text);
+
+        // Lighting: rescan everything, start or restart OpenRGB
+        if (lighting && openrgb_restartable)
+            DrawButton(openrgb_rect, OpenRgbButtonText(), { Target::OpenRGB, -1 });
+
+        if (show_focus) {
+            auto ft = FocusTarget();
+            if (ft.target == Target::Toggle)
+                DrawFocusRect(toggle_rect, toggle_height / 2);
+            else if (ft.target == Target::Settings)
+                DrawFocusRect(settings_rect, 4.f);
+        }
+    }
+
+    /// A Windows 11 style push button; its text in fmt_small
+    void DrawButton(const D2D1_RECT_F& r, const std::wstring& text, HitResult self)
+    {
+        const auto& c = colors;
+        bool enabled = Enabled(self);
+        bool hot = enabled && hover == self, down = enabled && pressed == self;
+        auto rr = D2D1::RoundedRect(r, 4.f, 4.f);
+        SetColor(!enabled ? WithAlpha(c.control_fill, 0.5f) : down ? c.pressed_fill : hot ? c.hover_fill : c.control_fill);
+        render_target->FillRoundedRectangle(&rr, brush);
+        auto border = D2D1::RoundedRect(D2D1::RectF(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f), 3.5f, 3.5f);
+        SetColor(c.border);
+        render_target->DrawRoundedRectangle(&border, brush, 1.f, nullptr);
+        DrawTextIn(text, fmt_small, r, !enabled ? c.text_disabled : down ? c.text_secondary : c.text);
+        if (show_focus && FocusTarget() == self)
+            DrawFocusRect(r, 4.f);
+    }
+
+    /// The Universal Screen section of the display page
+    void DrawScreenSection()
+    {
+        const auto& c = colors;
+        auto icon_rect = D2D1::RectF(screen_header.left, screen_header.top, screen_header.left + 20.f, screen_header.bottom);
+        DrawTextIn(glyph_monitor, fmt_icon_small, icon_rect, c.text_secondary);
+        float caption_width = MeasureText(screen_status, fmt_caption, flyout_width);
+        auto caption_rect = D2D1::RectF(screen_header.right - caption_width - 1.f, screen_header.top, screen_header.right,
+                                        screen_header.bottom);
+        DrawTextIn(screen_status, fmt_caption, caption_rect, c.text_secondary);
+        auto name_rect = D2D1::RectF(screen_header.left + 26.f, screen_header.top, caption_rect.left - 10.f, screen_header.bottom);
+        DrawTextIn(L"Universal Screen", fmt_name, name_rect, c.text);
+
+        // Off / Picture / Stats as a segmented switch, like the tabs
+        UiContext ui = MakeUiContext();
+        auto track = D2D1::RectF(screen_mode_rects[0].left, screen_mode_rects[0].top, screen_mode_rects[2].right,
+                                 screen_mode_rects[2].bottom);
+        ui.FillRound(track, 6.f, c.control_fill);
+        static const wchar_t* modes[3] = { L"Off", L"Picture", L"Stats" };
+        for (int i = 0; i < 3; i++) {
+            HitResult self { Target::ScreenMode, i };
+            auto r = D2D1::RectF(screen_mode_rects[i].left + 2.f, screen_mode_rects[i].top + 2.f, screen_mode_rects[i].right - 2.f,
+                                 screen_mode_rects[i].bottom - 2.f);
+            if (screen_mode == i)
+                ui.FillRound(r, 5.f, c.card.a > 0.f ? c.thumb : c.background);
+            else if (hover == self)
+                ui.FillRound(r, 5.f, c.hover_fill);
+            DrawTextIn(modes[i], fmt_small, r, screen_mode == i ? c.text : c.text_secondary);
+            if (show_focus && FocusTarget() == self)
+                DrawFocusRect(r, 5.f);
+        }
+        DrawButton(screen_picture_rect, L"Picture…", { Target::ScreenPicture, -1 });
+        DrawButton(screen_background_rect, L"Background…", { Target::ScreenBackground, -1 });
+    }
+
+    void Draw()
+    {
+        render_target->SetTransform(D2D1::Matrix3x2F::Identity());
+        if (colors.fill_background)
+            render_target->Clear(&colors.background);
+        else {
+            D2D1_COLOR_F transparent = D2D1::ColorF(0, 0, 0, 0);
+            render_target->Clear(&transparent);
+        }
+
+        DrawTabs();
+        if (tab == 1 && panel) {
+            DrawPanel();
+        } else if (items.empty()) {
+            DrawTextIn(ui_text::Get(ready ? TXT_NO_DISPLAYS : TXT_DETECTING), fmt_message, message_rect, colors.text_secondary);
+        } else {
+            for (size_t i = 0; i < items.size(); i++)
+                DrawItem(i);
+        }
+        if (ScreenSectionShown())
+            DrawScreenSection();
+        DrawFooter();
+
+        if (!is_win11 && colors.fill_background) {
+            // Windows 10: no DWM border on popups, draw one
+            SetColor(colors.border);
+            float px = 1.f / Scale();
+            auto border = D2D1::RectF(px / 2, px / 2, flyout_width - px / 2, height - px / 2);
+            render_target->DrawRectangle(&border, brush, px, nullptr);
+        }
+    }
+
+    void Render()
+    {
+        CreateDeviceResources();
+        if (!render_target || !brush)
+            return;
+
+        render_target->BeginDraw();
+        Draw();
+        HRESULT hr = render_target->EndDraw();
+        if (hr == D2DERR_RECREATE_TARGET)
+            DiscardDeviceResources();
+    }
+
+    // Render to an image file (for testing/screenshots)
+    bool RenderToFile(const wchar_t* path, UINT preview_dpi)
+    {
+        if (!d2d_factory)
+            return false;
+        IWICImagingFactory* wic = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory,
+                                    reinterpret_cast<void**>(&wic))))
+            return false;
+
+        SetDpi(preview_dpi);
+        Layout();
+        UINT w = static_cast<UINT>(std::ceil(flyout_width * Scale()));
+        UINT h = static_cast<UINT>(std::ceil(height * Scale()));
+        bool success = false;
+        IWICBitmap* bitmap = nullptr;
+        ID2D1RenderTarget* wic_target = nullptr;
+        ID2D1SolidColorBrush* wic_brush = nullptr;
+        if (SUCCEEDED(wic->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap))) {
+            auto props = D2D1::RenderTargetProperties(
+                D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                static_cast<float>(preview_dpi), static_cast<float>(preview_dpi));
+            if (SUCCEEDED(d2d_factory->CreateWicBitmapRenderTarget(bitmap, &props, &wic_target))) {
+                wic_target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                D2D1_COLOR_F black = D2D1::ColorF(0, 0, 0, 1);
+                wic_target->CreateSolidColorBrush(&black, nullptr, &wic_brush);
+                auto* saved_target = render_target;
+                auto* saved_brush = brush;
+                render_target = wic_target;
+                brush = wic_brush;
+                wic_target->BeginDraw();
+                Draw();
+                success = SUCCEEDED(wic_target->EndDraw());
+                render_target = saved_target;
+                brush = saved_brush;
+            }
+        }
+        if (success) {
+            success = false;
+            IWICStream* stream = nullptr;
+            IWICBitmapEncoder* encoder = nullptr;
+            IWICBitmapFrameEncode* frame = nullptr;
+            if (SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(path, GENERIC_WRITE))
+                && SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder))
+                && SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache))
+                && SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr))
+                && SUCCEEDED(frame->WriteSource(bitmap, nullptr)) && SUCCEEDED(frame->Commit())
+                && SUCCEEDED(encoder->Commit()))
+                success = true;
+            SafeRelease(frame);
+            SafeRelease(encoder);
+            SafeRelease(stream);
+        }
+        SafeRelease(wic_brush);
+        SafeRelease(wic_target);
+        SafeRelease(bitmap);
+        SafeRelease(wic);
+        return success;
+    }
+
+    //-----------------------------------------------------------------------
+    // Interaction
+
+    void SetValue(size_t index, int value)
+    {
+        auto& item = items[index];
+        value = std::clamp(value, 0, 100);
+        item.last_user_change = steady_clock::now();
+        if (item.value == value && item.has_value)
+            return;
+        item.value = value;
+        item.has_value = true;
+        if (item.all)
+            service.SetBrightnessAll(value);
+        else
+            service.SetBrightness(item.key, value);
+        StartAnimation();
+        Invalidate();
+    }
+
+    int ValueFromX(const Item& item, float x) const
+    {
+        float t = (x - item.rail_x0) / std::max(1.f, item.rail_x1 - item.rail_x0);
+        return static_cast<int>(std::lround(std::clamp(t, 0.f, 1.f) * 100.f));
+    }
+
+    D2D1_POINT_2F ToDips(LPARAM lParam) const
+    {
+        float scale = Scale();
+        return D2D1::Point2F(GET_X_LPARAM(lParam) / scale, GET_Y_LPARAM(lParam) / scale);
+    }
+
+    void SetHover(HitResult new_hover)
+    {
+        if (new_hover == hover)
+            return;
+        hover = new_hover;
+        StartAnimation();
+        Invalidate();
+    }
+
+    void OnMouseMove(LPARAM lParam)
+    {
+        auto pt = ToDips(lParam);
+        if (!tracking_mouse) {
+            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd(), 0 };
+            tracking_mouse = TrackMouseEvent(&tme);
+        }
+        if (dragging >= 0) {
+            SetValue(dragging, ValueFromX(items[dragging], pt.x));
+            return;
+        }
+        // Tabs
+        int new_tab_hover = -1;
+        for (int i = 0; panel && i < 2; i++)
+            if (UiContains(tab_rects[i], pt.x, pt.y))
+                new_tab_hover = i;
+        if (new_tab_hover != tab_hover) {
+            tab_hover = new_tab_hover;
+            Invalidate();
+        }
+        // Lighting page
+        if (panel && tab == 1) {
+            if (panel_capture || InViewport(pt.y))
+                panel->MouseMove(pt.x, PanelY(pt.y));
+            else
+                panel->MouseLeave();
+            if (panel_capture)
+                return;
+        }
+        auto hit = HitTest(pt.x, pt.y);
+        if (!Enabled(hit))
+            hit = {};
+        SetHover(hit);
+    }
+
+    void OnMouseLeave()
+    {
+        tracking_mouse = false;
+        if (tab_hover != -1) {
+            tab_hover = -1;
+            Invalidate();
+        }
+        if (panel && !panel_capture)
+            panel->MouseLeave();
+        if (dragging < 0)
+            SetHover({});
+    }
+
+    void OnLButtonDown(LPARAM lParam)
+    {
+        auto pt = ToDips(lParam);
+        for (int i = 0; panel && i < 2; i++) {
+            if (UiContains(tab_rects[i], pt.x, pt.y)) {
+                SetTab(i);
+                return;
+            }
+        }
+        if (InViewport(pt.y)) {
+            if (panel->LButtonDown(pt.x, PanelY(pt.y))) {
+                panel_capture = true;
+                SetCapture(hwnd());
+            }
+            return;
+        }
+        auto hit = HitTest(pt.x, pt.y);
+        show_focus = false;
+        if (hit.target == Target::Slider) {
+            if (!items[hit.index].enabled)
+                return;
+            dragging = hit.index;
+            pressed = hit;
+            SetCapture(hwnd());
+            SetValue(hit.index, ValueFromX(items[hit.index], pt.x));
+            // Move keyboard focus to this slider
+            auto order = FocusOrder();
+            for (size_t i = 0; i < order.size(); i++)
+                if (order[i] == hit)
+                    focus = static_cast<int>(i);
+        } else if (hit.target != Target::None) {
+            if (!Enabled(hit))
+                return;
+            pressed = hit;
+            SetCapture(hwnd());
+        }
+        StartAnimation();
+        Invalidate();
+    }
+
+    void OnLButtonUp(LPARAM lParam)
+    {
+        auto pt = ToDips(lParam);
+        if (panel_capture) {
+            panel_capture = false;
+            if (GetCapture() == hwnd())
+                ReleaseCapture();
+            panel->LButtonUp(pt.x, PanelY(pt.y));
+            return;
+        }
+        auto released = pressed;
+        pressed = {};
+        bool was_dragging = dragging >= 0;
+        dragging = -1;
+        if (GetCapture() == hwnd())
+            ReleaseCapture();
+        if (!was_dragging) {
+            auto hit = HitTest(pt.x, pt.y);
+            if (hit == released && released.target != Target::Slider)
+                Activate(released);
+        }
+        OnMouseMove(lParam);
+        StartAnimation();
+        Invalidate();
+    }
+
+    void ActivateToggle()
+    {
+        if (hdr_state == hdrctl::State::Unavailable || hdr_switching)
+            return;
+        if (callbacks.toggle_hdr)
+            callbacks.toggle_hdr();
+    }
+
+    void ShowMenu()
+    {
+        if (!callbacks.show_menu)
+            return;
+        float scale = Scale();
+        POINT pt = { static_cast<LONG>(std::lround(settings_rect.right * scale)),
+                     static_cast<LONG>(std::lround(settings_rect.top * scale)) };
+        ClientToScreen(hwnd(), &pt);
+        callbacks.show_menu(hwnd(), pt);
+    }
+
+    void OnMouseWheel(WPARAM wParam, LPARAM lParam)
+    {
+        POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+        ScreenToClient(hwnd(), &pt);
+        float scale = Scale();
+        if (tab == 1 && panel) {
+            float px = pt.x / scale, py = pt.y / scale;
+            if (InViewport(py) && panel->Wheel(px, PanelY(py), GET_WHEEL_DELTA_WPARAM(wParam)))
+                return;
+            float max_scroll = std::max(0.f, panel_height - viewport_height);
+            float new_scroll = std::clamp(scroll - GET_WHEEL_DELTA_WPARAM(wParam) / float(WHEEL_DELTA) * 56.f, 0.f, max_scroll);
+            if (new_scroll != scroll) {
+                scroll = new_scroll;
+                panel->MouseMove(px, PanelY(py));
+                Invalidate();
+            }
+            return;
+        }
+        int index = -1;
+        for (size_t i = 0; i < items.size(); i++) {
+            // Whole item area (header + row) reacts to the wheel
+            const auto& item = items[i];
+            if (pt.y / scale >= item.header.top - item_gap / 2 && pt.y / scale < item.row.bottom + item_gap / 2) {
+                index = static_cast<int>(i);
+                break;
+            }
+        }
+        if (index < 0) {
+            auto ft = FocusTarget();
+            if (ft.target == Target::Slider)
+                index = ft.index;
+        }
+        if (index < 0) {
+            for (size_t i = 0; i < items.size(); i++) {
+                if (items[i].enabled) {
+                    index = static_cast<int>(i);
+                    break;
+                }
+            }
+        }
+        if (index < 0 || !items[index].enabled)
+            return;
+
+        wheel_accum += GET_WHEEL_DELTA_WPARAM(wParam);
+        int steps = wheel_accum / WHEEL_DELTA;
+        if (steps == 0)
+            return;
+        wheel_accum -= steps * WHEEL_DELTA;
+        auto& item = items[index];
+        // Snap to multiples of 2
+        int value = item.value + steps * 2;
+        value = (value / 2) * 2;
+        if (steps < 0 && item.value % 2 != 0)
+            value = (item.value / 2) * 2 + (steps + 1) * 2;
+        SetValue(index, value);
+    }
+
+    bool OnKeyDown(WPARAM key)
+    {
+        int count = FocusCount();
+        auto ft = FocusTarget();
+        switch (key) {
+        case VK_ESCAPE:
+            owner.Hide();
+            if (callbacks.return_focus)
+                callbacks.return_focus();
+            return true;
+        case VK_TAB:
+            show_focus = true;
+            if (count > 0) {
+                bool back = GetKeyState(VK_SHIFT) < 0;
+                if (focus < 0)
+                    focus = back ? count - 1 : 0;
+                else
+                    focus = (focus + (back ? count - 1 : 1)) % count;
+            }
+            ScrollToFocus();
+            Invalidate();
+            return true;
+        case VK_LEFT:
+        case VK_DOWN:
+        case VK_RIGHT:
+        case VK_UP:
+        case VK_PRIOR:
+        case VK_NEXT:
+        case VK_HOME:
+        case VK_END:
+            show_focus = true;
+            if (ft.target == Target::Panel && panel && key != VK_UP && key != VK_DOWN) {
+                // Sliders, the effect choice and built-in modes step; other controls ignore it
+                int delta = key == VK_LEFT ? -1 : key == VK_RIGHT ? 1 : key == VK_PRIOR ? 10 : key == VK_NEXT ? -10
+                    : key == VK_HOME ? -1000 : 1000;
+                panel->KeyStep(ft.index, delta);
+                Invalidate();
+                return true;
+            }
+            if (ft.target != Target::Slider) {
+                if ((key == VK_UP || key == VK_DOWN) && count > 0) {
+                    // Move focus between controls
+                    focus = focus < 0 ? 0 : (focus + (key == VK_UP ? count - 1 : 1)) % count;
+                    ScrollToFocus();
+                    Invalidate();
+                }
+                return true;
+            }
+            {
+                auto& item = items[ft.index];
+                int value = item.value;
+                switch (key) {
+                case VK_LEFT:
+                case VK_DOWN:
+                    value -= 1;
+                    break;
+                case VK_RIGHT:
+                case VK_UP:
+                    value += 1;
+                    break;
+                case VK_PRIOR:
+                    value += 10;
+                    break;
+                case VK_NEXT:
+                    value -= 10;
+                    break;
+                case VK_HOME:
+                    value = 0;
+                    break;
+                case VK_END:
+                    value = 100;
+                    break;
+                }
+                SetValue(ft.index, value);
+            }
+            return true;
+        case VK_SPACE:
+        case VK_RETURN:
+            show_focus = true;
+            if (ft.target != Target::Slider)
+                Activate(ft);
+            return true;
+        }
+        return false;
+    }
+};
+
+//---------------------------------------------------------------------------
+
+Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, Callbacks callbacks)
+{
+    impl = std::make_unique<Impl>(*this, service, std::move(callbacks));
+    impl->lighting = lighting;
+    if (lighting) {
+        LightingPanel::Callbacks panel_callbacks;
+        panel_callbacks.relayout = [this]() { impl->Relayout(); };
+        panel_callbacks.invalidate = [this]() { impl->Invalidate(); };
+        panel_callbacks.open_setup = [this]() {
+            if (impl->callbacks.open_lighting_setup)
+                impl->callbacks.open_lighting_setup();
+        };
+        panel_callbacks.show_presets = [this](float panel_x, float panel_y) {
+            if (!impl->callbacks.show_presets)
+                return;
+            // Panel coordinates to the screen: the panel scrolls inside its viewport
+            float scale = impl->Scale();
+            POINT pt = { LONG(std::lround(panel_x * scale)), LONG(std::lround((panel_y - impl->scroll + impl->viewport_top) * scale)) };
+            ClientToScreen(impl->hwnd(), &pt);
+            impl->callbacks.show_presets(impl->hwnd(), pt);
+        };
+        panel_callbacks.install_openrgb = [this]() {
+            Hide();
+            int answer;
+            {
+                modal::Scope modal_loop;
+                answer = MessageBoxW(nullptr,
+                                     L"Install OpenRGB now?\n\nLightswitch runs Windows' package manager (winget install "
+                                     L"OpenRGB.OpenRGB). winget opens a window, may ask you to accept its sources' terms, and asks "
+                                     L"for administrator rights itself. If winget isn't available, OpenRGB's website opens "
+                                     L"instead.\n\nOpenRGB is a separate free program with its own licence.",
+                                     L"Lightswitch — Install OpenRGB", MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND);
+            }
+            if (answer == IDOK && impl->lighting)
+                impl->lighting->InstallOpenRGB();
+        };
+        impl->panel = std::make_unique<LightingPanel>(*lighting, std::move(panel_callbacks));
+    }
+
+    static bool class_registered = false;
+    if (!class_registered) {
+        WNDCLASSEXW cls = { sizeof(cls) };
+        cls.style = CS_DROPSHADOW;
+        cls.lpfnWndProc = StaticWndProc;
+        cls.hInstance = g_module;
+        cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        cls.hbrBackground = nullptr;
+        cls.lpszClassName = flyout_class_name;
+        RegisterClassExW(&cls);
+        class_registered = true;
+    }
+
+    auto title = std::wstring(ui_text::View(TXT_BRIGHTNESS));
+    CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, flyout_class_name, title.c_str(), WS_POPUP, 0, 0, 360, 200,
+                    nullptr, nullptr, g_module, this);
+    if (hwnd) {
+        impl->ApplyWindowAttributes();
+        impl->UpdateItems();
+    }
+}
+
+Flyout::~Flyout()
+{
+    if (hwnd)
+        DestroyWindow(hwnd);
+}
+
+void Flyout::Show(const RECT& anchor)
+{
+    if (!hwnd)
+        return;
+    impl->anchor = anchor;
+    impl->Reposition(false); // the monitor's height first: it decides whether the displays fit
+    impl->UpdateItems();
+    impl->hover = {};
+    impl->pressed = {};
+    impl->show_focus = false;
+    impl->focus = -1;
+    impl->wheel_accum = 0;
+    // Skip value glide animation on open
+    for (auto& item : impl->items)
+        item.shown_value = static_cast<float>(item.value);
+    impl->toggle_pos = impl->hdr_state == hdrctl::State::On ? 1.f : 0.f;
+
+    // Cloak while showing, avoids a flash of unpainted content
+    BOOL cloak = TRUE;
+    DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &cloak, sizeof(cloak));
+    impl->Reposition(true);
+    ShowWindow(hwnd, SW_SHOW);
+    impl->Render();
+    ValidateRect(hwnd, nullptr);
+    cloak = FALSE;
+    DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &cloak, sizeof(cloak));
+    SetForegroundWindow(hwnd);
+    SetFocus(hwnd);
+    last_show_time = GetTickCount64();
+}
+
+void Flyout::Hide()
+{
+    if (!hwnd || !IsWindowVisible(hwnd))
+        return;
+    impl->dragging = -1;
+    impl->pressed = {};
+    impl->sliding = false;
+    if (GetCapture() == hwnd)
+        ReleaseCapture();
+    ShowWindow(hwnd, SW_HIDE);
+    last_hide_time = GetTickCount64();
+}
+
+bool Flyout::IsVisible() const
+{
+    return hwnd && IsWindowVisible(hwnd);
+}
+
+void Flyout::OnBrightnessChanged()
+{
+    impl->UpdateItems();
+}
+
+void Flyout::SetHdrState(hdrctl::State status, bool switching)
+{
+    if (impl->hdr_state == status && impl->hdr_switching == switching)
+        return;
+    impl->hdr_state = status;
+    impl->hdr_switching = switching;
+    impl->Layout(); // the status word's width places the switch
+    impl->StartAnimation();
+    impl->Invalidate();
+}
+
+void Flyout::SetLinked(bool linked)
+{
+    impl->linked = linked;
+    impl->UpdateItems();
+}
+
+bool Flyout::RenderPreview(const wchar_t* path, UINT dpi, bool dark)
+{
+    impl->UpdateColors(dark);
+    impl->UpdateItems();
+    for (auto& item : impl->items)
+        item.shown_value = static_cast<float>(item.value);
+    impl->toggle_pos = impl->hdr_state == hdrctl::State::On ? 1.f : 0.f;
+    bool result = impl->RenderToFile(path, dpi);
+    impl->UpdateColors();
+    return result;
+}
+
+void Flyout::PreviewScreenSection()
+{
+    impl->preview_screen = true;
+    impl->show_screen = true;
+    impl->screen_mode = int(screen::Mode::Stats);
+    impl->screen_status = L"Stats on a picture";
+    impl->openrgb_installed = true;
+    impl->openrgb_service = true;
+    impl->Relayout();
+}
+
+void Flyout::PreviewLightingExpanded(bool expanded)
+{
+    if (impl->panel)
+        impl->panel->ExpandAll(expanded);
+}
+
+void Flyout::OnLightingChanged()
+{
+    if (impl->panel)
+        impl->panel->OnStatusChanged();
+    if (impl->ReadLightingState())
+        impl->Relayout();
+    else
+        impl->Invalidate();
+}
+
+void Flyout::SetTab(int tab)
+{
+    impl->SetTab(tab);
+}
+
+int Flyout::GetTab() const
+{
+    return impl->tab;
+}
+
+void Flyout::OnThemeChanged()
+{
+    impl->UpdateColors();
+    impl->Invalidate();
+}
+
+LRESULT CALLBACK Flyout::StaticWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    Flyout* self = nullptr;
+    if (message == WM_NCCREATE) {
+        auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        self = static_cast<Flyout*>(cs->lpCreateParams);
+        self->hwnd = hwnd;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+    } else {
+        self = reinterpret_cast<Flyout*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    }
+    if (!self)
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    if (message == WM_NCDESTROY) {
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        self->hwnd = nullptr;
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+    return self->WndProc(message, wParam, lParam);
+}
+
+LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
+{
+    switch (message) {
+    case WM_PAINT:
+        {
+            PAINTSTRUCT ps;
+            BeginPaint(hwnd, &ps);
+            impl->Render();
+            EndPaint(hwnd, &ps);
+        }
+        return 0;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_SIZE:
+        if (impl->hwnd_target)
+            impl->hwnd_target->Resize(D2D1::SizeU(LOWORD(lParam), HIWORD(lParam)));
+        return 0;
+    case WM_DPICHANGED:
+        // Positioning code handles DPI changes itself
+        if (!impl->positioning && IsWindowVisible(hwnd))
+            impl->Reposition(false);
+        return 0;
+    case WM_ACTIVATE:
+        if (LOWORD(wParam) == WA_INACTIVE)
+            Hide();
+        return 0;
+    case WM_MOUSEACTIVATE:
+        return MA_ACTIVATE;
+    case WM_MOUSEMOVE:
+        impl->OnMouseMove(lParam);
+        return 0;
+    case WM_MOUSELEAVE:
+        impl->OnMouseLeave();
+        return 0;
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDBLCLK:
+        impl->OnLButtonDown(lParam);
+        return 0;
+    case WM_LBUTTONUP:
+        impl->OnLButtonUp(lParam);
+        return 0;
+    case WM_CAPTURECHANGED:
+        if (reinterpret_cast<HWND>(lParam) != hwnd) {
+            if (impl->panel_capture) {
+                impl->panel_capture = false;
+                impl->panel->LButtonUp(-1000.f, -1000.f);
+            }
+            impl->dragging = -1;
+            impl->pressed = {};
+            impl->StartAnimation();
+        }
+        return 0;
+    case WM_MOUSEWHEEL:
+        impl->OnMouseWheel(wParam, lParam);
+        return 0;
+    case WM_KEYDOWN:
+        if (impl->OnKeyDown(wParam))
+            return 0;
+        break;
+    case WM_TIMER:
+        if (wParam == TIMER_ANIMATE) {
+            impl->OnTimer();
+            return 0;
+        }
+        break;
+    case WM_SETTINGCHANGE:
+    case WM_THEMECHANGED:
+    case WM_DWMCOLORIZATIONCOLORCHANGED:
+    case WM_SYSCOLORCHANGE:
+        OnThemeChanged();
+        break;
+    case WM_CLOSE:
+        Hide();
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}

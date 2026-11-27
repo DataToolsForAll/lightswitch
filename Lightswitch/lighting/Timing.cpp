@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "Timing.hpp"
+
+#include "WinSdk.h"
+#include "Log.hpp"
+
+#include <algorithm>
+#include <atomic>
+
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
+#endif
+
+namespace timing {
+
+static std::atomic<unsigned> granularity_us { 0 };
+static LARGE_INTEGER qpc_frequency;
+
+static double NowUs()
+{
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return t.QuadPart * 1e6 / qpc_frequency.QuadPart;
+}
+
+/// One timer per thread: high resolution where Windows has it (10 1803 and later)
+static HANDLE ThreadTimer()
+{
+    static thread_local HANDLE timer = [] {
+        HANDLE t = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        return t ? t : CreateWaitableTimerW(nullptr, TRUE, nullptr);
+    }();
+    return timer;
+}
+
+static void TimerWaitUs(double us)
+{
+    HANDLE timer = ThreadTimer();
+    LARGE_INTEGER due;
+    due.QuadPart = -static_cast<LONGLONG>(us * 10); // 100 ns units, relative
+    if (timer && due.QuadPart < 0 && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
+        WaitForSingleObject(timer, INFINITE);
+    else
+        Sleep(static_cast<DWORD>(us / 1000));
+}
+
+void Init()
+{
+    QueryPerformanceFrequency(&qpc_frequency);
+    // A 1 ms timer for this process (winmm is loaded by hand: nothing else here needs it)
+    if (HMODULE winmm = LoadLibraryExW(L"winmm.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) { // never from the exe's folder
+        if (auto begin = reinterpret_cast<UINT(WINAPI*)(UINT)>(reinterpret_cast<void*>(GetProcAddress(winmm, "timeBeginPeriod"))))
+            begin(1);
+    }
+    /* Windows 11 ignores timer requests of programs without a visible window, and may run
+     * them at reduced speed: opt out of both (struct and class from processthreadsapi.h,
+     * spelled out so older SDK headers do) */
+    struct
+    {
+        ULONG Version, ControlMask, StateMask;
+    } throttling = { 1, 0x1 /* execution speed */ | 0x4 /* ignore timer resolution */, 0 };
+    if (auto set = reinterpret_cast<BOOL(WINAPI*)(HANDLE, int, LPVOID, DWORD)>(
+            reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation"))))
+        set(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &throttling, sizeof(throttling));
+
+    // What a 1 ms wait costs here: the median of a few
+    double samples[9];
+    for (double& s : samples) {
+        double t0 = NowUs();
+        TimerWaitUs(1000);
+        s = NowUs() - t0;
+    }
+    std::sort(std::begin(samples), std::end(samples));
+    granularity_us = static_cast<unsigned>(std::clamp(samples[4], 500.0, 50000.0));
+    hdrlog::Write("Timing: a 1 ms wait takes %.1f ms on this PC%s", granularity_us / 1000.0,
+                  granularity_us > 2500 ? "; short pauses are spun out instead, so device updates aren't held up by it" : "");
+}
+
+unsigned GranularityUs()
+{
+    return granularity_us;
+}
+
+void Pause(unsigned ms)
+{
+    if (ms == 0)
+        return;
+    unsigned g = granularity_us;
+    if (g == 0) { // Init() not called (a tool, the self-test)
+        Sleep(ms);
+        return;
+    }
+    if (ms > 5) { // not pacing any more: a tick late doesn't matter, a long spin would
+        TimerWaitUs(ms * 1000.0);
+        return;
+    }
+    /* Where a timer wait is fine-grained (a 1 ms wait takes at most 1.6 ms: the high-resolution
+     * timer), wait on it: a pause is a minimum gap, and a little over it costs nothing, while
+     * spinning out the rest kept a core busy for as long as a Razer effect animated */
+    if (g <= ms * 1600) {
+        TimerWaitUs(ms * 1000.0);
+        return;
+    }
+    double deadline = NowUs() + ms * 1000.0;
+    // The timer can overshoot by one granule: let it take what is left beyond that
+    double coarse = ms * 1000.0 - g * 1.25;
+    if (coarse >= 500)
+        TimerWaitUs(coarse);
+    // The rest, to the deadline: give the core to whoever wants it, else spin
+    while (NowUs() < deadline) {
+        if (!SwitchToThread())
+            YieldProcessor();
+    }
+}
+
+} // namespace timing
