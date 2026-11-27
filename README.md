@@ -26,9 +26,9 @@ Version 0.9.0 is a beta. It is free and open source under the GPL (version 3 or 
 - **One place for RGB lighting.** Devices are listed by type (motherboard, memory, graphics
   card, fans and strips, keyboard, mouse and so on), each with its own switch. Five effects:
   off, static colour, breathing, colour cycle and rainbow wave. A colour can be set for
-  everything, for a group or for one zone, and made lighter or darker with a slider. A header
-  that chains several fans can be split into a row per fan (Lighting setup, **Split…**), each
-  with its own switch and colour.
+  everything, for a group or for one zone; a saturation slider takes it from white to the
+  full colour. A header that chains several fans can be split into a row per fan (Lighting
+  setup, **Split…**), each with its own switch and colour.
 - **Presets.** Save the current lighting under a name and bring it back from the tray menu.
 - **Lian Li Universal Screen.** Show a picture, a GIF or a live stats page (clock, CPU, graphics
   card, memory, network) on the 8.8 inch screen.

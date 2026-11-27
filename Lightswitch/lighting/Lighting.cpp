@@ -3251,8 +3251,13 @@ Status Engine::GetStatus() const
 void Engine::SetPreviewStatus(const Status& status)
 {
     std::lock_guard lock(impl->mutex);
-    if (!impl->drive_outputs)
+    if (!impl->drive_outputs) {
         impl->preview = status;
+        // A made-up PC shows the colours of a first start, not this user's own (in memory only)
+        impl->global = Look {};
+        impl->group_look.fill(std::nullopt);
+        impl->zone_look.clear();
+    }
 }
 
 void Engine::ResizeZone(const std::string& zone_key, unsigned leds)

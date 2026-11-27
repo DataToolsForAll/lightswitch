@@ -80,7 +80,7 @@ private:
         ColorDot,
         Swatch,
         Hue,
-        Shade, ///< the colour from dark through its pure form to white
+        Saturation, ///< the colour from white to its full form
         Effect,
         Link,
         Separator,
@@ -150,15 +150,15 @@ private:
     int pressed = -1;
     int drag = -1;
     int wheel_accum = 0;
-    /* A colour made very dark or very light no longer says which hue it came from. The hue
-     * and saturation a colour was made with are kept per editor (while its colour is still
-     * that one), so the shade slider comes back from white or near black to the same colour. */
-    struct ShadeBase
+    /* White no longer says which colour it was made from. The hue a colour was made with is
+     * kept per editor (while its colour is still that one), so the saturation slider comes
+     * back from white to the same colour. */
+    struct HueMemo
     {
         uint32_t color;
-        float hue, saturation;
+        float hue;
     };
-    std::map<std::string, ShadeBase> shade_base;
+    std::map<std::string, HueMemo> hue_memo;
     int focus = -1;
     bool show_focus = false;
 
@@ -181,11 +181,11 @@ private:
     const lighting::DeviceView* FindDevice(const std::string& key) const;
     const lighting::ZoneView* FindZone(const std::string& key) const;
     void DragTo(const Element& e, float x);
-    /// Hue (-1: a grey), saturation and lightness of an editor's colour
-    void ColorParts(const Element& e, uint32_t color, float& hue, float& saturation, float& lightness) const;
-    /// The editor's colour with another hue (kept as light or dark as it is) or another shade (0..1)
+    /// Hue (-1: a white or grey), saturation and value (HSV) of an editor's colour
+    void ColorParts(const Element& e, uint32_t color, float& hue, float& saturation, float& value) const;
+    /// The editor's colour with another hue (as saturated as it is) or another saturation (0..1)
     uint32_t WithHue(const Element& e, uint32_t color, float hue);
-    uint32_t WithShade(const Element& e, uint32_t color, float position);
+    uint32_t WithSaturation(const Element& e, uint32_t color, float saturation);
     void Activate(const Element& e);
     void Step(const Element& e, int delta);
     void Changed(bool relayout);

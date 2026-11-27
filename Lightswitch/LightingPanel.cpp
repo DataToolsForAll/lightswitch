@@ -63,47 +63,30 @@ static float ColorHue(uint32_t rgb)
 }
 
 //---------------------------------------------------------------------------
-// The shade slider: a colour's lightness (HSL), from nearly black through the pure colour
-// to white. LEDs are not screens: half the drive level still looks bright, so the dark half
-// of the slider is squared (as the brightness slider is) to spread the dark shades out.
+// The saturation slider: from white (0%) to the full colour (100%). The two bars only make
+// colours at full strength (HSV value 1); dimming is the brightness slider's job. A darker
+// colour (from the colour dialog in Lighting setup) is at full strength once a bar is used.
 
-static void ToHsl(uint32_t rgb, float& h, float& s, float& l)
+static void ToHsv(uint32_t rgb, float& h, float& s, float& v)
 {
     float r = ((rgb >> 16) & 0xFF) / 255.f, g = ((rgb >> 8) & 0xFF) / 255.f, b = (rgb & 0xFF) / 255.f;
     float mx = std::max({ r, g, b }), mn = std::min({ r, g, b });
-    l = (mx + mn) / 2;
     h = ColorHue(rgb);
-    float d = mx - mn;
-    s = d <= 0.f ? 0.f : d / (1.f - std::fabs(2 * l - 1.f));
-    s = std::clamp(s, 0.f, 1.f);
+    s = mx <= 0.f ? 0.f : (mx - mn) / mx;
+    v = mx;
 }
 
-static uint32_t FromHsl(float h, float s, float l)
+static uint32_t FromHsv(float h, float s, float v)
 {
-    uint32_t pure = h < 0.f ? 0x808080 : HueColor(h);
-    float c = (1.f - std::fabs(2 * l - 1.f)) * (h < 0.f ? 0.f : s); // chroma
-    float m = l - c / 2;
+    uint32_t pure = HueColor(std::max(0.f, h));
+    if (h < 0.f)
+        s = 0.f;
     uint32_t out = 0;
     for (int shift = 16; shift >= 0; shift -= 8) {
-        float v = ((pure >> shift) & 0xFF) / 255.f * c + m;
-        out |= uint32_t(std::lround(std::clamp(v, 0.f, 1.f) * 255.f)) << shift;
+        float c = (((pure >> shift) & 0xFF) / 255.f * s + (1.f - s)) * v;
+        out |= uint32_t(std::lround(std::clamp(c, 0.f, 1.f) * 255.f)) << shift;
     }
     return out;
-}
-
-static constexpr float shade_min = 0.1f; // the slider's dark end (lightness 2%: the hue still shows)
-
-/// Lightness of a slider position (0..1) and back
-static float ShadeLightness(float position)
-{
-    float t = shade_min + std::clamp(position, 0.f, 1.f) * (1.f - shade_min);
-    return t >= 0.5f ? t : 2 * t * t;
-}
-
-static float ShadePosition(float lightness)
-{
-    float t = lightness >= 0.5f ? lightness : 0.5f * std::sqrt(2 * std::max(0.f, lightness));
-    return std::clamp((t - shade_min) / (1.f - shade_min), 0.f, 1.f);
 }
 
 static std::string EditorId(int scope, int group, const std::string& key)
@@ -308,10 +291,10 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     elements.push_back(hue);
     y += 14.f + 8.f;
 
-    // Lighter or darker
-    Element shade { Kind::Shade, D2D1::RectF(left + thumb_outer, y, right - thumb_outer, y + 14.f), scope, group, key };
-    shade.interactive = true;
-    elements.push_back(shade);
+    // From white to the full colour
+    Element saturation { Kind::Saturation, D2D1::RectF(left + thumb_outer, y, right - thumb_outer, y + 14.f), scope, group, key };
+    saturation.interactive = true;
+    elements.push_back(saturation);
     y += 14.f + 12.f;
 
     // Effects: Off, Static, Breathing, Colour cycle, Rainbow
@@ -842,8 +825,8 @@ void LightingPanel::Draw(const UiContext& ui)
                     ui.rt->FillRoundedRectangle(&rr, b);
                     b->Release();
                 }
-                float hue, saturation, lightness;
-                ColorParts(e, look.color, hue, saturation, lightness);
+                float hue, saturation, value;
+                ColorParts(e, look.color, hue, saturation, value);
                 if (hue >= 0.f) {
                     float x = e.rect.left + (e.rect.right - e.rect.left) * hue;
                     ui.FillCircle(x, cy, 7.f, c.thumb);
@@ -852,31 +835,29 @@ void LightingPanel::Draw(const UiContext& ui)
                 }
             }
             break;
-        case Kind::Shade:
+        case Kind::Saturation:
             {
-                float hue, saturation, lightness;
-                ColorParts(e, look.color, hue, saturation, lightness);
+                float hue, saturation, value;
+                ColorParts(e, look.color, hue, saturation, value);
+                value = 1.f; // (what the slider makes)
                 auto bar = D2D1::RectF(e.rect.left - thumb_outer, cy - 4.f, e.rect.right + thumb_outer, cy + 4.f);
-                D2D1_GRADIENT_STOP s[9];
-                for (int k = 0; k < 9; k++) {
-                    s[k].position = k / 8.f;
-                    s[k].color = UiRGB(FromHsl(hue, saturation, ShadeLightness(k / 8.f)));
-                }
-                ID2D1GradientStopCollection* shades = nullptr;
+                // (a white with no colour behind it goes towards red, the colour bar's first)
+                D2D1_GRADIENT_STOP s[2] = { { 0.f, UiRGB(FromHsv(hue, 0.f, value)) }, { 1.f, UiRGB(FromHsv(std::max(0.f, hue), 1.f, value)) } };
+                ID2D1GradientStopCollection* ramp = nullptr;
                 ID2D1LinearGradientBrush* b = nullptr;
                 // (the stops span the track the thumb runs on; the rounded ends take the end colours)
                 auto props = D2D1::LinearGradientBrushProperties(D2D1::Point2F(e.rect.left, 0), D2D1::Point2F(e.rect.right, 0));
-                if (SUCCEEDED(ui.rt->CreateGradientStopCollection(s, 9, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &shades))
-                    && SUCCEEDED(ui.rt->CreateLinearGradientBrush(&props, nullptr, shades, &b))) {
+                if (SUCCEEDED(ui.rt->CreateGradientStopCollection(s, 2, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &ramp))
+                    && SUCCEEDED(ui.rt->CreateLinearGradientBrush(&props, nullptr, ramp, &b))) {
                     auto rr = D2D1::RoundedRect(bar, 4.f, 4.f);
                     ui.rt->FillRoundedRectangle(&rr, b);
                     ui.StrokeRound(bar, 4.f, c.thumb_border);
                 }
                 if (b)
                     b->Release();
-                if (shades)
-                    shades->Release();
-                float x = e.rect.left + (e.rect.right - e.rect.left) * ShadePosition(lightness);
+                if (ramp)
+                    ramp->Release();
+                float x = e.rect.left + (e.rect.right - e.rect.left) * (hue < 0.f ? 0.f : saturation);
                 ui.FillCircle(x, cy, 7.f, c.thumb);
                 ui.StrokeCircle(x, cy, 7.f, UiAlpha(c.text_secondary, 0.6f)); // (shows on both themes, on white too)
                 ui.FillCircle(x, cy, 5.f, UiRGB(look.color));
@@ -913,7 +894,7 @@ void LightingPanel::Draw(const UiContext& ui)
         if (static_cast<int>(i) == focused) {
             float radius = e.kind == Kind::Toggle ? toggle_h / 2 : e.kind == Kind::ColorDot ? 12.f : 4.f;
             auto r = e.rect;
-            if (e.kind == Kind::Slider || e.kind == Kind::Hue || e.kind == Kind::Shade) {
+            if (e.kind == Kind::Slider || e.kind == Kind::Hue || e.kind == Kind::Saturation) {
                 r.left -= thumb_outer;
                 r.right += thumb_outer;
                 r.top = cy - 12.f;
@@ -944,10 +925,10 @@ int LightingPanel::HitTest(float x, float y) const
         if (!e.interactive)
             continue;
         auto r = e.rect;
-        if (e.kind == Kind::Slider || e.kind == Kind::Hue || e.kind == Kind::Shade) {
+        if (e.kind == Kind::Slider || e.kind == Kind::Hue || e.kind == Kind::Saturation) {
             r.left -= thumb_outer + 4.f;
             r.right += thumb_outer + 4.f;
-            // (the hue and the shade bar sit close together: theirs stop half way between)
+            // (the hue and the saturation bar sit close together: theirs stop half way between)
             float reach = e.kind == Kind::Slider ? 14.f : 11.f;
             float mid = (r.top + r.bottom) / 2;
             r.top = std::min(r.top, mid - reach);
@@ -988,34 +969,33 @@ void LightingPanel::MouseLeave()
     }
 }
 
-void LightingPanel::ColorParts(const Element& e, uint32_t color, float& hue, float& saturation, float& lightness) const
+void LightingPanel::ColorParts(const Element& e, uint32_t color, float& hue, float& saturation, float& value) const
 {
-    ToHsl(color, hue, saturation, lightness);
-    auto it = shade_base.find(EditorId(int(e.scope), int(e.group), e.key));
-    if (it != shade_base.end() && it->second.color == color) {
+    ToHsv(color, hue, saturation, value);
+    auto it = hue_memo.find(EditorId(int(e.scope), int(e.group), e.key));
+    if (it != hue_memo.end() && it->second.color == color)
         hue = it->second.hue;
-        saturation = it->second.saturation;
-    }
 }
 
 uint32_t LightingPanel::WithHue(const Element& e, uint32_t color, float hue)
 {
-    float h, s, l;
-    ColorParts(e, color, h, s, l);
-    // A grey, white or nearly black has no shade worth keeping: the pure colour then
-    if (h < 0.f || s < 0.05f || l > 0.96f || l < 0.03f)
-        return HueColor(hue);
-    uint32_t out = FromHsl(hue, s, l);
-    shade_base[EditorId(int(e.scope), int(e.group), e.key)] = { out, hue, s };
+    float h, s, v;
+    ColorParts(e, color, h, s, v);
+    // A white or grey has no saturation worth keeping: the full colour then
+    if (s < 0.05f)
+        s = 1.f;
+    uint32_t out = FromHsv(hue, s, 1.f);
+    hue_memo[EditorId(int(e.scope), int(e.group), e.key)] = { out, hue };
     return out;
 }
 
-uint32_t LightingPanel::WithShade(const Element& e, uint32_t color, float position)
+uint32_t LightingPanel::WithSaturation(const Element& e, uint32_t color, float saturation)
 {
-    float h, s, l;
-    ColorParts(e, color, h, s, l);
-    uint32_t out = FromHsl(h, s, ShadeLightness(position));
-    shade_base[EditorId(int(e.scope), int(e.group), e.key)] = { out, h, s };
+    float h, s, v;
+    ColorParts(e, color, h, s, v);
+    h = std::max(0.f, h); // (a white with no colour behind it goes towards red, the colour bar's first)
+    uint32_t out = FromHsv(h, std::clamp(saturation, 0.f, 1.f), 1.f);
+    hue_memo[EditorId(int(e.scope), int(e.group), e.key)] = { out, h };
     return out;
 }
 
@@ -1039,8 +1019,8 @@ void LightingPanel::DragTo(const Element& e, float x)
             l.speed = std::max(1, v);
         else
             l.brightness = v;
-    } else if (e.kind == Kind::Hue || e.kind == Kind::Shade) {
-        l.color = e.kind == Kind::Hue ? WithHue(e, look.color, t) : WithShade(e, look.color, t);
+    } else if (e.kind == Kind::Hue || e.kind == Kind::Saturation) {
+        l.color = e.kind == Kind::Hue ? WithHue(e, look.color, t) : WithSaturation(e, look.color, t);
         if (l.effect != Effect::Static && l.effect != Effect::Breathing)
             l.effect = Effect::Static;
     }
@@ -1058,7 +1038,7 @@ bool LightingPanel::LButtonDown(float x, float y)
         return false;
     pressed = hit;
     show_focus = false;
-    if (e.kind == Kind::Slider || e.kind == Kind::Hue || e.kind == Kind::Shade) {
+    if (e.kind == Kind::Slider || e.kind == Kind::Hue || e.kind == Kind::Saturation) {
         drag = hit;
         DragTo(e, x);
     }
@@ -1234,8 +1214,8 @@ void LightingPanel::Step(const Element& e, int delta)
     case Kind::Hue:
         {
             Look l = LookOf(e.scope, e.group, e.key);
-            float hue, saturation, lightness;
-            ColorParts(e, l.color, hue, saturation, lightness);
+            float hue, saturation, value;
+            ColorParts(e, l.color, hue, saturation, value);
             hue = std::max(0.f, hue) + std::clamp(delta, -100, 100) / 100.f;
             l.color = WithHue(e, l.color, hue - std::floor(hue));
             if (l.effect != Effect::Static && l.effect != Effect::Breathing)
@@ -1243,12 +1223,12 @@ void LightingPanel::Step(const Element& e, int delta)
             ApplyLook(e.scope, e.group, e.key, l);
         }
         break;
-    case Kind::Shade:
+    case Kind::Saturation:
         {
             Look l = LookOf(e.scope, e.group, e.key);
-            float hue, saturation, lightness;
-            ColorParts(e, l.color, hue, saturation, lightness);
-            l.color = WithShade(e, l.color, std::clamp(ShadePosition(lightness) + std::clamp(delta, -100, 100) / 100.f, 0.f, 1.f));
+            float hue, saturation, value;
+            ColorParts(e, l.color, hue, saturation, value);
+            l.color = WithSaturation(e, l.color, (hue < 0.f ? 0.f : saturation) + std::clamp(delta, -100, 100) / 100.f);
             if (l.effect != Effect::Static && l.effect != Effect::Breathing)
                 l.effect = Effect::Static;
             ApplyLook(e.scope, e.group, e.key, l);
@@ -1283,7 +1263,7 @@ void LightingPanel::Step(const Element& e, int delta)
 bool LightingPanel::Wheel(float x, float y, int delta)
 {
     int hit = HitTest(x, y);
-    if (hit < 0 || (elements[hit].kind != Kind::Slider && elements[hit].kind != Kind::Shade) || !elements[hit].enabled)
+    if (hit < 0 || (elements[hit].kind != Kind::Slider && elements[hit].kind != Kind::Saturation) || !elements[hit].enabled)
         return false;
     wheel_accum += delta;
     int steps = wheel_accum / WHEEL_DELTA;
@@ -1336,7 +1316,7 @@ void LightingPanel::KeyActivate(int index)
     if (index < 0 || index >= int(list.size()))
         return;
     Element e = elements[list[index]];
-    if (e.kind == Kind::Slider || e.kind == Kind::Hue || e.kind == Kind::Shade)
+    if (e.kind == Kind::Slider || e.kind == Kind::Hue || e.kind == Kind::Saturation)
         return;
     Activate(e);
 }
@@ -1350,7 +1330,7 @@ bool LightingPanel::KeyStep(int index, int delta)
     switch (e.kind) {
     case Kind::Slider:
     case Kind::Hue:
-    case Kind::Shade:
+    case Kind::Saturation:
         Step(e, delta);
         return true;
     case Kind::Effect:

@@ -24,8 +24,8 @@ The first public release.
     found on your PC. Anything that cannot be classified is listed under Other, never dropped.
   - Every device and zone has its own switch. Nothing is controlled until you switch it on.
   - Five effects that look the same on every device: off, static colour, breathing, colour
-    cycle and rainbow wave. A colour can be set for everything, for a group or for one zone,
-    and made lighter or darker with a slider under the colour bar.
+    cycle and rainbow wave. A colour can be set for everything, for a group or for one zone;
+    a saturation slider under the colour bar takes it from white to the full colour.
   - Devices that cannot be set LED by LED offer their own built-in modes instead.
   - Off means dark: the master switch turns everything that is switched on dark, and a device,
     zone or group switched off by itself goes dark too. Quitting hands every device back to
