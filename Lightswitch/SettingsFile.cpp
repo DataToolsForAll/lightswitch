@@ -1,0 +1,807 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+//
+// The settings file: UTF-8 text, one item a line (written with CRLF; LF alone is read too).
+//
+//   Lightswitch settings file, format 1
+//   []
+//   GuideShown=dword:00000001
+//   [Lighting]
+//   Look=binary:640000ff...
+//   [Lighting\Presets]
+//   Evening=sz:lightswitch-preset%091%0Amaster%091%0A...
+//
+// The first line names the program and the format version; a file of a newer version is
+// refused. "[path]" starts a key: its path below the settings key, parts separated by "\"
+// ("[]" is the settings key itself). Each line after it is one value of that key,
+// name=type:data, the type one of
+//   dword   8 hex digits, the number
+//   sz      the text
+//   binary  2 hex digits a byte
+// Names, key parts and sz text are UTF-8 in which every byte outside "!" to "~", and each of
+// % = [ ] \, is written %XX: a line then has no spaces, and no character inside a field can be
+// taken for the end of one. Empty lines are allowed; nothing else is.
+//
+// Importing reads a file someone else may have made, so it is checked whole before anything is
+// written: sizes and counts are capped, only the three value types above are taken, and a key
+// part may only be letters, digits, space, "-", "_" and "." (not "." or ".." alone), so nothing
+// can land outside the settings key.
+
+#include "SettingsFile.hpp"
+
+#include "AppIds.h"
+#include "Modal.hpp"
+#include "Settings.hpp"
+#include "ShellRun.hpp"
+#include "lighting/Log.hpp"
+
+#include <commdlg.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace settings_file {
+
+namespace {
+
+constexpr char kHeader[] = "Lightswitch settings file, format ";
+constexpr int kFormat = 1;
+
+// What a file may hold: far more than this program stores (4096 device and 4096 zone switches
+// at most, a handful of keys), far less than could tie it up
+constexpr size_t kMaxFileBytes = 4 * 1024 * 1024;
+constexpr size_t kMaxKeys = 64;
+constexpr size_t kMaxValues = 50000;
+constexpr size_t kMaxDepth = 4;
+constexpr size_t kMaxKeyPartChars = 255; // the registry's own limit
+constexpr size_t kMaxNameChars = 1024;
+constexpr size_t kMaxDataBytes = 1024 * 1024;
+
+/* What this PC's Razer devices answered when they were probed (RazerDock.hpp). It is a cache,
+ * not a setting: learned again by itself, and on another PC a device of the same product id
+ * may have other firmware, which would then get commands it was never seen to take. So it is
+ * left out of an export, refused in an import, and kept as it is when the settings are
+ * replaced. */
+constexpr wchar_t kNotMoved[] = L"Lighting\\Razer";
+
+constexpr wchar_t kExportTitle[] = L"Lightswitch — Export settings";
+constexpr wchar_t kImportTitle[] = L"Lightswitch — Import settings";
+
+constexpr wchar_t kCantOpen[] = L"That file can't be opened.";
+constexpr wchar_t kTooBig[] = L"That file is too big to be a Lightswitch settings file.";
+constexpr wchar_t kNotOurs[] = L"That file is not a Lightswitch settings file.";
+constexpr wchar_t kNewer[] = L"That file was made by a newer version of Lightswitch, so this version can't read it.";
+constexpr wchar_t kTooMany[] = L"That file holds more settings than Lightswitch ever stores.";
+
+struct Value
+{
+    std::wstring name;
+    DWORD type = 0;
+    std::vector<BYTE> data; ///< REG_SZ: the UTF-16 text without its terminator
+};
+
+struct Key
+{
+    std::wstring path; ///< below the settings key; empty for the key itself
+    std::vector<Value> values;
+};
+
+struct Contents
+{
+    std::vector<Key> keys;
+    size_t values = 0;
+};
+
+bool SameText(std::wstring_view a, std::wstring_view b)
+{
+    return CompareStringOrdinal(a.data(), int(a.size()), b.data(), int(b.size()), TRUE) == CSTR_EQUAL;
+}
+
+/// The registry's order of names: case does not count
+struct NoCase
+{
+    bool operator()(const std::wstring& a, const std::wstring& b) const
+    {
+        return CompareStringOrdinal(a.data(), int(a.size()), b.data(), int(b.size()), TRUE) == CSTR_LESS_THAN;
+    }
+};
+
+/// The path is the Razer cache or below it
+bool IsNotMoved(const std::wstring& path)
+{
+    std::wstring_view kept = kNotMoved;
+    return path.size() >= kept.size() && SameText(std::wstring_view(path).substr(0, kept.size()), kept)
+        && (path.size() == kept.size() || path[kept.size()] == L'\\');
+}
+
+/// The path is a key above the Razer cache (its contents go, the cache stays)
+bool HoldsNotMoved(const std::wstring& path)
+{
+    std::wstring_view kept = kNotMoved;
+    return path.size() < kept.size() && kept[path.size()] == L'\\' && SameText(kept.substr(0, path.size()), path);
+}
+
+std::wstring FullPath(const std::wstring& path)
+{
+    return path.empty() ? std::wstring(app_ids::settings_key) : std::wstring(app_ids::settings_key) + L"\\" + path;
+}
+
+bool ValidKeyPart(const std::wstring& part)
+{
+    if (part.empty() || part.size() > kMaxKeyPartChars || part == L"." || part == L"..")
+        return false;
+    for (wchar_t c : part) {
+        bool fine = (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L' ' || c == L'-'
+            || c == L'_' || c == L'.';
+        if (!fine)
+            return false;
+    }
+    return true;
+}
+
+//---------------------------------------------------------------------------
+// Text
+
+std::optional<std::string> ToUtf8(std::wstring_view s)
+{
+    if (s.empty())
+        return std::string();
+    int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, s.data(), int(s.size()), nullptr, 0, nullptr, nullptr);
+    if (n <= 0)
+        return std::nullopt;
+    std::string r(size_t(n), 0);
+    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, s.data(), int(s.size()), r.data(), n, nullptr, nullptr);
+    return r;
+}
+
+std::optional<std::wstring> FromUtf8(std::string_view s)
+{
+    if (s.empty())
+        return std::wstring();
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), nullptr, 0);
+    if (n <= 0)
+        return std::nullopt;
+    std::wstring r(size_t(n), 0);
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), int(s.size()), r.data(), n);
+    return r;
+}
+
+constexpr char kHex[] = "0123456789abcdef";
+
+int HexDigit(char c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+/// A byte written as it is in a name or text field
+bool Plain(unsigned char c)
+{
+    return c > 0x20 && c < 0x7F && c != '%' && c != '=' && c != '[' && c != ']' && c != '\\';
+}
+
+std::string Escape(std::string_view bytes)
+{
+    std::string out;
+    for (char ch : bytes) {
+        auto c = static_cast<unsigned char>(ch);
+        if (Plain(c)) {
+            out += ch;
+        } else {
+            out += '%';
+            out += kHex[c >> 4];
+            out += kHex[c & 15];
+        }
+    }
+    return out;
+}
+
+std::optional<std::string> Unescape(std::string_view field)
+{
+    std::string out;
+    for (size_t i = 0; i < field.size(); i++) {
+        auto c = static_cast<unsigned char>(field[i]);
+        if (c == '%') {
+            if (i + 2 >= field.size())
+                return std::nullopt;
+            int hi = HexDigit(field[i + 1]), lo = HexDigit(field[i + 2]);
+            if (hi < 0 || lo < 0)
+                return std::nullopt;
+            out += char(hi * 16 + lo);
+            i += 2;
+        } else if (Plain(c)) {
+            out += char(c);
+        } else {
+            return std::nullopt;
+        }
+    }
+    return out;
+}
+
+/// A name or text from the file: escaped UTF-8, no NUL
+std::optional<std::wstring> DecodeText(std::string_view field)
+{
+    std::optional<std::string> bytes = Unescape(field);
+    if (!bytes)
+        return std::nullopt;
+    std::optional<std::wstring> text = FromUtf8(*bytes);
+    if (!text || text->find(L'\0') != std::wstring::npos)
+        return std::nullopt;
+    return text;
+}
+
+std::wstring TextOf(const Value& v)
+{
+    return std::wstring(reinterpret_cast<const wchar_t*>(v.data.data()), v.data.size() / sizeof(wchar_t));
+}
+
+//---------------------------------------------------------------------------
+// Export
+
+struct Walk
+{
+    Contents contents;
+    size_t left_out = 0; ///< values and keys an import would refuse (not the program's own)
+};
+
+/// Makes a value read from the registry into one an import takes, or says it can't be
+bool Exportable(Value& v)
+{
+    if (v.name.size() > kMaxNameChars || v.name.find(L'\0') != std::wstring::npos || !ToUtf8(v.name))
+        return false;
+    switch (v.type) {
+    case REG_DWORD:
+        return v.data.size() == sizeof(DWORD);
+    case REG_SZ: {
+        std::wstring text = TextOf(v);
+        while (!text.empty() && text.back() == L'\0')
+            text.pop_back();
+        if (text.find(L'\0') != std::wstring::npos || !ToUtf8(text))
+            return false;
+        v.data.assign(reinterpret_cast<const BYTE*>(text.data()), reinterpret_cast<const BYTE*>(text.data() + text.size()));
+        return v.data.size() + sizeof(wchar_t) <= kMaxDataBytes;
+    }
+    case REG_BINARY:
+        return v.data.size() <= kMaxDataBytes;
+    default:
+        return false;
+    }
+}
+
+void ReadKey(HKEY key, const std::wstring& path, size_t depth, Walk& walk)
+{
+    DWORD subkeys = 0, max_subkey = 0, values = 0, max_name = 0, max_data = 0;
+    if (RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, &subkeys, &max_subkey, nullptr, &values, &max_name, &max_data, nullptr,
+                         nullptr)
+        != ERROR_SUCCESS)
+        return;
+    if (walk.contents.keys.size() >= kMaxKeys) {
+        walk.left_out++;
+        return;
+    }
+    Key out;
+    out.path = path;
+    std::vector<wchar_t> name(size_t(std::max(max_name, max_subkey)) + 2);
+    std::vector<BYTE> data(size_t(max_data) + 2);
+    for (DWORD i = 0; i < values; i++) {
+        DWORD name_len = DWORD(name.size()), size = DWORD(data.size()), type = 0;
+        if (RegEnumValueW(key, i, name.data(), &name_len, nullptr, &type, data.data(), &size) != ERROR_SUCCESS) {
+            walk.left_out++;
+            continue;
+        }
+        Value v;
+        v.name.assign(name.data(), name_len);
+        v.type = type;
+        v.data.assign(data.begin(), data.begin() + size);
+        if (walk.contents.values >= kMaxValues || !Exportable(v)) {
+            walk.left_out++;
+            continue;
+        }
+        out.values.push_back(std::move(v));
+        walk.contents.values++;
+    }
+    walk.contents.keys.push_back(std::move(out));
+
+    std::vector<std::wstring> children;
+    for (DWORD i = 0; i < subkeys; i++) {
+        DWORD name_len = DWORD(name.size());
+        if (RegEnumKeyExW(key, i, name.data(), &name_len, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS)
+            children.emplace_back(name.data(), name_len);
+    }
+    for (const auto& child : children) {
+        std::wstring child_path = path.empty() ? child : path + L"\\" + child;
+        if (IsNotMoved(child_path))
+            continue;
+        if (depth + 1 > kMaxDepth || !ValidKeyPart(child)) {
+            walk.left_out++;
+            continue;
+        }
+        HKEY sub = nullptr;
+        if (RegOpenKeyExW(key, child.c_str(), 0, KEY_READ, &sub) != ERROR_SUCCESS) {
+            walk.left_out++;
+            continue;
+        }
+        ReadKey(sub, child_path, depth + 1, walk);
+        RegCloseKey(sub);
+    }
+}
+
+Walk ReadSettings()
+{
+    Walk walk;
+    HKEY root = nullptr;
+    if (RegOpenKeyExW(settings::UserHive(), app_ids::settings_key, 0, KEY_READ, &root) == ERROR_SUCCESS) {
+        ReadKey(root, L"", 0, walk);
+        RegCloseKey(root);
+    }
+    return walk;
+}
+
+std::string Text(const Contents& contents)
+{
+    std::string t = kHeader + std::to_string(kFormat) + "\r\n";
+    for (const auto& key : contents.keys) {
+        // Key parts are plain ASCII (ValidKeyPart); only a space needs escaping
+        std::string path;
+        for (size_t start = 0; !key.path.empty();) {
+            size_t bar = key.path.find(L'\\', start);
+            if (start > 0)
+                path += '\\';
+            path += Escape(ToUtf8(key.path.substr(start, bar == std::wstring::npos ? std::wstring::npos : bar - start)).value_or(""));
+            if (bar == std::wstring::npos)
+                break;
+            start = bar + 1;
+        }
+        t += "[" + path + "]\r\n";
+        for (const auto& v : key.values) {
+            t += Escape(ToUtf8(v.name).value_or("")) + "=";
+            if (v.type == REG_DWORD) {
+                DWORD d = 0;
+                memcpy(&d, v.data.data(), sizeof(d));
+                char number[16];
+                snprintf(number, sizeof(number), "%08lx", static_cast<unsigned long>(d));
+                t += std::string("dword:") + number;
+            } else if (v.type == REG_SZ) {
+                t += "sz:" + Escape(ToUtf8(TextOf(v)).value_or(""));
+            } else {
+                t += "binary:";
+                for (BYTE b : v.data) {
+                    t += kHex[b >> 4];
+                    t += kHex[b & 15];
+                }
+            }
+            t += "\r\n";
+        }
+    }
+    return t;
+}
+
+bool WriteWhole(const std::wstring& path, const std::string& text)
+{
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    DWORD written = 0;
+    bool ok = WriteFile(file, text.data(), DWORD(text.size()), &written, nullptr) && written == text.size();
+    ok = CloseHandle(file) && ok;
+    return ok;
+}
+
+//---------------------------------------------------------------------------
+// Import
+
+std::optional<std::string> ReadWhole(const std::wstring& path, std::wstring& problem)
+{
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        problem = kCantOpen;
+        return std::nullopt;
+    }
+    std::optional<std::string> text;
+    LARGE_INTEGER size {};
+    if (GetFileType(file) != FILE_TYPE_DISK || !GetFileSizeEx(file, &size) || size.QuadPart < 0) {
+        problem = kCantOpen;
+    } else if (size.QuadPart > LONGLONG(kMaxFileBytes)) {
+        problem = kTooBig;
+    } else {
+        std::string bytes(size_t(size.QuadPart), 0);
+        DWORD read = 0;
+        if (ReadFile(file, bytes.data(), DWORD(bytes.size()), &read, nullptr) && read == bytes.size())
+            text = std::move(bytes);
+        else
+            problem = kCantOpen;
+    }
+    CloseHandle(file);
+    return text;
+}
+
+std::wstring BadLine(size_t line)
+{
+    return L"Line " + std::to_wstring(line) + L" of that file is not as Lightswitch writes it.";
+}
+
+/// The first line: the program's name and a format this version reads
+bool CheckHeader(std::string_view line, std::wstring& problem)
+{
+    std::string_view header = kHeader;
+    std::string_view version = line.substr(std::min(line.size(), header.size()));
+    if (line.substr(0, header.size()) != header || version.empty() || version.size() > 4) {
+        problem = kNotOurs;
+        return false;
+    }
+    int number = 0;
+    for (char c : version) {
+        if (c < '0' || c > '9') {
+            problem = kNotOurs;
+            return false;
+        }
+        number = number * 10 + (c - '0');
+    }
+    if (number > kFormat) {
+        problem = kNewer;
+        return false;
+    }
+    if (number < 1) {
+        problem = kNotOurs;
+        return false;
+    }
+    return true;
+}
+
+/// "[path]": the key's path below the settings key, or nothing when it isn't one
+std::optional<std::wstring> ParseKeyLine(std::string_view line)
+{
+    if (line.size() < 2 || line.back() != ']')
+        return std::nullopt;
+    std::string_view inside = line.substr(1, line.size() - 2);
+    std::wstring path;
+    size_t depth = 0;
+    while (!inside.empty()) {
+        size_t bar = inside.find('\\');
+        std::optional<std::wstring> part = DecodeText(inside.substr(0, bar));
+        if (!part || !ValidKeyPart(*part) || ++depth > kMaxDepth)
+            return std::nullopt;
+        path += path.empty() ? *part : L"\\" + *part;
+        if (bar == std::string_view::npos)
+            break;
+        inside = inside.substr(bar + 1);
+        if (inside.empty())
+            return std::nullopt; // a trailing "\"
+    }
+    if (IsNotMoved(path))
+        return std::nullopt;
+    return path;
+}
+
+/// "name=type:data", or nothing when it isn't one
+std::optional<Value> ParseValueLine(std::string_view line)
+{
+    size_t equals = line.find('=');
+    if (equals == std::string_view::npos)
+        return std::nullopt;
+    std::string_view rest = line.substr(equals + 1);
+    size_t colon = rest.find(':');
+    if (colon == std::string_view::npos)
+        return std::nullopt;
+    std::string_view type = rest.substr(0, colon), data = rest.substr(colon + 1);
+
+    Value v;
+    std::optional<std::wstring> name = DecodeText(line.substr(0, equals));
+    if (!name || name->size() > kMaxNameChars)
+        return std::nullopt;
+    v.name = std::move(*name);
+
+    auto hex_bytes = [&v](std::string_view digits) {
+        if (digits.size() % 2 || digits.size() / 2 > kMaxDataBytes)
+            return false;
+        for (size_t i = 0; i < digits.size(); i += 2) {
+            int hi = HexDigit(digits[i]), lo = HexDigit(digits[i + 1]);
+            if (hi < 0 || lo < 0)
+                return false;
+            v.data.push_back(BYTE(hi * 16 + lo));
+        }
+        return true;
+    };
+    if (type == "dword") {
+        v.type = REG_DWORD;
+        if (data.size() != 8 || !hex_bytes(data))
+            return std::nullopt;
+        // Written as the number: the bytes are the other way round in the registry
+        std::swap(v.data[0], v.data[3]);
+        std::swap(v.data[1], v.data[2]);
+    } else if (type == "sz") {
+        v.type = REG_SZ;
+        std::optional<std::wstring> text = DecodeText(data);
+        if (!text || (text->size() + 1) * sizeof(wchar_t) > kMaxDataBytes)
+            return std::nullopt;
+        v.data.assign(reinterpret_cast<const BYTE*>(text->data()), reinterpret_cast<const BYTE*>(text->data() + text->size()));
+    } else if (type == "binary") {
+        v.type = REG_BINARY;
+        if (!hex_bytes(data))
+            return std::nullopt;
+    } else {
+        return std::nullopt;
+    }
+    return v;
+}
+
+std::optional<Contents> Parse(std::string_view text, std::wstring& problem)
+{
+    if (text.substr(0, 3) == "\xEF\xBB\xBF")
+        text.remove_prefix(3); // a byte order mark, as some editors add
+    Contents contents;
+    std::set<std::wstring, NoCase> names; // of the values of the key read now
+    size_t number = 0;
+    while (!text.empty()) {
+        size_t end = text.find('\n');
+        std::string_view line = text.substr(0, end);
+        text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
+        if (!line.empty() && line.back() == '\r')
+            line.remove_suffix(1);
+        number++;
+        if (number == 1) {
+            if (!CheckHeader(line, problem))
+                return std::nullopt;
+            continue;
+        }
+        if (line.empty())
+            continue;
+        if (line.front() == '[') {
+            std::optional<std::wstring> path = ParseKeyLine(line);
+            if (!path) {
+                problem = BadLine(number);
+                return std::nullopt;
+            }
+            for (const auto& key : contents.keys)
+                if (SameText(key.path, *path)) {
+                    problem = BadLine(number);
+                    return std::nullopt;
+                }
+            if (contents.keys.size() >= kMaxKeys) {
+                problem = kTooMany;
+                return std::nullopt;
+            }
+            contents.keys.push_back({ std::move(*path), {} });
+            names.clear();
+            continue;
+        }
+        std::optional<Value> value = contents.keys.empty() ? std::nullopt : ParseValueLine(line);
+        if (!value) {
+            problem = BadLine(number);
+            return std::nullopt;
+        }
+        if (!names.insert(value->name).second) {
+            problem = BadLine(number);
+            return std::nullopt;
+        }
+        if (contents.values >= kMaxValues) {
+            problem = kTooMany;
+            return std::nullopt;
+        }
+        contents.keys.back().values.push_back(std::move(*value));
+        contents.values++;
+    }
+    if (number == 0) {
+        problem = kNotOurs;
+        return std::nullopt;
+    }
+    return contents;
+}
+
+std::optional<Contents> Load(const std::wstring& path, std::wstring& problem)
+{
+    std::optional<std::string> text = ReadWhole(path, problem);
+    if (!text)
+        return std::nullopt;
+    return Parse(*text, problem);
+}
+
+/// Deletes every value and subkey of the key at `path` (open as `key`) but the Razer cache
+bool Clear(HKEY key, const std::wstring& path)
+{
+    bool ok = true;
+    std::vector<wchar_t> name(16384);
+    for (;;) {
+        DWORD name_len = DWORD(name.size());
+        LSTATUS status = RegEnumValueW(key, 0, name.data(), &name_len, nullptr, nullptr, nullptr, nullptr);
+        if (status == ERROR_NO_MORE_ITEMS)
+            break;
+        if (status != ERROR_SUCCESS || RegDeleteValueW(key, std::wstring(name.data(), name_len).c_str()) != ERROR_SUCCESS) {
+            ok = false;
+            break;
+        }
+    }
+    // The names first: a key's subkeys are numbered afresh as they go
+    std::vector<std::wstring> children;
+    for (DWORD i = 0;; i++) {
+        DWORD name_len = DWORD(name.size());
+        if (RegEnumKeyExW(key, i, name.data(), &name_len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+            break;
+        children.emplace_back(name.data(), name_len);
+    }
+    for (const auto& child : children) {
+        std::wstring child_path = path.empty() ? child : path + L"\\" + child;
+        if (IsNotMoved(child_path))
+            continue;
+        if (HoldsNotMoved(child_path)) {
+            HKEY sub = nullptr;
+            if (RegOpenKeyExW(key, child.c_str(), 0, KEY_READ | KEY_WRITE | DELETE, &sub) != ERROR_SUCCESS) {
+                ok = false;
+                continue;
+            }
+            ok = Clear(sub, child_path) && ok;
+            RegCloseKey(sub);
+        } else if (RegDeleteTreeW(key, child.c_str()) != ERROR_SUCCESS) {
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+bool Store(const Contents& contents)
+{
+    bool ok = true;
+    for (const auto& key : contents.keys) {
+        HKEY k = nullptr;
+        if (RegCreateKeyExW(settings::UserHive(), FullPath(key.path).c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr)
+            != ERROR_SUCCESS) {
+            ok = false;
+            continue;
+        }
+        for (const auto& v : key.values) {
+            std::vector<BYTE> bytes = v.data;
+            if (v.type == REG_SZ)
+                bytes.insert(bytes.end(), sizeof(wchar_t), 0); // the terminator
+            if (RegSetValueExW(k, v.name.c_str(), 0, v.type, bytes.data(), DWORD(bytes.size())) != ERROR_SUCCESS)
+                ok = false;
+        }
+        RegCloseKey(k);
+    }
+    return ok;
+}
+
+/// The stored settings become exactly the file's (with this PC's Razer cache kept)
+bool Replace(const Contents& contents)
+{
+    HKEY root = nullptr;
+    if (RegCreateKeyExW(settings::UserHive(), app_ids::settings_key, 0, nullptr, 0, KEY_READ | KEY_WRITE | DELETE, nullptr, &root,
+                        nullptr)
+        != ERROR_SUCCESS)
+        return false;
+    bool cleared = Clear(root, L"");
+    RegCloseKey(root);
+    return Store(contents) && cleared;
+}
+
+int Tell(HWND owner, const std::wstring& text, const wchar_t* title, UINT flags)
+{
+    modal::Scope scope;
+    return MessageBoxW(owner, text.c_str(), title, flags | MB_SETFOREGROUND);
+}
+
+} // namespace
+
+void Export(HWND owner)
+{
+    wchar_t file[1024] = L"Lightswitch settings.txt";
+    OPENFILENAMEW ofn {};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = L"Text files (*.txt)\0*.txt\0All files\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = 1024;
+    ofn.lpstrTitle = L"Export settings";
+    ofn.lpstrDefExt = L"txt";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    {
+        modal::Scope picker_loop;
+        if (!GetSaveFileNameW(&ofn))
+            return;
+    }
+    Walk walk = ReadSettings();
+    std::string text = Text(walk.contents);
+    bool written = text.size() <= kMaxFileBytes && WriteWhole(file, text);
+    hdrlog::Write("Settings: export %s, %zu keys and %zu values (%zu left out)", written ? "written" : "failed",
+                  walk.contents.keys.size(), walk.contents.values, walk.left_out);
+    if (!written) {
+        Tell(owner, L"The settings could not be written to that file.", kExportTitle, MB_OK | MB_ICONWARNING);
+        return;
+    }
+    std::wstring name = file + ofn.nFileOffset;
+    Tell(owner,
+         L"Your settings are saved in “" + name
+             + L"”.\n\nTo get them back after a reinstall or on another PC, choose Import settings… and pick this file.",
+         kExportTitle, MB_OK | MB_ICONINFORMATION);
+}
+
+bool Import(HWND owner)
+{
+    wchar_t file[1024] = {};
+    OPENFILENAMEW ofn {};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = L"Text files (*.txt)\0*.txt\0All files\0*.*\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = 1024;
+    ofn.lpstrTitle = L"Import settings";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+    {
+        modal::Scope picker_loop;
+        if (!GetOpenFileNameW(&ofn))
+            return false;
+    }
+    // Checked here so a bad file is reported at once; the new copy checks it again before writing
+    std::wstring problem;
+    std::optional<Contents> contents = Load(file, problem);
+    if (!contents) {
+        hdrlog::Write("Settings: import refused: %ls", problem.c_str());
+        Tell(owner, problem, kImportTitle, MB_OK | MB_ICONWARNING);
+        return false;
+    }
+    std::wstring name = file + ofn.nFileOffset;
+    if (Tell(owner, L"Replace the current settings with the ones in “" + name + L"”?\n\nLightswitch restarts to use them.",
+             kImportTitle, MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2)
+        != IDOK)
+        return false;
+
+    std::wstring exe = settings::ExePath();
+    std::wstring folder = exe.substr(0, exe.find_last_of(L'\\'));
+    std::wstring args = L"--import-settings " + std::to_wstring(GetCurrentProcessId()) + L" \"" + file + L"\"";
+    if (!shell_run::OpenAsUser(exe, args, folder)) {
+        hdrlog::Write("Settings: import checked, but the new copy could not be started");
+        Tell(owner, L"Lightswitch could not restart, so the settings were not imported.", kImportTitle, MB_OK | MB_ICONWARNING);
+        return false;
+    }
+    hdrlog::Write("Settings: import checked (%zu keys, %zu values); restarting to write it", contents->keys.size(),
+                  contents->values);
+    return true;
+}
+
+void WaitForOldCopy(DWORD pid)
+{
+    if (!pid || pid == GetCurrentProcessId())
+        return;
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!process)
+        return; // ended already
+    // It gives itself 6 s to hand the devices back before it ends regardless (Controller::Quit)
+    if (WaitForSingleObject(process, 15000) != WAIT_OBJECT_0)
+        hdrlog::Write("Settings: the old copy (pid %lu) has not ended in 15 s", static_cast<unsigned long>(pid));
+    CloseHandle(process);
+}
+
+void ImportAtStart(const std::wstring& file)
+{
+    std::wstring problem;
+    std::optional<Contents> contents = Load(file, problem);
+    if (!contents) {
+        hdrlog::Write("Settings: import refused: %ls", problem.c_str());
+        Tell(nullptr, problem, kImportTitle, MB_OK | MB_ICONWARNING);
+        return;
+    }
+    bool ok = Replace(*contents);
+    hdrlog::Write("Settings: imported %zu keys and %zu values%s", contents->keys.size(), contents->values,
+                  ok ? "" : "; some could not be written");
+    if (!ok)
+        Tell(nullptr, L"Some of the settings could not be stored, so Lightswitch may start with its defaults for those.",
+             kImportTitle, MB_OK | MB_ICONWARNING);
+}
+
+void ImportNotDone()
+{
+    hdrlog::Write("Settings: another copy is running; nothing imported");
+    Tell(nullptr, L"Another copy of Lightswitch is still running, so the settings were not imported.", kImportTitle,
+         MB_OK | MB_ICONWARNING);
+}
+
+} // namespace settings_file

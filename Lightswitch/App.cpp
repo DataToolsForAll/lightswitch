@@ -15,6 +15,7 @@
 #include "Presets.hpp"
 #include "ResourceIds.h"
 #include "Settings.hpp"
+#include "SettingsFile.hpp"
 #include "ShellRun.hpp"
 #include "Tray.hpp"
 #include "UiText.h"
@@ -515,6 +516,16 @@ void Controller::Command(UINT id)
     case CMD_HOTKEYS:
         hide_flyout();
         hotkeys::Show(window);
+        break;
+    case CMD_EXPORT_SETTINGS:
+        hide_flyout();
+        settings_file::Export(window);
+        break;
+    case CMD_IMPORT_SETTINGS:
+        hide_flyout();
+        // A new copy writes the file's settings once this one has ended (see SettingsFile.hpp)
+        if (settings_file::Import(window))
+            Quit();
         break;
     case CMD_LIGHTING_PAGE:
         if (flyout) {

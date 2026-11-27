@@ -35,6 +35,8 @@ add_executable(Lightswitch
                Settings.hpp
                Modal.hpp
                Settings.cpp
+               SettingsFile.hpp
+               SettingsFile.cpp
                ShellRun.hpp
                ShellRun.cpp
                Theme.hpp

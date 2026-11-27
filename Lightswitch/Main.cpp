@@ -6,6 +6,7 @@
 //   2. a copy started with administrator rights hands over to an ordinary one and leaves;
 //   3. the diagnostic modes (--selftest, --render-flyout, --render-stats), which change nothing;
 //   4. a copy that is already running gets the start (it opens its flyout) and this one leaves;
+//      a copy started by "Import settings…" first waits for the old one to end, then imports;
 //   5. the program runs.
 
 #include "WinSdk.h"
@@ -15,6 +16,7 @@
 #include "ResourceIds.h"
 #include "SelfTest.hpp"
 #include "Settings.hpp"
+#include "SettingsFile.hpp"
 #include "ShellRun.hpp"
 #include "UiText.h"
 #include "WinBuild.h"
@@ -301,6 +303,37 @@ bool OtherCopyAbsent(bool at_sign_in)
     return false;
 }
 
+/// --import-settings <pid> "<file>": started by "Import settings…" in the copy with that process id
+struct SettingsImport
+{
+    DWORD old_copy = 0;
+    std::wstring file;
+};
+
+std::optional<SettingsImport> SettingsImportAsked(const CommandLine& args)
+{
+    std::optional<std::wstring> rest = args.After(L"--import-settings ");
+    if (!rest)
+        return std::nullopt;
+    SettingsImport asked;
+    wchar_t* end = nullptr;
+    asked.old_copy = DWORD(wcstoul(rest->c_str(), &end, 10));
+    std::wstring after = end ? std::wstring(end) : std::wstring();
+    asked.file = TakeArgument(after, [](const std::wstring& r) { return r; });
+    if (asked.file.empty())
+        return std::nullopt;
+    return asked;
+}
+
+/// The command line for the log: the path of a settings file left out (it holds the user's
+/// name, and the log ends up in public issues)
+std::wstring LoggedCommandLine(const CommandLine& args)
+{
+    std::wstring text = args.Text();
+    size_t at = text.find(L"--import-settings");
+    return at == std::wstring::npos ? text : text.substr(0, at) + L"--import-settings <file>";
+}
+
 /// COM for the UI thread, released when start-up returns
 struct ComApartment
 {
@@ -345,14 +378,31 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int)
         return *done;
 
     bool at_sign_in = args.Has(L"--autostart");
-    hdrlog::Write("%ls " VERSION_STR " launched, command line \"%ls\"", app_ids::product, args.Text().c_str());
+    hdrlog::Write("%ls " VERSION_STR " launched, command line \"%ls\"", app_ids::product, LoggedCommandLine(args).c_str());
     LogWhoStartedUs();
+
+    /* A restart after "Import settings…": the old copy is quitting, and it is let finish first.
+     * Until its process has ended it may still store its own state (it hands the lights back as
+     * it goes), so the file is written only after that, and before anything here reads it. */
+    std::optional<SettingsImport> settings_import = SettingsImportAsked(args);
+    if (settings_import)
+        settings_file::WaitForOldCopy(settings_import->old_copy);
 
     // Before anything that reads settings or touches a device: is a copy running already?
     HANDLE one_copy = CreateMutexW(nullptr, TRUE, app_ids::instance_mutex);
-    if (one_copy && GetLastError() == ERROR_ALREADY_EXISTS && !OtherCopyAbsent(at_sign_in)) {
+    bool other_copy = one_copy && GetLastError() == ERROR_ALREADY_EXISTS;
+    if (other_copy && !OtherCopyAbsent(at_sign_in)) {
+        if (settings_import)
+            settings_file::ImportNotDone();
         CloseHandle(one_copy);
         return 0;
+    }
+    if (settings_import) {
+        // A copy that holds the mutex but shows no window may still be writing: nothing goes in then
+        if (other_copy)
+            settings_file::ImportNotDone();
+        else
+            settings_file::ImportAtStart(settings_import->file);
     }
 
     // Before any device thread starts: they pace their USB traffic with millisecond pauses
