@@ -787,6 +787,9 @@ struct Engine::Impl
     // down since, when it ended and how
     uint64_t restart_started = 0, restart_ended = 0;
     bool restart_saw_down = false, restart_failed = false;
+    // ... and the device count it came back with, and since when that count has not moved
+    size_t restart_count = 0;
+    uint64_t restart_count_since = 0;
     bool conflicts_wanted = true;   // look for vendor programs now
     std::map<uint32_t, uint64_t> last_slow_send; // controller -> tick of last update (SMBus devices)
     std::set<std::string> orgb_owed;             // zones whose newest colours that pace held back (OpenRGB thread)
@@ -2816,12 +2819,17 @@ struct Engine::Impl
         st.openrgb_unresponsive = orgb_unresponsive;
         st.openrgb_ours = OurOpenRGBRunning();
         /* A restart, step by step, so the user isn't left guessing: OpenRGB has to be seen to go
-         * down first (right after the request it still answers), then to come back with its
-         * devices. One that stays up for 20 s was not restarted after all (a copy the user
-         * started is only reconnected to); one that is not back after 90 s has failed. */
+         * down first (right after the request it still answers), then to come back, and then its
+         * device list has to stop moving: OpenRGB finds its devices one after the other, and for
+         * a moment even loses the ones it had, so the restart is only complete once the count
+         * has stood still for a while. One that stays up for 20 s was not restarted after all (a
+         * copy the user started is only reconnected to); one that is not back and settled after
+         * two minutes has failed. */
+        constexpr uint64_t settle_ms = 8000, shown_ms = 10000;
         bool restarting, saw_down, failed;
         uint64_t ended;
         bool process = true;
+        size_t count = orgb_count.load();
         {
             std::lock_guard lock(mutex);
             restarting = openrgb_restarting;
@@ -2831,16 +2839,22 @@ struct Engine::Impl
         {
             std::lock_guard lock(mutex);
             if (openrgb_restarting) {
-                bool up = st.openrgb_connected && orgb_count > 0 && !st.openrgb_unresponsive;
-                uint64_t age = GetTickCount64() - restart_started;
+                uint64_t tick = GetTickCount64();
+                bool up = st.openrgb_connected && count > 0 && !st.openrgb_unresponsive;
+                uint64_t age = tick - restart_started;
                 if (!st.openrgb_connected || !process)
                     restart_saw_down = true;
-                if ((up && (restart_saw_down || age > 20000)) || age > 90000) {
+                if (!up || count != restart_count || !restart_count_since) {
+                    restart_count = up ? count : 0;
+                    restart_count_since = tick;
+                }
+                bool settled = up && (restart_saw_down || age > 20000) && tick - restart_count_since >= settle_ms;
+                if (settled || age > 120000) {
                     openrgb_restarting = false;
                     restart_failed = !up;
-                    restart_ended = GetTickCount64();
-                    hdrlog::Write("OpenRGB: restart %s after %llu s", up ? "complete" : "failed: it did not come back",
-                                  static_cast<unsigned long long>(age / 1000));
+                    restart_ended = tick;
+                    hdrlog::Write("OpenRGB: restart %s after %llu s (%zu devices)", up ? "complete" : "failed: it did not come back",
+                                  static_cast<unsigned long long>(age / 1000), count);
                 }
             }
             restarting = openrgb_restarting;
@@ -2849,20 +2863,22 @@ struct Engine::Impl
             ended = restart_ended;
         }
         st.openrgb_restarting = restarting;
-        bool just_ended = ended && GetTickCount64() - ended < 15000;
+        bool just_ended = ended && GetTickCount64() - ended < shown_ms;
+        std::wstring devices = std::to_wstring(count) + (count == 1 ? L" device" : L" devices");
         if (restarting)
             st.openrgb_status = !saw_down               ? L"Restarting: closing OpenRGB…"
                 : !process                              ? L"Restarting: OpenRGB is closed, starting it again…"
                 : !st.openrgb_connected                 ? L"Restarting: OpenRGB is starting…"
-                                                        : L"Restarting: OpenRGB is back, looking for its devices…";
+                : count == 0                            ? L"Restarting: OpenRGB is back, looking for its devices…"
+                                                        : L"Initializing: " + devices + L" so far…";
         else if (just_ended && failed)
             st.openrgb_status = L"OpenRGB did not come back. Start it yourself, or try again.";
         else if (just_ended && st.openrgb_connected)
-            st.openrgb_status = L"Restart complete: " + std::to_wstring(orgb_count.load()) + L" devices";
+            st.openrgb_status = L"Restart complete: " + devices;
         else if (st.openrgb_unresponsive)
             st.openrgb_status = L"OpenRGB stopped responding";
         else if (st.openrgb_connected)
-            st.openrgb_status = std::to_wstring(orgb_count.load()) + L" devices";
+            st.openrgb_status = devices;
         else
             st.openrgb_status = st.openrgb_installed ? L"OpenRGB isn't running" : L"OpenRGB isn't installed";
         st.razer_active = razer->IsActive();
@@ -3568,6 +3584,7 @@ bool Engine::Impl::RestartOpenRGB()
             std::lock_guard lock(mutex);
             openrgb_restarting = true;
             restart_started = GetTickCount64();
+            restart_count_since = 0;
             restart_saw_down = false;
             reconnect = true;
         }
@@ -3591,6 +3608,7 @@ bool Engine::Impl::RestartOpenRGB()
         if (ok) {
             openrgb_restarting = true;
             restart_started = GetTickCount64();
+            restart_count_since = 0;
             restart_saw_down = true; // (Lightswitch's own copy was stopped just now)
         }
     }
