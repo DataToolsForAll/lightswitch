@@ -966,6 +966,46 @@ int LightingPanel::HitTest(float x, float y) const
     return -1;
 }
 
+std::wstring LightingPanel::TipAt(float x, float y) const
+{
+    int hit = HitTest(x, y);
+    if (hit < 0 || !elements[hit].enabled || drag >= 0)
+        return {};
+    const auto& e = elements[hit];
+    switch (e.kind) {
+    case Kind::ColorDot:
+        {
+            bool own = e.scope == Scope::Group ? group_looks[int(e.group)].has_value() : (FindZone(e.key) && FindZone(e.key)->look.has_value());
+            const wchar_t* what = e.scope == Scope::Group ? L"group" : L"zone";
+            return own ? std::wstring(L"This ") + what + L" has a colour of its own (the small dot). Click to change it."
+                       : std::wstring(L"Give this ") + what + L" a colour of its own";
+        }
+    case Kind::CustomSlot:
+        return custom_colors[e.index] ? L"Your colour. Click to use it, right-click to replace or remove it."
+                                      : L"Click to save the current colour here";
+    case Kind::Hue:
+        return L"Any colour";
+    case Kind::Saturation:
+        return L"From white to the full colour";
+    case Kind::Chevron:
+        return e.on ? L"Hide this group's devices" : L"Show this group's devices";
+    case Kind::Toggle:
+        return e.scope == Scope::Master ? L"Everything that is switched on: lit, or dark" : L"";
+    case Kind::Link:
+        if (e.action == Action::Presets)
+            return L"Save the whole lighting as a scene, or bring one back";
+        if (e.action == Action::Setup)
+            return L"LED counts, splitting a header, restarting OpenRGB, the log and the self-test";
+        return {};
+    case Kind::ModePrev:
+    case Kind::ModeNext:
+    case Kind::ModeName:
+        return L"This device can't be set LED by LED: choose one of its own modes";
+    default:
+        return {};
+    }
+}
+
 void LightingPanel::MouseMove(float x, float y)
 {
     if (drag >= 0) {

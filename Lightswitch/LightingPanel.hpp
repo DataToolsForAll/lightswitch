@@ -52,6 +52,8 @@ public:
     /// Returns true if the wheel was used (over a slider)
     bool Wheel(float x, float y, int delta);
     bool IsDragging() const { return drag >= 0; }
+    /// A line of help for what is at this point (a tooltip); empty where none is needed
+    std::wstring TipAt(float x, float y) const;
     /// Engine status changed (devices appeared/disappeared)
     void OnStatusChanged();
     /// Design aid (--render-flyout): every group open

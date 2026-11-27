@@ -21,6 +21,8 @@
 #include <shellapi.h>
 #include <shellscalingapi.h>
 #include <wincodec.h>
+#include <commctrl.h>
+#include <uxtheme.h>
 #include <windowsx.h>
 
 // Not in all SDK headers
@@ -246,6 +248,8 @@ struct Flyout::Impl
     bool show_focus = false;
     int dragging = -1;
     bool tracking_mouse = false;
+    HWND tip_window = nullptr; ///< the tooltip (one tool: the whole flyout)
+    std::wstring tip_text;     ///< what it says for the place under the pointer
     int wheel_accum = 0;
 
     // Animation
@@ -445,10 +449,62 @@ struct Flyout::Impl
         ApplyWindowAttributes();
     }
 
+    /* Tooltips. Some controls are icons or dots and say nothing about themselves; a right-click
+     * or a middle-click can't be seen at all. One tooltip tool covers the window and asks for
+     * its text when it is about to show; moving to something else takes it down, so it comes
+     * up again with the new text. */
+    void CreateTip()
+    {
+        INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_BAR_CLASSES };
+        InitCommonControlsEx(&icc);
+        tip_window = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP, CW_USEDEFAULT,
+                                     CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, hwnd(), nullptr, g_module, nullptr);
+        if (!tip_window)
+            return;
+        TOOLINFOW tool = {};
+        tool.cbSize = TTTOOLINFOW_V1_SIZE;
+        tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+        tool.hwnd = hwnd();
+        tool.uId = reinterpret_cast<UINT_PTR>(hwnd());
+        tool.lpszText = LPSTR_TEXTCALLBACKW;
+        SendMessageW(tip_window, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
+        SendMessageW(tip_window, TTM_SETMAXTIPWIDTH, 0, 420);
+        SendMessageW(tip_window, TTM_SETDELAYTIME, TTDT_AUTOPOP, 12000);
+    }
+
+    std::wstring TipAt(float x, float y) const
+    {
+        if (dragging >= 0 || panel_capture)
+            return {};
+        if (panel && tab == 1 && InViewport(y))
+            return panel->TipAt(x, PanelY(y));
+        switch (HitTest(x, y).target) {
+        case Target::Settings:
+            return L"Menu: displays, settings, help";
+        case Target::Toggle:
+            return L"HDR on or off. A middle-click on the tray icon does the same.";
+        default:
+            return {};
+        }
+    }
+
+    void UpdateTip(float x, float y)
+    {
+        if (!tip_window)
+            return;
+        std::wstring text = TipAt(x, y);
+        if (text == tip_text)
+            return;
+        tip_text = std::move(text);
+        SendMessageW(tip_window, TTM_POP, 0, 0);
+    }
+
     void ApplyWindowAttributes()
     {
         if (!hwnd())
             return;
+        if (tip_window)
+            SetWindowTheme(tip_window, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
         BOOL dark_mode = dark ? TRUE : FALSE;
         DwmSetWindowAttribute(hwnd(), DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_mode, sizeof(dark_mode));
         if (is_win11) {
@@ -1704,6 +1760,7 @@ struct Flyout::Impl
     void OnMouseMove(LPARAM lParam)
     {
         auto pt = ToDips(lParam);
+        UpdateTip(pt.x, pt.y);
         if (!tracking_mouse) {
             TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, hwnd(), 0 };
             tracking_mouse = TrackMouseEvent(&tme);
@@ -2070,6 +2127,7 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, Callbac
     CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, flyout_class_name, title.c_str(), WS_POPUP, 0, 0, 360, 200,
                     nullptr, nullptr, g_module, this);
     if (hwnd) {
+        impl->CreateTip();
         impl->ApplyWindowAttributes();
         impl->UpdateItems();
     }
@@ -2123,6 +2181,8 @@ void Flyout::Hide()
     impl->dragging = -1;
     impl->pressed = {};
     impl->sliding = false;
+    if (impl->tip_window)
+        SendMessageW(impl->tip_window, TTM_POP, 0, 0);
     if (GetCapture() == hwnd)
         ReleaseCapture();
     ShowWindow(hwnd, SW_HIDE);
@@ -2297,6 +2357,15 @@ LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
         if (impl->OnKeyDown(wParam))
             return 0;
         break;
+    case WM_NOTIFY: {
+        auto* header = reinterpret_cast<NMHDR*>(lParam);
+        if (header && impl->tip_window && header->hwndFrom == impl->tip_window && header->code == TTN_GETDISPINFOW) {
+            // (the text lives in the flyout: the pointer stays good while the tooltip shows it)
+            reinterpret_cast<NMTTDISPINFOW*>(lParam)->lpszText = impl->tip_text.data();
+            return 0;
+        }
+        break;
+    }
     case WM_TIMER:
         if (wParam == TIMER_ANIMATE) {
             impl->OnTimer();
