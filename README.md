@@ -6,7 +6,7 @@ display and your PC's RGB lighting in one place.
 <p>
   <img src="docs/images/lighting-first-start-dark.png" width="300" alt="The Lighting page on first start: devices grouped by type, every switch off">
   <img src="docs/images/lighting-many-devices-light.png" width="300" alt="The Lighting page in light mode with many devices, a notice about Corsair iCUE and one about Windows Dynamic Lighting">
-  <img src="docs/images/display-page-dark.png" width="300" alt="The Display page: a brightness slider per monitor, the Universal Screen's content and the HDR switch">
+  <img src="docs/images/display-page-dark.png" width="300" alt="The Display page: a brightness slider per monitor, the Night light switch, the Universal Screen's content and the HDR switch">
 </p>
 
 Version 0.9.0 is a beta. It is free and open source under the GPL (version 3 or later).
