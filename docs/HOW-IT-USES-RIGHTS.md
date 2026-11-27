@@ -194,16 +194,21 @@ Sign-in start is always the plain per-user Run entry, without administrator righ
 
 ### Devices
 
-- A device is written to only after Lightswitch has identified it and you have switched it on
-  (the master switch, the device and the zone must all be on). Listing devices only reads.
+- A device is written to only after Lightswitch has identified it and you have switched it
+  on. Listing devices only reads. Once you have switched a device on, off means dark, and for
+  some devices that means Lightswitch goes on writing to them (see below).
 - Razer brightness is set without saving it to the device. Lightswitch never asks OpenRGB to save
   a mode to a device.
 - Alienware monitors keep the last colours they were sent until their own software sets them
   again. So do Lian Li wireless devices when you quit.
-- When you switch a device off, it is handed back to its own software. A device that has no
-  lighting of its own then (an OpenRGB device whose mode is its direct one, a Lian Li Strimer,
-  the Universal Screen's ring and LCD) is made dark first, which is one last write to it.
-  Quitting hands devices back without that.
+- With the master Lighting switch off, everything that is switched on is driven black until
+  you switch the master on again or quit; this is kept across a restart.
+- A device you switch off by itself is made dark. An OpenRGB device and the Lian Li devices get
+  one last write (black) and are let go. A Razer device, a Windows Dynamic Lighting device and
+  an Alienware monitor are held dark, which means written to, for as long as Lightswitch runs,
+  because their own software would light them again at once; after a restart they are not
+  touched while they stay switched off.
+- Quitting hands every device back to its own software.
 
 ## Install and uninstall
 

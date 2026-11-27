@@ -526,7 +526,7 @@ float LightingPanel::Layout(float new_width)
     if (!status.devices.empty() && !any_on)
         AddNotice(y, L"Nothing is controlled until you switch it on. Until then every device keeps its own lighting.", false);
     else if (any_on && !status.master)
-        AddNotice(y, L"Lighting control is off: each device is back on its own lighting, or dark if it has none.", false);
+        AddNotice(y, L"Lighting is off: everything that is switched on is dark. Quitting Lightswitch gives the devices back to their own software.", false);
 
     // ---- The master card: switch, brightness, the main look
     float card_top = y;

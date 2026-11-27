@@ -133,7 +133,8 @@ while the rest of the header stays lit.
 A zone or part that is switched off while other zones of the same controller stay on is sent
 black once. A controller that is switched off altogether gets back the mode it had; when that
 mode is the direct one, which shows whatever was sent last, the zones Lightswitch lit are
-darkened first. On quit, the last colours stay.
+darkened first. On quit, the last colours stay. A controller without direct control is set to
+its own mode at brightness 0 where that mode has a brightness; where it has none, it stays lit.
 
 A device with a mode called "Direct" or "Custom" is driven LED by LED with Lightswitch's own
 effects. Other devices get their built-in modes. When you switch a device off, or quit,
@@ -164,10 +165,20 @@ better.
   `%APPDATA%\Lightswitch\keys\AW2725QF.bin` if you copy the file there, then Rescan. Without the
   key the monitor is listed without a switch.
 
-Lian Li devices have no lighting of their own to go back to: a Strimer, the Universal Screen's
-ring or its LCD that you switch off (with its own switch, a group's or the master switch) is
-made dark. Quitting Lightswitch leaves what they show. Alienware monitors keep the last colours
-they were sent until their own software sets them again.
+**Off means dark.**
+
+- The master Lighting switch turns everything that is switched on dark, and keeps it dark
+  (also after a restart) until you switch it on again. Nothing is handed back: Lightswitch goes
+  on driving those devices, with black.
+- A device, zone or group that you switch off by itself goes dark too. A Lian Li Strimer, the
+  Universal Screen's ring and its LCD get a black frame (the LCD: its backlight off) and are
+  then let go, as is an OpenRGB device. A Razer device, a Windows Dynamic Lighting device and an
+  Alienware monitor would be lit again by their own software the moment they were let go, so
+  Lightswitch holds them dark for as long as it runs; after a restart a device that is
+  switched off is not touched.
+- A device that was never switched on is never written to.
+- Quitting Lightswitch hands every device back to its own software. Devices without any
+  (Lian Li, an OpenRGB device in its direct mode) then keep showing what they showed last.
 
 If a device is reachable both through OpenRGB and through Lightswitch's own driver, both are
 listed, with a note. Switch on only one of the two.

@@ -4,9 +4,11 @@
  * Devices and zones are found at run time and filed under groups by the type their protocol
  * reports. Each device and zone has a switch, kept per user under a key made from something
  * stable (OpenRGB: controller name, serial or location, zone name; USB: VID, PID and serial or
- * port). A device never seen before is off, and nothing is written to anything unless the
- * master switch, its device switch and its zone switch are on. A device switched off is handed
- * back to its own software where its driver can do that.
+ * port). A device never seen before is off, and nothing is written to a device that was never
+ * switched on. Off means dark: with the master switch off, everything that is switched on is
+ * driven black (and stays so across a restart); a device or zone switched off by itself is made
+ * dark, and one whose own software would light it again (Razer, LampArray, Alienware) is held
+ * dark for as long as Lightswitch runs. Quitting hands every device back to its own software.
  *
  * Effects are rendered here and sent as plain colours, so they look the same on every backend.
  * Devices without direct control (OpenRGB controllers with no direct or custom mode) get their
@@ -765,11 +767,19 @@ struct Engine::Impl
     std::map<std::string, unsigned> led_counts;
     std::map<std::string, std::vector<SplitPart>> zone_split; // whole zone -> its parts
     std::atomic<bool> master { false };
+    /// The master switch was switched off by hand: what is switched on is driven black, and
+    /// nothing is handed back, until it is on again. False where the master was never on.
+    std::atomic<bool> lights_out { false };
+    /// Zones of the devices whose own software lights them again when they are let go (Razer,
+    /// LampArray, Alienware) that were driven in this run -> their device: switched off, they
+    /// are held dark instead of handed back
+    std::map<std::string, std::string> native_lit;
     int screen_backlight = 80;
     screen::Settings screen_settings;
     std::map<std::string, uint64_t> identify; // key -> until (tick)
 
-    bool Outputs() const { return drive_outputs && master; }
+    /// Devices are driven: the master is on, or it was switched off and they are held dark
+    bool Outputs() const { return drive_outputs && (master || lights_out); }
 
     // ---- What was found (mutex)
     std::vector<DeviceView> orgb_devices;    // OpenRGB thread
@@ -858,9 +868,13 @@ struct Engine::Impl
                 DecodeLook(v.data, global);
             else if (v.name == "OutputsEnabled")
                 master = reg::AsDword(v) == 1;
+            else if (v.name == "LightsOut")
+                lights_out = reg::AsDword(v) == 1;
             else if (v.name == "ScreenBacklight")
                 screen_backlight = int(std::min<DWORD>(reg::AsDword(v, 80), 100));
         }
+        if (master)
+            lights_out = false;
         for (const auto& v : reg::ReadAll(SubPath(key_groups))) {
             for (int g = 0; g < GroupCount; g++) {
                 Look l;
@@ -1127,8 +1141,10 @@ struct Engine::Impl
 
     void SaveMaster()
     {
-        if (persist)
+        if (persist) {
             reg::WriteDword(registry_path, "OutputsEnabled", master ? 1 : 0);
+            reg::WriteDword(registry_path, "LightsOut", lights_out ? 1 : 0);
+        }
     }
 
     /// Something was switched on: the master too (mutex held)
@@ -1137,6 +1153,7 @@ struct Engine::Impl
         if (master || !drive_outputs)
             return;
         master = true;
+        lights_out = false;
         SaveMaster();
         hdrlog::Write("Lighting: master switch on");
         reconnect = true;
@@ -1181,13 +1198,18 @@ struct Engine::Impl
         }
     }
 
-    bool DrivenLocked(const std::string& device, const std::string& zone) const
+    /// The device's and the zone's own switches are both on
+    bool OnLocked(const std::string& device, const std::string& zone) const
     {
-        if (!Outputs())
-            return false;
         auto d = device_on.find(device);
         auto z = zone_on.find(zone);
         return d != device_on.end() && d->second && z != zone_on.end() && z->second;
+    }
+
+    /// Written to: switched on, or switched off after having been lit and held dark (native_lit)
+    bool DrivenLocked(const std::string& device, const std::string& zone) const
+    {
+        return Outputs() && (OnLocked(device, zone) || native_lit.count(zone));
     }
 
     /* The zones of an OpenRGB device as they are listed: each zone whole, or as the parts it is
@@ -1245,17 +1267,27 @@ struct Engine::Impl
         std::map<std::string, std::wstring> device_mode;
         int backlight = 80;
         screen::Settings screen;
+        bool dark = false;            ///< the master switch is off: everything driven shows black
+        std::set<std::string> held;   ///< zones switched off and held dark
 
         bool Driven(const std::string& device, const std::string& zone) const
         {
             if (!outputs)
                 return false;
+            if (held.count(zone))
+                return true;
             auto d = device_on.find(device);
             auto z = zone_on.find(zone);
             return d != device_on.end() && d->second && z != zone_on.end() && z->second;
         }
         Look ZoneLook(const std::string& zone, Group g) const
         {
+            if (dark || held.count(zone)) {
+                Look off;
+                off.brightness = 0;
+                off.effect = Effect::Off;
+                return off;
+            }
             auto it = zone_look.find(zone);
             if (it != zone_look.end())
                 return it->second;
@@ -1293,7 +1325,11 @@ struct Engine::Impl
         s.zone_on = zone_on;
         s.identify = identify;
         s.device_mode = device_mode;
-        s.backlight = screen_backlight;
+        s.dark = !master;
+        for (const auto& [zone, device] : native_lit)
+            if (!OnLocked(device, zone))
+                s.held.insert(zone);
+        s.backlight = s.dark ? 0 : screen_backlight;
         s.screen = screen_settings;
         return s;
     }
@@ -2374,6 +2410,14 @@ struct Engine::Impl
             std::lock_guard lock(mutex);
             bool dl_on = dynamic_lighting == environment::DynamicLighting::On;
             for (const auto& d : native_devices) {
+                // What is lit of the devices that light up again by themselves once let go: noted,
+                // so that switched off they are held dark (DrivenLocked) instead of handed back
+                bool relit = d.backend == Backend::Razer || d.backend == Backend::RazerSdk || d.backend == Backend::Alienware
+                    || (d.backend == Backend::LampArray && !dl_on);
+                if (relit && d.supported && Outputs())
+                    for (const auto& z : d.zones)
+                        if (OnLocked(d.key, z.key))
+                            native_lit[z.key] = d.key;
                 bool any = std::any_of(d.zones.begin(), d.zones.end(), [&](const ZoneView& z) { return DrivenLocked(d.key, z.key); });
                 bool device = Outputs() && device_on.count(d.key) && device_on.at(d.key) && d.supported;
                 switch (d.backend) {
@@ -2650,7 +2694,7 @@ struct Engine::Impl
             st.openrgb_status = st.openrgb_installed ? L"OpenRGB isn't running" : L"OpenRGB isn't installed";
         st.razer_active = razer->IsActive();
         st.razer_status = drive_outputs ? Widen(razer->Status()) : L"(not started in diagnostics mode)";
-        st.outputs_enabled = Outputs();
+        st.outputs_enabled = drive_outputs && master;
         st.master = master;
         if (razer_via_openrgb)
             st.razer_status = L"driven by Lightswitch's own driver";
@@ -2693,7 +2737,9 @@ struct Engine::Impl
                 z.on = zs != zone_on.end() && zs->second;
                 auto lk = zone_look.find(z.key);
                 z.look = lk != zone_look.end() ? std::optional<Look>(lk->second) : std::nullopt;
-                z.driven = d.supported && DrivenLocked(d.key, z.key) && !(d.backend == Backend::LampArray && st.dynamic_lighting);
+                // (lit by Lightswitch right now; not: held dark)
+                z.driven = d.supported && st.outputs_enabled && OnLocked(d.key, z.key)
+                    && !(d.backend == Backend::LampArray && st.dynamic_lighting);
             }
         }
         std::stable_sort(st.devices.begin(), st.devices.end(), [](const DeviceView& a, const DeviceView& b) {
@@ -2967,8 +3013,9 @@ void Engine::SetMaster(bool on)
         if (impl->master == on || !impl->drive_outputs)
             return;
         impl->master = on;
+        impl->lights_out = !on; // off by hand: what is switched on goes dark and is held dark
         impl->SaveMaster();
-        hdrlog::Write("Lighting: master switch %s", on ? "on" : "off (devices handed back)");
+        hdrlog::Write("Lighting: master switch %s", on ? "on" : "off (everything that is switched on goes dark)");
         if (on)
             impl->reconnect = true;
         impl->Changed(true);
@@ -3346,7 +3393,7 @@ void Engine::EnableOutputs()
 
 bool Engine::OutputsEnabled() const
 {
-    return impl->Outputs();
+    return impl->drive_outputs && impl->master;
 }
 
 bool Engine::StartOpenRGB()
@@ -3710,6 +3757,7 @@ bool Engine::ApplyPreset(const std::wstring& name)
         }
         if (m.master != p.master) {
             m.master = p.master;
+            m.lights_out = !p.master;
             m.SaveMaster();
             if (p.master)
                 m.reconnect = true;

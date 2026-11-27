@@ -26,8 +26,9 @@ The first public release.
   - Five effects that look the same on every device: off, static colour, breathing, colour
     cycle and rainbow wave. A colour can be set for everything, for a group or for one zone.
   - Devices that cannot be set LED by LED offer their own built-in modes instead.
-  - Switching a device off, or quitting, hands it back to its own software. A device with no
-    lighting of its own goes dark when switched off.
+  - Off means dark: the master switch turns everything that is switched on dark, and a device,
+    zone or group switched off by itself goes dark too. Quitting hands every device back to
+    its own software.
   - **Presets**: save the current lighting under a name and apply it from the Lighting page or
     the tray menu.
   - **Lighting setup** lists every device and zone, with LED counts, how it is connected, and

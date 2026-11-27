@@ -91,7 +91,7 @@ struct ZoneView
     unsigned leds = 0;          ///< 0: not known yet
     std::wstring layout;        ///< "single", "linear", "matrix 6 x 22", "backlight"
     bool on = false;            ///< the zone's own switch
-    bool driven = false;        ///< being written to right now (master, device and zone on)
+    bool driven = false;        ///< lit by Lightswitch right now (master, device and zone on)
     std::optional<Look> look;   ///< a colour of its own (else the group's)
     bool resizable = false;     ///< OpenRGB addressable header: the LED count can be set
     unsigned leds_min = 0, leds_max = 0;
@@ -178,7 +178,9 @@ struct Status
 /**
  * Lighting engine: keeps the switches and looks, renders effects and drives the backends
  * (OpenRGB, Razer, LampArray, Lian Li, Alienware) on worker threads. Nothing is written to a
- * device unless the master switch, the device's switch and the zone's switch are all on.
+ * device that was never switched on. Off means dark: the master switch off drives everything
+ * that is switched on black, and a device or zone switched off by itself is made dark (see
+ * Lighting.cpp). Quitting hands every device back to its own software.
  */
 class Engine
 {

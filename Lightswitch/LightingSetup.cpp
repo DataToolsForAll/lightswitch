@@ -955,7 +955,7 @@ struct Window
     void UpdateStatus()
     {
         auto st = engine->GetStatus();
-        std::wstring text = std::wstring(L"Lighting control: ") + (st.master ? L"on" : L"off (nothing is driven)")
+        std::wstring text = std::wstring(L"Lighting control: ") + (st.master ? L"on" : L"off (what is switched on is dark)")
             + L"\r\nOpenRGB: " + st.openrgb_status
             + (st.openrgb_ours ? L" (started by Lightswitch, stopped when it quits)" : L"") + L"\r\nRazer: " + st.razer_status
             + L"\r\nLian Li: " + st.lianli_status;
