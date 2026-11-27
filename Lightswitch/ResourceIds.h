@@ -30,8 +30,15 @@
 #define CMD_SCREEN_BACKGROUND         0x4033
 #define CMD_GUIDE                     0x4040
 #define CMD_OPEN_LOG                  0x4041
+#define CMD_SELFTEST                  0x4042
 #define CMD_SIGN_IN_START             0x4050
 #define CMD_MEMORY_TEMPS              0x4051
+#define CMD_HOTKEYS                   0x4052
+#define CMD_HDR_PROGRAMS              0x4053
+#define CMD_EXPORT_SETTINGS           0x4054
+#define CMD_IMPORT_SETTINGS           0x4055
+#define CMD_SCENE_TIMES               0x4056
+#define CMD_AUTO_DARK                 0x4057
 
 // Strings, by where they are shown
 #define TXT_PRODUCT                   300

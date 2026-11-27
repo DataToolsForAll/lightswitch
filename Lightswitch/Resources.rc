@@ -18,23 +18,39 @@ BEGIN
     POPUP "Notification icon"
     BEGIN
         MENUITEM "Use &HDR",                          CMD_HDR
-        MENUITEM SEPARATOR
-        MENUITEM "&Link all displays",                CMD_LINK_DISPLAYS
-        POPUP "In HDR &mode, adjust"
-        BEGIN
-            MENUITEM "&SDR content brightness",       CMD_HDR_SLIDER_SDR
-            MENUITEM "Monitor &backlight",            CMD_HDR_SLIDER_BACKLIGHT
-        END
-        MENUITEM "&Redetect displays",                CMD_REDETECT
-        MENUITEM "&Display settings…",                CMD_WINDOWS_DISPLAY_SETTINGS
-        MENUITEM SEPARATOR
         MENUITEM "L&ighting…",                        CMD_LIGHTING_PAGE
-        MENUITEM "Lighting s&etup…",                  CMD_LIGHTING_SETUP
-        MENUITEM "Quick &guide…",                     CMD_GUIDE
-        MENUITEM "Open diagnostics l&og",             CMD_OPEN_LOG
         MENUITEM SEPARATOR
-        MENUITEM "&Start when signing in",            CMD_SIGN_IN_START
-        MENUITEM "Memory &temperatures",              CMD_MEMORY_TEMPS
+        POPUP "&Displays"
+        BEGIN
+            MENUITEM "&Link all displays",            CMD_LINK_DISPLAYS
+            POPUP "In HDR &mode, adjust"
+            BEGIN
+                MENUITEM "&SDR content brightness",   CMD_HDR_SLIDER_SDR
+                MENUITEM "Monitor &backlight",        CMD_HDR_SLIDER_BACKLIGHT
+            END
+            MENUITEM "&Redetect displays",            CMD_REDETECT
+            MENUITEM "&Windows display settings…",    CMD_WINDOWS_DISPLAY_SETTINGS
+        END
+        POPUP "&Settings"
+        BEGIN
+            MENUITEM "&Start when signing in",        CMD_SIGN_IN_START
+            MENUITEM "Memory &temperatures",          CMD_MEMORY_TEMPS
+            MENUITEM SEPARATOR
+            MENUITEM "Lights out when &locked or asleep", CMD_AUTO_DARK
+            MENUITEM "Hot&keys…",                     CMD_HOTKEYS
+            MENUITEM "HDR for &programs…",            CMD_HDR_PROGRAMS
+            MENUITEM "Scenes by t&ime…",              CMD_SCENE_TIMES
+            MENUITEM SEPARATOR
+            MENUITEM "&Export settings…",             CMD_EXPORT_SETTINGS
+            MENUITEM "&Import settings…",             CMD_IMPORT_SETTINGS
+        END
+        POPUP "Help and &troubleshooting"
+        BEGIN
+            MENUITEM "Quick &guide…",                 CMD_GUIDE
+            MENUITEM "Lighting s&etup…",              CMD_LIGHTING_SETUP
+            MENUITEM "Run the &self-test",            CMD_SELFTEST
+            MENUITEM "Open diagnostics l&og",         CMD_OPEN_LOG
+        END
         MENUITEM SEPARATOR
         MENUITEM "&Quit Lightswitch",                 CMD_QUIT
     END
