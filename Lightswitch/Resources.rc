@@ -47,7 +47,7 @@ BEGIN
         POPUP "Help and &troubleshooting"
         BEGIN
             MENUITEM "Quick &guide…",                 CMD_GUIDE
-            MENUITEM "Lighting s&etup…",              CMD_LIGHTING_SETUP
+            MENUITEM "&Devices and troubleshooting…", CMD_LIGHTING_SETUP
             MENUITEM "Run the &self-test",            CMD_SELFTEST
             MENUITEM "Open diagnostics l&og",         CMD_OPEN_LOG
         END

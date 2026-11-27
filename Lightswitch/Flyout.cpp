@@ -2092,6 +2092,32 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, Callbac
             DestroyMenu(menu);
             return chosen;
         };
+        panel_callbacks.zone_menu = [this](float panel_x, float panel_y, unsigned actions) -> int {
+            float scale = impl->Scale();
+            POINT pt = { LONG(std::lround(panel_x * scale)), LONG(std::lround((panel_y - impl->scroll + impl->viewport_top) * scale)) };
+            ClientToScreen(impl->hwnd(), &pt);
+            HMENU menu = CreatePopupMenu();
+            if (!menu)
+                return 0;
+            if (actions & 1)
+                AppendMenuW(menu, MF_STRING, 1, L"&Identify (flash it for ten seconds)");
+            if (actions & 2)
+                AppendMenuW(menu, MF_STRING, 2, L"&Number of LEDs…");
+            if (actions & 4)
+                AppendMenuW(menu, MF_STRING, 3, L"&Split into parts…");
+            int chosen;
+            {
+                modal::Scope menu_loop;
+                chosen = int(TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x,
+                                              pt.y, impl->hwnd(), nullptr));
+            }
+            DestroyMenu(menu);
+            return chosen;
+        };
+        panel_callbacks.zone_setup = [this](const std::string& zone_key, bool split) {
+            if (impl->callbacks.zone_setup)
+                impl->callbacks.zone_setup(zone_key, split);
+        };
         panel_callbacks.install_openrgb = [this]() {
             Hide();
             int answer;

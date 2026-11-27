@@ -29,6 +29,8 @@ public:
         std::function<void(HWND owner, POINT pos)> show_presets;
         /// "Lighting setup..." clicked
         std::function<void()> open_lighting_setup;
+        /// A zone's "number of LEDs" or "split" was chosen: the devices window, at that zone
+        std::function<void(const std::string& zone_key, bool split)> zone_setup;
         /// "Picture…" / "Background…" for the Universal Screen clicked (the flyout hides first)
         std::function<void()> pick_screen_picture;
         std::function<void()> pick_screen_background;

@@ -1,6 +1,8 @@
 #include "Modal.hpp"
 #include "LightingSetup.hpp"
 
+#include "AppIds.h"
+
 #include "ResourceIds.h"
 #include "ScreenBackground.hpp"
 
@@ -31,6 +33,8 @@ enum
     ID_IDENTIFY,
     ID_OWN_COLOUR,
     ID_REFRESH,
+    ID_OPEN_LOG,
+    ID_SELFTEST,
     ID_START_OPENRGB,
     ID_CLOSE,
     ID_STATUS,
@@ -1013,11 +1017,10 @@ struct Window
         font = CreateFontIndirectW(&ncm.lfMessageFont);
 
         Child(L"STATIC",
-              L"Every lighting device and zone found, grouped by what it is. Nothing is written to a device until it is "
-              L"switched on, here or on the flyout's Lighting page. “Identify” flashes a switched-on device; an "
-              L"addressable header needs the number of LEDs on it (most fans: 12 each), and one that chains several fans can "
-              L"be split into a row per fan. “Run the self-test” in the tray menu’s Help writes a report to attach when a device is missing "
-              L"or behaves oddly.",
+              L"Every lighting device and zone found. Nothing is written to a device until it is switched on, here or "
+              L"on the Lighting page. An addressable header needs the number of LEDs on it (most fans: 12 each), and one "
+              L"that chains several fans can be split into a row per fan. When a device is missing or behaves oddly: "
+              L"Rescan, restart OpenRGB, and attach the self-test’s report when you ask for help.",
               0, ID_INTRO);
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, ID_LIST, WS_EX_CLIENTEDGE);
         ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
@@ -1069,6 +1072,8 @@ struct Window
         Child(WC_BUTTONW, L"Background…", BS_PUSHBUTTON | WS_TABSTOP, ID_SCREEN_BACKGROUND);
         Child(WC_BUTTONW, L"Stats page…", BS_PUSHBUTTON | WS_TABSTOP, ID_SCREEN_STATS);
         Child(WC_BUTTONW, L"Rescan", BS_PUSHBUTTON | WS_TABSTOP, ID_REFRESH);
+        Child(WC_BUTTONW, L"Open the log", BS_PUSHBUTTON | WS_TABSTOP, ID_OPEN_LOG);
+        Child(WC_BUTTONW, L"Run the self-test", BS_PUSHBUTTON | WS_TABSTOP, ID_SELFTEST);
         Child(WC_BUTTONW, L"Close", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_CLOSE);
         Fill();
     }
@@ -1082,7 +1087,7 @@ struct Window
         MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, Scale(52), TRUE);
         int list_top = m + Scale(56);
         int status_h = Scale(92);
-        int bottom_area = row * 3 + status_h + gap * 5;
+        int bottom_area = row * 4 + status_h + gap * 6;
         MoveWindow(list, m, list_top, w - 2 * m, h - list_top - bottom_area, TRUE);
         int y = h - bottom_area + gap;
         int x = m;
@@ -1119,11 +1124,19 @@ struct Window
         y += row + gap;
         MoveWindow(status, m, y, w - 2 * m, status_h, TRUE);
         y += status_h + gap;
+        // The Razer option on a line of its own; under it what repairs things, and Close
+        MoveWindow(GetDlgItem(hwnd, ID_RAZER_OPENRGB), m, y, w - 2 * m, row, TRUE);
+        y += row + gap;
         int bw = Scale(110);
+        x = m;
+        MoveWindow(GetDlgItem(hwnd, ID_REFRESH), x, y, Scale(90), row, TRUE);
+        x += Scale(90) + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_START_OPENRGB), x, y, Scale(130), row, TRUE);
+        x += Scale(130) + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_OPEN_LOG), x, y, Scale(110), row, TRUE);
+        x += Scale(110) + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_SELFTEST), x, y, Scale(130), row, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - bw, y, bw, row, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_REFRESH), w - m - 2 * bw - gap, y, bw, row, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_START_OPENRGB), m, y, Scale(130), row, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_RAZER_OPENRGB), m + Scale(140), y, w - 2 * m - 2 * bw - gap - Scale(150), row, TRUE);
     }
 
     void OnCommand(int id, int code)
@@ -1213,6 +1226,12 @@ struct Window
         case ID_START_OPENRGB:
             engine->StartOpenRGB();
             SetTimer(hwnd, 1, 6000, nullptr);
+            break;
+        case ID_OPEN_LOG:
+        case ID_SELFTEST:
+            // The tray program's own commands (the self-test's report opens when it is done)
+            if (HWND main = FindWindowW(app_ids::window_class, nullptr))
+                PostMessageW(main, WM_COMMAND, id == ID_OPEN_LOG ? CMD_OPEN_LOG : CMD_SELFTEST, 0);
             break;
         case ID_CLOSE:
         case IDCANCEL:
@@ -1304,7 +1323,7 @@ void Show(lighting::Engine& engine)
     GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dpi, &dummy);
     int w = MulDiv(840, dpi, 96), h = MulDiv(620, dpi, 96);
     int x = (mi.rcWork.left + mi.rcWork.right - w) / 2, y = (mi.rcWork.top + mi.rcWork.bottom - h) / 2;
-    HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Lighting setup", WS_OVERLAPPEDWINDOW, x, y, w, h,
+    HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Devices and troubleshooting", WS_OVERLAPPEDWINDOW, x, y, w, h,
                                 nullptr, nullptr, g_module, nullptr);
     if (!hwnd) {
         delete instance;
@@ -1317,6 +1336,25 @@ void Show(lighting::Engine& engine)
     DwmSetWindowAttribute(hwnd, dark_attribute, &dark, sizeof(dark));
     ShowWindow(hwnd, SW_SHOWNORMAL);
     SetForegroundWindow(hwnd);
+}
+
+void SelectZone(const std::string& zone_key, bool split)
+{
+    if (!instance)
+        return;
+    auto& w = *instance;
+    for (size_t i = 0; i < w.rows.size(); i++) {
+        if (w.rows[i].zone != zone_key)
+            continue;
+        ListView_SetItemState(w.list, int(i), LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        ListView_EnsureVisible(w.list, int(i), FALSE);
+        w.UpdateControls();
+        if (split && w.rows[i].can_split)
+            PostMessageW(w.hwnd, WM_COMMAND, ID_SPLIT, 0);
+        else if (w.rows[i].resizable)
+            SetFocus(w.leds);
+        return;
+    }
 }
 
 void Refresh()

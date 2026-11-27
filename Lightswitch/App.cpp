@@ -86,6 +86,8 @@ private:
 
     bool sensor_helper_busy = false;
     bool selftest_running = false;
+    std::string setup_zone;    ///< the zone a flyout row wants the devices window opened at
+    bool setup_split = false;  ///< ... and its Split dialog with it
     // Nobody is looking: the session is locked, the PC is going to sleep, the displays are off
     bool session_locked = false, suspending = false, displays_off = false;
     HPOWERNOTIFY display_state_notify = nullptr;
@@ -176,6 +178,11 @@ void Controller::BuildFlyout()
     on.show_presets = [this](HWND owner, POINT at) { PresetsMenu(owner, at); };
     // The flyout may be destroyed by what these do, so they arrive as commands, later
     on.open_lighting_setup = [this] { PostMessageW(window, WM_COMMAND, CMD_LIGHTING_SETUP, 0); };
+    on.zone_setup = [this](const std::string& zone_key, bool split) {
+        setup_zone = zone_key;
+        setup_split = split;
+        PostMessageW(window, WM_COMMAND, CMD_ZONE_SETUP, 0);
+    };
     on.pick_screen_picture = [this] { PostMessageW(window, WM_COMMAND, CMD_SCREEN_PICTURE, 0); };
     on.pick_screen_background = [this] { PostMessageW(window, WM_COMMAND, CMD_SCREEN_BACKGROUND, 0); };
     on.return_focus = [this] { tray.ReturnFocus(); };
@@ -482,6 +489,13 @@ void Controller::Command(UINT id)
         hide_flyout();
         if (lighting)
             lighting_setup::Show(*lighting);
+        break;
+    case CMD_ZONE_SETUP:
+        hide_flyout();
+        if (lighting) {
+            lighting_setup::Show(*lighting);
+            lighting_setup::SelectZone(setup_zone, setup_split);
+        }
         break;
     case CMD_SCREEN_PICTURE:
     case CMD_SCREEN_BACKGROUND:

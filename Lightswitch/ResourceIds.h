@@ -28,6 +28,7 @@
 #define CMD_LIGHTING_SETUP            0x4031
 #define CMD_SCREEN_PICTURE            0x4032
 #define CMD_SCREEN_BACKGROUND         0x4033
+#define CMD_ZONE_SETUP                0x4038 /* the devices window, at the zone a flyout row asked for */
 #define CMD_GUIDE                     0x4040
 #define CMD_OPEN_LOG                  0x4041
 #define CMD_SELFTEST                  0x4042

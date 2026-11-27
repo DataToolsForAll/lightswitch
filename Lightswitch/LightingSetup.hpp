@@ -3,10 +3,14 @@
 
 #include "lighting/Lighting.hpp"
 
-/// The detailed view: every device and zone found, with its switch, LED count, backend and
-/// notes; LED counts for addressable headers, Identify, the Razer and screen options
+/// "Devices and troubleshooting": every device and zone found, with its switch, LED count,
+/// backend and notes; LED counts for addressable headers, Split, Identify, the Razer option;
+/// and what repairs things: Rescan, restarting OpenRGB, the log, the self-test
 namespace lighting_setup {
 void Show(lighting::Engine& engine);
+/// With the window open: select this zone's row; `split` also opens its Split dialog, else
+/// the keyboard goes to its LED count
+void SelectZone(const std::string& zone_key, bool split);
 /// Engine status changed; refresh the window if it's open
 void Refresh();
 void Close();

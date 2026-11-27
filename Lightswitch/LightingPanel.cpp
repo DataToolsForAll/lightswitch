@@ -26,6 +26,7 @@ static constexpr wchar_t glyph_chevron_left[] = L"";
 static constexpr wchar_t glyph_brightness[] = L"";
 static constexpr wchar_t glyph_lightbulb[] = L"";
 static constexpr wchar_t glyph_warning[] = L"";
+static constexpr wchar_t glyph_more[] = L"\uE712";
 static constexpr wchar_t glyph_info[] = L"";
 
 static uint32_t HueColor(float hue)
@@ -296,17 +297,21 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
         e.interactive = true;
         elements.push_back(e);
     }
-    y += sw_size + 8.f;
-
-    // The user's own colours, the same row in every editor
-    for (int i = 0; i < lighting::custom_color_count; i++) {
+    /* The user's own colours, the same row in every editor. The main editor always has the
+     * row (that is where a colour is usually saved); a group's or a zone's only once there is
+     * a colour in it, so those editors stay short until the row is of use. */
+    bool any_saved = std::any_of(custom_colors.begin(), custom_colors.end(), [](const auto& c) { return c.has_value(); });
+    bool custom_row = scope == Scope::Master || any_saved;
+    y += sw_size + (custom_row ? 8.f : 10.f);
+    for (int i = 0; custom_row && i < lighting::custom_color_count; i++) {
         Element e { Kind::CustomSlot, D2D1::RectF(left + i * (sw_size + gap), y, left + i * (sw_size + gap) + sw_size, y + sw_size),
                     scope, group, key };
         e.index = i;
         e.interactive = true;
         elements.push_back(e);
     }
-    y += sw_size + 10.f;
+    if (custom_row)
+        y += sw_size + 10.f;
 
     // Custom hue
     Element hue { Kind::Hue, D2D1::RectF(left + thumb_outer, y, right - thumb_outer, y + 14.f), scope, group, key };
@@ -363,6 +368,13 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
         y += 26.f;
     }
     y += 4.f;
+}
+
+/// What a zone's "more" button offers: bit 0 identify (it has to be lit), bit 1 the number of
+/// LEDs (an addressable header), bit 2 split into parts (a chain of LEDs, or a part of one)
+static unsigned ZoneActions(const DeviceView& d, const ZoneView& z)
+{
+    return (d.can_identify && z.driven ? 1u : 0u) | (z.resizable ? 2u : 0u) | (z.splittable || !z.whole.empty() ? 4u : 0u);
 }
 
 void LightingPanel::AddGroup(float& y, Group g)
@@ -444,7 +456,7 @@ void LightingPanel::AddGroup(float& y, Group g)
             if (z.leds)
                 line = std::to_wstring(z.leds) + (z.leds == 1 ? L" LED" : L" LEDs") + (z.layout.empty() ? L"" : L" · " + z.layout);
             else if (z.resizable)
-                line = L"Set its LED count in Lighting setup";
+                line = L"Set its LED count with the … button";
         }
         if (line.empty() && !single && !m.zones.empty())
             line = std::to_wstring(m.zones.size()) + (m.zones.size() == 1 ? L" zone" : L" zones");
@@ -455,11 +467,19 @@ void LightingPanel::AddGroup(float& y, Group g)
         float dcy = y + drow / 2;
         float dtog_left = right - toggle_w;
         float ddot_left = dtog_left - 34.f;
-        Element dn { Kind::Name, D2D1::RectF(left, y + 3.f, (single ? ddot_left : dtog_left) - 6.f, y + 22.f), Scope::Device, g, d.key };
+        unsigned dacts = single ? ZoneActions(d, *m.zones[0]) : 0;
+        float dtext_right = (single ? ddot_left : dtog_left) - 6.f - (dacts ? 28.f : 0.f);
+        if (dacts) {
+            Element mo { Kind::More, D2D1::RectF(ddot_left - 30.f, dcy - 12.f, ddot_left - 6.f, dcy + 12.f), Scope::Zone, g, m.zones[0]->key };
+            mo.index = int(dacts);
+            mo.interactive = true;
+            elements.push_back(mo);
+        }
+        Element dn { Kind::Name, D2D1::RectF(left, y + 3.f, dtext_right, y + 22.f), Scope::Device, g, d.key };
         dn.text = d.name;
         dn.enabled = d.supported;
         elements.push_back(dn);
-        Element dc { Kind::Caption, D2D1::RectF(left, y + 22.f, (single ? ddot_left : dtog_left) - 6.f, y + 38.f), Scope::Device, g, d.key };
+        Element dc { Kind::Caption, D2D1::RectF(left, y + 22.f, dtext_right, y + 38.f), Scope::Device, g, d.key };
         dc.text = line;
         dc.secondary = true;
         elements.push_back(dc);
@@ -507,7 +527,15 @@ void LightingPanel::AddGroup(float& y, Group g)
             float zdot_left = ztog_left - 32.f;
             std::wstring zcap = z.leds ? std::to_wstring(z.leds) : (z.backlight ? L"" : L"—");
             float cap_w = z.backlight ? 0.f : 44.f;
-            Element zn { Kind::Name, D2D1::RectF(zleft, y, zdot_left - cap_w - 4.f, y + zrow), Scope::Zone, g, z.key };
+            unsigned zacts = ZoneActions(d, z);
+            float zmore_left = zdot_left - cap_w - 4.f - 24.f;
+            if (zacts) {
+                Element mo { Kind::More, D2D1::RectF(zmore_left, zcy - 12.f, zmore_left + 24.f, zcy + 12.f), Scope::Zone, g, z.key };
+                mo.index = int(zacts);
+                mo.interactive = true;
+                elements.push_back(mo);
+            }
+            Element zn { Kind::Name, D2D1::RectF(zleft, y, (zacts ? zmore_left : zdot_left - cap_w) - 4.f, y + zrow), Scope::Zone, g, z.key };
             zn.text = z.name;
             zn.secondary = true; // zones in the lighter weight
             elements.push_back(zn);
@@ -568,7 +596,9 @@ float LightingPanel::Layout(float new_width)
             lamp_devices++;
     }
     if (status.devices.empty())
-        AddNotice(y, L"No lighting devices found yet. They appear here as they are found; Rescan looks again.", false);
+        AddNotice(y, L"No lighting devices found yet. They appear here as they are found; Rescan, under “Devices and "
+                     L"troubleshooting”, looks again.",
+                  false);
     if (status.openrgb_hint)
         AddNotice(y, L"Lighting here (" + status.openrgb_hint_text + L") may be reachable through OpenRGB, which isn't installed.",
                   false, Action::InstallOpenRGB, L"Install OpenRGB");
@@ -781,6 +811,10 @@ void LightingPanel::Draw(const UiContext& ui)
         case Kind::Icon:
             ui.Text(e.text, ui.fmt_icon_small, e.rect, e.on ? c.accent : (e.secondary ? c.text_secondary : c.text));
             break;
+        case Kind::More:
+            ui.ButtonBack(e.rect, hot, down);
+            ui.Text(glyph_more, ui.fmt_icon_small, e.rect, c.text_secondary);
+            break;
         case Kind::Chevron:
             ui.ButtonBack(e.rect, hot, down);
             ui.Text(e.on ? glyph_chevron_down : glyph_chevron_right, ui.fmt_icon_small, e.rect, c.text_secondary);
@@ -987,6 +1021,8 @@ std::wstring LightingPanel::TipAt(float x, float y) const
         return L"Any colour";
     case Kind::Saturation:
         return L"From white to the full colour";
+    case Kind::More:
+        return L"Identify it, set its number of LEDs, or split it into parts";
     case Kind::Chevron:
         return e.on ? L"Hide this group's devices" : L"Show this group's devices";
     case Kind::Toggle:
@@ -1112,12 +1148,30 @@ void LightingPanel::SlotMenu(const Element& slot)
         SetSlot(e.index, std::nullopt);
 }
 
+void LightingPanel::ZoneMenu(const Element& more)
+{
+    Element e = more; // (the menu runs a message loop: the elements may be laid out anew meanwhile)
+    if (e.kind != Kind::More || !callbacks.zone_menu)
+        return;
+    int choice = callbacks.zone_menu(e.rect.left, e.rect.bottom + 2.f, unsigned(e.index));
+    if (choice == 1)
+        engine.Identify(e.key);
+    else if ((choice == 2 || choice == 3) && callbacks.zone_setup)
+        callbacks.zone_setup(e.key, choice == 3);
+    Changed(false);
+}
+
 bool LightingPanel::RButtonUp(float x, float y)
 {
     int hit = HitTest(x, y);
-    if (hit < 0 || elements[hit].kind != Kind::CustomSlot || !elements[hit].enabled)
+    if (hit < 0 || !elements[hit].enabled)
         return false;
-    SlotMenu(elements[hit]);
+    if (elements[hit].kind == Kind::CustomSlot)
+        SlotMenu(elements[hit]);
+    else if (elements[hit].kind == Kind::More)
+        ZoneMenu(elements[hit]);
+    else
+        return false;
     return true;
 }
 
@@ -1212,6 +1266,9 @@ void LightingPanel::Activate(const Element& e)
             }
             Changed(true);
         }
+        break;
+    case Kind::More:
+        ZoneMenu(e);
         break;
     case Kind::Chevron:
         expanded[int(e.group)] = !expanded[int(e.group)];
@@ -1440,9 +1497,14 @@ void LightingPanel::KeyActivate(int index)
 bool LightingPanel::KeyMenu(int index)
 {
     auto list = Focusable();
-    if (index < 0 || index >= int(list.size()) || elements[list[index]].kind != Kind::CustomSlot)
+    if (index < 0 || index >= int(list.size()))
         return false;
-    SlotMenu(elements[list[index]]);
+    if (elements[list[index]].kind == Kind::CustomSlot)
+        SlotMenu(elements[list[index]]);
+    else if (elements[list[index]].kind == Kind::More)
+        ZoneMenu(elements[list[index]]);
+    else
+        return false;
     return true;
 }
 

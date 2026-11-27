@@ -33,6 +33,12 @@ public:
         /// A saved-colour slot was right-clicked: show its menu below this point (panel
         /// coordinates) and return 1 (save the current colour in it), 2 (empty it) or 0
         std::function<int(float x, float y, bool filled)> slot_menu;
+        /// A zone's "more" button: show its menu below this point and return what was chosen:
+        /// 1 identify, 2 the number of LEDs, 3 split into parts, 0 nothing. `actions` says
+        /// which of them the zone has (bit 0, 1, 2).
+        std::function<int(float x, float y, unsigned actions)> zone_menu;
+        /// Open the devices window at this zone (its LED count, or its Split dialog)
+        std::function<void(const std::string& zone_key, bool split)> zone_setup;
     };
 
     LightingPanel(lighting::Engine& engine, Callbacks callbacks);
@@ -90,6 +96,7 @@ private:
         ColorDot,
         Swatch,
         CustomSlot, ///< a colour the user saved, or an empty slot for one
+        More,       ///< a zone's "…": identify, LED count, split (index: which it has)
         Hue,
         Saturation, ///< the colour from white to its full form
         Effect,
@@ -207,6 +214,7 @@ private:
     void UseBase(const Element& e, uint32_t color);
     void SetSlot(int slot, std::optional<uint32_t> color);
     void SlotMenu(const Element& e);
+    void ZoneMenu(const Element& e);
     void Activate(const Element& e);
     void Step(const Element& e, int delta);
     void Changed(bool relayout);
