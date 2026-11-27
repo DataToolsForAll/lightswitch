@@ -77,7 +77,7 @@ add_executable(Lightswitch
                lighting/RazerChroma.cpp)
 # The resource compiler's output depends on the icon files too (a new icon alone rebuilds it)
 set_source_files_properties(Resources.rc PROPERTIES OBJECT_DEPENDS
-    "${CMAKE_CURRENT_SOURCE_DIR}/icons/app.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-on-dark.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-on-light.ico")
+    "${CMAKE_CURRENT_SOURCE_DIR}/icons/app.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-on-dark.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-on-light.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-off-dark.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-off-light.ico")
 target_compile_definitions(Lightswitch PRIVATE UNICODE _UNICODE)
 target_include_directories(Lightswitch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 lightswitch_version_info(Lightswitch "Lightswitch: HDR, brightness and lighting from the notification area" "Lightswitch.exe")

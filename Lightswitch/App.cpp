@@ -151,6 +151,7 @@ Controller::Controller(HWND window_)
     // A rule that came into force while the program wasn't running
     SceneTimeCheck();
 
+    tray.SetHdrOn(hdr.Current() == hdrctl::State::On);
     tray.Show(Tooltip());
 
     // Told when the session is locked and when the displays go off, for "lights out"
@@ -230,6 +231,7 @@ bool Controller::ToggleHdr(bool by_user)
 void Controller::HdrChanged()
 {
     RefreshTooltip();
+    tray.SetHdrOn(hdr.Current() == hdrctl::State::On);
     if (flyout)
         flyout->SetHdrState(hdr.Current(), hdr.Switching());
     if (brightness)

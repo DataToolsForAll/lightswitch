@@ -91,7 +91,9 @@ void Tray::LoadGlyph()
     int width = GetSystemMetricsForDpi(SM_CXSMICON, glyph_dpi);
     int height = GetSystemMetricsForDpi(SM_CYSMICON, glyph_dpi);
     HICON fresh = nullptr;
-    LoadIconWithScaleDown(g_module, MAKEINTRESOURCEW(light_glyph ? ICO_TRAY_ON_DARK : ICO_TRAY_ON_LIGHT), width, height, &fresh);
+    int which = hdr_on ? (light_glyph ? ICO_TRAY_HDR_ON_DARK : ICO_TRAY_HDR_ON_LIGHT)
+                       : (light_glyph ? ICO_TRAY_HDR_OFF_DARK : ICO_TRAY_HDR_OFF_LIGHT);
+    LoadIconWithScaleDown(g_module, MAKEINTRESOURCEW(which), width, height, &fresh);
     if (glyph)
         DestroyIcon(glyph); // the shell keeps its own copy of whatever it was given
     glyph = fresh;
@@ -185,6 +187,20 @@ void Tray::ReturnFocus()
         return;
     NOTIFYICONDATAW data = Base();
     Send(NIM_SETFOCUS, data);
+}
+
+void Tray::SetHdrOn(bool on)
+{
+    if (on == hdr_on)
+        return;
+    hdr_on = on;
+    LoadGlyph();
+    if (shown) {
+        NOTIFYICONDATAW data = Base();
+        data.uFlags |= NIF_ICON;
+        data.hIcon = glyph;
+        Send(NIM_MODIFY, data);
+    }
 }
 
 void Tray::FollowTaskbarLook()

@@ -48,6 +48,8 @@ public:
     /// Gives the keyboard focus back to the icon (after a keyboard user closed the flyout)
     void ReturnFocus();
 
+    /// The icon says whether HDR is on (the yellow sun) or not (the same sun in grey)
+    void SetHdrOn(bool on);
     /// The taskbar's colours or settings changed: picks the matching glyph and menu colours
     void FollowTaskbarLook();
     /// The display layout changed: loads the glyph again if the taskbar's DPI is new
@@ -82,6 +84,7 @@ private:
     std::wstring tip;
     HICON glyph = nullptr;
     bool light_glyph = true;
+    bool hdr_on = false;
     UINT glyph_dpi = 0;
 
     void LoadGlyph();

@@ -10,8 +10,10 @@
 #include "ResourceIds.h"
 
 ICO_PROGRAM        ICON "icons/app.ico"
-ICO_TRAY_ON_DARK   ICON "icons/tray-on-dark.ico"
-ICO_TRAY_ON_LIGHT  ICON "icons/tray-on-light.ico"
+ICO_TRAY_HDR_ON_DARK   ICON "icons/tray-hdr-on-dark.ico"
+ICO_TRAY_HDR_ON_LIGHT  ICON "icons/tray-hdr-on-light.ico"
+ICO_TRAY_HDR_OFF_DARK  ICON "icons/tray-hdr-off-dark.ico"
+ICO_TRAY_HDR_OFF_LIGHT ICON "icons/tray-hdr-off-light.ico"
 
 MENU_TRAY MENU
 BEGIN

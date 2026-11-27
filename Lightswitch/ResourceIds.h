@@ -8,8 +8,11 @@
 
 // Icons. The program icon has the lowest number: Explorer shows that one for the executable.
 #define ICO_PROGRAM                   1
-#define ICO_TRAY_ON_DARK              2 /* light glyph, for a dark or coloured taskbar */
-#define ICO_TRAY_ON_LIGHT             3 /* dark glyph, for a light taskbar */
+// The notification icon says whether HDR is on: the yellow sun, or the same sun in grey
+#define ICO_TRAY_HDR_ON_DARK          2 /* light glyph, for a dark or coloured taskbar */
+#define ICO_TRAY_HDR_ON_LIGHT         3 /* dark glyph, for a light taskbar */
+#define ICO_TRAY_HDR_OFF_DARK         4
+#define ICO_TRAY_HDR_OFF_LIGHT        5
 
 // The notification icon's menu (its first popup is the menu that is shown)
 #define MENU_TRAY                     20
