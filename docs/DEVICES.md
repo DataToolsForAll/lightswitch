@@ -283,12 +283,15 @@ The report has these parts, top to bottom:
    - For each zone: its group, LED count, layout and switch.
 6. **Sensor helper (Memory temperatures and CPU fan):** whether `lsw-sensors.exe` is there
    (installed version only), whether Memory temperatures and CPU fan are on, what its last
-   memory reading said, and its fan reading: the mainboard's sensor chip id and port, each fan
-   header's speed and which one is the CPU fan, or why there is none. The CPU fan is read on
+   memory reading said, and its mainboard reading: the sensor chip id and port, each fan header's
+   speed and control value (percent), which one is the CPU fan and which the pump header, each
+   temperature input and which is the CPU's, or why there is none. The mainboard is read on
    boards with an ITE Super I/O chip (IT8613E, IT8620E, IT8625E, IT8628E, IT8631E, IT8638E,
    IT8686E, IT8688E, IT8689E, IT8696E, IT8721F, IT8728F, IT8771E, IT8772E), with PawnIO and
-   OpenRGB's `LpcIO.bin` installed; on other boards it needs LibreHardwareMonitor or Open Hardware
-   Monitor running.
+   OpenRGB's `LpcIO.bin` installed; the CPU input and the pump header are known only for the boards
+   in LibreHardwareMonitor's table of those chips. On other boards the CPU fan needs
+   LibreHardwareMonitor or Open Hardware Monitor running, and the CPU temperature one of those or
+   MSI Afterburner.
 7. **The end of Lightswitch's log.**
 
 Every line of the report, the log's lines included, goes through one filter before it is

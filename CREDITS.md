@@ -27,7 +27,8 @@ No code was copied from these. They document how the hardware or software talks.
 | [OpenRazer](https://github.com/openrazer/openrazer) | The Razer USB report layout, its checksum, the command classes and identifiers. | GPL-2.0-or-later |
 | [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) | Its network protocol (the SDK documentation), which Lightswitch speaks to a running OpenRGB, and its Razer and Alienware controllers. | GPL-2.0-or-later |
 | [lian-li-linux](https://github.com/sgtaziz/lian-li-linux) by sgtaziz | The Lian Li Universal Screen's LCD and LED ring commands. | MIT |
-| [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) | How the sensor helper finds an ITE Super I/O chip and reads its fan tachometers: chip ids, the configuration key and exit, the environment controller's port, the tachometer registers and the RPM formula, the ISA bus mutex, and which header is the CPU fan. | MPL-2.0 |
+| [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) | How the sensor helper finds an ITE Super I/O chip and reads its fan tachometers: chip ids, the configuration key and exit, the environment controller's port, the tachometer registers and the RPM formula, the fan control and temperature registers, the ISA bus mutex, and its table of which header and input is what on each board. | MPL-2.0 |
+| [Linux's it87 driver](https://github.com/torvalds/linux/blob/master/drivers/hwmon/it87.c) | The same ITE registers, as a second source, and how the chip says what feeds each temperature input. | GPL-2.0 |
 | [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) by namazso | The ioctls of the SMBus and LPC modules (`SmbusPIIX4`, `LpcIO`) the sensor helper calls. | LGPL-2.1-or-later |
 | Microsoft's HID Usage Tables | The LampArray usages behind Windows Dynamic Lighting. | Public specification |
 

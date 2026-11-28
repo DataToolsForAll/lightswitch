@@ -5,12 +5,14 @@
  * common/MemorySensors.h), and nothing else:
  *   - the DDR5 memory modules' temperature sensors (SPD5118 hubs on the SMBus, through PawnIO with
  *     the SMBus module OpenRGB ships, SmbusPIIX4.bin);
- *   - the fan speeds counted by the mainboard's ITE Super I/O chip at port 0x2E, among them the
- *     CPU fan's (through PawnIO with the LPC module, LpcIO.bin, also shipped by OpenRGB). Finding
- *     the chip reads its identification and setup registers; after that only its tachometers are
- *     read. No fan control, PWM or configuration value is ever written: finding the chip writes
- *     only what finding it takes, as LibreHardwareMonitor does (its configuration key and exit,
- *     the logical device select, and register indexes), and the device select is put back.
+ *   - the mainboard's ITE Super I/O chip at port 0x2E (through PawnIO with the LPC module,
+ *     LpcIO.bin, also shipped by OpenRGB): its fan tachometers, the current value of its fan
+ *     controls (each fan's PWM duty, as a percentage) and its temperature inputs, the CPU's among
+ *     them. Finding the chip reads its identification and setup registers; after that only those
+ *     readings are read. No fan control, PWM or configuration value is ever written: reading a
+ *     control's value is a read like any other, and finding the chip writes only what finding it
+ *     takes, as LibreHardwareMonitor does (its configuration key and exit, the logical device
+ *     select, and register indexes), and the device select is put back.
  * Each holds the bus mutex the other monitoring programs use (SMBus and ISA bus), and either
  * works without the other.
  *
@@ -488,16 +490,67 @@ struct ItePart
 {
     uint16_t id;
     uint8_t fans;
-    bool alt_sixth; ///< the sixth tachometer is at 0x93/0x94 rather than 0x4C/0x4D
+    bool alt_regs;  ///< IT8625E: the sixth tachometer at 0x93/0x94 rather than 0x4C/0x4D, and the
+                    ///< fan controls at 0x15, 0x16, 0x17, 0x1E, 0x1F, 0x92
+    uint8_t controls;
+    bool duty_regs; ///< 8-bit duty registers (0x63...); else the 7-bit value in the control register
+    uint8_t temps;
 };
+// Per chip, LibreHardwareMonitor's IT87XX.cs constructor: Fans, Controls and Temperatures arrays,
+// _hasExtReg (the duty registers), _hasAlt6thFanReg and FAN_PWM_CTRL_REG
 constexpr ItePart kIteParts[] = {
-    { 0x8613, 5, false }, { 0x8620, 5, false }, { 0x8625, 6, true },  { 0x8628, 6, false }, { 0x8631, 2, false },
-    { 0x8638, 2, false }, { 0x8686, 6, false }, { 0x8688, 6, false }, { 0x8689, 6, false }, { 0x8696, 6, false },
-    { 0x8721, 5, false }, { 0x8728, 5, false }, { 0x8771, 5, false }, { 0x8772, 5, false },
+    { 0x8613, 5, false, 4, true, 4 },  { 0x8620, 5, false, 5, true, 3 }, { 0x8625, 6, true, 6, true, 3 },
+    { 0x8628, 6, false, 6, true, 6 },  { 0x8631, 2, false, 2, true, 2 }, { 0x8638, 2, false, 2, true, 2 },
+    { 0x8686, 6, false, 5, true, 7 },  { 0x8688, 6, false, 5, true, 6 }, { 0x8689, 6, false, 6, true, 6 },
+    { 0x8696, 6, false, 6, true, 6 },  { 0x8721, 5, false, 3, true, 3 }, { 0x8728, 5, false, 3, true, 3 },
+    { 0x8771, 5, false, 3, false, 3 }, { 0x8772, 5, false, 3, true, 3 },
 };
 // The tachometers' count registers, low byte and high byte, in LibreHardwareMonitor's order
 constexpr uint8_t kTachLow[6] = { 0x0D, 0x0E, 0x0F, 0x80, 0x82, 0x4C };
 constexpr uint8_t kTachHigh[6] = { 0x18, 0x19, 0x1A, 0x81, 0x83, 0x4D };
+// The fan controls (IT87XX.cs FAN_PWM_CTRL_REG and FAN_PWM_CTRL_EXT_REG; the same in Linux's it87.c,
+// IT87_REG_PWM, IT87_REG_PWM_8665 and IT87_REG_PWM_DUTY). Bit 7 of a control register set means
+// the chip's own automatic control runs that fan, and LibreHardwareMonitor reads no value then.
+constexpr uint8_t kControl[6] = { 0x15, 0x16, 0x17, 0x7F, 0xA7, 0xAF };
+constexpr uint8_t kControlAlt[6] = { 0x15, 0x16, 0x17, 0x1E, 0x1F, 0x92 };
+constexpr uint8_t kDuty[6] = { 0x63, 0x6B, 0x73, 0x7B, 0xA3, 0xAB };
+// The temperature inputs: 0x29 onwards, one signed byte each (IT87XX.cs TEMPERATURE_BASE_REG)
+constexpr uint8_t kTempBase = 0x29;
+
+/* Which header and which input is what, by mainboard, from LibreHardwareMonitor's board table
+ * for these chips (SuperIOHardware.cs, GetIteConfigurationsB, at its master of 2026-11-11, commit
+ * 9e2d677), matched as it matches them (Identification.cs: the maker by the start of its name, the
+ * board by its whole name, ignoring case): the input it names "CPU" (or "CPU Package"), the fan
+ * it names "CPU Fan", and the CPU's second header, the first of "CPU Optional Fan", "AIO Pump"
+ * or "Water Pump" it names (a system header that may also drive a pump, "System Fan #3 / Pump",
+ * is not the CPU's). A board missing from the table has no known CPU input and no known second
+ * header; its CPU fan is taken as the first header. On one board (B75M-D3H) the table pairs the
+ * fan controls with other headers than their own numbers, so no percentage is published there. */
+enum class Maker : uint8_t { ASUS, ECS, Gigabyte, Biostar, Shuttle };
+struct BoardEntry
+{
+    Maker maker;
+    const wchar_t* product; ///< upper case
+    int8_t cpu_temp, cpu_fan, pump;
+    bool controls_unpaired;
+};
+constexpr BoardEntry kBoards[] = {
+#include "boards.inc"
+};
+
+/// The maker as LibreHardwareMonitor's Identification.GetManufacturer tells it (upper-cased name)
+bool IsMaker(const std::wstring& name, Maker maker)
+{
+    auto starts = [&](const wchar_t* p) { return name.rfind(p, 0) == 0; };
+    switch (maker) {
+    case Maker::ASUS: return starts(L"ASUSTEK") || starts(L"ASUS ");
+    case Maker::ECS: return name == L"ECS" || starts(L"ELITEGROUP");
+    case Maker::Gigabyte: return starts(L"GIGABYTE");
+    case Maker::Biostar: return starts(L"BIOSTAR");
+    case Maker::Shuttle: return starts(L"SHUTTLE");
+    }
+    return false;
+}
 
 class Reader
 {
@@ -582,7 +635,12 @@ private:
     uint16_t chip_id = 0, ec_port = 0;
     bool fan_off[6] = {};
     uint8_t cpu_index = 0;
+    uint8_t pump_index = memsensors::no_index, cpu_temp_index = memsensors::no_index;
+    bool controls_unpaired = false;
+    uint8_t temp_enable = 0, temp_ifsel = 0;
     uint16_t rpm[memsensors::max_fans] = {};
+    uint8_t percent[memsensors::max_fans] = {};
+    int8_t temp[memsensors::max_temps] = {};
     bool fans_read = false; ///< rpm[] holds a full read of the chip found
     memsensors::FanStatus fan_status = memsensors::FanStatus::Starting;
     uint64_t fan_tick = 0;
@@ -626,9 +684,20 @@ private:
             n = memsensors::max_fans;
         fans->count = uint8_t(n);
         fans->cpu = cpu_index < n ? cpu_index : memsensors::no_cpu_fan;
-        fans->reserved0 = 0;
-        for (uint32_t i = 0; i < memsensors::max_fans; i++)
+        fans->extras = memsensors::fan_extras;
+        fans->pump = pump_index < n ? pump_index : memsensors::no_index;
+        for (uint32_t i = 0; i < memsensors::max_fans; i++) {
             fans->rpm[i] = i < n ? rpm[i] : memsensors::no_rpm;
+            fans->percent[i] = i < n ? percent[i] : memsensors::no_percent;
+        }
+        // The temperature inputs come in the same burst as the speeds, so they stand and fall with them
+        uint32_t t = n && part->temps <= memsensors::max_temps ? part->temps : 0;
+        fans->temps = uint8_t(t);
+        fans->cpu_temp = cpu_temp_index < t ? cpu_temp_index : memsensors::no_index;
+        for (uint32_t i = 0; i < memsensors::max_temps; i++)
+            fans->temp[i] = i < t ? temp[i] : memsensors::no_temp;
+        fans->temp_enable = temp_enable;
+        fans->temp_ifsel = temp_ifsel;
         memset(fans->reserved, 0, sizeof(fans->reserved));
         MemoryBarrier();
         InterlockedIncrement(seq); // even
@@ -938,6 +1007,14 @@ private:
         unsigned vendor = 0, config = 0, modes = 0;
         ok = ok && ControllerIn(0x58, vendor) && (vendor == 0x90 || vendor == 0x7F) && ControllerIn(0x00, config) && (config & 0x10)
             && ControllerIn(0x0C, modes);
+        /* Which kind of sensor feeds each temperature input, for the log: register 0x51 (thermal
+         * diode, thermistor, or which input takes PECI / AMD SB-TSI) and register 0x0A (PECI or
+         * SB-TSI), as Linux's it87 driver reads them (get_temp_type). Read once; nothing hangs on them. */
+        unsigned enable = 0, ifsel = 0;
+        if (ok && ControllerIn(0x51, enable) && ControllerIn(0x0A, ifsel)) {
+            temp_enable = uint8_t(enable);
+            temp_ifsel = uint8_t(ifsel);
+        }
         bus.Release();
         if (!ok) {
             GiveUp(memsensors::FanStatus::NoController);
@@ -952,15 +1029,43 @@ private:
         }
         if (part->fans >= 6)
             fan_off[5] = !(modes & 0x04);
-        /* The CPU fan header is the first tachometer on every ITE board LibreHardwareMonitor names
-         * (the X870E AORUS PRO ICE's "CPU Fan" among them), except two where it is the second */
+        /* Which header and input is what (kBoards). The CPU fan header is the first tachometer on
+         * every ITE board LibreHardwareMonitor names but two, so a board missing from the table
+         * gets that; its CPU input and second CPU header stay unknown. */
         std::wstring maker = BoardName(L"BaseBoardManufacturer"), board = BoardName(L"BaseBoardProduct");
-        cpu_index = (maker.rfind(L"BIOSTAR", 0) == 0 && board == L"B660GTN") || (maker.rfind(L"SHUTTLE", 0) == 0 && board == L"FH67") ? 1 : 0;
+        cpu_index = 0;
+        pump_index = cpu_temp_index = memsensors::no_index;
+        controls_unpaired = false;
+        for (const BoardEntry& e : kBoards)
+            if (!board.empty() && board == e.product && IsMaker(maker, e.maker)) {
+                cpu_index = uint8_t(e.cpu_fan);
+                pump_index = e.pump >= 0 ? uint8_t(e.pump) : memsensors::no_index;
+                cpu_temp_index = e.cpu_temp >= 0 ? uint8_t(e.cpu_temp) : memsensors::no_index;
+                controls_unpaired = e.controls_unpaired;
+                break;
+            }
         chip_found = true;
         fans_read = false; // nothing is published as a speed before the first full read
     }
 
-    /// Every tachometer of the chip found (holding the ISA bus mutex): reads only
+    /// A fan control's current value in percent, or no_percent: what LibreHardwareMonitor's
+    /// IT87XX.Update reads for its Controls. Reads only.
+    uint8_t ControlPercent(uint32_t i)
+    {
+        unsigned control = 0, duty = 0;
+        if (!ControllerIn(part->alt_regs ? kControlAlt[i] : kControl[i], control))
+            return memsensors::no_percent;
+        if (control & 0x80)
+            return memsensors::no_percent; // the chip's own automatic control: no value to read
+        if (!part->duty_regs)
+            return uint8_t(((control & 0x7F) * 100 + 63) / 127); // 7-bit value, rounded
+        if (!ControllerIn(kDuty[i], duty))
+            return memsensors::no_percent;
+        return uint8_t((duty * 100 + 127) / 255); // 8-bit duty, rounded
+    }
+
+    /// Every tachometer of the chip found, the fan controls' values and the temperature inputs
+    /// (holding the ISA bus mutex): reads only
     void ReadFans()
     {
         IsaBurst bus(isa_mutex, 50);
@@ -970,11 +1075,12 @@ private:
         }
         for (uint32_t i = 0; i < memsensors::max_fans; i++) {
             rpm[i] = memsensors::no_rpm;
+            percent[i] = memsensors::no_percent;
             if (i >= part->fans || fan_off[i])
                 continue;
             unsigned lo = 0, hi = 0;
-            uint8_t low_reg = i == 5 && part->alt_sixth ? 0x93 : kTachLow[i];
-            uint8_t high_reg = i == 5 && part->alt_sixth ? 0x94 : kTachHigh[i];
+            uint8_t low_reg = i == 5 && part->alt_regs ? 0x93 : kTachLow[i];
+            uint8_t high_reg = i == 5 && part->alt_regs ? 0x94 : kTachHigh[i];
             if (!ControllerIn(low_reg, lo) || !ControllerIn(high_reg, hi))
                 continue;
             // LibreHardwareMonitor's formula: 1.35 MHz over twice the count; all ones is a stopped
@@ -984,6 +1090,19 @@ private:
                 rpm[i] = 0;
             else if (count > 0x3F)
                 rpm[i] = uint16_t((1350000u + count) / (2u * count));
+            // Its control, numbered as the tachometer is (as the board table pairs them)
+            if (i < part->controls && !controls_unpaired)
+                percent[i] = ControlPercent(i);
+        }
+        // Each input a signed byte in degrees; above 0 and below 127 counts (IT87XX.Update)
+        for (uint32_t i = 0; i < memsensors::max_temps; i++) {
+            temp[i] = memsensors::no_temp;
+            unsigned v = 0;
+            if (i < part->temps && ControllerIn(kTempBase + i, v)) {
+                int t = int8_t(uint8_t(v));
+                if (t >= memsensors::min_temp && t <= memsensors::max_temp)
+                    temp[i] = int8_t(t);
+            }
         }
         bus.Release();
         fans_read = true;

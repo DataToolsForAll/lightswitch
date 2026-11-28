@@ -48,6 +48,7 @@ struct GpuStats
     int memory_mhz = -1;      ///< current memory clock
     bool memory_is_data_rate = true; ///< memory_mhz is the effective rate (NVAPI), not the clock (AMD)
     int fan_rpm = -1;         ///< the fastest of the card's fans, turns a minute (0: standing still)
+    int fan_percent = -1;     ///< the highest of the card's fan control values, percent of full speed
 };
 bool GetGpuStats(GpuStats& out);
 

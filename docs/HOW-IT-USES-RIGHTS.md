@@ -11,8 +11,9 @@ to. To report a security problem, see [SECURITY.md](../SECURITY.md).
   `Lightswitch.exe` with "Run as administrator", it starts itself again as you and leaves.
 - The only feature that needs administrator rights is **Memory temperatures and CPU fan**. It is
   not done by the tray program but by a small separate helper, `lsw-sensors.exe`, which only
-  reads the memory modules' temperature sensors and the fan speeds counted by the mainboard's
-  ITE sensor chip, and publishes the numbers. It never sets a fan's speed. It is off by default,
+  reads the memory modules' temperature sensors and, from the mainboard's ITE sensor chip, the fan
+  speeds, the fans' control values and the temperature inputs (the CPU's among them), and
+  publishes the numbers. It never sets a fan's speed. It is off by default,
   is only in the installed version, and asks for rights once (one UAC prompt) when you switch it
   on or off.
 - Lightswitch makes no internet connections. It connects only to OpenRGB on this PC
@@ -36,7 +37,7 @@ the kind.
 |---|---|---|
 | `Lightswitch.exe` | Yours, always | HDR, brightness, lighting, the stats page, hotkeys, HDR for programs, lights out and the settings file need no more |
 | `lsw.exe` | Yours | Switching HDR needs no more |
-| `lsw-sensors.exe run` | SYSTEM, started by the scheduled task "Lightswitch memory sensors" | Reading the memory modules' sensors and the mainboard's fan tachometers goes through PawnIO, which accepts only administrators |
+| `lsw-sensors.exe run` | SYSTEM, started by the scheduled task "Lightswitch memory sensors" | Reading the memory modules' sensors and the mainboard's sensor chip goes through PawnIO, which accepts only administrators |
 | `lsw-sensors.exe install` / `uninstall` | Administrator, one UAC prompt, when you tick or untick **Memory temperatures and CPU fan** | Creating or deleting a machine-wide scheduled task needs it |
 | The installer and the uninstaller | Administrator (one UAC prompt) | They write to Program Files and to the machine's list of installed programs |
 | "Restart OpenRGB", when OpenRGB runs as a Windows service | Administrator, one UAC prompt each time you press it | Stopping and starting a service needs it |
@@ -49,14 +50,26 @@ OpenRGB ships:
 
 - The DDR5 memory modules carry temperature sensors on the SMBus, read with the SMBus module for
   AMD chipsets (`SmbusPIIX4.bin`).
-- The CPU fan is plugged into the mainboard, whose sensor chip (the "Super I/O") counts every fan
-  header's turns. On boards with an ITE chip (most Gigabyte boards, and others) the helper reads
-  those counters with the LPC module (`LpcIO.bin`), the same file LibreHardwareMonitor ships. The
-  ITE chips it reads are IT8613E, IT8620E, IT8625E, IT8628E, IT8631E, IT8638E, IT8686E, IT8688E,
-  IT8689E, IT8696E, IT8721F, IT8728F, IT8771E and IT8772E, as the mainboard's first chip at port
-  0x2E. The first fan header of that chip is taken as the CPU fan, as LibreHardwareMonitor names it
-  (on the Biostar B660GTN and the Shuttle FH67, the second). Boards with a Nuvoton, Fintek or other
-  chip still need LibreHardwareMonitor or Open Hardware Monitor running for the CPU fan.
+- The CPU fan, the pump and the CPU's temperature sensor are wired to the mainboard, whose sensor
+  chip (the "Super I/O") counts every fan header's turns, drives each header's fan control (its
+  PWM duty) and reads several temperature inputs. On boards with an ITE chip (most Gigabyte
+  boards, and others) the helper reads all three with the LPC module (`LpcIO.bin`), the same file
+  LibreHardwareMonitor ships. The ITE chips it reads are IT8613E, IT8620E, IT8625E, IT8628E,
+  IT8631E, IT8638E, IT8686E, IT8688E, IT8689E, IT8696E, IT8721F, IT8728F, IT8771E and IT8772E, as
+  the mainboard's first chip at port 0x2E.
+- Which header is the CPU fan, which is the CPU's second header (CPU_OPT, where an AIO pump
+  usually sits) and which temperature input is the CPU's comes from LibreHardwareMonitor's table
+  of boards with these chips, matched by the maker and board name the BIOS reports. On a board
+  in that table (the X870E AORUS PRO ICE among them: CPU fan on the first header, the second CPU
+  header on the fifth, the CPU on the third input) all three are known. On a board that isn't,
+  the first header is taken as the CPU fan, and there is no pump header and no CPU temperature
+  from the helper.
+- A fan's control value is shown only while software (FanControl, say) or a fixed setting runs
+  that fan: while the board's own automatic curve runs it, the chip's register holds no value to
+  read, and LibreHardwareMonitor shows none either.
+- Boards with a Nuvoton, Fintek or other chip still need LibreHardwareMonitor or Open Hardware
+  Monitor running for the CPU fan and the CPU temperature (MSI Afterburner also gives the CPU
+  temperature).
 
 **Switching it on.** Tick **Memory temperatures and CPU fan** in the menu. Lightswitch first checks that
 `lsw-sensors.exe` and every folder above it can be changed by administrators only (see "The
@@ -71,7 +84,7 @@ else on the command line. The helper checks the same again and then:
   the System32 folder as its working folder;
 - writes `HKLM\SOFTWARE\Lightswitch`, `MemorySensors` = 1 (only administrators can write there;
   the tray reads it to show the tick);
-- starts the task at once, so the temperatures appear within a few seconds.
+- starts the task at once, so the readings appear within a few seconds.
 
 **Switching it off.** Untick it. One UAC prompt for `lsw-sensors.exe uninstall`, which stops the
 task, waits up to five seconds for the helper to end, deletes the task and deletes the HKLM value.
@@ -91,7 +104,8 @@ a module missing). Every five seconds it:
   (`Global\Access_SMBUS.HTP.Method`), reads each memory module's temperature and lets go;
 - takes the ISA bus lock that LibreHardwareMonitor, FanControl and PawnIO's LPC module use for
   the sensor chip (`Global\Access_ISABUS.HTP.Method`, waiting at most 50 ms and skipping the round
-  when another program holds it), reads the chip's fan counters and lets go;
+  when another program holds it), reads the chip's fan counters, its fan controls' values and its
+  temperature inputs, and lets go;
 - publishes the numbers.
 
 An abandoned lock counts as taken; it always releases a lock; it never touches a bus without
@@ -100,10 +114,11 @@ its lock.
 Finding the sensor chip, once after each start, writes only what finding it takes, as
 LibreHardwareMonitor does it: the chip's configuration key to port 0x2E, its logical-device
 select (which the helper puts back as it found it), the configuration exit, and register numbers
-to the chip's index port. The fan speeds are then read: a register number written to the
-environment controller's index port and the value read from its data port. No fan control,
-PWM or configuration value is ever written, so the helper cannot change any fan's speed or
-how FanControl or the BIOS controls it. An ITE chip not in the list is only taken out of
+to the chip's index port. The readings are then read: a register number written to the
+environment controller's index port and the value read from its data port, for each fan
+counter, each fan control (whose value is read, never written) and each temperature input. No
+fan control, PWM or configuration value is ever written, so the helper cannot change any fan's
+speed or how FanControl or the BIOS controls it. An ITE chip not in the list is only taken out of
 configuration mode again, as LibreHardwareMonitor does. Another maker's chip that answered with
 its id gets one byte more, 0xAA, the configuration exit of SMSC/Microchip, Winbond, Nuvoton and
 Fintek chips: the 0x55 bytes of ITE's key are SMSC's enter key, so such a chip may have been put
@@ -111,7 +126,7 @@ into configuration mode, and LibreHardwareMonitor's own detection ends with the 
 Neither is asked again until the helper starts again (the next start of Windows, or switching
 the setting off and on). The
 mainboard's maker and model are read from `HKLM\HARDWARE\DESCRIPTION\System\BIOS` (written by
-Windows at start-up) to pick the CPU fan header on the two boards named above.
+Windows at start-up) to find the board in the table above.
 
 **What the helper does not do.** It reads nothing from any user's registry or environment and no
 file from a folder users can write to. It takes no input: its command line is one of three fixed
@@ -131,10 +146,14 @@ old copy is gone, destroys the old namespace and makes a new one.
 Signed-in users may only look names up in the namespace, and the section can be written by
 SYSTEM and Administrators and only read by signed-in users. The block holds a version, the number of modules,
 each module's temperature in tenths of a degree, the time of the reading and a status; then the
-sensor chip's id and port, each fan header's speed, which of them is the CPU fan, their own time
-and a status. The first 64 bytes are laid out as the first helper wrote them, so an older
+sensor chip's id and port, each fan header's speed and control value, which of them is the CPU
+fan and which the pump header, each temperature input and which is the CPU's, their own time and
+a status. The first 64 bytes are laid out as the first helper wrote them, so an older
 Lightswitch reads its memory temperatures as before and sees no fan block, and a newer
 Lightswitch next to an older helper finds no fan block and shows no fan speed from it. The
+control values and temperatures came later than the speeds and are marked as present: a
+Lightswitch that knows only the speeds reads those as before, and a newer one next to a helper
+that wrote only the speeds has no control values or temperatures from it. The
 layout is in [`common/MemorySensors.h`](../common/MemorySensors.h). The tray program treats it as
 untrusted: it checks that the section belongs to SYSTEM or Administrators and checks every field
 (version, size, count, value ranges, age) before it shows a number.
@@ -142,7 +161,8 @@ untrusted: it checks that the section belongs to SYSTEM or Administrators and ch
 **Without it.** The portable version has no helper: its menu item is greyed out and says so.
 Without PawnIO, or on a PC whose memory has no such sensors, the stats page shows "--" for the
 memory. Without `LpcIO.bin`, or on a board without one of the ITE chips above, the CPU fan's speed
-comes from LibreHardwareMonitor or Open Hardware Monitor when one of them runs, as before.
+and control value come from LibreHardwareMonitor or Open Hardware Monitor when one of them runs,
+and the CPU temperature from MSI Afterburner or one of those.
 
 **The Universal Screen's USB recovery.** When the screen's LCD freezes or drops off USB,
 restarting the USB hub inside the screen can bring it back, but that needs administrator rights.
@@ -222,7 +242,7 @@ None of this needs administrator rights.
 | **Add a file…** (in HDR for programs) | When you pick a file | Only its file name is kept. The file is not opened |
 | **Lights out when locked or asleep** | While Lightswitch runs | Windows' notifications for this session's lock and unlock (`WTSRegisterSessionNotification`), for the displays' power state (`GUID_CONSOLE_DISPLAY_STATE`), and for sleep and resume. With the setting off, they change nothing |
 | **Heat** (a lighting effect) | Every two seconds, only while a look uses the effect | The graphics card's temperature, through the same vendor library calls as the stats page: NVIDIA's `nvapi64.dll` or AMD's `atiadlxx.dll`, both part of the graphics driver and loaded from System32 only |
-| **Stats page** (Universal Screen) | Once a second, only while the screen shows it | Load, memory and network traffic from Windows. The graphics card's load, temperature, clocks and fan speed from its driver's library (`nvapi64.dll` or `atiadlxx.dll`, System32 only). The CPU's temperature and clock, and a graphics card's fan the driver does not report, from MSI Afterburner's shared memory when Afterburner is running. The memory temperatures and the CPU fan's speed from the helper's block, when **Memory temperatures and CPU fan** is on. Temperatures and fan speeds from LibreHardwareMonitor or Open Hardware Monitor (their WMI providers) when one of them is running. All of it is read only; nothing is set, and no fan is controlled |
+| **Stats page** (Universal Screen) | Once a second, only while the screen shows it | Load, memory and network traffic from Windows. The CPU's average and fastest clock from Windows' performance counters (`% Processor Performance`, for all processors and for each, times the base clock), else from MSI Afterburner. The graphics card's load, temperature, clocks, fan speed and fan control value from its driver's library (`nvapi64.dll` or `atiadlxx.dll`, System32 only), else from Afterburner's shared memory, else from a monitoring program. The memory temperatures, and the CPU's temperature, the CPU fan's and the pump header's speed and control value, from the helper's block when **Memory temperatures and CPU fan** is on and the board's sensor chip is one it reads; where the helper has no value, the CPU temperature comes from Afterburner, then from LibreHardwareMonitor or Open Hardware Monitor (their WMI providers), and the fans' values from those two. All of it is read only; nothing is set, and no fan is controlled |
 | **Scenes by time** | Once a minute, only while there are times set | The local time |
 
 ## What it writes, and where

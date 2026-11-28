@@ -33,10 +33,26 @@
  *   80     4    status    a FanStatus value
  *   84     1    count     tachometers read, 0..8
  *   85     1    cpu       which of them is the CPU fan header, 0xFF for none
- *   86     2    reserved  zero
+ *   86     1    extras    1 when the fields marked * below are filled; 0 from a helper that wrote
+ *                         only the speeds (it left them zero)
+ *   87     1    pump*     which tachometer is the CPU's second header (CPU_OPT, where an AIO pump
+ *                         usually sits), 0xFF for none or not known
  *   88    16    rpm       8 x uint16: revolutions per minute, 0 for a stopped fan, 0xFFFF for "no
  *                         reading" (nothing connected, or switched off); 0xFFFF from `count` on
- *  104    24    reserved  zero
+ *  104     8    percent*  8 x uint8: each tachometer's fan control value (PWM duty) in percent,
+ *                         0..100; 0xFF when not known (the board's own automatic control runs it,
+ *                         or the chip has no control for it); 0xFF from `count` on
+ *  112     8    temp*     8 x int8: the chip's temperature inputs in whole degrees Celsius, 1..126;
+ *                         -128 for "no reading"; -128 from `temps` on
+ *  120     1    temps*    temperature inputs read, 0..8
+ *  121     1    cpu_temp* which input is the CPU's, 0xFF for none or not known (an unknown board)
+ *  122     1    temp_enable*  the chip's register 0x51 as read (which input has which sensor type)
+ *  123     1    temp_ifsel*   the chip's register 0x0A as read (PECI or AMD SB-TSI)
+ *  124     4    reserved  zero
+ *
+ * Old and new side by side: a tray that knows only the speeds checks none of the bytes from 86
+ * on apart from the speeds, so it reads its speeds as before; a tray that knows the fields marked
+ * * reads them only when `extras` is 1, so beside a helper that left them zero it has none.
  *
  * The section lives in a private namespace whose boundary holds the SYSTEM SID. Windows creates
  * a namespace only for a caller whose token holds every SID of its boundary, so no one but SYSTEM
@@ -97,6 +113,15 @@ inline constexpr uint8_t no_cpu_fan = 0xFF;
 /// The fastest a tachometer can count on these chips is 1.35e6 / (2 * 64) = 10546 RPM; anything
 /// above this is not a reading
 inline constexpr uint16_t max_rpm = 20000;
+/// The fan block's fields marked * in the layout are filled (see `extras`)
+inline constexpr uint8_t fan_extras = 1;
+inline constexpr uint8_t no_percent = 0xFF;
+inline constexpr uint8_t no_index = 0xFF;
+inline constexpr uint32_t max_temps = 8;
+inline constexpr int8_t no_temp = -128;
+/// What an ITE temperature input can report and be believed (LibreHardwareMonitor's IT87XX.cs:
+/// a reading counts when it is above 0 and below 127)
+inline constexpr int8_t min_temp = 1, max_temp = 126;
 
 /// Why there is, or isn't, a fan reading (the fan block's status)
 enum class FanStatus : uint32_t
@@ -139,9 +164,16 @@ struct FanBlock
     uint32_t status;
     uint8_t count;
     uint8_t cpu;
-    uint16_t reserved0;
+    uint8_t extras;
+    uint8_t pump;
     uint16_t rpm[max_fans];
-    uint8_t reserved[24];
+    uint8_t percent[max_fans];
+    int8_t temp[max_temps];
+    uint8_t temps;
+    uint8_t cpu_temp;
+    uint8_t temp_enable;
+    uint8_t temp_ifsel;
+    uint8_t reserved[4];
 };
 /// The whole section: what the helper creates and what a new tray maps
 struct Section
@@ -155,7 +187,9 @@ static_assert(offsetof(Block, tick) == 16 && offsetof(Block, tenths) == 24 && of
                   && offsetof(Block, status) == 48 && offsetof(Block, fan_layout) == 52,
               "layout as documented");
 static_assert(sizeof(FanBlock) == 64 && offsetof(FanBlock, tick) == 8 && offsetof(FanBlock, status) == 16
-                  && offsetof(FanBlock, count) == 20 && offsetof(FanBlock, rpm) == 24,
+                  && offsetof(FanBlock, count) == 20 && offsetof(FanBlock, extras) == 22 && offsetof(FanBlock, rpm) == 24
+                  && offsetof(FanBlock, percent) == 40 && offsetof(FanBlock, temp) == 48 && offsetof(FanBlock, temps) == 56
+                  && offsetof(FanBlock, temp_ifsel) == 59 && offsetof(FanBlock, reserved) == 60,
               "fan layout as documented");
 static_assert(sizeof(Section) == 128 && offsetof(Section, fans) == 64, "the section is 128 bytes");
 
@@ -221,12 +255,36 @@ struct FanReading
     uint32_t count = 0;
     uint8_t cpu = no_cpu_fan;
     uint16_t rpm[max_fans] = {};
+    bool extras = false;         ///< the helper filled the fields below (percentages, temperatures)
+    uint8_t pump = no_index;
+    uint8_t percent[max_fans] = {};
+    uint32_t temps = 0;
+    uint8_t cpu_temp = no_index;
+    int8_t temp[max_temps] = {};
+    uint8_t temp_enable = 0, temp_ifsel = 0;
     /// The CPU fan's speed in RPM (0 when it stands still), or -1 when there is no reading
     int CpuRpm() const
     {
         if (!valid || cpu >= count || rpm[cpu] == no_rpm)
             return -1;
         return rpm[cpu];
+    }
+    /// A tachometer's fan control value in percent, or -1 when it is not known
+    int Percent(uint8_t index) const
+    {
+        if (!valid || !extras || index >= count || percent[index] == no_percent)
+            return -1;
+        return percent[index];
+    }
+    int CpuPercent() const { return Percent(cpu); }
+    int PumpPercent() const { return Percent(pump); }
+    /// The CPU's temperature input in whole degrees, or -1 when there is none (or the board is
+    /// not one whose CPU input is known)
+    int CpuTemperature() const
+    {
+        if (!valid || !extras || cpu_temp >= temps || temp[cpu_temp] == no_temp)
+            return -1;
+        return temp[cpu_temp];
     }
 };
 
@@ -236,6 +294,11 @@ struct FanReading
  * the memory block says it follows; its magic; its status a known value; the count at most 8; the
  * CPU index inside the count or "none"; its own tick not in the future and not older than
  * stale_ms; each speed either "no reading" or at most max_rpm; the entries past the count empty.
+ * Then the fields marked * in the layout, only when `extras` says they are filled (0 or 1, nothing
+ * else): the pump index inside the count or "none"; each percentage 0..100 or "not known"; the
+ * number of temperature inputs at most 8; the CPU input inside it or "none"; each temperature
+ * min_temp..max_temp or "no reading"; the entries past either count empty. Anything amiss in them
+ * makes the whole fan block invalid, as a bad speed does.
  * The memory block's tick and readings play no part: either reading works without the other.
  */
 inline FanReading ValidateFans(const Section& s, uint64_t now_tick)
@@ -258,6 +321,30 @@ inline FanReading ValidateFans(const Section& s, uint64_t now_tick)
         uint16_t v = f.rpm[i];
         if (i >= f.count ? v != no_rpm : v != no_rpm && v > max_rpm)
             return r;
+    }
+    if (f.extras > fan_extras)
+        return r;
+    if (f.extras == fan_extras) {
+        if ((f.pump != no_index && f.pump >= f.count) || f.temps > max_temps || (f.cpu_temp != no_index && f.cpu_temp >= f.temps))
+            return r;
+        for (uint32_t i = 0; i < max_fans; i++) {
+            uint8_t p = f.percent[i];
+            if (i >= f.count ? p != no_percent : p != no_percent && p > 100)
+                return r;
+        }
+        for (uint32_t i = 0; i < max_temps; i++) {
+            int8_t t = f.temp[i];
+            if (i >= f.temps ? t != no_temp : t != no_temp && (t < min_temp || t > max_temp))
+                return r;
+        }
+        r.extras = true;
+        r.pump = f.pump;
+        memcpy(r.percent, f.percent, sizeof(r.percent));
+        r.temps = f.temps;
+        r.cpu_temp = f.cpu_temp;
+        memcpy(r.temp, f.temp, sizeof(r.temp));
+        r.temp_enable = f.temp_enable;
+        r.temp_ifsel = f.temp_ifsel;
     }
     r.valid = true;
     r.status = FanStatus(f.status);

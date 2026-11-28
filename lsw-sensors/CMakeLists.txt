@@ -1,9 +1,10 @@
-# lsw-sensors: the sensor helper, memory temperatures and CPU fan (the only part that runs with administrator rights).
+# lsw-sensors: the sensor helper (the only part that runs with administrator rights).
 # Depends on nothing of the tray program: only the permission check and the block layout from
 # common/, kernel32 and advapi32. COM (for its install and uninstall verbs) is loaded at run time
 # from System32.
 add_executable(lsw-sensors
                lsw-sensors.cpp
+               boards.inc
                lsw-sensors.rc
                lsw-sensors.manifest
                ../common/MemorySensors.h)

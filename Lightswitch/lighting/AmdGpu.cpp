@@ -72,6 +72,7 @@ enum
     PMLOG_CLK_MEMCLK = 2,
     PMLOG_TEMPERATURE_EDGE = 8,
     PMLOG_FAN_RPM = 14,
+    PMLOG_FAN_PERCENTAGE = 15, // (ADL SDK adl_defines.h: ADL_PMLOG_FAN_PERCENTAGE)
     PMLOG_INFO_ACTIVITY_GFX = 19,
 };
 
@@ -180,6 +181,11 @@ bool GetGpuStats(nvddc::GpuStats& out)
             if (log->data[PMLOG_FAN_RPM].supported && log->data[PMLOG_FAN_RPM].value >= 0
                 && log->data[PMLOG_FAN_RPM].value < 20000) {
                 out.fan_rpm = log->data[PMLOG_FAN_RPM].value;
+                any = true;
+            }
+            if (log->data[PMLOG_FAN_PERCENTAGE].supported && log->data[PMLOG_FAN_PERCENTAGE].value >= 0
+                && log->data[PMLOG_FAN_PERCENTAGE].value <= 100) {
+                out.fan_percent = log->data[PMLOG_FAN_PERCENTAGE].value;
                 any = true;
             }
             if (log->data[PMLOG_INFO_ACTIVITY_GFX].supported) {

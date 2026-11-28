@@ -79,9 +79,12 @@ The first public release.
   graphics card, memory, network adapter). Load and temperature are ring gauges; a
   temperature turns amber, then red, as the part gets hot; a graph of the last minute's load
   runs along the foot of each of these tiles; and the graphics card's and the CPU's fan speed stand
-  under their temperatures where they can be read (the CPU's comes from the sensor helper on
-  boards with an ITE sensor chip when Memory temperatures and CPU fan is on, else from
-  LibreHardwareMonitor or Open Hardware Monitor when one runs). The network tile has the same
+  under their temperatures where they can be read. The CPU's temperature, its fan's and its
+  pump's speed and percentage come from the sensor helper on boards with an ITE sensor chip
+  when Memory temperatures and CPU fan is on (the temperature and the pump on the boards in
+  LibreHardwareMonitor's table of those chips), else from MSI Afterburner (the temperature) or
+  LibreHardwareMonitor / Open Hardware Monitor; the clocks, average and fastest core, from
+  Windows' own counters; the graphics card's fan percentage from its driver. The network tile has the same
   layout: rings for download and upload on a logarithmic scale whose full mark is the fastest
   speed this PC has reached, rounded up to the usual plan step; the last minute's peaks; a bar
   of today's download and upload with their totals; and the last minute's traffic at the foot.
@@ -97,7 +100,8 @@ The first public release.
 - **Never runs with administrator rights.** The tray program refuses them (started elevated,
   it starts itself again as you). The optional Memory temperatures and CPU fan come from a small
   separate helper, `lsw-sensors.exe`, that only reads the memory modules' sensors and the fan
-  counters of the mainboard's ITE sensor chip (it never sets a fan's speed); it is installed only
+  counters, fan control values and temperature inputs of the mainboard's ITE sensor chip (it
+  never sets a fan's speed); it is installed only
   by the installer, switched on and off with one UAC prompt, and started by a scheduled task.
   Before anything gets administrator rights, its file and folders are checked to be
   changeable by administrators only, from their real permissions.

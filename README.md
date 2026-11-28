@@ -66,8 +66,8 @@ Get the latest version from the [Releases page](../../releases/latest). There ar
   Files and asks for administrator rights once (a UAC prompt) to do that. It upgrades an
   earlier version in place and adds an uninstaller to Settings > Apps.
 - **`Lightswitch-0.9.0-portable.zip`**. Unzip it anywhere and run `Lightswitch.exe`. Nothing is
-  installed. Everything works except memory temperatures and the CPU fan reading, whose
-  helper comes only with the installer (see [Administrator rights](#administrator-rights)).
+  installed. Everything works except what the sensor helper reads (memory temperatures, and
+  the CPU temperature, fans and pump from the mainboard), which comes only with the installer (see [Administrator rights](#administrator-rights)).
 
 You need 64-bit Windows 10 version 1803 or newer, or Windows 11.
 
@@ -311,19 +311,25 @@ not in Lightswitch, report it [here](../../issues/new/choose).
   Lighting off for a device if you want Lightswitch to drive it.
 - English only. Screen readers see only the window title, not the controls in the flyout.
 - Memory temperatures on the stats page work only for DDR5 on AMD chipsets, with
-  [PawnIO](https://pawnio.eu) and OpenRGB installed, and only in the installed version. The
-  helper's CPU fan reading needs PawnIO and OpenRGB too, and a mainboard whose first sensor chip
-  is one of the ITE chips listed in [HOW-IT-USES-RIGHTS.md](docs/HOW-IT-USES-RIGHTS.md); on other
-  boards (Nuvoton, Fintek and the rest) the CPU fan needs LibreHardwareMonitor or Open Hardware
-  Monitor running.
+  [PawnIO](https://pawnio.eu) and OpenRGB installed, and only in the installed version.
+- On a PC whose mainboard has one of the ITE sensor chips listed in
+  [HOW-IT-USES-RIGHTS.md](docs/HOW-IT-USES-RIGHTS.md), with PawnIO and OpenRGB installed and the
+  helper on, the stats page needs no other program: the CPU's temperature, the CPU fan's and the
+  pump's speed and percentage come from the helper, the clocks from Windows and the graphics
+  card's values from its driver. The CPU temperature and the pump header are known for the boards
+  in LibreHardwareMonitor's table of those chips (most Gigabyte boards with them); on other ITE
+  boards only the CPU fan is. On boards with a Nuvoton, Fintek or other chip, the CPU temperature
+  still needs MSI Afterburner, LibreHardwareMonitor or Open Hardware Monitor running, and the CPU
+  fan and pump one of the latter two.
 
 ## Administrator rights
 
 Lightswitch never runs with administrator rights. Started with "Run as administrator", it
 starts itself again as you. Sign-in start is a plain per-user entry.
 
-- **Memory temperatures and CPU fan** shows the memory temperature and the CPU fan's speed on
-  the Universal Screen's stats page. Reading the memory sensors and the mainboard's fan counters
+- **Memory temperatures and CPU fan** shows the memory temperature, and from the mainboard's
+  sensor chip the CPU's temperature and the CPU fan's and pump's speed and percentage, on the
+  Universal Screen's stats page. Reading the memory sensors and the mainboard's sensor chip
   needs administrator rights, so it is done by a small separate helper, `lsw-sensors.exe`, that
   reads those and nothing else; it never sets a fan's speed. It is off by default and
   comes only with the installer. Ticking it in the menu shows one UAC prompt, which installs a

@@ -506,10 +506,27 @@ static void MemorySensorReport(FILE* f)
         fans.valid ? "valid" : "not valid (or stale)", unsigned(s.fans.status), unsigned(s.fans.chip), unsigned(s.fans.port),
         fans.count, fans.CpuRpm(), fans.cpu < fans.count ? fans.cpu + 1 : 0);
     for (uint32_t i = 0; i < fans.count; i++) {
+        int pct = fans.Percent(uint8_t(i));
         if (fans.rpm[i] == memsensors::no_rpm)
+            Out(f, "    #%u: no reading", i + 1);
+        else
+            Out(f, "    #%u: %u RPM", i + 1, unsigned(fans.rpm[i]));
+        if (pct >= 0)
+            Out(f, ", control %d %%", pct);
+        Out(f, "%s%s\n", i == fans.cpu ? " (CPU fan)" : "", fans.extras && i == fans.pump ? " (pump header)" : "");
+    }
+    if (!fans.extras) {
+        Out(f, "  no fan controls or temperatures (a helper from before them)\n");
+        return;
+    }
+    Out(f, "  temperature inputs: %u, CPU input %d, %d C (registers 0x51 = %02X, 0x0A = %02X)\n", fans.temps,
+        fans.cpu_temp < fans.temps ? fans.cpu_temp + 1 : 0, fans.CpuTemperature(), unsigned(fans.temp_enable),
+        unsigned(fans.temp_ifsel));
+    for (uint32_t i = 0; i < fans.temps; i++) {
+        if (fans.temp[i] == memsensors::no_temp)
             Out(f, "    #%u: no reading\n", i + 1);
         else
-            Out(f, "    #%u: %u RPM\n", i + 1, unsigned(fans.rpm[i]));
+            Out(f, "    #%u: %d C\n", i + 1, int(fans.temp[i]));
     }
 }
 

@@ -352,9 +352,14 @@ bool GetGpuStats(GpuStats& out)
         auto status = std::make_unique<FanCoolersStatus>();
         status->version = Version<FanCoolersStatus>(1);
         if (api.fan_status(gpu, status.get()) == 0)
-            for (uint32_t i = 0; i < status->count && i < 32; i++)
+            for (uint32_t i = 0; i < status->count && i < 32; i++) {
                 if (status->item[i].rpm < 20000) // (a fan that is not there can read as garbage)
                     out.fan_rpm = std::max(out.fan_rpm, int(status->item[i].rpm));
+                // Its current level in percent, what LibreHardwareMonitor shows as the card's fan
+                // control (NvidiaGpu.cs, CurrentLevel)
+                if (status->item[i].level <= 100)
+                    out.fan_percent = std::max(out.fan_percent, int(status->item[i].level));
+            }
     }
     if (out.fan_rpm < 0 && api.tach) {
         uint32_t rpm = 0;

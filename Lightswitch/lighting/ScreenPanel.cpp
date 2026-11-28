@@ -489,8 +489,8 @@ struct CpuMeter
     }
 };
 
-/// Readings from MSI Afterburner's shared memory: a common sensor program that reads the CPU die
-/// temperature and clock (nothing in Windows itself does). NaN while it isn't running.
+/// Readings from MSI Afterburner's shared memory, when it runs: a fallback for the CPU's
+/// temperature, clocks and the card's fan, after this program's own sources. NaN while it isn't running.
 struct AfterburnerReader
 {
     HANDLE mapping = nullptr;
@@ -581,6 +581,14 @@ struct AfterburnerReader
         return std::isnan(v) || v < 0.f || v > 20000.f ? -1 : int(std::lround(v));
     }
 
+    /// The graphics card's fan control value, percent ("Fan speed", for cards whose driver
+    /// library has none)
+    int GpuFanPercent()
+    {
+        float v = Value("Fan speed");
+        return std::isnan(v) || v < 0.f || v > 100.f ? -1 : int(std::lround(v));
+    }
+
     /// The fastest core right now ("CPU1 clock" ... "CPU64 clock")
     int CpuMaxClockMhz()
     {
@@ -598,12 +606,20 @@ struct AfterburnerReader
     }
 };
 
-/// CPU clock without Afterburner: base clock times the "% Processor Performance" counter
+/* CPU clocks without Afterburner and without administrator rights: the base clock times the
+ * "% Processor Performance" counter, for all processors (the average) and for each logical
+ * processor (the fastest is "Max"). Windows works that counter out from the processor's own
+ * performance counters over the interval since the last sample (here about a second), so a
+ * value is that processor's effective clock averaged over the last second while it ran, not an
+ * instantaneous reading; it can stand above the base clock (boost). One query, sampled once,
+ * holds both counters. */
 struct CpuClockMeter
 {
     HQUERY query = nullptr;
-    HCOUNTER counter = nullptr;
+    HCOUNTER counter = nullptr, per_core = nullptr;
     int base_mhz = 0;
+    int max_mhz = -1;           // from the last Mhz() call
+    std::vector<BYTE> items;    // the per-processor array's buffer, kept between calls
 
     CpuClockMeter()
     {
@@ -613,10 +629,11 @@ struct CpuClockMeter
             == ERROR_SUCCESS)
             base_mhz = int(mhz);
         if (PdhOpenQueryW(nullptr, 0, &query) == ERROR_SUCCESS) {
-            if (PdhAddEnglishCounterW(query, L"\\Processor Information(_Total)\\% Processor Performance", 0, &counter) == ERROR_SUCCESS)
-                PdhCollectQueryData(query);
-            else
+            if (PdhAddEnglishCounterW(query, L"\\Processor Information(_Total)\\% Processor Performance", 0, &counter) != ERROR_SUCCESS)
                 counter = nullptr;
+            if (PdhAddEnglishCounterW(query, L"\\Processor Information(*)\\% Processor Performance", 0, &per_core) != ERROR_SUCCESS)
+                per_core = nullptr;
+            PdhCollectQueryData(query);
         }
     }
 
@@ -626,16 +643,70 @@ struct CpuClockMeter
             PdhCloseQuery(query);
     }
 
+    /// The average over all processors in MHz, or -1; also takes the fastest one for MaxMhz()
     int Mhz()
     {
-        if (!query || !counter || !base_mhz)
+        max_mhz = -1;
+        if (!query || !base_mhz)
             return -1;
         if (PdhCollectQueryData(query) != ERROR_SUCCESS)
             return -1;
+        if (per_core) {
+            // Instances are "group,processor" ("0,7"), plus the totals "0,_Total" and "_Total"
+            DWORD bytes = 0, count = 0;
+            PDH_STATUS st = PdhGetFormattedCounterArrayW(per_core, PDH_FMT_DOUBLE, &bytes, &count, nullptr);
+            if ((st == PDH_STATUS(PDH_MORE_DATA) || st == ERROR_SUCCESS) && bytes) {
+                if (items.size() < bytes)
+                    items.resize(bytes);
+                auto* list = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(items.data());
+                if (PdhGetFormattedCounterArrayW(per_core, PDH_FMT_DOUBLE, &bytes, &count, list) == ERROR_SUCCESS) {
+                    double best = -1;
+                    for (DWORD i = 0; i < count; i++) {
+                        if (!list[i].szName || wcsstr(list[i].szName, L"_Total"))
+                            continue;
+                        if ((list[i].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA || list[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA)
+                            && list[i].FmtValue.doubleValue > best)
+                            best = list[i].FmtValue.doubleValue;
+                    }
+                    if (best > 0)
+                        max_mhz = int(std::lround(base_mhz * best / 100.0));
+                }
+            }
+        }
         PDH_FMT_COUNTERVALUE v {};
-        if (PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE, nullptr, &v) != ERROR_SUCCESS)
+        if (!counter || PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE, nullptr, &v) != ERROR_SUCCESS)
             return -1;
         return int(std::lround(base_mhz * v.doubleValue / 100.0));
+    }
+
+    /// The fastest logical processor at the last Mhz() call, in MHz, or -1
+    int MaxMhz() const { return max_mhz; }
+};
+
+/* The CPU's temperature, from the first source that has one: the sensor helper's reading of the
+ * mainboard's sensor chip (this program's own source), MSI Afterburner, then LibreHardwareMonitor
+ * or Open Hardware Monitor. The source taken is logged once, and again when it changes. */
+struct CpuTemperatureSource
+{
+    int last = -1; // 0 helper, 1 Afterburner, 2 monitoring program, 3 none
+
+    int Pick(int helper, int afterburner_value, int external_value, const wchar_t* external_name)
+    {
+        int which = helper > 0 ? 0 : afterburner_value >= 0 ? 1 : external_value >= 0 ? 2 : 3;
+        int t = which == 0 ? helper : which == 1 ? afterburner_value : which == 2 ? external_value : -1;
+        if (which != last) {
+            last = which;
+            if (which == 0)
+                hdrlog::Write("Screen: CPU temperature from the sensor helper (the mainboard's sensor chip; %d degrees)", t);
+            else if (which == 1)
+                hdrlog::Write("Screen: CPU temperature from MSI Afterburner (%d degrees)", t);
+            else if (which == 2)
+                hdrlog::Write("Screen: CPU temperature from %ls (%d degrees)",
+                              external_name && external_name[0] ? external_name : L"a monitoring program", t);
+            else
+                hdrlog::Write("Screen: CPU temperature: no source has one");
+        }
+        return t;
     }
 };
 
@@ -1099,30 +1170,61 @@ struct MemorySensorReader
         return r.HottestDegrees();
     }
 
+    /* The helper's mainboard reading (fans, fan controls, temperature inputs), copied and judged
+     * at most twice a second and logged when it changes kind; `valid` is false when there is none.
+     * The values below take it only when it is fresh, and else their `fallback`. */
+    memsensors::FanReading fans_now;
+    uint64_t fans_at = 0;
+
+    const memsensors::FanReading& Fans()
+    {
+        uint64_t now = GetTickCount64();
+        if (fans_at && now - fans_at < 500)
+            return fans_now;
+        fans_at = now;
+        fans_now = {};
+        if (!Open()) {
+            LogFans("none", [&] { return std::string("Screen: CPU fan: no sensor helper running"); });
+            return fans_now;
+        }
+        memsensors::Section s;
+        if (!Copy(s)) {
+            CloseIfStale(s, now);
+            return fans_now;
+        }
+        fans_now = memsensors::ValidateFans(s, now);
+        if (!fans_now.valid)
+            CloseIfStale(s, now);
+        LogFans(fans_now);
+        return fans_now;
+    }
+
     /* The CPU fan's speed: the helper's, when it is fresh and says something; else `fallback`
      * (the monitoring program's). A CPU fan header that reads 0 while the monitoring program has
      * a speed gives way to it too: the cooler may be wired to another header. */
     int CpuFanRpm(int fallback)
     {
-        if (!Open()) {
-            LogFans("none", [&] { return std::string("Screen: CPU fan: no sensor helper running"); });
-            return fallback;
-        }
-        memsensors::Section s;
-        if (!Copy(s)) {
-            CloseIfStale(s, GetTickCount64());
-            return fallback;
-        }
-        uint64_t now = GetTickCount64();
-        memsensors::FanReading f = memsensors::ValidateFans(s, now);
-        if (!f.valid)
-            CloseIfStale(s, now);
-        LogFans(f);
-        int rpm = f.CpuRpm();
+        int rpm = Fans().CpuRpm();
         if (rpm < 0 || (rpm == 0 && fallback > 0))
             return fallback;
         return rpm;
     }
+
+    /// The CPU fan header's and the CPU's second header's (the pump's) control value in percent,
+    /// the helper's when known, else `fallback`
+    int CpuFanPercent(int fallback)
+    {
+        int p = Fans().CpuPercent();
+        return p >= 0 ? p : fallback;
+    }
+    int PumpPercent(int fallback)
+    {
+        int p = Fans().PumpPercent();
+        return p >= 0 ? p : fallback;
+    }
+
+    /// The input the board table names the CPU's, in whole degrees, or -1
+    int CpuTemperature() { return Fans().CpuTemperature(); }
 
     template<typename Line> void LogFans(const std::string& kind, Line line)
     {
@@ -1133,11 +1235,12 @@ struct MemorySensorReader
         hdrlog::Write("%s", line().c_str());
     }
 
-    /// One line when the fan reading starts, and again whenever it changes kind (another chip,
-    /// another state); every tachometer's speed is in it, and which one is taken as the CPU fan's
+    /// One line when the reading starts, and again whenever it changes kind (another chip, another
+    /// state, another header or input taken): every tachometer's speed and control value, which
+    /// ones are the CPU fan's and the pump's, every temperature input and which is the CPU's
     void LogFans(const memsensors::FanReading& f)
     {
-        char kind[64];
+        char kind[96];
         if (!f.present) {
             LogFans("old", [] {
                 return std::string("Screen: CPU fan: the sensor helper publishes no fan speeds (a helper from before the fan "
@@ -1151,22 +1254,60 @@ struct MemorySensorReader
         }
         // A bus held by another program for a moment keeps the last speeds: not a change of kind
         memsensors::FanStatus st = f.status == memsensors::FanStatus::BusBusy && f.count ? memsensors::FanStatus::Ok : f.status;
-        snprintf(kind, sizeof(kind), "%u:%04x:%04x:%u:%u", unsigned(st), f.chip, f.port, unsigned(f.count), unsigned(f.cpu));
+        snprintf(kind, sizeof(kind), "%u:%04x:%04x:%u:%u:%u:%u:%u:%u", unsigned(st), f.chip, f.port, unsigned(f.count), unsigned(f.cpu),
+                 unsigned(f.extras), unsigned(f.pump), unsigned(f.temps), unsigned(f.cpu_temp));
         LogFans(kind, [&] {
-            char buf[512];
+            std::string line;
+            char buf[256];
             if (st == memsensors::FanStatus::Ok) {
-                int n = snprintf(buf, sizeof(buf), "Screen: CPU fan from the sensor helper: ITE chip %04X at port 0x%04X, %u tachometers:",
-                                 f.chip, f.port, unsigned(f.count));
-                for (uint32_t i = 0; i < f.count && n > 0 && size_t(n) < sizeof(buf); i++)
-                    n += f.rpm[i] == memsensors::no_rpm ? snprintf(buf + n, sizeof(buf) - n, " #%u -", i + 1)
-                                                        : snprintf(buf + n, sizeof(buf) - n, " #%u %u", i + 1, unsigned(f.rpm[i]));
-                if (n > 0 && size_t(n) < sizeof(buf)) {
-                    if (f.cpu < f.count)
-                        snprintf(buf + n, sizeof(buf) - n, " RPM; the CPU fan is #%u", unsigned(f.cpu) + 1);
+                snprintf(buf, sizeof(buf), "Screen: CPU fan from the sensor helper: ITE chip %04X at port 0x%04X, %u tachometers:", f.chip,
+                         f.port, unsigned(f.count));
+                line = buf;
+                for (uint32_t i = 0; i < f.count; i++) {
+                    if (f.rpm[i] == memsensors::no_rpm)
+                        snprintf(buf, sizeof(buf), " #%u -", i + 1);
                     else
-                        snprintf(buf + n, sizeof(buf) - n, " RPM; none is taken as the CPU fan");
+                        snprintf(buf, sizeof(buf), " #%u %u", i + 1, unsigned(f.rpm[i]));
+                    line += buf;
+                    if (f.extras) {
+                        int p = f.Percent(uint8_t(i));
+                        if (p >= 0)
+                            snprintf(buf, sizeof(buf), " (%d %%)", p);
+                        line += p >= 0 ? buf : " (- %)";
+                    }
                 }
-                return std::string(buf);
+                line += " RPM; ";
+                if (f.cpu < f.count)
+                    snprintf(buf, sizeof(buf), "the CPU fan is #%u", unsigned(f.cpu) + 1);
+                else
+                    snprintf(buf, sizeof(buf), "none is taken as the CPU fan");
+                line += buf;
+                if (!f.extras) {
+                    line += " (a helper without the fan controls and temperatures)";
+                    return line;
+                }
+                if (f.pump < f.count)
+                    snprintf(buf, sizeof(buf), ", the pump header #%u", unsigned(f.pump) + 1);
+                else
+                    snprintf(buf, sizeof(buf), ", no pump header known for this board");
+                line += buf;
+                line += "; temperatures:";
+                for (uint32_t i = 0; i < f.temps; i++) {
+                    if (f.temp[i] == memsensors::no_temp)
+                        snprintf(buf, sizeof(buf), " #%u -", i + 1);
+                    else
+                        snprintf(buf, sizeof(buf), " #%u %d", i + 1, int(f.temp[i]));
+                    line += buf;
+                }
+                if (f.cpu_temp < f.temps)
+                    snprintf(buf, sizeof(buf), "; the CPU's is #%u", unsigned(f.cpu_temp) + 1);
+                else
+                    snprintf(buf, sizeof(buf), "; no CPU input known for this board");
+                line += buf;
+                // What feeds the inputs, as the chip reports it (see Linux's it87 driver, get_temp_type)
+                snprintf(buf, sizeof(buf), " (registers 0x51 = %02X, 0x0A = %02X)", unsigned(f.temp_enable), unsigned(f.temp_ifsel));
+                line += buf;
+                return line;
             }
             const char* why = "unknown";
             switch (f.status) {
@@ -1182,9 +1323,10 @@ struct MemorySensorReader
             case memsensors::FanStatus::NoController: why = "the ITE chip's environment controller didn't check out"; break;
             default: break;
             }
-            snprintf(buf, sizeof(buf), "Screen: CPU fan: no reading from the sensor helper: %s (status %u, chip id %04X, port 0x%04X)",
-                     why, unsigned(f.status), f.chip, f.port);
-            return std::string(buf);
+            snprintf(buf, sizeof(buf), "Screen: CPU fan: no reading from the sensor helper: %s (status %u, chip id %04X, port 0x%04X)", why,
+                     unsigned(f.status), f.chip, f.port);
+            line = buf;
+            return line;
         });
     }
 };
@@ -1569,6 +1711,7 @@ struct Panel::Impl
     CpuMeter cpu;
     AfterburnerReader afterburner;
     CpuClockMeter cpu_clock;
+    CpuTemperatureSource cpu_temp_source;
     std::shared_ptr<RamInfo> ram = std::make_shared<RamInfo>();
     /* The memory modules' name and speed (one WMI query, on a thread of its own) and their
      * temperatures (from the sensor helper) start with the first stats page drawn for a screen
@@ -2004,9 +2147,10 @@ struct Panel::Impl
             generic_gpu.Read(gpu);     // any vendor: name, memory, load
             amdgpu::GetGpuStats(gpu);  // Radeon: temperature, clocks, load
         }
-        int cpu_temp = afterburner.CpuTemperature();
-        if (cpu_temp < 0)
-            cpu_temp = external.CpuTemperature();
+        // The CPU's: the sensor helper's (this program's own source) when fresh, else Afterburner,
+        // else a monitoring program
+        int cpu_temp = cpu_temp_source.Pick(hardware ? memory_sensors.CpuTemperature() : -1, afterburner.CpuTemperature(),
+                                            external.CpuTemperature(), external.Source());
         if (gpu.temperature < 0)
             gpu.temperature = external.GpuTemperature();
         // Fans: the card's from its driver, else from Afterburner or a monitoring program. The
@@ -2018,7 +2162,10 @@ struct Panel::Impl
             gpu.fan_rpm = external.GpuFanRpm();
         int cpu_fan = hardware ? memory_sensors.CpuFanRpm(external.CpuFanRpm()) : external.CpuFanRpm(); // the helper reads the chip
         // Fan speeds as a share of full speed, in percent (-1: not known); filled by the sensor code
-        int cpu_fan_pct = -1, cpu_pump_pct = -1, gpu_fan_pct = -1;
+        int cpu_fan_pct = hardware ? memory_sensors.CpuFanPercent(external.CpuFanPercent()) : external.CpuFanPercent(),
+            cpu_pump_pct = hardware ? memory_sensors.PumpPercent(external.CpuPumpPercent()) : external.CpuPumpPercent(),
+            gpu_fan_pct = gpu.fan_percent >= 0 ? gpu.fan_percent
+                : afterburner.GpuFanPercent() >= 0 ? afterburner.GpuFanPercent() : external.GpuFanPercent();
         if (demo_history) {
             auto made_up = [](std::vector<float>& h, int now, float bump, float where, float width) {
                 h.clear();
@@ -2069,10 +2216,13 @@ struct Panel::Impl
         std::wstring ram_name;
         int ram_clock = -1;
         ram->Get(ram_name, ram_clock);
-        int cpu_mhz = afterburner.CpuClockMhz();
-        int cpu_max_mhz = afterburner.CpuMaxClockMhz();
+        // Clocks: Windows' own performance counters (always there, no rights needed), else Afterburner
+        int cpu_mhz = cpu_clock.Mhz();
+        int cpu_max_mhz = cpu_clock.MaxMhz();
         if (cpu_mhz < 0)
-            cpu_mhz = cpu_clock.Mhz();
+            cpu_mhz = afterburner.CpuClockMhz();
+        if (cpu_max_mhz < 0)
+            cpu_max_mhz = afterburner.CpuMaxClockMhz();
         SYSTEMTIME now;
         GetLocalTime(&now);
         // Initialised: a call that fails (a long AM/PM marker) leaves an empty string, not garbage.

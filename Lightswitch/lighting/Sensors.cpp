@@ -63,6 +63,22 @@ int CpuFanRank(const std::string& label)
     return 1000;
 }
 
+/// How likely a fan control on the mainboard's sensor chip is the CPU's second header, where an
+/// AIO pump usually sits (lower is better; 1000: not it). The same order as the sensor helper's
+/// board table: "CPU Optional Fan" (CPU_OPT) first, then "AIO Pump", then a plain pump header. A
+/// system header that may also drive a pump ("System Fan #3 / Pump") is not the CPU's.
+int PumpRank(const std::string& label)
+{
+    std::string l = LowerA(label);
+    if (l.rfind("cpu opt", 0) == 0 || l.rfind("cpu_opt", 0) == 0)
+        return 0;
+    if (l.find("aio pump") != std::string::npos)
+        return 1;
+    if (l == "water pump" || l == "w_pump" || l == "pump fan" || l == "pump")
+        return 2;
+    return 1000;
+}
+
 /// LibreHardwareMonitor / Open Hardware Monitor through their WMI namespaces
 struct MonitorWmi
 {
@@ -105,12 +121,18 @@ struct MonitorWmi
         return wmi != nullptr;
     }
 
-    bool Read(int& cpu, int& gpu, int& cpu_fan, int& gpu_fan)
+    /// Fan control values (their "Control" sensors), percent
+    struct Controls
+    {
+        int cpu_fan = -1, pump = -1, gpu = -1;
+    };
+
+    bool Read(int& cpu, int& gpu, int& cpu_fan, int& gpu_fan, Controls& controls)
     {
         if (!Connect())
             return false;
         BSTR wql = SysAllocString(L"WQL");
-        BSTR q = SysAllocString(L"SELECT Name, Value, Parent, SensorType FROM Sensor WHERE SensorType='Temperature' OR SensorType='Fan'");
+        BSTR q = SysAllocString(L"SELECT Name, Value, Parent, SensorType FROM Sensor WHERE SensorType='Temperature' OR SensorType='Fan' OR SensorType='Control'");
         IEnumWbemClassObject* e = nullptr;
         HRESULT hr = wmi->ExecQuery(wql, q, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &e);
         SysFreeString(wql);
@@ -121,7 +143,7 @@ struct MonitorWmi
             wmi = nullptr;
             return false;
         }
-        int best_cpu = 1000, best_gpu = 1000, best_cpu_fan = 1000, found = 0;
+        int best_cpu = 1000, best_gpu = 1000, best_cpu_fan = 1000, best_fan_control = 1000, best_pump = 1000, found = 0;
         IWbemClassObject* obj = nullptr;
         ULONG got = 0;
         while (e->Next(2000, 1, &obj, &got) == WBEM_S_NO_ERROR && got) {
@@ -139,7 +161,29 @@ struct MonitorWmi
                 std::wstring n = name.bstrVal;
                 std::string label(n.begin(), n.end());
                 found++;
-                if (Lower(type.bstrVal) == L"fan") {
+                std::wstring kind = Lower(type.bstrVal);
+                if (kind == L"control") {
+                    // The card's highest; on the mainboard's sensor chip the CPU fan's and the pump's,
+                    // named as their fans are (a control the board's own automatic mode runs may
+                    // be missing, or read as nothing)
+                    if (d >= 0 && d <= 100) {
+                        int v = int(std::lround(d));
+                        if (p.find(L"gpu") != std::wstring::npos) {
+                            controls.gpu = std::max(controls.gpu, v);
+                        } else if (p.find(L"lpc") != std::wstring::npos || p.find(L"motherboard") != std::wstring::npos) {
+                            int rank = CpuFanRank(label);
+                            if (rank != 2 && rank < best_fan_control) {
+                                best_fan_control = rank;
+                                controls.cpu_fan = v;
+                            }
+                            int pump = PumpRank(label);
+                            if (pump < best_pump) {
+                                best_pump = pump;
+                                controls.pump = v;
+                            }
+                        }
+                    }
+                } else if (kind == L"fan") {
                     // The card's fastest fan; the CPU's among those of the mainboard's sensor chip
                     if (d >= 0 && d < 20000) {
                         int v = int(std::lround(d));
@@ -187,6 +231,7 @@ struct External::Impl
 {
     MonitorWmi wmi;
     int cpu = -1, gpu = -1, cpu_fan = -1, gpu_fan = -1;
+    MonitorWmi::Controls controls;
     const wchar_t* source = L"";
     uint64_t next_read = 0;
     bool logged = false;
@@ -198,17 +243,20 @@ struct External::Impl
             return;
         next_read = now + 1000;
         int c = -1, g = -1, cf = -1, gf = -1;
+        MonitorWmi::Controls ctl;
         const wchar_t* src = L"";
-        if (wmi.Read(c, g, cf, gf))
+        if (wmi.Read(c, g, cf, gf, ctl))
             src = wmi.which;
+        controls = ctl;
         cpu = c;
         gpu = g;
         cpu_fan = cf;
         gpu_fan = gf;
         if (src[0] && !logged) {
             logged = true;
-            hdrlog::Write("Sensors: readings from %ls (CPU %d degrees, GPU %d; fans: CPU %d, GPU %d turns a minute)", src, c, g,
-                          cf, gf);
+            hdrlog::Write("Sensors: readings from %ls (CPU %d degrees, GPU %d; fans: CPU %d, GPU %d turns a minute; controls: "
+                          "CPU fan %d %%, pump %d %%, GPU %d %%)",
+                          src, c, g, cf, gf, ctl.cpu_fan, ctl.pump, ctl.gpu);
         }
         if (!src[0] && logged) {
             logged = false;
@@ -243,6 +291,24 @@ int External::GpuFanRpm()
 {
     impl->Refresh();
     return impl->gpu_fan;
+}
+
+int External::CpuFanPercent()
+{
+    impl->Refresh();
+    return impl->controls.cpu_fan;
+}
+
+int External::CpuPumpPercent()
+{
+    impl->Refresh();
+    return impl->controls.pump;
+}
+
+int External::GpuFanPercent()
+{
+    impl->Refresh();
+    return impl->controls.gpu;
 }
 
 const wchar_t* External::Source()

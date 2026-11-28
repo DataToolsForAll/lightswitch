@@ -7,9 +7,10 @@ administrator rights; started elevated, the tray program starts itself again as 
 one feature that needs those rights, Memory temperatures and CPU fan, is done by a separate
 helper, `lsw-sensors.exe`: installed only by the installer, off by default, started by a
 machine-wide scheduled task as SYSTEM once the user switches it on (one UAC prompt). Through
-PawnIO it reads the DDR5 modules' temperature sensors on the SMBus and the fan tachometers of an
-ITE Super I/O chip, and it writes no fan control, PWM or configuration value to the chip (only
-the configuration key, logical-device select, exit and register numbers that reading takes).
+PawnIO it reads the DDR5 modules' temperature sensors on the SMBus and, from an ITE Super I/O
+chip, the fan tachometers, the fan controls' current values and the temperature inputs; it
+writes no fan control, PWM or configuration value to the chip (only the configuration key,
+logical-device select, exit and register numbers that reading takes).
 The helper takes no input (its command line is one of three fixed words; it reads no user
 registry, environment or user-writable file), writes no files, opens no window and makes no
 network connection; it publishes the readings in a 128-byte block, in a private namespace that only SYSTEM can
