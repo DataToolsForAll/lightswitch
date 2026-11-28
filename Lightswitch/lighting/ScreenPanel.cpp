@@ -1267,8 +1267,8 @@ struct Panel::Impl
     bool stats_failed_logged = false;
     float net_scale_down = 1e5f, net_scale_up = 1e5f; // the graph halves' full scale: follows the peak up at once, down slowly
     // Load of the last minute in percent, one sample a second, newest last (the graph at the
-    // foot of the CPU and GPU tiles; memory use hardly moves, so it has none)
-    std::vector<float> cpu_hist, gpu_hist;
+    // foot of the CPU, GPU and RAM tiles; the memory's is how much of it is in use)
+    std::vector<float> cpu_hist, gpu_hist, ram_hist;
     uint64_t hist_tick = 0;
     bool demo_history = false;      // rendering to a file: a made-up minute that ends at the real reading
     bool graphics_logged = false;
@@ -1702,12 +1702,14 @@ struct Panel::Impl
             };
             made_up(cpu_hist, cpu.percent, 55.f, 0.45f, 0.10f);
             made_up(gpu_hist, gpu.utilization, 70.f, 0.55f, 0.16f);
+            made_up(ram_hist, ram_pct, 5.f, 0.3f, 0.2f);
         } else {
             // A gap (the page was off for a while) starts the minute anew
             uint64_t tick = GetTickCount64();
             if (tick - hist_tick > 5000) {
                 cpu_hist.clear();
                 gpu_hist.clear();
+                ram_hist.clear();
             }
             hist_tick = tick;
             auto sample = [](std::vector<float>& h, int v) {
@@ -1721,6 +1723,7 @@ struct Panel::Impl
             };
             sample(cpu_hist, cpu.percent);
             sample(gpu_hist, gpu.utilization);
+            sample(ram_hist, ram_pct);
         }
         // The modules' name and speed: once, on a thread of its own (WMI can take a while; the
         // thread holds the RamInfo it fills, so it may outlive this page)
@@ -1839,7 +1842,7 @@ struct Panel::Impl
               { { ghz(gpu.core_mhz), L"Core" }, { gpu.memory_is_data_rate ? gbps(gpu.memory_mhz) : mhz(gpu.memory_mhz), L"Memory" } }, vram_pct, vram_usage,
               D2D1::ColorF(0.45f, 0.88f, 0.52f), false, {}, gpu.utilization, gpu.temperature, 65.f, 72.f, 86.f, gpu.fan_rpm, &gpu_hist },
             { L"RAM", ram_name, {}, { { mts(ram_clock), L"Speed" } }, ram_pct, ram_usage, D2D1::ColorF(0.33f, 0.64f, 1.0f), false, {},
-              ram_pct, ram_temp, 45.f, 52.f, 62.f, -1, nullptr },
+              ram_pct, ram_temp, 45.f, 52.f, 62.f, -1, &ram_hist },
             { L"NET", net_name, { { NetMeter::Rate(net.up_bps), L"Up" }, { NetMeter::Rate(net.down_bps), L"Down" } }, {},
               -1, L"", D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
         };
