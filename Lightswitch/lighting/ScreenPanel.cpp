@@ -1192,38 +1192,52 @@ struct MemorySensorReader
 /// Network throughput over all live adapters, with a minute of history for the graph
 struct NetMeter
 {
-    uint64_t in_octets = 0, out_octets = 0, when = 0;
+    uint64_t when = 0;
     double down_bps = 0, up_bps = 0;   // bits per second
-    uint64_t link_bps = 0;             // fastest live adapter
+    uint64_t link_bps = 0;             // fastest link among the adapters counted
     uint64_t total_in = 0, total_out = 0; // bytes the named adapter has carried since Windows started
-    std::wstring adapter;              // its hardware name ("Realtek Gaming 2.5GbE")
+    std::wstring adapter;              // its hardware name ("Realtek Gaming 2.5GbE"), for display
+    uint64_t adapter_luid = 0;         // ...the adapter itself (two of the same model share a name)
+    uint64_t adapter_link_bps = 0;     // ...its link, for the name ("2.5GbE")
     bool wifi = false;                 // ...and whether it is a wireless one
     std::vector<float> down_hist, up_hist; // bits per second, newest last (60 entries)
+    // Each counted adapter's counters at the previous tick, by its LUID: a rate is the sum of the
+    // adapters' own gains, so an adapter that comes up (or back) adds nothing on its first tick
+    // rather than its whole counter as one second of traffic
+    std::vector<std::pair<uint64_t, std::pair<uint64_t, uint64_t>>> previous;
 
     void Tick()
     {
         MIB_IF_TABLE2* table = nullptr;
         if (GetIfTable2(&table) != NO_ERROR)
             return;
-        uint64_t in = 0, out = 0, link = 0, busiest = 0;
+        uint64_t in = 0, out = 0, link = 0, busiest = 0, busiest_speed = 0;
         bool any = false;
+        decltype(previous) seen;
         for (ULONG i = 0; i < table->NumEntries; i++) {
             const MIB_IF_ROW2& r = table->Table[i];
             if (r.OperStatus != IfOperStatusUp || r.Type == IF_TYPE_SOFTWARE_LOOPBACK || r.Type == IF_TYPE_TUNNEL
                 || !r.InterfaceAndOperStatusFlags.HardwareInterface)
                 continue;
-            in += r.InOctets;
-            out += r.OutOctets;
+            uint64_t luid = r.InterfaceLuid.Value;
+            for (const auto& p : previous)
+                if (p.first == luid && r.InOctets >= p.second.first && r.OutOctets >= p.second.second) {
+                    in += r.InOctets - p.second.first;
+                    out += r.OutOctets - p.second.second;
+                }
+            seen.push_back({ luid, { r.InOctets, r.OutOctets } });
             uint64_t speed = std::max(r.TransmitLinkSpeed, r.ReceiveLinkSpeed);
+            link = std::max(link, speed);
             // The tile is named after the adapter that has carried the most (with a cable and
             // Wi-Fi both up, the faster link is not always the one in use)
             uint64_t carried = r.InOctets + r.OutOctets;
-            if (!any || carried > busiest || (carried == busiest && speed > link)) {
+            if (!any || carried > busiest || (carried == busiest && speed > busiest_speed)) {
                 any = true;
                 busiest = carried;
-                link = speed;
+                busiest_speed = speed;
                 total_in = r.InOctets, total_out = r.OutOctets;
                 wifi = r.Type == IF_TYPE_IEEE80211;
+                adapter_luid = luid;
                 // the hardware's name, not the user's label for the connection
                 adapter = Without(r.Description, { L"(R)", L"(TM)", L" Family Controller", L" Controller" });
                 size_t hash = adapter.find(L" #");
@@ -1232,11 +1246,13 @@ struct NetMeter
             }
         }
         FreeMibTable(table);
+        previous = std::move(seen);
+        adapter_link_bps = busiest_speed;
         uint64_t now = GetTickCount64();
         if (when && now > when) {
             double s = (now - when) / 1000.0;
-            down_bps = in >= in_octets ? (in - in_octets) * 8.0 / s : 0;
-            up_bps = out >= out_octets ? (out - out_octets) * 8.0 / s : 0;
+            down_bps = in * 8.0 / s;
+            up_bps = out * 8.0 / s;
             down_hist.push_back(float(down_bps));
             up_hist.push_back(float(up_bps));
             if (down_hist.size() > 60)
@@ -1244,7 +1260,7 @@ struct NetMeter
             if (up_hist.size() > 60)
                 up_hist.erase(up_hist.begin());
         }
-        in_octets = in, out_octets = out, when = now;
+        when = now;
         link_bps = link;
     }
 
@@ -1284,24 +1300,38 @@ struct NetMeter
      * the fastest this PC has gone, held for three seconds (one odd sample from a counter can't
      * set it). And the traffic of today, since local midnight, counted from the named adapter's
      * counters: what can't be placed in today (traffic while Lightswitch was closed over
-     * midnight, a jump when the adapter changes) is left out, not guessed. */
+     * midnight, before it started in a Windows session begun on an earlier day, a jump when the
+     * adapter changes) is left out, not guessed. */
     static constexpr wchar_t kMemoryKey[] = L"Software\\Lightswitch\\Lighting\\Stats";
     double fastest_down = 0, fastest_up = 0;  // bits per second
     uint64_t today_in = 0, today_out = 0;     // bytes
     DWORD today = 0;                          // the date they belong to, yyyymmdd
     uint64_t base_in = 0, base_out = 0;       // the adapter's counters they were counted up to
+    uint64_t base_luid = 0;                   // ...that adapter
     uint64_t boot = 0;                        // ...in the Windows session started then (seconds)
-    std::wstring base_adapter;
+    std::optional<DWORD> boot_id;             // ...and Windows' number for that session
     bool placed = false, unsaved = false;
     uint64_t saved_at = 0;
 
     struct Stored // the "Today" value
     {
         uint32_t version, day;
-        uint64_t in, out, base_in, base_out, boot;
+        uint64_t in, out, base_in, base_out, boot, luid;
+        uint32_t boot_id, has_boot_id;
     };
 
     static DWORD Day(const SYSTEMTIME& t) { return DWORD(t.wYear * 10000 + t.wMonth * 100 + t.wDay); }
+
+    /// Windows' count of its starts, one higher each time it starts; the clock can't move it
+    static std::optional<DWORD> BootId()
+    {
+        DWORD id = 0, size = sizeof(id);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters",
+                         L"BootId", RRF_RT_REG_DWORD, nullptr, &id, &size)
+            != ERROR_SUCCESS)
+            return std::nullopt;
+        return id;
+    }
 
     /// When Windows started, in seconds since 1601
     static uint64_t BootTime()
@@ -1323,7 +1353,7 @@ struct NetMeter
     }
 
     /// The ring's full mark: the usual plan step at or above the record (10 Mb/s while nothing
-    /// faster has been seen), never above the adapter's link
+    /// faster has been seen), never above the fastest link
     double Ceiling(double fastest) const
     {
         static const double steps[] = { 10, 25, 50, 100, 200, 300, 500, 1000, 2000, 2500, 5000, 10000 };
@@ -1350,10 +1380,8 @@ struct NetMeter
     {
         if (!placed || !unsaved)
             return;
-        Stored s = { 1, today, today_in, today_out, base_in, base_out, boot };
+        Stored s = { 2, today, today_in, today_out, base_in, base_out, boot, base_luid, boot_id.value_or(0), boot_id ? 1u : 0u };
         RegSetKeyValueW(settings::UserHive(), kMemoryKey, L"Today", REG_BINARY, &s, sizeof(s));
-        RegSetKeyValueW(settings::UserHive(), kMemoryKey, L"TodayAdapter", REG_SZ, base_adapter.c_str(),
-                        DWORD((base_adapter.size() + 1) * sizeof(wchar_t)));
         unsaved = false;
         saved_at = GetTickCount64();
     }
@@ -1376,42 +1404,46 @@ struct NetMeter
             Stored s {};
             size = sizeof(s);
             if (RegGetValueW(settings::UserHive(), kMemoryKey, L"Today", RRF_RT_REG_BINARY, nullptr, &s, &size) != ERROR_SUCCESS
-                || size != sizeof(s) || s.version != 1)
+                || size != sizeof(s) || s.version != 2)
                 s = {};
-            wchar_t name[256] = {};
-            size = sizeof(name) - sizeof(wchar_t);
-            RegGetValueW(settings::UserHive(), kMemoryKey, L"TodayAdapter", RRF_RT_REG_SZ, nullptr, name, &size);
-            today = day;
-            if (s.day == day)
+            boot_id = BootId();
+            // A date earlier than the stored one (the clock set back) keeps counting under the
+            // stored date
+            bool same_day = s.day && s.day >= day;
+            today = same_day ? s.day : day;
+            if (same_day)
                 today_in = s.in, today_out = s.out;
-            // (the clock and the tick count are read a moment apart: a start time a little off
-            // is the same start)
-            bool same_windows = s.boot && (s.boot > started ? s.boot - started : started - s.boot) < 120;
-            if (same_windows && name == adapter && total_in >= s.base_in && total_out >= s.base_out) {
+            // The same Windows session by Windows' own start count; without it, by the start
+            // time (the clock and the tick count are read a moment apart: a start time a little
+            // off is the same start)
+            bool ids = boot_id && s.has_boot_id;
+            bool same_windows = ids ? s.boot_id == *boot_id : s.boot && (s.boot > started ? s.boot - started : started - s.boot) < 120;
+            if (same_windows && s.luid == adapter_luid && total_in >= s.base_in && total_out >= s.base_out) {
                 // Lightswitch started again in the same Windows session: what the counters
                 // gained meanwhile, if it was all today
-                if (s.day == day)
+                if (same_day)
                     today_in += total_in - s.base_in, today_out += total_out - s.base_out;
-            } else if (!same_windows && LocalDay(started) == day) {
-                // Windows started today: all its counters hold is today's
+            } else if (ids && !same_windows && LocalDay(started) == day) {
+                // Windows certainly started again, and today: all its counters hold is today's.
+                // In every doubtful case nothing is added.
                 today_in += total_in, today_out += total_out;
             }
-            base_in = total_in, base_out = total_out, base_adapter = adapter, boot = started;
+            base_in = total_in, base_out = total_out, base_luid = adapter_luid, boot = started;
             unsaved = true;
             SaveToday();
-        } else if (day != today) {
+        } else if (day > today) {
             // Midnight: today begins at zero (the second that straddles it is left out)
             today = day, today_in = today_out = 0;
-            base_in = total_in, base_out = total_out, base_adapter = adapter, boot = started;
+            base_in = total_in, base_out = total_out, base_luid = adapter_luid, boot = started;
             unsaved = true;
         } else {
-            if (adapter == base_adapter && total_in >= base_in && total_out >= base_out) {
+            if (adapter_luid == base_luid && total_in >= base_in && total_out >= base_out) {
                 unsaved |= total_in != base_in || total_out != base_out;
                 today_in += total_in - base_in, today_out += total_out - base_out;
             } else {
                 unsaved = true; // another adapter, or its counters started again: a new baseline
             }
-            base_in = total_in, base_out = total_out, base_adapter = adapter, boot = started;
+            base_in = total_in, base_out = total_out, base_luid = adapter_luid, boot = started;
         }
         if (unsaved && GetTickCount64() - saved_at >= 60000)
             SaveToday();
@@ -1608,6 +1640,9 @@ struct Panel::Impl
             } else {
                 if (reload) {
                     at_once = true;
+                    if (s.mode != Mode::Stats)
+                        net.SaveToday(); // the stats page is left: today's count stops here for now
+
                     try {
                         Reload(s);
                     } catch (const std::exception&) {
@@ -1954,7 +1989,9 @@ struct Panel::Impl
 
         // ---- Readings
         cpu.Tick();
-        net.Tick();
+        // (a file render draws a made-up minute of traffic instead, the same on every PC)
+        if (!demo_history)
+            net.Tick();
         if (hardware)
             net.Remember();
         MEMORYSTATUSEX mem = { sizeof(mem) };
@@ -2075,7 +2112,7 @@ struct Panel::Impl
         std::wstring cpu_usage = buf;
         swprintf(buf, 96, L"%.1f of %.0f GB  |  %.1f GB Free", ram_used_gb, ram_total_gb, ram_total_gb - ram_used_gb);
         std::wstring ram_usage = buf;
-        std::wstring net_name = TidyNetName(net.adapter, net.link_bps, net.wifi);
+        std::wstring net_name = TidyNetName(net.adapter, net.adapter_link_bps, net.wifi);
         // The network's last minute: its peaks, and the graph's one scale for both directions,
         // the larger peak eased downwards so the graph doesn't jump every time a burst leaves
         // the window (with a 100 kb/s floor so idle noise isn't a mountain)
@@ -2784,7 +2821,7 @@ bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const Stat
         return false;
     impl.ram->Query(); // (no memory temperatures in a file render)
     impl.cpu.Tick();
-    impl.net.Tick();
+    impl.net.Tick(); // (only for the adapter's name; its traffic is made up below)
     Sleep(1200); // the meters need two samples
     impl.demo_history = true;
     // A made-up minute of traffic: a download burst, steady upload with a burst of its own after
@@ -2803,6 +2840,7 @@ bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const Stat
     impl.net.up_bps = impl.net.up_hist.back();
     // and made-up values for what the panel remembers (a render neither reads nor writes them),
     // so the picture is the same on every PC: a gigabit line, a day of ordinary use
+    impl.net.link_bps = 1000000000;
     impl.net.fastest_down = impl.net.fastest_up = 1e9;
     impl.net.today_in = uint64_t(12.4 * 1024 * 1024 * 1024);
     impl.net.today_out = uint64_t(1.1 * 1024 * 1024 * 1024);

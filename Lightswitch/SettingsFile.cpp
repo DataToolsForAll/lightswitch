@@ -62,12 +62,15 @@ constexpr size_t kMaxKeyPartChars = 255; // the registry's own limit
 constexpr size_t kMaxNameChars = 1024;
 constexpr size_t kMaxDataBytes = 1024 * 1024;
 
-/* What this PC's Razer devices answered when they were probed (RazerDock.hpp). It is a cache,
- * not a setting: learned again by itself, and on another PC a device of the same product id
- * may have other firmware, which would then get commands it was never seen to take. So it is
- * left out of an export, refused in an import, and kept as it is when the settings are
- * replaced. */
-constexpr wchar_t kNotMoved[] = L"Lighting\\Razer";
+/* Keys that belong to this PC, not to the settings, so they are left out of an export, refused
+ * in an import, and kept as they are when the settings are replaced:
+ *   Lighting\Razer  what this PC's Razer devices answered when they were probed (RazerDock.hpp).
+ *                   A cache, learned again by itself; on another PC a device of the same
+ *                   product id may have other firmware, which would then get commands it was
+ *                   never seen to take.
+ *   Lighting\Stats  what the stats page's network tile measured on this PC (its fastest speeds
+ *                   and today's traffic): no setting, and meaningless on another PC. */
+constexpr const wchar_t* kNotMoved[] = { L"Lighting\\Razer", L"Lighting\\Stats" };
 
 constexpr wchar_t kExportTitle[] = L"Lightswitch — Export settings";
 constexpr wchar_t kImportTitle[] = L"Lightswitch — Import settings";
@@ -111,19 +114,23 @@ struct NoCase
     }
 };
 
-/// The path is the Razer cache or below it
+/// The path is one of the keys that stay on this PC, or below one
 bool IsNotMoved(const std::wstring& path)
 {
-    std::wstring_view kept = kNotMoved;
-    return path.size() >= kept.size() && SameText(std::wstring_view(path).substr(0, kept.size()), kept)
-        && (path.size() == kept.size() || path[kept.size()] == L'\\');
+    for (std::wstring_view kept : kNotMoved)
+        if (path.size() >= kept.size() && SameText(std::wstring_view(path).substr(0, kept.size()), kept)
+            && (path.size() == kept.size() || path[kept.size()] == L'\\'))
+            return true;
+    return false;
 }
 
-/// The path is a key above the Razer cache (its contents go, the cache stays)
+/// The path is a key above one that stays on this PC (its other contents go, that key stays)
 bool HoldsNotMoved(const std::wstring& path)
 {
-    std::wstring_view kept = kNotMoved;
-    return path.size() < kept.size() && kept[path.size()] == L'\\' && SameText(kept.substr(0, path.size()), path);
+    for (std::wstring_view kept : kNotMoved)
+        if (path.size() < kept.size() && kept[path.size()] == L'\\' && SameText(kept.substr(0, path.size()), path))
+            return true;
+    return false;
 }
 
 std::wstring FullPath(const std::wstring& path)
@@ -606,7 +613,8 @@ std::optional<Contents> Load(const std::wstring& path, std::wstring& problem)
     return Parse(*text, problem);
 }
 
-/// Deletes every value and subkey of the key at `path` (open as `key`) but the Razer cache
+/// Deletes every value and subkey of the key at `path` (open as `key`) but the keys that stay on
+/// this PC
 bool Clear(HKEY key, const std::wstring& path)
 {
     bool ok = true;
@@ -670,7 +678,8 @@ bool Store(const Contents& contents)
     return ok;
 }
 
-/// The stored settings become exactly the file's (with this PC's Razer cache kept)
+/// The stored settings become exactly the file's (with this PC's Razer cache and network
+/// measurements kept)
 bool Replace(const Contents& contents)
 {
     HKEY root = nullptr;

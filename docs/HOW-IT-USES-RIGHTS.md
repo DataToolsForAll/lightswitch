@@ -244,19 +244,20 @@ files at all.
 **The settings file.** **Export settings…** writes everything stored under
 `HKCU\Software\Lightswitch` (see below) to one UTF-8 text file, at the place you pick in the
 Save dialog, and nowhere else. It holds your switches, colours, scenes, hotkeys, the HDR for
-programs list, scenes by time and the other options, and, because it copies the whole key, the
-network tile's measurements in `Lighting\Stats`. It does not hold: what this PC's Razer
+programs list, scenes by time and the other options. It does not hold: what this PC's Razer
 devices answered when they were first asked (`Lighting\Razer`, a cache that is learned again
-and could be wrong for another PC's devices), the sign-in entry, the Memory temperatures and
+and could be wrong for another PC's devices), what the network tile measured on this PC
+(`Lighting\Stats`), the sign-in entry, the Memory temperatures and
 CPU fan setting in HKLM, the AW2725QF key file or the log. **Import settings…** reads only the file you
 pick. Before anything changes, the whole file is checked: it must be a file on disk of at most
 4 MB, start with Lightswitch's header and a format version this version knows, hold only
 numbers, text and binary values, stay within fixed limits on the number of keys and values and
 their sizes, and name only keys made of letters, digits, spaces, `-`, `_` and `.`, so nothing
-can land outside the settings key. A file with the Razer cache in it is refused. Only after
-that, and after you confirm, does Lightswitch restart with `--import-settings` (see "What it
-starts"); the new copy checks the file again before it replaces the settings. The Razer cache
-on this PC is kept as it was.
+can land outside the settings key. A file with the Razer cache or the network measurements in it
+is refused. Only after that, and after you confirm, does Lightswitch restart with
+`--import-settings` (see "What it starts"); the new copy checks the file again before it
+replaces the settings. The Razer cache and the network measurements on this PC are kept as they
+were.
 
 Lightswitch also reads, but never writes, `%APPDATA%\Lightswitch\keys\AW2725QF.bin`, a file you
 may place there yourself (see [DEVICES.md](DEVICES.md)).
@@ -265,7 +266,7 @@ may place there yourself (see [DEVICES.md](DEVICES.md)).
 
 | Where | Written by | What |
 |---|---|---|
-| `HKCU\Software\Lightswitch` | Lightswitch, as you | All settings: brightness options, the guide, the options listed below, and under `Lighting` the switches, colours, your saved colours (`CustomColors`), the scenes (`Lighting\Presets`) and Universal Screen options. Only the device and zone switches you set are stored, at most 4096 of each, whatever an OpenRGB server reports. `Lighting\Razer` keeps what this PC's Razer devices answered when they were first asked. `Lighting\Stats` keeps what the stats page's network tile measured: the fastest download and upload this PC has reached (`FastestDownKbps`, `FastestUpKbps`, written only when one rises), and today's download and upload totals with their date, the adapter's counters they were counted up to and when Windows started (`Today`, `TodayAdapter`, the adapter's name; written at most once a minute and when the screen stops). These are measurements, used only to draw the tile; they never leave the PC |
+| `HKCU\Software\Lightswitch` | Lightswitch, as you | All settings: brightness options, the guide, the options listed below, and under `Lighting` the switches, colours, your saved colours (`CustomColors`), the scenes (`Lighting\Presets`) and Universal Screen options. Only the device and zone switches you set are stored, at most 4096 of each, whatever an OpenRGB server reports. `Lighting\Razer` keeps what this PC's Razer devices answered when they were first asked. `Lighting\Stats` keeps what the stats page's network tile measured: the fastest download and upload this PC has reached (`FastestDownKbps`, `FastestUpKbps`, written only when one rises), and today's download and upload totals with their date, the adapter they were counted from (its interface number), its counters they were counted up to and which Windows session that was (`Today`; written when the stats page starts counting, at most once a minute while it is drawn, when the screen switches to a picture or off, and when Lightswitch quits). The totals are what Lightswitch could count since midnight: traffic it cannot place in today, such as what came before it started in a Windows session begun on an earlier day, is left out. These are measurements, used only to draw the tile; they are not in the settings file and never leave the PC |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\CloudStore\...\windows.data.bluelightreduction.bluelightreductionstate`, value `Data` | Lightswitch, as you, when you use the Night light switch | Windows' own Night light state (on or off, and when it changed). An undocumented format: written only when the value read matches the known layout |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Lightswitch` | Lightswitch, as you | Sign-in start, when you turn it on (`"<path>\Lightswitch.exe" --autostart`) |
 | `HKLM\SOFTWARE\Lightswitch`, value `MemorySensors` | `lsw-sensors.exe install` (removed by `uninstall`) | 1 while Memory temperatures and CPU fan are on (the name is the first version's, kept so upgrades find it) |

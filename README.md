@@ -176,8 +176,10 @@ The network tile is laid out the same way. Its rings show download and upload on
 logarithmic scale; a ring is full at the fastest speed this PC has reached in that direction,
 rounded up to the usual plan step (100 Mb/s, 300 Mb/s, 1 Gb/s and so on), so it learns your
 connection by itself. Beneath them stand the last minute's peaks, then a bar of how today's
-traffic (since midnight) splits between download and upload, with the two totals under it, and
-at the foot a graph of the last minute's traffic in both directions.
+traffic splits between download and upload, with the two totals under it, and at the foot a
+graph of the last minute's traffic in both directions. Today's totals are what Lightswitch could
+count since midnight: traffic it cannot place in today, such as what came before it started in
+a Windows session begun on an earlier day, is left out.
 
 If the screen's picture freezes, or the screen is not found, press **Reconnect**: it restarts
 the screen's USB connection, like unplugging its cable and plugging it in again. Windows asks
@@ -218,7 +220,8 @@ for administrator rights for that.
 - **Export settings…** writes everything Lightswitch stores for you to one text file.
   **Import settings…** reads such a file, replaces the current settings with it and restarts
   Lightswitch. Not in the file: what this PC's Razer devices answered when they were first
-  asked (it is learned again), sign-in start, and the Alienware AW2725QF key file.
+  asked (it is learned again), what the network tile measured on this PC (its fastest speeds
+  and today's traffic), sign-in start, and the Alienware AW2725QF key file.
 
 ## What it works with
 
