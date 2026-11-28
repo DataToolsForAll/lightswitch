@@ -30,7 +30,6 @@
 #include <functional>
 #include <condition_variable>
 #include <cstring>
-#include <map>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -1196,6 +1195,7 @@ struct NetMeter
     uint64_t in_octets = 0, out_octets = 0, when = 0;
     double down_bps = 0, up_bps = 0;   // bits per second
     uint64_t link_bps = 0;             // fastest live adapter
+    uint64_t total_in = 0, total_out = 0; // bytes the named adapter has carried since Windows started
     std::wstring adapter;              // its hardware name ("Realtek Gaming 2.5GbE")
     bool wifi = false;                 // ...and whether it is a wireless one
     std::vector<float> down_hist, up_hist; // bits per second, newest last (60 entries)
@@ -1222,6 +1222,7 @@ struct NetMeter
                 any = true;
                 busiest = carried;
                 link = speed;
+                total_in = r.InOctets, total_out = r.OutOctets;
                 wifi = r.Type == IF_TYPE_IEEE80211;
                 // the hardware's name, not the user's label for the connection
                 adapter = Without(r.Description, { L"(R)", L"(TM)", L" Family Controller", L" Controller" });
@@ -1259,6 +1260,22 @@ struct NetMeter
             swprintf(buf, 32, L"%.1f Mb/s", bps / 1e6);
         else
             swprintf(buf, 32, L"%.0f kb/s", bps / 1e3);
+        return buf;
+    }
+
+    /// "12.4 GB", "850 MB", "1.2 TB" (in units of 1024, as the memory tile counts)
+    static std::wstring Bytes(uint64_t bytes)
+    {
+        wchar_t buf[32];
+        double mb = bytes / (1024.0 * 1024), gb = mb / 1024, tb = gb / 1024;
+        if (tb >= 1)
+            swprintf(buf, 32, L"%.1f TB", tb);
+        else if (gb >= 100)
+            swprintf(buf, 32, L"%.0f GB", gb);
+        else if (gb >= 1)
+            swprintf(buf, 32, L"%.1f GB", gb);
+        else
+            swprintf(buf, 32, L"%.0f MB", mb);
         return buf;
     }
 };
@@ -1377,7 +1394,7 @@ struct Panel::Impl
     sensors::External external;     // LibreHardwareMonitor / OHM, for temperatures nothing else gives
     bool stats_logged = false;
     bool stats_failed_logged = false;
-    float net_scale_down = 1e5f, net_scale_up = 1e5f; // the graph halves' full scale: follows the peak up at once, down slowly
+    float net_scale = 1e5f; // the traffic graph's full scale: follows the peak up at once, down slowly
     // Load of the last minute in percent, one sample a second, newest last (the graph at the
     // foot of the CPU, GPU and RAM tiles; the memory's is how much of it is in use)
     std::vector<float> cpu_hist, gpu_hist, ram_hist;
@@ -1654,8 +1671,8 @@ struct Panel::Impl
     }
 
     /// Draw a filled curve of up to 60 samples (newest right) scaled to `peak`
-    /// A smoothed, filled traffic curve growing from one edge of its box: upward from the bottom,
-    /// or hanging down from the top (the upload half of the mirrored graph)
+    /// A smoothed, filled curve growing from one edge of its box: upward from the bottom, or
+    /// hanging down from the top
     void Area(ID2D1RenderTarget* rt, const std::vector<float>& hist, float peak, D2D1_RECT_F box, D2D1_COLOR_F color, bool downward,
               float alpha_far = 0.55f, float alpha_base = 0.06f, float alpha_line = 1.f, float line_width = 2.f)
     {
@@ -1900,13 +1917,24 @@ struct Panel::Impl
         swprintf(buf, 96, L"%.1f of %.0f GB  |  %.1f GB Free", ram_used_gb, ram_total_gb, ram_total_gb - ram_used_gb);
         std::wstring ram_usage = buf;
         std::wstring net_name = TidyNetName(net.adapter, net.link_bps, net.wifi);
+        // The network's last minute: its peaks, and the graph's one scale for both directions,
+        // the larger peak eased downwards so the graph doesn't jump every time a burst leaves
+        // the window (with a 100 kb/s floor so idle noise isn't a mountain)
+        float peak_down = 0, peak_up = 0;
+        for (float v : net.down_hist)
+            peak_down = std::max(peak_down, v);
+        for (float v : net.up_hist)
+            peak_up = std::max(peak_up, v);
+        float net_peak = std::max({ peak_down, peak_up, 1e5f });
+        net_scale = net_peak > net_scale ? net_peak : std::max(net_peak, net_scale * 0.97f);
+        std::wstring net_down_total = NetMeter::Bytes(net.total_in), net_up_total = NetMeter::Bytes(net.total_out);
 
         using Cell = std::pair<std::wstring, std::wstring>; // value, caption
         struct Tile
         {
             const wchar_t* label;
             std::wstring name;              // right of the label
-            std::vector<Cell> row1, row2;   // the network rates; the clocks with their captions
+            std::vector<Cell> row1, row2;   // the network's rates for its rings; the clocks (or peaks) with their captions
             int percent;                    // bar fill, -1 none
             std::wstring usage;             // text under the bar
             D2D1_COLOR_F color;
@@ -1949,12 +1977,13 @@ struct Panel::Impl
               D2D1::ColorF(0.45f, 0.88f, 0.52f), false, {}, gpu.utilization, gpu.temperature, 65.f, 72.f, 86.f, gpu.fan_rpm, &gpu_hist },
             { L"RAM", ram_name, {}, { { mts(ram_clock), L"Speed" } }, ram_pct, ram_usage, D2D1::ColorF(0.33f, 0.64f, 1.0f), false, {},
               ram_pct, ram_temp, 45.f, 52.f, 62.f, -1, &ram_hist },
-            { L"NET", net_name, { { NetMeter::Rate(net.up_bps), L"Up" }, { NetMeter::Rate(net.down_bps), L"Down" } }, {},
-              -1, L"", D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
+            { L"NET", net_name, { { NetMeter::Rate(net.up_bps), L"↑" }, { NetMeter::Rate(net.down_bps), L"↓" } },
+              { { NetMeter::Rate(peak_up), L"Peak up" }, { NetMeter::Rate(peak_down), L"Peak down" } },
+              -1, L"Total  ↑ " + net_up_total + L"  |  ↓ " + net_down_total, D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
         };
         // One accent colour for every tile, if chosen. A very dark one is lifted so the numbers
         // stay readable on the dark cards.
-        D2D1_COLOR_F up_color = D2D1::ColorF(0.62f, 0.86f, 0.98f); // the network graph's upload half
+        D2D1_COLOR_F up_color = D2D1::ColorF(0.62f, 0.86f, 0.98f); // upload, on the network tile
         if (options.accent) {
             uint32_t rgb = *options.accent & 0xFFFFFF;
             D2D1_COLOR_F c = D2D1::ColorF(((rgb >> 16) & 0xFF) / 255.f, ((rgb >> 8) & 0xFF) / 255.f, (rgb & 0xFF) / 255.f);
@@ -1999,8 +2028,8 @@ struct Panel::Impl
         rt->CreateSolidColorBrush(on_picture ? D2D1::ColorF(0.34f, 0.34f, 0.34f, 0.55f) : D2D1::ColorF(0.245f, 0.245f, 0.245f), &track);
         rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &accent);
 
-        enum Kind { KindTime, KindDate, KindLabel, KindName, KindGauge, KindCaption, KindClock, KindClockCaption, KindRate,
-                    KindUsage, KindRateLabel, KindFan, KindCount };
+        enum Kind { KindTime, KindDate, KindLabel, KindName, KindGauge, KindCaption, KindClock, KindClockCaption,
+                    KindUsage, KindFan, KindCount };
         struct Style { float size; DWRITE_FONT_WEIGHT weight; DWRITE_TEXT_ALIGNMENT align; const wchar_t* family; };
         const wchar_t* text_face = L"Segoe UI";
         const wchar_t* number_face = L"Bahnschrift"; // used semi-condensed: narrow digits, larger numbers in the same width
@@ -2013,9 +2042,7 @@ struct Panel::Impl
             { 24.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // their words
             { 56.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // clocks (number; the unit is the qualifier)
             { 22.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // clock captions
-            { 72.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, number_face }, // network rates, as far as they fit
             { 29.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // usage lines
-            { 24.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, text_face },     // "Up" / "Down" beside the rates
             { 22.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // the fan under a temperature
         };
         D2D1_COLOR_F col_white = D2D1::ColorF(0.96f, 0.96f, 0.96f);
@@ -2029,8 +2056,7 @@ struct Panel::Impl
             D2D1_COLOR_F color;
             std::wstring qualifier;         // small text after the value ("GHz"), in `qualifier_color`
             D2D1_COLOR_F qualifier_color;
-            std::vector<Span> spans;        // parts of `text` in their own colour (the peak line's arrows)
-            int baseline_link = -1;         // >= 0: items sharing a link sit on the first one's baseline
+            std::vector<Span> spans;        // parts of `text` in their own colour (the network's arrows)
         };
         std::vector<Item> items;
         auto add = [&](Kind k, const std::wstring& text, D2D1_RECT_F r, D2D1_COLOR_F c, const std::wstring& qualifier = L"",
@@ -2040,7 +2066,6 @@ struct Panel::Impl
             items.push_back({ k, text, r, c, qualifier, qualifier_color.value_or(col_dim) });
             return &items.back();
         };
-        int baseline_links = 0;
 
         // A part of a ring: from the lower left, clockwise, `sweep` degrees (270 is the whole gauge)
         Com<ID2D1StrokeStyle> round_ends;
@@ -2182,8 +2207,9 @@ struct Panel::Impl
             rt->FillRoundedRectangle(rr, card.p);
             // The last minute of load in a strip of its own at the foot of the card, edge to edge
             // and clipped to its rounded corners: nothing else is drawn there, so the graph
-            // covers no number and can be as clear as the network's
-            if (t.history) {
+            // covers no number. The network's shows both directions on one scale, growing from
+            // the same foot: download as the filled area, upload as a line over it.
+            if (t.history || t.graph) {
                 Com<ID2D1RoundedRectangleGeometry> shape;
                 Com<ID2D1Layer> layer;
                 if (SUCCEEDED(gfx.d2d->CreateRoundedRectangleGeometry(rr, &shape)) && SUCCEEDED(rt->CreateLayer(&layer))) {
@@ -2196,7 +2222,12 @@ struct Panel::Impl
                     accent->SetColor(wash);
                     rt->FillRectangle(strip, accent.p);
                     strip.bottom -= 4.f;
-                    Area(rt.p, *t.history, 100.f, strip, t.color, false);
+                    if (t.graph) {
+                        Area(rt.p, net.down_hist, net_scale, strip, t.color, false);
+                        Area(rt.p, net.up_hist, net_scale, strip, up_color, false, 0.16f, 0.02f);
+                    } else {
+                        Area(rt.p, *t.history, 100.f, strip, t.color, false);
+                    }
                     rt->PopLayer();
                 }
             }
@@ -2264,51 +2295,6 @@ struct Panel::Impl
                     }
                 }
             };
-            if (t.graph) {
-                // Download in the tile's colour, upload in a paler tint; the graph is mirrored
-                // about a middle line: download grows up from it, upload hangs down from it.
-                // Upload above download, each "↑ 605 Mb/s" with its word at the right of the line
-                const D2D1_COLOR_F rate_colors[2] = { up_color, t.color };
-                const wchar_t* arrows[2] = { L"↑ ", L"↓ " };
-                for (size_t c = 0; c < t.row1.size() && c < 2; c++) {
-                    float top = 0.14f + 0.22f * c, bottom = top + 0.22f;
-                    std::wstring value = t.row1[c].first, unit;
-                    if (auto sp = value.find_last_of(L' '); sp != std::wstring::npos) {
-                        unit = value.substr(sp + 1);
-                        value = value.substr(0, sp);
-                    }
-                    float split = lx + (rx - lx) * 0.79f;
-                    // The word sits on the number's baseline, level with the unit
-                    int link = baseline_links++;
-                    if (auto* it = add(KindRate, arrows[c] + value, D2D1::RectF(lx, y0 + th * top, split, y0 + th * bottom), rate_colors[c], unit, rate_colors[c]))
-                        it->baseline_link = link;
-                    if (auto* it = add(KindRateLabel, t.row1[c].second, D2D1::RectF(split, y0 + th * top, rx, y0 + th * bottom), col_dim))
-                        it->baseline_link = link;
-                }
-                // Each half has its own scale (upload is usually a fraction of download), eased
-                // downwards so the graph doesn't jump every time a burst leaves the window
-                D2D1_RECT_F area = band(0.62f, 0.82f);
-                auto peak_of = [](const std::vector<float>& hist) {
-                    float peak = 1e5f; // 100 kb/s floor so idle noise isn't a mountain
-                    for (float v : hist)
-                        peak = std::max(peak, v);
-                    return peak;
-                };
-                float peak_down = peak_of(net.down_hist), peak_up = peak_of(net.up_hist);
-                net_scale_down = peak_down > net_scale_down ? peak_down : std::max(peak_down, net_scale_down * 0.97f);
-                net_scale_up = peak_up > net_scale_up ? peak_up : std::max(peak_up, net_scale_up * 0.97f);
-                float middle = (area.top + area.bottom) / 2;
-                Area(rt.p, net.down_hist, net_scale_down, D2D1::RectF(area.left, area.top, area.right, middle - 2), t.color, false);
-                Area(rt.p, net.up_hist, net_scale_up, D2D1::RectF(area.left, middle + 2, area.right, area.bottom), up_color, true);
-                rt->FillRectangle(D2D1::RectF(area.left, middle - 1, area.right, middle + 1), track.p);
-                // Peak line, its arrows in their graph's colours
-                std::wstring first = L"Peak  \u2193 " + NetMeter::Rate(peak_down) + L"  |  ";
-                if (auto* it = add(KindUsage, first + L"\u2191 " + NetMeter::Rate(peak_up), band(0.835f, 0.95f), col_dim)) {
-                    it->spans.push_back({ 6, 1, t.color });
-                    it->spans.push_back({ UINT32(first.size()), 1, up_color });
-                }
-                continue;
-            }
             // Load and temperature as gauges: a ring open at the bottom, the number inside it and
             // its word in the opening. Where the fan that cools the part is known, its speed
             // stands there in place of "Temp" (the degree sign says what the number is).
@@ -2319,6 +2305,32 @@ struct Panel::Impl
                 for (int g = 0; g < 2; g++) {
                     bool temperature = g == 1;
                     float cx = lx + colw * (float(g) + 0.5f);
+                    float nw = d * 0.66f, nh = d * 0.64f, ny = cy - R * 0.08f;
+                    D2D1_RECT_F number = D2D1::RectF(cx - nw / 2, ny - nh / 2, cx + nw / 2, ny + nh / 2);
+                    float wy = cy + R * 0.83f, wh = R * 0.48f;
+                    if (t.graph) {
+                        // The network: upload and download, the number alone inside, the arrow and
+                        // unit in the opening (as a fan's speed is). The ring fills on a logarithmic
+                        // scale from 1 kb/s to the link's speed, so everyday rates move it visibly
+                        // and the scale never changes under it.
+                        double bps = g ? net.down_bps : net.up_bps;
+                        double full = std::max(net.link_bps ? double(net.link_bps) : 1e9, 1e5);
+                        float part = bps < 1e3 ? 0.f : float(std::log10(bps / 1e3) / std::log10(full / 1e3));
+                        D2D1_COLOR_F color = g ? t.color : up_color;
+                        arc(cx, cy, r, 270.f, track.p, stroke);
+                        accent->SetColor(color);
+                        arc(cx, cy, r, std::max(1.f, 270.f * std::clamp(part, 0.f, 1.f)), accent.p, stroke);
+                        std::wstring value = g < int(t.row1.size()) ? t.row1[g].first : L"--", unit;
+                        if (auto sp = value.find_last_of(L' '); sp != std::wstring::npos) {
+                            unit = value.substr(sp + 1);
+                            value = value.substr(0, sp);
+                        }
+                        add(KindGauge, value, number, color);
+                        std::wstring arrow = g < int(t.row1.size()) ? t.row1[g].second : L"";
+                        if (auto* it = add(KindFan, arrow + L" " + unit, D2D1::RectF(cx - d * 0.37f, wy - wh / 2, cx + d * 0.37f, wy + wh / 2), col_dim))
+                            it->spans.push_back({ 0, UINT32(arrow.size()), color });
+                        continue;
+                    }
                     int reading = temperature ? t.temp : t.load;
                     D2D1_COLOR_F color = temperature ? heat(t.color, t.temp, t.calm, t.warm, t.hot) : t.color;
                     // Load fills the ring at 100 %; a temperature from 20\u00B0 to a little past hot
@@ -2329,15 +2341,12 @@ struct Panel::Impl
                         accent->SetColor(color);
                         arc(cx, cy, r, sweep, accent.p, stroke);
                     }
-                    float nw = d * 0.66f, nh = d * 0.64f, ny = cy - R * 0.08f;
-                    D2D1_RECT_F number = D2D1::RectF(cx - nw / 2, ny - nh / 2, cx + nw / 2, ny + nh / 2);
                     if (reading < 0)
                         add(KindGauge, L"--", number, col_dim);
                     else if (temperature)
                         add(KindGauge, deg(reading), number, color);
                     else
                         add(KindGauge, std::to_wstring(reading), number, color, L"%", color);
-                    float wy = cy + R * 0.83f, wh = R * 0.48f;
                     if (temperature && t.fan >= 0) {
                         std::wstring turns = std::to_wstring(t.fan);
                         if (auto* it = add(KindFan, turns + L" RPM", D2D1::RectF(cx - d * 0.37f, wy - wh / 2, cx + d * 0.37f, wy + wh / 2), col_dim))
@@ -2348,8 +2357,10 @@ struct Panel::Impl
                 }
                 accent->SetColor(t.color);
             }
-            // Clocks: number large, unit as the qualifier, word beneath
-            row(t.row2, KindClock, 0.49f, 0.60f, 0.665f, nullptr, true);
+            // Clocks (the network's peaks of the last minute): number large, unit as the
+            // qualifier, word beneath
+            const D2D1_COLOR_F rate_colors[2] = { up_color, t.color };
+            row(t.row2, KindClock, 0.49f, 0.60f, 0.665f, t.graph ? rate_colors : nullptr, true);
             // Usage: one bar per thread for the CPU, otherwise a single bar; text beneath
             // The usage band is the same for every tile: the CPU fills it with one bar per thread,
             // the others with a single bar of the same height
@@ -2367,14 +2378,39 @@ struct Panel::Impl
                 float radius = 6.f;
                 D2D1_ROUNDED_RECT bg = { D2D1::RectF(lx, bar_y, rx, bar_y + bar_h), radius, radius };
                 rt->FillRoundedRectangle(bg, track.p);
-                if (t.percent >= 0) {
+                uint64_t carried = net.total_in + net.total_out;
+                if (t.graph && carried) {
+                    // The network: the shares of upload and download in all this adapter has
+                    // carried since Windows started, side by side in the order of the rings, a
+                    // narrow gap between them. A share too small to see keeps a sliver.
+                    float gap = 4.f, span = rx - lx - gap, least = 2 * radius;
+                    float up_w = span * float(double(net.total_out) / double(carried));
+                    if (net.total_out)
+                        up_w = std::max(up_w, least);
+                    if (net.total_in)
+                        up_w = std::min(up_w, span - least);
+                    if (up_w > 0) {
+                        accent->SetColor(up_color);
+                        rt->FillRoundedRectangle({ D2D1::RectF(lx, bar_y, lx + up_w, bar_y + bar_h), radius, radius }, accent.p);
+                    }
+                    if (up_w < span) {
+                        accent->SetColor(t.color);
+                        float from = up_w > 0 ? lx + up_w + gap : lx;
+                        rt->FillRoundedRectangle({ D2D1::RectF(from, bar_y, rx, bar_y + bar_h), radius, radius }, accent.p);
+                    }
+                } else if (t.percent >= 0) {
                     float fill = lx + (rx - lx) * std::clamp(t.percent, 0, 100) / 100.f;
                     D2D1_ROUNDED_RECT fg = { D2D1::RectF(lx, bar_y, std::max(fill, lx + 2 * radius), bar_y + bar_h), radius, radius };
                     rt->FillRoundedRectangle(fg, accent.p);
                 }
             }
             // Right under the bars, above the graph's strip; level across the tiles that have bars
-            add(KindUsage, t.usage, D2D1::RectF(lx, y0 + th * 0.78f, rx, y0 + th * 0.87f), col_dim);
+            // (the network's totals with their arrows in their directions' colours)
+            if (auto* it = add(KindUsage, t.usage, D2D1::RectF(lx, y0 + th * 0.78f, rx, y0 + th * 0.87f), col_dim); it && t.graph) {
+                for (UINT32 i = 0; i < it->text.size(); i++)
+                    if (it->text[i] == L'↑' || it->text[i] == L'↓')
+                        it->spans.push_back({ i, 1, it->text[i] == L'↑' ? up_color : t.color });
+            }
         }
         // The two cells of the clock row share the tile's width; a gap between a number's unit and
         // the next number keeps "5.3 GHz  5.3 GHz" from running together
@@ -2423,7 +2459,7 @@ struct Panel::Impl
          * "5 kb/s", and a size worked out from what a place shows right now grows and shrinks by
          * a point or two from one picture to the next. The loads, temperatures and rates are
          * measured with the usual widest reading instead (two digits), which gives the large
-         * size at all times; a reading wider than that ("100%", "174 kb/s") is drawn narrower
+         * size at all times; a reading wider than that ("100%", "174") is drawn narrower
          * below, at the same height. The other kinds are measured with their own text, digits
          * as the widest digit, so "1" against "8" makes no difference. */
         auto eights = [](std::wstring s) {
@@ -2432,19 +2468,14 @@ struct Panel::Impl
                     c = L'8';
             return s;
         };
-        auto steady = [](Kind k) { return k == KindGauge || k == KindRate; };
+        auto steady = [](Kind k) { return k == KindGauge; };
         auto usual = [&](const Item& it) {
             Item w = it;
             switch (it.kind) {
-            case KindGauge: // a load (its "%" is the qualifier) or a temperature: two digits
+            case KindGauge: // a load (its "%" is the qualifier), a temperature or a network rate: two digits
                 w.text = !it.text.empty() && it.text.back() == L'\u00B0' ? L"88\u00B0" : L"88";
                 if (it.qualifier.empty() && w.text.size() == 2)
-                    w.qualifier = L"%"; // (no reading: measured like a load)
-                break;
-            case KindRate: // "↓ 11" with "Mb/s" after it
-                w.text = it.text.substr(0, std::min<size_t>(2, it.text.size())) + L"88";
-                if (!it.qualifier.empty())
-                    w.qualifier = L" Mb/s";
+                    w.qualifier = L"%"; // (no reading, or a rate: measured like a load)
                 break;
             case KindClock: // the card's core clock in MHz has three digits at rest and four at work
                 w.text = it.qualifier.find(L"MHz") != std::wstring::npos ? std::wstring(L"8888") : eights(it.text);
@@ -2493,7 +2524,6 @@ struct Panel::Impl
         const float digit_cap = cap_height(number_face, styles[KindGauge].weight, DWRITE_FONT_STRETCH_SEMI_CONDENSED);
         const float sign_cap = cap_height(text_face, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL);
         std::vector<ID2D1SolidColorBrush*> span_brushes; // kept until the layouts are drawn
-        std::map<int, float> baselines;                  // baseline_link -> baseline y
         for (const Item& it : items) {
             // A reading wider than its place at the steady size: the same height, drawn narrower
             float place_w = it.rect.right - it.rect.left, squeeze = 1.f, need_w = 0, need_h = 0;
@@ -2517,28 +2547,12 @@ struct Panel::Impl
             for (const Span& s : it.spans)
                 colour_range(s.start, s.length, s.color);
             D2D1_POINT_2F at = D2D1::Point2F(it.rect.left, it.rect.top);
-            if (it.baseline_link >= 0) {
-                DWRITE_TEXT_METRICS tm {};
-                DWRITE_LINE_METRICS lm {};
-                UINT32 lines = 0;
-                layout->GetMetrics(&tm);
-                layout->GetLineMetrics(&lm, 1, &lines);
-                auto found = baselines.find(it.baseline_link);
-                if (found == baselines.end()) {
-                    baselines[it.baseline_link] = it.rect.top + tm.top + lm.baseline;
-                } else {
-                    // Place this one's baseline on the first one's
-                    layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-                    layout->SetMaxHeight(1e6f);
-                    at.y = found->second - lm.baseline;
-                }
-            }
             brush->SetColor(it.color);
             D2D1_MATRIX_3X2_F before;
             rt->GetTransform(&before);
             if (squeeze < 1.f)
                 rt->SetTransform(D2D1::Matrix3x2F::Scale(squeeze, 1.f, D2D1::Point2F(it.rect.left, 0)) * before);
-            rt->DrawTextLayout(at, layout.p, brush.p, it.baseline_link >= 0 ? D2D1_DRAW_TEXT_OPTIONS_NONE : D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            rt->DrawTextLayout(at, layout.p, brush.p, D2D1_DRAW_TEXT_OPTIONS_CLIP);
             if (raised_sign) {
                 // Where the combined layout put the sign, and the line's baseline
                 DWRITE_TEXT_METRICS tm {};
@@ -2595,7 +2609,8 @@ bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const Stat
     impl.net.Tick();
     Sleep(1200); // the meters need two samples
     impl.demo_history = true;
-    // A made-up minute of traffic: a download burst, steady upload, some idle noise
+    // A made-up minute of traffic: a download burst, steady upload with a burst of its own after
+    // it (so both lines of the graph show), some idle noise
     impl.net.down_hist.clear();
     impl.net.up_hist.clear();
     for (int i = 0; i < 60; i++) {
@@ -2603,7 +2618,8 @@ bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const Stat
         float burst = std::exp(-std::pow((t - 0.55f) / 0.12f, 2.f)) * 180e6f + std::exp(-std::pow((t - 0.2f) / 0.05f, 2.f)) * 40e6f;
         float noise = 0.4e6f + 0.35e6f * std::sin(i * 1.7f) * std::sin(i * 0.37f);
         impl.net.down_hist.push_back(burst + noise);
-        impl.net.up_hist.push_back(2.2e6f + 1.8e6f * std::sin(i * 0.5f) * std::sin(i * 0.5f) + (i > 40 && i < 46 ? 25e6f : 0.f));
+        float sending = std::exp(-std::pow((t - 0.8f) / 0.06f, 2.f)) * 62e6f;
+        impl.net.up_hist.push_back(2.2e6f + 1.8e6f * std::sin(i * 0.5f) * std::sin(i * 0.5f) + sending);
     }
     impl.net.down_bps = impl.net.down_hist.back();
     impl.net.up_bps = impl.net.up_hist.back();
