@@ -56,6 +56,9 @@ public:
     void LButtonUp(float x, float y);
     /// Returns true if there was something to open a menu for (a saved-colour slot)
     bool RButtonUp(float x, float y);
+    /// A middle click on a saved-colour slot: the current colour goes into it, or, when it
+    /// holds that colour already, the slot is emptied. Returns true if a slot was hit
+    bool MButtonUp(float x, float y);
     /// Returns true if the wheel was used (over a slider)
     bool Wheel(float x, float y, int delta);
     bool IsDragging() const { return drag >= 0; }
@@ -97,6 +100,10 @@ private:
         ColorDot,
         Swatch,
         CustomSlot, ///< a colour the user saved, or an empty slot for one
+        PaletteColor, ///< a colour of the ready-made palette that is shown in place of the saved colours
+        PalettePrev,  ///< the row under the base colours: the saved colours, or one of the palettes
+        PaletteNext,
+        PaletteName,
         More,       ///< a zone's "…": identify, LED count, split (index: which it has)
         ColorPick,  ///< which of a look's two colours the editor works on (index 0: first, 1: second)
         Hue,
@@ -186,6 +193,7 @@ private:
     };
     std::map<std::string, TintMemo> tint_memo;
     lighting::CustomColors custom_colors; ///< the same in every editor
+    int palette = 0;                      ///< what the row under the base colours shows: 0 the saved colours
     /// The editors that work on their look's second colour (Gradient and Heat have two)
     std::set<std::string> on_second;
     int focus = -1;
@@ -223,6 +231,7 @@ private:
     /// A swatch or a saved colour was chosen: it is the base, at 100%
     void UseBase(const Element& e, uint32_t color);
     void SetSlot(int slot, std::optional<uint32_t> color);
+    void StepPalette(int delta);
     void SlotMenu(const Element& e);
     void ZoneMenu(const Element& e);
     void Activate(const Element& e);

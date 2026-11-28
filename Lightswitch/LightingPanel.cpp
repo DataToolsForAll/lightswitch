@@ -18,6 +18,28 @@ static constexpr float toggle_w = 40.f, toggle_h = 20.f;
 static constexpr uint32_t swatches[] = { 0xFFFFFF, 0xFFB46B, 0xFF0000, 0xFF6A00, 0xFFD000,
                                          0x00E640, 0x00D8FF, 0x0050FF, 0x8A2BE2, 0xFF2D95 };
 static constexpr int num_swatches = sizeof(swatches) / sizeof(swatches[0]);
+
+/* The row under the base colours shows the user's own colours, or one of these palettes.
+ * Where a palette is variations of the base colours, a colour sits under its base; the others
+ * run from one end of their theme to the other. The dark ones are dark on purpose: on LEDs a
+ * dark colour is a deep, dim one. */
+struct Palette
+{
+    const wchar_t* name;
+    uint32_t colors[lighting::custom_color_count];
+};
+static constexpr Palette palettes[] = {
+    { L"Pastel", { 0xFFF6EC, 0xFFD9B5, 0xFF9C9C, 0xFFB88A, 0xFFE88A, 0x8CF5A8, 0x8CEBFF, 0x8CB0FF, 0xC4A0F5, 0xFF9CCB } },
+    { L"Neon", { 0xFF0040, 0xFF3800, 0xFF9500, 0xFFF200, 0xB4FF00, 0x00FF6A, 0x00FFE0, 0x00A2FF, 0x9D00FF, 0xFF00D4 } },
+    { L"Gothic", { 0x3A3540, 0x4A2A14, 0x8A0000, 0x7A2200, 0x4D3B00, 0x122E10, 0x00332B, 0x00174D, 0x33004D, 0x4D0030 } },
+    { L"Sunset", { 0xFFE2B0, 0xFFC466, 0xFFA033, 0xFF7A1A, 0xFF5226, 0xF22E4A, 0xD11F6E, 0xA61C8C, 0x6E1F9E, 0x3C2291 } },
+    { L"Ocean", { 0xE6FBFF, 0xA6F0FF, 0x5CE1FF, 0x00CFF5, 0x00A8E6, 0x0080D9, 0x0058C7, 0x0033A6, 0x00C9A7, 0x00EBA0 } },
+    { L"Forest", { 0xF0FFC2, 0xC8F03C, 0x8FDC1E, 0x4FC414, 0x14A83C, 0x009E6E, 0x007A5C, 0x1F5C3A, 0xB5822E, 0xFFC25C } },
+    { L"Ice", { 0xFFFFFF, 0xECF7FF, 0xD3EBFF, 0xB5DCFF, 0x94CBFF, 0x70BAFF, 0x85E6FF, 0xB0F2FF, 0xC9CCFF, 0xE2D4FF } },
+    // From candlelight (1900 K) to daylight (6500 K)
+    { L"White tones", { 0xFF8300, 0xFF932C, 0xFFA957, 0xFFB46B, 0xFFC489, 0xFFD1A3, 0xFFDBBA, 0xFFE4CE, 0xFFEFE1, 0xFFF9FD } },
+};
+static constexpr int num_palettes = int(std::size(palettes));
 static constexpr int num_effects = int(std::size(lighting::effect_order));
 static constexpr int effects_per_row = 3;
 
@@ -163,6 +185,7 @@ void LightingPanel::Refresh()
         group_looks[g] = engine.GetGroupLook(Group(g));
     backlight = engine.GetScreenBacklight();
     custom_colors = engine.GetCustomColors();
+    palette = std::clamp(engine.GetColorPalette(), 0, num_palettes);
 }
 
 void LightingPanel::OnStatusChanged()
@@ -318,21 +341,31 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
         e.interactive = true;
         elements.push_back(e);
     }
-    /* The user's own colours, the same row in every editor. The main editor always has the
-     * row (that is where a colour is usually saved); a group's or a zone's only once there is
-     * a colour in it, so those editors stay short until the row is of use. */
-    bool any_saved = std::any_of(custom_colors.begin(), custom_colors.end(), [](const auto& c) { return c.has_value(); });
-    bool custom_row = scope == Scope::Master || any_saved;
-    y += sw_size + (custom_row ? 8.f : 10.f);
-    for (int i = 0; custom_row && i < lighting::custom_color_count; i++) {
-        Element e { Kind::CustomSlot, D2D1::RectF(left + i * (sw_size + gap), y, left + i * (sw_size + gap) + sw_size, y + sw_size),
-                    scope, group, key };
+    /* The row under them, the same in every editor: the user's own colours, or one of the
+     * ready-made palettes. Its name says which, and the arrows go to the next. */
+    y += sw_size + 4.f;
+    {
+        float line = 20.f, cy = y + line / 2;
+        Element name { Kind::PaletteName, D2D1::RectF(left, y, right - 52.f, y + line), scope, group, key };
+        name.text = palette == 0 ? L"My colours" : palettes[palette - 1].name;
+        name.interactive = true;
+        elements.push_back(name);
+        Element prev { Kind::PalettePrev, D2D1::RectF(right - 48.f, cy - 10.f, right - 24.f, cy + 10.f), scope, group, key };
+        prev.interactive = true;
+        elements.push_back(prev);
+        Element next { Kind::PaletteNext, D2D1::RectF(right - 24.f, cy - 10.f, right, cy + 10.f), scope, group, key };
+        next.interactive = true;
+        elements.push_back(next);
+        y += line + 4.f;
+    }
+    for (int i = 0; i < lighting::custom_color_count; i++) {
+        Element e { palette == 0 ? Kind::CustomSlot : Kind::PaletteColor,
+                    D2D1::RectF(left + i * (sw_size + gap), y, left + i * (sw_size + gap) + sw_size, y + sw_size), scope, group, key };
         e.index = i;
         e.interactive = true;
         elements.push_back(e);
     }
-    if (custom_row)
-        y += sw_size + 10.f;
+    y += sw_size + 10.f;
 
     // Custom hue
     Element hue { Kind::Hue, D2D1::RectF(left + thumb_outer, y, right - thumb_outer, y + 14.f), scope, group, key };
@@ -897,6 +930,7 @@ void LightingPanel::Draw(const UiContext& ui)
             break;
         case Kind::Swatch:
         case Kind::CustomSlot:
+        case Kind::PaletteColor:
             {
                 float x = (e.rect.left + e.rect.right) / 2;
                 float r = (e.rect.right - e.rect.left) / 2;
@@ -909,7 +943,9 @@ void LightingPanel::Draw(const UiContext& ui)
                     ui.rt->DrawLine(D2D1::Point2F(x, cy - 4.f), D2D1::Point2F(x, cy + 4.f), ui.brush, 1.2f);
                     break;
                 }
-                uint32_t col = e.kind == Kind::Swatch ? swatches[e.index] : *custom_colors[e.index];
+                uint32_t col = e.kind == Kind::Swatch         ? swatches[e.index]
+                    : e.kind == Kind::PaletteColor ? palettes[std::clamp(palette, 1, num_palettes) - 1].colors[e.index]
+                                                   : *custom_colors[e.index];
                 // (the base stays marked while the saturation slider makes it lighter)
                 uint32_t edited = Edited(e, look);
                 bool selected = (edited == col || TintOf(e, edited).base == col) && UsesColor(look.effect);
@@ -989,6 +1025,14 @@ void LightingPanel::Draw(const UiContext& ui)
             ui.ButtonBack(e.rect, hot, down);
             ui.Text(e.text, ui.fmt_small, e.rect, c.text);
             break;
+        case Kind::PalettePrev:
+        case Kind::PaletteNext:
+            ui.ButtonBack(e.rect, hot, down);
+            ui.Text(e.kind == Kind::PalettePrev ? glyph_chevron_left : glyph_chevron_right, ui.fmt_icon_small, e.rect, c.text_secondary);
+            break;
+        case Kind::PaletteName:
+            ui.Text(e.text, ui.fmt_message, e.rect, hot ? c.text : c.text_secondary);
+            break;
         }
         if (static_cast<int>(i) == focused) {
             float radius = e.kind == Kind::Toggle ? toggle_h / 2 : e.kind == Kind::ColorDot ? 12.f : 4.f;
@@ -1006,6 +1050,9 @@ void LightingPanel::Draw(const UiContext& ui)
                     r.right = std::min(r.right, r.left + w);
             } else if (e.kind == Kind::Button) {
                 r.right = std::min(r.right, r.left + ui.Measure(e.text, ui.fmt_small) + 24.f);
+            } else if (e.kind == Kind::PaletteName) {
+                r.left -= 4.f;
+                r.right = std::min(r.right, r.left + ui.Measure(e.text, ui.fmt_message) + 10.f);
             }
             ui.FocusRect(r, radius);
         }
@@ -1060,8 +1107,13 @@ std::wstring LightingPanel::TipAt(float x, float y) const
                        : std::wstring(L"Give this ") + what + L" a colour of its own";
         }
     case Kind::CustomSlot:
-        return custom_colors[e.index] ? L"Your colour. Click to use it, right-click to replace or remove it."
-                                      : L"Click to save the current colour here";
+        return custom_colors[e.index]
+            ? L"Your colour. Click to use it. A middle click puts the current colour here, or empties the slot when it holds that colour. Right-click for a menu."
+            : L"Click to save the current colour here";
+    case Kind::PalettePrev:
+    case Kind::PaletteNext:
+    case Kind::PaletteName:
+        return L"The row below: your own colours, or one of the ready-made palettes";
     case Kind::Hue:
         return L"Any colour";
     case Kind::Saturation:
@@ -1150,6 +1202,10 @@ LightingPanel::Tint LightingPanel::TintOf(const Element& e, uint32_t color) cons
     for (const auto& s : custom_colors)
         if (s && *s == color)
             return { color, 1.f };
+    for (const auto& p : palettes)
+        for (uint32_t s : p.colors)
+            if (s == color)
+                return { color, 1.f };
     // A lighter one of them (what a restart leaves of a colour made with the slider)
     float amount;
     for (uint32_t s : swatches)
@@ -1158,6 +1214,10 @@ LightingPanel::Tint LightingPanel::TintOf(const Element& e, uint32_t color) cons
     for (const auto& s : custom_colors)
         if (s && MixAmount(color, *s, amount) && amount > 0.02f)
             return { *s, amount };
+    for (const auto& p : palettes)
+        for (uint32_t s : p.colors)
+            if (MixAmount(color, s, amount) && amount > 0.02f)
+                return { s, amount };
     // Anything else: a point on the colour bar, as saturated as the colour is. (A darker
     // colour, which only presets from elsewhere bring, is at full strength once a bar is used.)
     float hue = ColorHue(color);
@@ -1204,6 +1264,28 @@ void LightingPanel::SetSlot(int slot, std::optional<uint32_t> color)
     custom_colors[slot] = color;
     engine.SetCustomColor(slot, color);
     Changed(false);
+}
+
+void LightingPanel::StepPalette(int delta)
+{
+    int n = num_palettes + 1;
+    palette = ((palette + (delta > 0 ? 1 : -1)) % n + n) % n;
+    engine.SetColorPalette(palette);
+    Changed(true);
+}
+
+bool LightingPanel::MButtonUp(float x, float y)
+{
+    int hit = HitTest(x, y);
+    if (hit < 0 || !elements[hit].enabled || elements[hit].kind != Kind::CustomSlot)
+        return false;
+    Element e = elements[hit];
+    uint32_t current = Edited(e, LookOf(e.scope, e.group, e.key));
+    if (custom_colors[e.index] && *custom_colors[e.index] == current)
+        SetSlot(e.index, std::nullopt);
+    else
+        SetSlot(e.index, current);
+    return true;
 }
 
 void LightingPanel::SlotMenu(const Element& slot)
@@ -1428,6 +1510,15 @@ void LightingPanel::Activate(const Element& e)
         else
             SetSlot(e.index, Edited(e, LookOf(e.scope, e.group, e.key)));
         break;
+    case Kind::PaletteColor:
+        if (palette >= 1 && palette <= num_palettes)
+            UseBase(e, palettes[palette - 1].colors[e.index]);
+        break;
+    case Kind::PalettePrev:
+    case Kind::PaletteNext:
+    case Kind::PaletteName:
+        StepPalette(e.kind == Kind::PalettePrev ? -1 : 1);
+        break;
     case Kind::Effect:
         {
             Look l = LookOf(e.scope, e.group, e.key);
@@ -1532,7 +1623,8 @@ std::vector<int> LightingPanel::Focusable() const
     for (int i = 0; i < int(elements.size()); i++) {
         const auto& e = elements[i];
         // (the mode name and the arrows are one stop: the name)
-        if (e.interactive && e.enabled && e.kind != Kind::ModePrev && e.kind != Kind::ModeNext)
+        if (e.interactive && e.enabled && e.kind != Kind::ModePrev && e.kind != Kind::ModeNext && e.kind != Kind::PalettePrev
+            && e.kind != Kind::PaletteNext)
             list.push_back(i);
     }
     return list;
@@ -1608,6 +1700,9 @@ bool LightingPanel::KeyStep(int index, int delta)
     case Kind::Effect:
     case Kind::ModeName:
         Step(e, delta);
+        return true;
+    case Kind::PaletteName:
+        StepPalette(delta);
         return true;
     default:
         return false;

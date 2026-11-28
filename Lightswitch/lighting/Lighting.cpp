@@ -799,6 +799,7 @@ struct Engine::Impl
     // ---- Settings (mutex)
     Look global;
     CustomColors custom_colors;
+    int color_palette = 0;
     std::array<std::optional<Look>, GroupCount> group_look;
     std::map<std::string, Look> zone_look;
     std::map<std::string, bool> device_on, zone_on;
@@ -927,6 +928,8 @@ struct Engine::Impl
                 lights_out = reg::AsDword(v) == 1;
             else if (v.name == "ScreenBacklight")
                 screen_backlight = int(std::min<DWORD>(reg::AsDword(v, 80), 100));
+            else if (v.name == "ColorPalette")
+                color_palette = int(std::min<DWORD>(reg::AsDword(v), 64));
             else if (v.name == "CustomColors" && v.data.size() == custom_color_count * sizeof(DWORD)) {
                 // One DWORD a slot: 0x00RRGGBB, anything above that is an empty slot
                 for (int i = 0; i < custom_color_count; i++) {
@@ -3169,6 +3172,23 @@ void Engine::SetCustomColor(int slot, std::optional<uint32_t> color)
     impl->SaveCustomColors();
 }
 
+int Engine::GetColorPalette() const
+{
+    std::lock_guard lock(impl->mutex);
+    return impl->color_palette;
+}
+
+void Engine::SetColorPalette(int palette)
+{
+    std::lock_guard lock(impl->mutex);
+    palette = std::clamp(palette, 0, 64);
+    if (impl->color_palette == palette)
+        return;
+    impl->color_palette = palette;
+    if (impl->drive_outputs)
+        reg::WriteDword(registry_path, "ColorPalette", DWORD(palette));
+}
+
 void Engine::SetLook(const Look& look)
 {
     {
@@ -3454,6 +3474,8 @@ void Engine::SetPreviewStatus(const Status& status)
         impl->global = Look {};
         impl->group_look.fill(std::nullopt);
         impl->zone_look.clear();
+        impl->custom_colors.fill(std::nullopt);
+        impl->color_palette = 0;
     }
 }
 

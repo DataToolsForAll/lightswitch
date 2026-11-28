@@ -221,6 +221,10 @@ public:
     /// The saved colours, the same in every colour editor. nullopt: an empty slot
     CustomColors GetCustomColors() const;
     void SetCustomColor(int slot, std::optional<uint32_t> color);
+    /// Which row of colours the editors show under the base colours: 0 the saved colours,
+    /// above that one of the ready-made palettes (the editors know which there are)
+    int GetColorPalette() const;
+    void SetColorPalette(int palette);
 
     // ---- Switches
     bool GetMaster() const;

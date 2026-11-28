@@ -2064,6 +2064,14 @@ struct Flyout::Impl
             panel->RButtonUp(pt.x, PanelY(pt.y));
     }
 
+    /// ...and take the current colour, or let go of it, on a middle click
+    void OnMButtonUp(LPARAM lParam)
+    {
+        auto pt = ToDips(lParam);
+        if (panel && tab == 1 && !panel_capture && InViewport(pt.y) && panel->MButtonUp(pt.x, PanelY(pt.y)))
+            Invalidate();
+    }
+
     void OnLButtonUp(LPARAM lParam)
     {
         auto pt = ToDips(lParam);
@@ -2602,6 +2610,9 @@ LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
         return 0;
     case WM_RBUTTONUP:
         impl->OnRButtonUp(lParam);
+        return 0;
+    case WM_MBUTTONUP:
+        impl->OnMButtonUp(lParam);
         return 0;
     case WM_CAPTURECHANGED:
         if (reinterpret_cast<HWND>(lParam) != hwnd) {
