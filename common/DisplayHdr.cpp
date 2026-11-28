@@ -60,8 +60,10 @@ LUID ToLuid(const OutputRef& ref)
  * or goes between sizing and querying, the query reports the arrays as too small, so it is
  * sized and asked again (a few times, then given up as "no displays").
  */
-std::vector<Route> ActiveRoutes()
+std::vector<Route> ActiveRoutes(bool* answered = nullptr)
 {
+    if (answered)
+        *answered = false;
     for (int round = 0; round < 4; ++round) {
         UINT32 n_paths = 0, n_modes = 0;
         if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &n_paths, &n_modes) != ERROR_SUCCESS)
@@ -76,6 +78,8 @@ std::vector<Route> ActiveRoutes()
         std::vector<Route> routes;
         for (UINT32 i = 0; i < n_paths; ++i)
             routes.push_back({ paths[i].targetInfo.adapterId, paths[i].targetInfo.id, paths[i].sourceInfo.id });
+        if (answered)
+            *answered = true;
         return routes;
     }
     return {};
@@ -246,17 +250,31 @@ std::optional<State> Flip()
     return State::Unavailable;
 }
 
-std::vector<Screen> ListScreens()
+std::vector<Screen> ListScreens(bool* complete)
 {
     std::vector<Screen> screens;
-    for (const Route& route : ActiveRoutes()) {
+    bool all_named = false;
+    std::vector<Route> routes = ActiveRoutes(&all_named);
+    for (const Route& route : routes) {
         Request<DISPLAYCONFIG_TARGET_DEVICE_NAME> target(DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, route.adapter, route.target);
-        if (!target.Ask())
+        if (!target.Ask()) {
+            all_named = false;
             continue;
+        }
         Screen screen;
         screen.id = route.Ref();
         screen.state = ReadState(route);
         screen.monitor_device_path = target.monitorDevicePath;
+
+        /* Virtual: only a display whose driver reports it as an indirect virtual display, the
+         * kind Windows itself documents as having no physical screen behind it (a remote
+         * session's display, a virtual display driver that says what it is). Everything else
+         * counts as a real screen, even where it may not be one: USB docks and wireless
+         * displays (indirect wired, Miracast) are screens somebody looks at, "other" is too
+         * vague to judge, and a virtual display driver or dummy plug that reports HDMI or
+         * DisplayPort cannot be told apart from a monitor. Wrongly real keeps the lights on;
+         * wrongly virtual could put them out in front of someone. */
+        screen.virtual_display = target.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL;
 
         // A panel reached through a dock or a wireless link reports that link as its
         // technology; the "base" technology is the panel's own
@@ -281,6 +299,8 @@ std::vector<Screen> ListScreens()
         }
         screens.push_back(std::move(screen));
     }
+    if (complete)
+        *complete = all_named;
     return screens;
 }
 

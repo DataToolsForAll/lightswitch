@@ -75,6 +75,27 @@ struct DisplayState
     const Control& Of(Kind kind) const { return kind == Kind::SdrContent ? sdr : backlight; }
 };
 
+/// How often the monitors are asked whether they are still on (for "lights out")
+enum class Watch
+{
+    /// Not at all (the setting is off, or the lights are out for another reason)
+    Off,
+    /// The lights are on: every few seconds
+    Normal,
+    /// The lights are out because no display is on: more often, so they come back quickly
+    Quick,
+};
+
+/// Whether any display counts as on, as the last looks found
+struct Presence
+{
+    /// No display counts as on: every listed display is virtual, or a monitor that answered
+    /// DDC/CI earlier and has stopped answering, or Windows lists none
+    bool none_on = false;
+    /// What the latest change of `none_on` was down to, the monitors named
+    std::wstring why;
+};
+
 /**
  * Brightness control service.
  * All (potentially slow) hardware access happens on a worker thread.
@@ -97,6 +118,11 @@ public:
     /// Whether an external monitor's backlight is written while HDR is on (off: it is shown
     /// greyed then, as most monitors ignore it in HDR)
     void SetBacklightInHdr(bool on);
+    /// Start, change or stop asking the monitors whether they are on. Each change starts the
+    /// judgement afresh: until it has been made again, every display counts as on.
+    void SetWatch(Watch watch);
+    /// Whether any display counts as on (with Watch::Off, always "some display is on")
+    Presence GetPresence() const;
 
     /// Get current state of all displays
     std::vector<DisplayState> GetState() const;
@@ -120,6 +146,9 @@ private:
     std::vector<DisplayState> state;
     bool ready = false;
     bool backlight_in_hdr = false;
+    Watch watch = Watch::Off;
+    unsigned watch_epoch = 0; ///< counts the SetWatch changes; a judgement made before one is dropped
+    Presence presence;
 
     std::thread thread;
 

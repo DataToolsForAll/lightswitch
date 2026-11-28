@@ -94,6 +94,9 @@ private:
     bool setup_split = false;  ///< ... and its Split dialog with it
     // Nobody is looking: the session is locked, the PC is going to sleep, the displays are off
     bool session_locked = false, suspending = false, displays_off = false;
+    // ... or no display is on: the monitors switched off with their own buttons, or Windows
+    // drives none but virtual ones (the brightness service judges it, see brightness::Presence)
+    bool monitors_off = false;
     HPOWERNOTIFY display_state_notify = nullptr;
     std::wstring hdr_item_label; ///< the menu's HDR item as the resource has it
 
@@ -128,6 +131,7 @@ private:
     void MemoryTemperaturesDone(bool wanted, unsigned long exit_code);
 
     void AwayChanged();
+    void MonitorsChecked();
     void LookChanged();
     void RedetectSoon(UINT delay_ms);
 };
@@ -148,6 +152,7 @@ Controller::Controller(HWND window_)
     brightness = std::make_unique<brightness::Service>(window, kMsgBrightness);
     brightness->SetBacklightInHdr(settings::GetBacklightInHdr());
     lighting = std::make_unique<lighting::Engine>(window, kMsgLighting);
+    AwayChanged(); // (starts asking the monitors whether they are on, if the setting is on)
     BuildFlyout();
     hotkeys::RegisterAll(window);
     // A rule that came into force while the program wasn't running
@@ -176,8 +181,38 @@ Controller::~Controller()
 /// Lights out while nobody can see them, if the user wants that
 void Controller::AwayChanged()
 {
+    bool auto_dark = settings::GetAutoDark();
+    bool away = session_locked || suspending || displays_off;
+    /* The monitors are only asked while that can change something: not with the setting off,
+     * nor while the lights are out for another reason. Then a "no display is on" ends, and is
+     * judged afresh once they are asked again (until then every display counts as on). */
+    if (monitors_off && (!auto_dark || away)) {
+        monitors_off = false;
+        hdrlog::Write("Lights out for no display on: ended, as %s; the monitors are asked again afterwards",
+                      auto_dark ? "the session is locked, the PC sleeps or Windows has the displays off" : "the setting is off");
+    }
+    if (brightness)
+        brightness->SetWatch(!auto_dark || away ? brightness::Watch::Off
+                                 : monitors_off ? brightness::Watch::Quick
+                                                : brightness::Watch::Normal);
     if (lighting)
-        lighting->SetAway(settings::GetAutoDark() && (session_locked || suspending || displays_off));
+        lighting->SetAway(auto_dark && (away || monitors_off));
+}
+
+/// The brightness service has looked at the displays: whether any of them is on has changed
+void Controller::MonitorsChecked()
+{
+    if (!brightness || session_locked || suspending || displays_off || !settings::GetAutoDark())
+        return;
+    brightness::Presence presence = brightness->GetPresence();
+    if (presence.none_on == monitors_off)
+        return;
+    monitors_off = presence.none_on;
+    if (monitors_off)
+        hdrlog::Write("Lights out: no display is on (%ls)", presence.why.c_str());
+    else
+        hdrlog::Write("Lights back: %ls", presence.why.c_str());
+    AwayChanged();
 }
 
 void Controller::BuildFlyout()
@@ -813,6 +848,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         // While the flyout is open (a slider being dragged) the tooltip can't be seen anyway
         if (!flyout || !flyout->IsVisible())
             RefreshTooltip();
+        MonitorsChecked();
         return 0;
     }
 

@@ -42,9 +42,10 @@ Version 0.9.0 is a beta. It is free and open source under the GPL (version 3 or 
 - **Scenes.** A scene is a saved lighting set-up: colours, effects and which devices are on.
   Save one under a name and bring it back with **Scenes…** on the Lighting page, from the
   tray menu, with a hotkey, or at a time of day.
-- **Lights out when nobody is looking.** When the PC is locked, the displays switch off or the
-  PC goes to sleep, everything that is switched on goes dark, and it comes back when you
-  return. You can switch this off in the menu.
+- **Lights out when nobody is looking.** When the PC is locked, the displays switch off, the
+  PC goes to sleep or no display is on any more (the monitors switched off with their own
+  buttons), everything that is switched on goes dark, and it comes back when you return. You
+  can switch this off in the menu.
 - **Hotkeys** for lighting on or off, HDR on or off, the next and the previous scene, and
   lighting brighter or dimmer. They work in every program.
 - **Lian Li Universal Screen.** Show a picture, a GIF or a live stats page (clock, CPU, graphics
@@ -210,7 +211,12 @@ for administrator rights for that.
 - **Lights out when locked or asleep** is on at first. When the session is locked, the
   displays switch off or the PC goes to sleep, everything that is switched on goes dark, as
   with the master switch. It comes back when you unlock, the displays come on or the PC wakes.
-  The master switch and your stored settings are not changed.
+  The same happens when no display is on any more: Windows drives no display, or only
+  virtual ones, or every monitor that answered DDC/CI earlier has stopped answering (switched
+  off with its own button), seen twice a few seconds apart. The lights come back as soon as
+  a monitor answers again or a new display appears. A monitor without DDC/CI cannot be told
+  apart from one that is on, so while one of those is connected the lights stay on. The
+  master switch and your stored settings are not changed.
 - **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next
   scene, previous scene, lighting brighter, lighting dimmer (in steps of 10). None is set at
   first. A shortcut needs Ctrl or Alt; F13 to F24 also work alone. A shortcut that another

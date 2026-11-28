@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Lights out when nobody is looking** also goes dark when no display is on any more: when
+  Windows drives no display or only virtual ones, or when every monitor that answered DDC/CI
+  earlier in the run has stopped answering (switched off with its own power button) while
+  Windows still lists it. It is seen on two looks in a row a few seconds apart before the
+  lights go out, and they come back as soon as a monitor answers again or a new display
+  appears. The monitors are asked every 5 seconds (every 2 while the lights are out for this),
+  with one brightness read each, and not at all with the setting off or while the lights are
+  out for another reason. A monitor without DDC/CI cannot be told apart from one that is on,
+  so it keeps the lights on. The log says each time the lights go out or come back for this,
+  and why.
+
 ## 0.9.0 (beta)
 
 The first public release.

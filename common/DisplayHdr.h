@@ -43,7 +43,9 @@ struct Screen
     State state = State::Unavailable;
     OutputRef id;
     bool internal = false;            ///< a laptop's own panel (or another embedded one)
-    std::wstring gdi_device_name;     ///< "\\.\DISPLAY1": what HMONITOR-based APIs call it
+    /// A display that is no screen at all: its driver says so (see ListScreens for what counts)
+    bool virtual_display = false;
+    std::wstring gdi_device_name;    ///< "\\.\DISPLAY1": what HMONITOR-based APIs call it
     std::wstring monitor_device_path; ///< the monitor's device interface (for SetupAPI and WMI)
 };
 
@@ -60,8 +62,10 @@ std::optional<State> SwitchAll(bool on);
 /// Off when anything is on, otherwise on; Unavailable (without trying) when no display has HDR
 std::optional<State> Flip();
 
-/// The active displays, with names and states, in DisplayConfig's order
-std::vector<Screen> ListScreens();
+/// The active displays, with names and states, in DisplayConfig's order. `complete` (if given)
+/// is false when Windows could not be asked, or did not name every display it listed: then an
+/// empty or short list says nothing about what is connected.
+std::vector<Screen> ListScreens(bool* complete = nullptr);
 
 /// The span of Windows' "SDR content brightness" slider, in nits
 inline constexpr float kSdrWhiteMinNits = 80.f;

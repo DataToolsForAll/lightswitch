@@ -139,8 +139,52 @@ struct Service::Worker
         std::optional<int> sdr_percent; // SDR content brightness
         float nits = 0;
         bool primary = false;
+
+        /// A monitor that answered DDC/CI earlier in this run, asked again and silent this time
+        bool silent = false;
+        /// Looks at it since it lost its brightness route (every few, NVIDIA's list is read again)
+        int lost_probes = 0;
     };
     std::vector<Display> displays;
+    /// Whether Windows named every display it listed at the last detection
+    bool listing_complete = false;
+
+    /* Every monitor that has answered DDC/CI in this run, by key, with the route it answered on
+     * last. Only these can be judged switched off: a monitor that never answered may be one
+     * without DDC/CI, and that one cannot be told apart from one that is on. */
+    struct Known
+    {
+        std::wstring name;
+        bool via_nv = false;
+        nvddc::Display nv;
+    };
+    std::map<std::wstring, Known> answered;
+
+    void Answered(Display& d)
+    {
+        d.silent = false;
+        d.lost_probes = 0;
+        Known& known = answered[d.key];
+        known.name = d.info.name;
+        known.via_nv = d.ddc_via_nv;
+        if (d.ddc_via_nv)
+            known.nv = d.nv;
+    }
+
+    /// A look (Probe) found something the flyout shows changed: a brightness, a control back
+    bool shown_changed = false;
+
+    // Whether any display counts as on (see Judge)
+    int dark_rounds = 0;
+    clock::time_point dark_since;
+    bool none_on = false;
+    std::wstring why;
+
+    static std::wstring KeyOf(const hdrctl::Screen& info)
+    {
+        return !info.monitor_device_path.empty() ? info.monitor_device_path
+                                                 : info.gdi_device_name + L"/" + std::to_wstring(info.id.target_id);
+    }
     /// Write an external monitor's backlight while HDR is on (copied from the service before each round)
     bool backlight_in_hdr = false;
     std::vector<PHYSICAL_MONITOR> physical_monitors;
@@ -344,8 +388,9 @@ struct Service::Worker
     /* Windows' route failed: is the monitor reachable over the GPU driver's I2C? (NVIDIA only)
      * NVIDIA's list is matched by the EDID name. Two monitors of the same model have the same
      * name, so then the EDID's PnP id must match this display's device path as well, and an
-     * output another display already uses is never taken twice. Still more than one: no guess. */
-    bool TryNvRoute(Display& d)
+     * output another display already uses is never taken twice. Still more than one: no guess.
+     * `quiet`: a failure isn't logged (the looks at a switched-off monitor, every few seconds). */
+    bool TryNvRoute(Display& d, bool quiet = false)
     {
         if (!nvddc::Available())
             return false;
@@ -368,8 +413,9 @@ struct Service::Worker
                     same_id.push_back(disp);
             }
             if (same_id.size() != 1) {
-                hdrlog::Write("Brightness: %ls: %zu NVIDIA outputs with this name; not guessing which", d.info.name.c_str(),
-                              candidates.size());
+                if (!quiet)
+                    hdrlog::Write("Brightness: %ls: %zu NVIDIA outputs with this name; not guessing which", d.info.name.c_str(),
+                                  candidates.size());
                 return false;
             }
             candidates = std::move(same_id);
@@ -378,8 +424,9 @@ struct Service::Worker
             int status = 0;
             auto value = NvReadVCP(disp, status);
             if (!value) {
-                hdrlog::Write("Brightness: %ls doesn't answer over the NVIDIA I2C route either (status %d)", d.info.name.c_str(),
-                              status);
+                if (!quiet)
+                    hdrlog::Write("Brightness: %ls doesn't answer over the NVIDIA I2C route either (status %d)", d.info.name.c_str(),
+                                  status);
                 return false;
             }
             d.nv = disp;
@@ -471,11 +518,9 @@ struct Service::Worker
         displays.clear();
         ddc_missing = false;
 
-        for (auto& info : hdrctl::ListScreens()) {
+        for (auto& info : hdrctl::ListScreens(&listing_complete)) {
             Display d;
-            d.key = !info.monitor_device_path.empty()
-                ? info.monitor_device_path
-                : info.gdi_device_name + L"/" + std::to_wstring(info.id.target_id);
+            d.key = KeyOf(info);
             d.info = std::move(info);
             if (auto it = old_percent.find(d.key); it != old_percent.end())
                 std::tie(d.percent, d.sdr_percent) = it->second;
@@ -546,6 +591,11 @@ struct Service::Worker
                 TryNvRoute(d);
             if (!d.ddc_ok)
                 ddc_missing = true;
+            // Both routes asked: a monitor known to answer that didn't is silent this time
+            if (d.ddc_ok)
+                Answered(d);
+            else
+                d.silent = answered.contains(d.key);
         }
 
         // WMI brightness (built-in displays)
@@ -657,6 +707,7 @@ struct Service::Worker
                 } else if (auto value = ReadDDC(d)) {
                     d.ddc_max = value->second;
                     d.percent = DDCToPercent(value->first, value->second);
+                    Answered(d);
                 }
                 break;
             case Method::SdrWhite:
@@ -732,6 +783,153 @@ struct Service::Worker
             return ok;
         }
         return false;
+    }
+
+    //-----------------------------------------------------------------------
+    // Whether any display is on ("lights out" for monitors switched off with their own buttons)
+
+    /* A known monitor that had no brightness route at the last detection, asked again on the
+     * route it answered on last. NVIDIA's list is read again every fifth time, as its handles
+     * change when cables do. When it answers, its brightness control is back as after a
+     * detection. Nothing: it could not be asked (no handle for it), so nothing is known. */
+    std::optional<bool> LookAgain(Display& d, const Known& known)
+    {
+        d.lost_probes++;
+        std::optional<std::pair<DWORD, DWORD>> value;
+        const char* route = "";
+        if (known.via_nv) {
+            if (d.lost_probes % 5 == 0 && TryNvRoute(d, true)) {
+                d.percent = std::exchange(d.ddc_percent, std::nullopt);
+                return true; // (TryNvRoute has logged it)
+            }
+            d.nv = known.nv;
+            d.ddc_via_nv = true;
+            value = ReadDDC(d);
+            route = " over the NVIDIA I2C route";
+            if (!value) {
+                d.ddc_via_nv = false;
+                d.nv = {};
+            }
+        } else {
+            if (!d.physical_monitor)
+                return std::nullopt;
+            value = ReadDDC(d);
+        }
+        if (!value)
+            return false;
+        d.ddc_ok = true;
+        d.ddc_max = value->second;
+        d.percent = DDCToPercent(value->first, value->second);
+        hdrlog::Write("Brightness: %ls answers DDC/CI%s again (%d of %lu)", d.info.name.c_str(), route, *d.percent, d.ddc_max);
+        return true;
+    }
+
+    /* One look at whether the monitors are still there, between detections: Windows' list of
+     * displays (no DDC/CI for that), then one brightness read from each listed monitor known to
+     * answer (ReadDDC retries a failed read twice). It only reads: nothing on a monitor is
+     * changed. False: the list is no longer the one detected last, and a detection follows.
+     * A list Windows could not give in full is judged "something is on" with no detection, so
+     * a display Windows can't name doesn't bring one every few seconds. */
+    bool Probe()
+    {
+        bool complete = false;
+        auto screens = hdrctl::ListScreens(&complete);
+        listing_complete = complete;
+        if (!complete)
+            return true;
+        if (screens.size() != displays.size())
+            return false;
+        for (const auto& screen : screens) {
+            std::wstring key = KeyOf(screen);
+            if (std::none_of(displays.begin(), displays.end(), [&](const Display& d) { return d.key == key; }))
+                return false;
+        }
+        for (auto& d : displays) {
+            auto known = answered.find(d.key);
+            if (d.info.internal || known == answered.end())
+                continue;
+            std::optional<bool> answers;
+            if (d.ddc_ok) {
+                auto value = ReadDDC(d);
+                if (value) {
+                    d.ddc_max = value->second;
+                    int percent = DDCToPercent(value->first, value->second);
+                    shown_changed |= d.percent != percent; // (changed with the monitor's own buttons)
+                    d.percent = percent;
+                }
+                answers = value.has_value();
+            } else {
+                answers = LookAgain(d, known->second);
+                shown_changed |= answers.value_or(false); // its brightness control is back
+            }
+            if (answers.value_or(false))
+                Answered(d);
+            else
+                d.silent = answers.has_value(); // not asked: nothing known, it counts as on
+        }
+        return true;
+    }
+
+    /* The judgement after a detection or a look. A display counts as on unless it is virtual
+     * (see ListScreens) or a monitor that answered DDC/CI earlier in this run and was silent
+     * when asked this time; one that never answered always counts as on, as nothing can be
+     * known about it. A list Windows could not give in full counts as "something is on".
+     * "None on" only holds once it has been seen in two looks in a row, at least a few seconds
+     * apart, so one hiccup does nothing; one display counting as on ends it at once. */
+    void Judge(bool complete)
+    {
+        static constexpr auto confirm_after = std::chrono::seconds(3);
+        std::wstring on_because;
+        std::vector<std::wstring> off_because;
+        bool dark = complete;
+        if (!complete)
+            on_because = L"Windows' list of displays could not be read in full";
+        if (displays.empty())
+            off_because.push_back(L"Windows lists no display");
+        for (const auto& d : displays) {
+            if (d.info.virtual_display) {
+                off_because.push_back(d.info.name + L" is virtual");
+                continue;
+            }
+            if (d.silent) {
+                off_because.push_back(d.info.name + L" does not answer");
+                continue;
+            }
+            dark = false;
+            if (on_because.empty())
+                on_because = answered.contains(d.key) ? d.info.name + L" answers again"
+                                                      : d.info.name + L" is listed (never answered DDC/CI, so it counts as on)";
+        }
+        for (const auto& [key, known] : answered) {
+            if (std::none_of(displays.begin(), displays.end(), [&](const Display& d) { return d.key == key; }))
+                off_because.push_back(known.name + L" is gone");
+        }
+
+        if (!dark) {
+            dark_rounds = 0;
+            if (none_on) {
+                none_on = false;
+                why = on_because;
+            }
+            return;
+        }
+        auto now = clock::now();
+        if (dark_rounds++ == 0)
+            dark_since = now;
+        if (!none_on && dark_rounds >= 2 && now - dark_since >= confirm_after) {
+            none_on = true;
+            why.clear();
+            for (const auto& part : off_because)
+                why += (why.empty() ? L"" : L", ") + part;
+        }
+    }
+
+    /// The judgement starts afresh (the watch was switched): every display counts as on again
+    void ForgetPresence()
+    {
+        dark_rounds = 0;
+        none_on = false;
+        why.clear();
     }
 
     std::vector<DisplayState> BuildState() const
@@ -824,6 +1022,28 @@ void Service::SetBacklightInHdr(bool on)
     cond.notify_all();
 }
 
+void Service::SetWatch(Watch new_watch)
+{
+    {
+        std::lock_guard lock(mutex);
+        if (watch == new_watch)
+            return;
+        // Normal and Quick only differ in how often; starting or stopping starts afresh
+        if (watch == Watch::Off || new_watch == Watch::Off) {
+            watch_epoch++;
+            presence = {};
+        }
+        watch = new_watch;
+    }
+    cond.notify_all();
+}
+
+Presence Service::GetPresence() const
+{
+    std::lock_guard lock(mutex);
+    return presence;
+}
+
 std::vector<DisplayState> Service::GetState() const
 {
     std::lock_guard lock(mutex);
@@ -868,16 +1088,38 @@ void Service::ThreadFunc()
     int late_retries = 0;
     std::optional<clock::time_point> retry_at;
 
+    /* "Lights out" for monitors switched off with their own buttons: while it is watched, one
+     * look every few seconds (Probe: Windows' list, and one read from each monitor known to
+     * answer), more often while the lights are out for it, so they come back quickly. Two
+     * silent looks at least 3 s apart put them out: with a look every 5 s a monitor switched
+     * off alone is judged within about 10 s, one switched on again within about 2 s. */
+    static constexpr auto look_interval = std::chrono::seconds(5);
+    static constexpr auto quick_look_interval = std::chrono::seconds(2);
+    std::optional<clock::time_point> look_at;
+    unsigned seen_epoch = 0;
+    Watch seen_watch = Watch::Off;
+
     for (;;) {
         std::unique_lock lock(mutex);
-        auto wake = [this]() { return quit || want_redetect || want_refresh || !pending.empty() || !pending_all.empty(); };
-        bool from_retry = false;
-        if (retry_at) {
-            if (!cond.wait_until(lock, *retry_at, wake)) {
-                retry_at.reset();
-                want_redetect = true;
-                from_retry = true;
-                hdrlog::Write("Brightness: looking again for a monitor that had no brightness control");
+        auto wake = [&]() {
+            return quit || want_redetect || want_refresh || !pending.empty() || !pending_all.empty() || watch_epoch != seen_epoch
+                || watch != seen_watch;
+        };
+        bool from_retry = false, from_look = false;
+        std::optional<clock::time_point> deadline = retry_at;
+        if (look_at && (!deadline || *look_at < *deadline))
+            deadline = look_at;
+        if (deadline) {
+            if (!cond.wait_until(lock, *deadline, wake)) {
+                auto now = clock::now();
+                if (retry_at && *retry_at <= now) {
+                    retry_at.reset();
+                    want_redetect = true;
+                    from_retry = true;
+                    hdrlog::Write("Brightness: looking again for a monitor that had no brightness control");
+                }
+                if (look_at && *look_at <= now)
+                    from_look = true;
             }
         } else {
             cond.wait(lock, wake);
@@ -894,11 +1136,28 @@ void Service::ThreadFunc()
         auto set_all = std::move(pending_all);
         pending_all.clear();
         worker->backlight_in_hdr = backlight_in_hdr;
+        bool watch_restarted = watch_epoch != seen_epoch;
+        bool watch_changed = watch != seen_watch;
+        seen_epoch = watch_epoch;
+        seen_watch = watch;
         lock.unlock();
 
+        if (watch_restarted)
+            worker->ForgetPresence();
+        if (watch_changed || watch_restarted)
+            look_at.reset(); // scheduled again below, at the new pace
+        // A look that finds Windows' list of displays changed becomes a detection
+        bool judged = false;
+        if (from_look && !redetect && seen_watch != Watch::Off) {
+            if (worker->Probe())
+                judged = true;
+            else
+                redetect = true;
+        }
         if (redetect) {
             worker->Detect();
             refresh = true;
+            judged = true;
             if (worker->ddc_missing && late_retries > 0) {
                 late_retries--;
                 retry_at = clock::now() + std::chrono::seconds(late_retries == 1 ? 8 : 30);
@@ -906,6 +1165,25 @@ void Service::ThreadFunc()
                 retry_at.reset();
             }
         }
+        if (judged && seen_watch != Watch::Off)
+            worker->Judge(worker->listing_complete);
+        if (seen_watch == Watch::Off)
+            look_at.reset();
+        else if (judged || !look_at)
+            look_at = clock::now() + (seen_watch == Watch::Quick ? quick_look_interval : look_interval);
+        bool presence_changed = false;
+        if (judged && seen_watch != Watch::Off) {
+            std::lock_guard relock(mutex);
+            // (a judgement made before the watch was stopped or started again is dropped)
+            if (watch_epoch == seen_epoch && presence.none_on != worker->none_on) {
+                presence = { worker->none_on, worker->why };
+                presence_changed = true;
+            }
+        }
+        // A look alone that changed nothing to be seen tells nobody
+        bool shown_changed = std::exchange(worker->shown_changed, false);
+        if (from_look && !redetect && !refresh && sets.empty() && set_all.empty() && !presence_changed && !shown_changed)
+            continue;
         if (refresh)
             worker->ReadAll();
         for (const auto& [kind, percent] : set_all) {

@@ -3718,7 +3718,7 @@ void Engine::SetAway(bool away)
         if (impl->away == away)
             return;
         impl->away = away;
-        hdrlog::Write("Lighting: %s", away ? "nobody is looking (locked, asleep or displays off): dark for now"
+        hdrlog::Write("Lighting: %s", away ? "nobody is looking (locked, asleep, displays off or no display on): dark for now"
                                             : "somebody is back: the lights as they were");
         impl->Changed(false);
     }
