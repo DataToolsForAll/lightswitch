@@ -2561,7 +2561,6 @@ struct Panel::Impl
                     // (the number alone: the mark says what it is, and four digits fit)
                     std::wstring cooling;
                     std::vector<std::pair<UINT32, Item::Mark>> marks;
-                    std::vector<Span> dim_signs;
                     auto cooler = [&](Item::Mark mark, int pct, int rpm) {
                         if (pct < 0 && rpm < 0)
                             return;
@@ -2571,10 +2570,8 @@ struct Panel::Impl
                         cooling += L"  "; // the mark's place: an en and a thin space
 
                         cooling += std::to_wstring(pct >= 0 ? pct : rpm);
-                        if (pct >= 0) {
-                            dim_signs.push_back({ UINT32(cooling.size()), 1, col_dim });
+                        if (pct >= 0)
                             cooling += L"%";
-                        }
                     };
                     if (temperature) {
                         cooler(Item::MarkFan, t.fan_pct, t.fan);
@@ -2582,9 +2579,8 @@ struct Panel::Impl
                     }
                     if (!cooling.empty()) {
                         // (as wide as the ring: the line sits below the ring's ends)
-                        if (auto* it = add(KindFan, cooling, D2D1::RectF(cx - d * 0.5f, wy - wh / 2, cx + d * 0.5f, wy + wh / 2), col_white, L"", t.color)) {
-                            it->marks = marks;
-                            it->spans = dim_signs;
+                        if (auto* it = add(KindFan, cooling, D2D1::RectF(cx - d * 0.5f, wy - wh / 2, cx + d * 0.5f, wy + wh / 2), t.color, L"", col_dim)) {
+                            it->marks = marks; // (grey marks, the values in the tile's colour: no third colour)
                         }
                     } else {
                         // (in the openings' one size, as the fans and the network's units are)
@@ -2864,7 +2860,7 @@ struct Panel::Impl
                             line(it.stack_bottom, bottom_base, col_dim);
                     }
                 }
-                // The marks, in the tile's colour, in the place kept for them, on the middle of
+                // The marks, in grey, in the place kept for them, on the middle of
                 // the digits' height. Drawn, not taken from a font, so they look the same on every PC.
                 for (const auto& [pos, mark] : it.marks) {
                     DWRITE_HIT_TEST_METRICS hm {};
