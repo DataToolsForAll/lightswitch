@@ -172,6 +172,13 @@ boards, among others) the sensor helper reads it when **Memory temperatures and 
 LibreHardwareMonitor or Open Hardware Monitor is running. Without a reading, the word "Temp"
 stands there.
 
+The network tile is laid out the same way. Its rings show download and upload on a
+logarithmic scale; a ring is full at the fastest speed this PC has reached in that direction,
+rounded up to the usual plan step (100 Mb/s, 300 Mb/s, 1 Gb/s and so on), so it learns your
+connection by itself. Beneath them stand the last minute's peaks, then a bar of how today's
+traffic (since midnight) splits between download and upload, with the two totals under it, and
+at the foot a graph of the last minute's traffic in both directions.
+
 If the screen's picture freezes, or the screen is not found, press **Reconnect**: it restarts
 the screen's USB connection, like unplugging its cable and plugging it in again. Windows asks
 for administrator rights for that.

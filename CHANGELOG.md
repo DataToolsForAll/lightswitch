@@ -81,7 +81,11 @@ The first public release.
   runs along the foot of each of these tiles; and the graphics card's and the CPU's fan speed stand
   under their temperatures where they can be read (the CPU's comes from the sensor helper on
   boards with an ITE sensor chip when Memory temperatures and CPU fan is on, else from
-  LibreHardwareMonitor or Open Hardware Monitor when one runs). **Reconnect** restarts the screen's USB connection when
+  LibreHardwareMonitor or Open Hardware Monitor when one runs). The network tile has the same
+  layout: rings for download and upload on a logarithmic scale whose full mark is the fastest
+  speed this PC has reached, rounded up to the usual plan step; the last minute's peaks; a bar
+  of today's download and upload with their totals; and the last minute's traffic at the foot.
+  **Reconnect** restarts the screen's USB connection when
   its picture has frozen, as unplugging its cable does (Windows asks for administrator rights).
 - **Hotkeys** for lighting on or off, HDR on or off, next and previous scene, and lighting
   brighter or dimmer. None is set at first; each needs Ctrl or Alt (F13 to F24 also work

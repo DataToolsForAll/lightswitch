@@ -1278,6 +1278,162 @@ struct NetMeter
             swprintf(buf, 32, L"%.0f MB", mb);
         return buf;
     }
+
+    /* What the tile remembers between starts, for the panel only (never in a file render). No
+     * PC knows how fast its internet plan is, so the rings' full mark is learned: per direction
+     * the fastest this PC has gone, held for three seconds (one odd sample from a counter can't
+     * set it). And the traffic of today, since local midnight, counted from the named adapter's
+     * counters: what can't be placed in today (traffic while Lightswitch was closed over
+     * midnight, a jump when the adapter changes) is left out, not guessed. */
+    static constexpr wchar_t kMemoryKey[] = L"Software\\Lightswitch\\Lighting\\Stats";
+    double fastest_down = 0, fastest_up = 0;  // bits per second
+    uint64_t today_in = 0, today_out = 0;     // bytes
+    DWORD today = 0;                          // the date they belong to, yyyymmdd
+    uint64_t base_in = 0, base_out = 0;       // the adapter's counters they were counted up to
+    uint64_t boot = 0;                        // ...in the Windows session started then (seconds)
+    std::wstring base_adapter;
+    bool placed = false, unsaved = false;
+    uint64_t saved_at = 0;
+
+    struct Stored // the "Today" value
+    {
+        uint32_t version, day;
+        uint64_t in, out, base_in, base_out, boot;
+    };
+
+    static DWORD Day(const SYSTEMTIME& t) { return DWORD(t.wYear * 10000 + t.wMonth * 100 + t.wDay); }
+
+    /// When Windows started, in seconds since 1601
+    static uint64_t BootTime()
+    {
+        FILETIME now;
+        GetSystemTimeAsFileTime(&now);
+        uint64_t t = (uint64_t(now.dwHighDateTime) << 32 | now.dwLowDateTime) / 10000000;
+        return t - GetTickCount64() / 1000;
+    }
+
+    static DWORD LocalDay(uint64_t seconds)
+    {
+        uint64_t ft = seconds * 10000000;
+        FILETIME utc = { DWORD(ft), DWORD(ft >> 32) };
+        SYSTEMTIME st, local;
+        if (!FileTimeToSystemTime(&utc, &st) || !SystemTimeToTzSpecificLocalTime(nullptr, &st, &local))
+            return 0;
+        return Day(local);
+    }
+
+    /// The ring's full mark: the usual plan step at or above the record (10 Mb/s while nothing
+    /// faster has been seen), never above the adapter's link
+    double Ceiling(double fastest) const
+    {
+        static const double steps[] = { 10, 25, 50, 100, 200, 300, 500, 1000, 2000, 2500, 5000, 10000 };
+        double mbps = std::max(fastest / 1e6, 10.0), full = mbps;
+        for (double s : steps)
+            if (s >= mbps) {
+                full = s;
+                break;
+            }
+        full *= 1e6;
+        if (link_bps)
+            full = std::min(full, double(link_bps));
+        return std::max(full, 1e5);
+    }
+
+    void SaveFastest()
+    {
+        DWORD down = DWORD(std::min(fastest_down / 1e3, 4e9)), up = DWORD(std::min(fastest_up / 1e3, 4e9));
+        RegSetKeyValueW(settings::UserHive(), kMemoryKey, L"FastestDownKbps", REG_DWORD, &down, sizeof(down));
+        RegSetKeyValueW(settings::UserHive(), kMemoryKey, L"FastestUpKbps", REG_DWORD, &up, sizeof(up));
+    }
+
+    void SaveToday()
+    {
+        if (!placed || !unsaved)
+            return;
+        Stored s = { 1, today, today_in, today_out, base_in, base_out, boot };
+        RegSetKeyValueW(settings::UserHive(), kMemoryKey, L"Today", REG_BINARY, &s, sizeof(s));
+        RegSetKeyValueW(settings::UserHive(), kMemoryKey, L"TodayAdapter", REG_SZ, base_adapter.c_str(),
+                        DWORD((base_adapter.size() + 1) * sizeof(wchar_t)));
+        unsaved = false;
+        saved_at = GetTickCount64();
+    }
+
+    /// After a Tick, on the panel: today's totals and the records move on, and are kept
+    void Remember()
+    {
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        DWORD day = Day(st);
+        uint64_t started = BootTime();
+        if (!placed) {
+            placed = true;
+            DWORD kbps = 0, size = sizeof(kbps);
+            if (RegGetValueW(settings::UserHive(), kMemoryKey, L"FastestDownKbps", RRF_RT_REG_DWORD, nullptr, &kbps, &size) == ERROR_SUCCESS)
+                fastest_down = kbps * 1e3;
+            size = sizeof(kbps);
+            if (RegGetValueW(settings::UserHive(), kMemoryKey, L"FastestUpKbps", RRF_RT_REG_DWORD, nullptr, &kbps, &size) == ERROR_SUCCESS)
+                fastest_up = kbps * 1e3;
+            Stored s {};
+            size = sizeof(s);
+            if (RegGetValueW(settings::UserHive(), kMemoryKey, L"Today", RRF_RT_REG_BINARY, nullptr, &s, &size) != ERROR_SUCCESS
+                || size != sizeof(s) || s.version != 1)
+                s = {};
+            wchar_t name[256] = {};
+            size = sizeof(name) - sizeof(wchar_t);
+            RegGetValueW(settings::UserHive(), kMemoryKey, L"TodayAdapter", RRF_RT_REG_SZ, nullptr, name, &size);
+            today = day;
+            if (s.day == day)
+                today_in = s.in, today_out = s.out;
+            // (the clock and the tick count are read a moment apart: a start time a little off
+            // is the same start)
+            bool same_windows = s.boot && (s.boot > started ? s.boot - started : started - s.boot) < 120;
+            if (same_windows && name == adapter && total_in >= s.base_in && total_out >= s.base_out) {
+                // Lightswitch started again in the same Windows session: what the counters
+                // gained meanwhile, if it was all today
+                if (s.day == day)
+                    today_in += total_in - s.base_in, today_out += total_out - s.base_out;
+            } else if (!same_windows && LocalDay(started) == day) {
+                // Windows started today: all its counters hold is today's
+                today_in += total_in, today_out += total_out;
+            }
+            base_in = total_in, base_out = total_out, base_adapter = adapter, boot = started;
+            unsaved = true;
+            SaveToday();
+        } else if (day != today) {
+            // Midnight: today begins at zero (the second that straddles it is left out)
+            today = day, today_in = today_out = 0;
+            base_in = total_in, base_out = total_out, base_adapter = adapter, boot = started;
+            unsaved = true;
+        } else {
+            if (adapter == base_adapter && total_in >= base_in && total_out >= base_out) {
+                unsaved |= total_in != base_in || total_out != base_out;
+                today_in += total_in - base_in, today_out += total_out - base_out;
+            } else {
+                unsaved = true; // another adapter, or its counters started again: a new baseline
+            }
+            base_in = total_in, base_out = total_out, base_adapter = adapter, boot = started;
+        }
+        if (unsaved && GetTickCount64() - saved_at >= 60000)
+            SaveToday();
+        // A record: three seconds in a row, none of them faster than the link can carry
+        auto held = [&](const std::vector<float>& h) {
+            if (h.size() < 3)
+                return 0.0;
+            double sum = 0;
+            for (size_t i = h.size() - 3; i < h.size(); i++) {
+                if (link_bps && h[i] > link_bps * 1.05)
+                    return 0.0;
+                sum += h[i];
+            }
+            return sum / 3;
+        };
+        double down = held(down_hist), up = held(up_hist);
+        if (down > fastest_down || up > fastest_up) {
+            fastest_down = std::max(fastest_down, down);
+            fastest_up = std::max(fastest_up, up);
+            SaveFastest();
+        }
+    }
 };
 
 
@@ -1503,6 +1659,7 @@ struct Panel::Impl
             cond.wait_for(lock, std::chrono::milliseconds(wait_ms), [this] { return quit || changed; });
         }
         lock.unlock();
+        net.SaveToday(); // (only once the panel has counted: never from a file render)
         frames.clear();
         for (auto* f : { &fmt_time, &fmt_date, &fmt_label, &fmt_value, &fmt_caption, &fmt_line, &fmt_small, &fmt_label_left, &fmt_name_right, &fmt_tiny_right })
             { if (*f) (*f)->Release(); *f = nullptr; }
@@ -1798,6 +1955,8 @@ struct Panel::Impl
         // ---- Readings
         cpu.Tick();
         net.Tick();
+        if (hardware)
+            net.Remember();
         MEMORYSTATUSEX mem = { sizeof(mem) };
         GlobalMemoryStatusEx(&mem);
         double ram_used_gb = double(mem.ullTotalPhys - mem.ullAvailPhys) / (1024.0 * 1024 * 1024);
@@ -1927,7 +2086,7 @@ struct Panel::Impl
             peak_up = std::max(peak_up, v);
         float net_peak = std::max({ peak_down, peak_up, 1e5f });
         net_scale = net_peak > net_scale ? net_peak : std::max(net_peak, net_scale * 0.97f);
-        std::wstring net_down_total = NetMeter::Bytes(net.total_in), net_up_total = NetMeter::Bytes(net.total_out);
+        std::wstring net_down_total = NetMeter::Bytes(net.today_in), net_up_total = NetMeter::Bytes(net.today_out);
 
         using Cell = std::pair<std::wstring, std::wstring>; // value, caption
         struct Tile
@@ -1977,13 +2136,13 @@ struct Panel::Impl
               D2D1::ColorF(0.45f, 0.88f, 0.52f), false, {}, gpu.utilization, gpu.temperature, 65.f, 72.f, 86.f, gpu.fan_rpm, &gpu_hist },
             { L"RAM", ram_name, {}, { { mts(ram_clock), L"Speed" } }, ram_pct, ram_usage, D2D1::ColorF(0.33f, 0.64f, 1.0f), false, {},
               ram_pct, ram_temp, 45.f, 52.f, 62.f, -1, &ram_hist },
-            { L"NET", net_name, { { NetMeter::Rate(net.up_bps), L"↑" }, { NetMeter::Rate(net.down_bps), L"↓" } },
-              { { NetMeter::Rate(peak_up), L"Peak up" }, { NetMeter::Rate(peak_down), L"Peak down" } },
-              -1, L"Total  ↑ " + net_up_total + L"  |  ↓ " + net_down_total, D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
+            { L"NET", net_name, { { NetMeter::Rate(net.down_bps), L"↓" }, { NetMeter::Rate(net.up_bps), L"↑" } },
+              { { NetMeter::Rate(peak_down), L"Peak down" }, { NetMeter::Rate(peak_up), L"Peak up" } },
+              -1, L"Today  ↓ " + net_down_total + L"  |  ↑ " + net_up_total, D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
         };
         // One accent colour for every tile, if chosen. A very dark one is lifted so the numbers
         // stay readable on the dark cards.
-        D2D1_COLOR_F up_color = D2D1::ColorF(0.62f, 0.86f, 0.98f); // upload, on the network tile
+        D2D1_COLOR_F down_color = D2D1::ColorF(0.62f, 0.86f, 0.98f); // download, on the network tile (upload is the tile's colour)
         if (options.accent) {
             uint32_t rgb = *options.accent & 0xFFFFFF;
             D2D1_COLOR_F c = D2D1::ColorF(((rgb >> 16) & 0xFF) / 255.f, ((rgb >> 8) & 0xFF) / 255.f, (rgb & 0xFF) / 255.f);
@@ -1996,8 +2155,8 @@ struct Panel::Impl
                 c = mix(c, white_c, 0.15f);
             for (Tile& t : tiles)
                 t.color = c;
-            // Upload in a tone apart from download: paler for a strong colour, deeper for a pale one
-            up_color = luminance(c) > 0.6f ? mix(c, D2D1::ColorF(0, 0, 0), 0.4f) : mix(c, white_c, 0.5f);
+            // Download in a tone apart from upload: paler for a strong colour, deeper for a pale one
+            down_color = luminance(c) > 0.6f ? mix(c, D2D1::ColorF(0, 0, 0), 0.4f) : mix(c, white_c, 0.5f);
         }
 
         step("sensors read; drawing");
@@ -2198,6 +2357,9 @@ struct Panel::Impl
             add(KindDate, date_text, D2D1::RectF(clock_rect.left, clock_rect.top + h * 0.65f, clock_rect.right, clock_rect.top + h * 0.81f), col_dim);
         }
 
+        // The network's bar: the gap between its download and upload parts (0: they meet in a
+        // straight line and the bar is filled whole)
+        const float kNetSplitGap = 2.f;
         const float kGraphTop = 0.895f; // where the load graph's strip begins, in parts of the tile's height
         for (const Placed& pl : placed) {
             const Tile& t = *pl.tile;
@@ -2223,8 +2385,8 @@ struct Panel::Impl
                     rt->FillRectangle(strip, accent.p);
                     strip.bottom -= 4.f;
                     if (t.graph) {
-                        Area(rt.p, net.down_hist, net_scale, strip, t.color, false);
-                        Area(rt.p, net.up_hist, net_scale, strip, up_color, false, 0.16f, 0.02f);
+                        Area(rt.p, net.down_hist, net_scale, strip, down_color, false);
+                        Area(rt.p, net.up_hist, net_scale, strip, t.color, false, 0.16f, 0.02f);
                     } else {
                         Area(rt.p, *t.history, 100.f, strip, t.color, false);
                     }
@@ -2299,24 +2461,30 @@ struct Panel::Impl
             // its word in the opening. Where the fan that cools the part is known, its speed
             // stands there in place of "Temp" (the degree sign says what the number is).
             {
-                float top = y0 + th * 0.15f, bottom = y0 + th * 0.475f, colw = (rx - lx) / 2;
-                float d = std::min(colw - 8.f, bottom - top), R = d / 2, stroke = d * 0.085f, r = R - stroke / 2;
-                float cy = (top + bottom) / 2;
+                // The pair of rings may reach a little into the card's side padding, so that they
+                // are large enough for a three-digit number ("100%", "540") to stand clear of the
+                // ring, with a gap between them; on a wide card they stand over the two columns
+                // of the row below
+                const float reach = 8.f, between = 16.f;
+                float top = y0 + th * 0.147f, bottom = y0 + th * 0.482f, colw = (rx - lx) / 2;
+                float d = std::min((rx - lx + 2 * reach - between) / 2, bottom - top), R = d / 2, stroke = d * 0.075f, r = R - stroke / 2;
+                float apart = std::max(d + between, colw), cy = (top + bottom) / 2;
                 for (int g = 0; g < 2; g++) {
                     bool temperature = g == 1;
-                    float cx = lx + colw * (float(g) + 0.5f);
-                    float nw = d * 0.66f, nh = d * 0.64f, ny = cy - R * 0.08f;
+                    float cx = (lx + rx) / 2 + apart * (float(g) - 0.5f);
+                    float nw = d * 0.625f, nh = d * 0.605f, ny = cy - R * 0.08f;
                     D2D1_RECT_F number = D2D1::RectF(cx - nw / 2, ny - nh / 2, cx + nw / 2, ny + nh / 2);
                     float wy = cy + R * 0.83f, wh = R * 0.48f;
                     if (t.graph) {
-                        // The network: upload and download, the number alone inside, the arrow and
+                        // The network: download and upload, the number alone inside, the arrow and
                         // unit in the opening (as a fan's speed is). The ring fills on a logarithmic
-                        // scale from 1 kb/s to the link's speed, so everyday rates move it visibly
-                        // and the scale never changes under it.
-                        double bps = g ? net.down_bps : net.up_bps;
-                        double full = std::max(net.link_bps ? double(net.link_bps) : 1e9, 1e5);
+                        // scale from 1 kb/s to the fastest this PC has gone in that direction
+                        // (rounded up to a plan's speed), so everyday rates move it visibly and
+                        // the scale only ever grows.
+                        double bps = g ? net.up_bps : net.down_bps;
+                        double full = net.Ceiling(g ? net.fastest_up : net.fastest_down);
                         float part = bps < 1e3 ? 0.f : float(std::log10(bps / 1e3) / std::log10(full / 1e3));
-                        D2D1_COLOR_F color = g ? t.color : up_color;
+                        D2D1_COLOR_F color = g ? t.color : down_color;
                         arc(cx, cy, r, 270.f, track.p, stroke);
                         accent->SetColor(color);
                         arc(cx, cy, r, std::max(1.f, 270.f * std::clamp(part, 0.f, 1.f)), accent.p, stroke);
@@ -2359,7 +2527,7 @@ struct Panel::Impl
             }
             // Clocks (the network's peaks of the last minute): number large, unit as the
             // qualifier, word beneath
-            const D2D1_COLOR_F rate_colors[2] = { up_color, t.color };
+            const D2D1_COLOR_F rate_colors[2] = { down_color, t.color };
             row(t.row2, KindClock, 0.49f, 0.60f, 0.665f, t.graph ? rate_colors : nullptr, true);
             // Usage: one bar per thread for the CPU, otherwise a single bar; text beneath
             // The usage band is the same for every tile: the CPU fills it with one bar per thread,
@@ -2378,25 +2546,35 @@ struct Panel::Impl
                 float radius = 6.f;
                 D2D1_ROUNDED_RECT bg = { D2D1::RectF(lx, bar_y, rx, bar_y + bar_h), radius, radius };
                 rt->FillRoundedRectangle(bg, track.p);
-                uint64_t carried = net.total_in + net.total_out;
+                uint64_t carried = net.today_in + net.today_out;
                 if (t.graph && carried) {
-                    // The network: the shares of upload and download in all this adapter has
-                    // carried since Windows started, side by side in the order of the rings, a
-                    // narrow gap between them. A share too small to see keeps a sliver.
-                    float gap = 4.f, span = rx - lx - gap, least = 2 * radius;
-                    float up_w = span * float(double(net.total_out) / double(carried));
-                    if (net.total_out)
-                        up_w = std::max(up_w, least);
-                    if (net.total_in)
-                        up_w = std::min(up_w, span - least);
-                    if (up_w > 0) {
-                        accent->SetColor(up_color);
-                        rt->FillRoundedRectangle({ D2D1::RectF(lx, bar_y, lx + up_w, bar_y + bar_h), radius, radius }, accent.p);
-                    }
-                    if (up_w < span) {
+                    // The network: the shares of download and upload in today's traffic, side by
+                    // side in the order of the rings. A share too small to see keeps a sliver.
+                    float span = rx - lx - kNetSplitGap, least = 2 * radius;
+                    float down_w = span * float(double(net.today_in) / double(carried));
+                    if (net.today_in)
+                        down_w = std::max(down_w, least);
+                    if (net.today_out)
+                        down_w = std::min(down_w, span - least);
+                    if (kNetSplitGap > 0) {
+                        if (down_w > 0) {
+                            accent->SetColor(down_color);
+                            rt->FillRoundedRectangle({ D2D1::RectF(lx, bar_y, lx + down_w, bar_y + bar_h), radius, radius }, accent.p);
+                        }
+                        if (down_w < span) {
+                            accent->SetColor(t.color);
+                            float from = down_w > 0 ? lx + down_w + kNetSplitGap : lx;
+                            rt->FillRoundedRectangle({ D2D1::RectF(from, bar_y, rx, bar_y + bar_h), radius, radius }, accent.p);
+                        }
+                    } else {
+                        // Meeting in a straight line: the whole bar in upload's colour, download's
+                        // part drawn over it clipped at the split
                         accent->SetColor(t.color);
-                        float from = up_w > 0 ? lx + up_w + gap : lx;
-                        rt->FillRoundedRectangle({ D2D1::RectF(from, bar_y, rx, bar_y + bar_h), radius, radius }, accent.p);
+                        rt->FillRoundedRectangle(bg, accent.p);
+                        accent->SetColor(down_color);
+                        rt->PushAxisAlignedClip(D2D1::RectF(lx, bar_y, lx + down_w, bar_y + bar_h), D2D1_ANTIALIAS_MODE_ALIASED);
+                        rt->FillRoundedRectangle(bg, accent.p);
+                        rt->PopAxisAlignedClip();
                     }
                 } else if (t.percent >= 0) {
                     float fill = lx + (rx - lx) * std::clamp(t.percent, 0, 100) / 100.f;
@@ -2409,7 +2587,7 @@ struct Panel::Impl
             if (auto* it = add(KindUsage, t.usage, D2D1::RectF(lx, y0 + th * 0.78f, rx, y0 + th * 0.87f), col_dim); it && t.graph) {
                 for (UINT32 i = 0; i < it->text.size(); i++)
                     if (it->text[i] == L'↑' || it->text[i] == L'↓')
-                        it->spans.push_back({ i, 1, it->text[i] == L'↑' ? up_color : t.color });
+                        it->spans.push_back({ i, 1, it->text[i] == L'↓' ? down_color : t.color });
             }
         }
         // The two cells of the clock row share the tile's width; a gap between a number's unit and
@@ -2623,6 +2801,11 @@ bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const Stat
     }
     impl.net.down_bps = impl.net.down_hist.back();
     impl.net.up_bps = impl.net.up_hist.back();
+    // and made-up values for what the panel remembers (a render neither reads nor writes them),
+    // so the picture is the same on every PC: a gigabit line, a day of ordinary use
+    impl.net.fastest_down = impl.net.fastest_up = 1e9;
+    impl.net.today_in = uint64_t(12.4 * 1024 * 1024 * 1024);
+    impl.net.today_out = uint64_t(1.1 * 1024 * 1024 * 1024);
     auto jpeg = impl.RenderStats(rotation, options);
     if (!jpeg)
         return false;
