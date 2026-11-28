@@ -73,13 +73,15 @@ Brightness has a slider per display:
 - External monitors use DDC/CI, the standard way to set a monitor's own backlight over the
   video cable. DDC/CI must be turned on in the monitor's own menu. Where Windows' DDC/CI route
   fails on an NVIDIA card, Lightswitch tries NVIDIA's own I2C route instead.
-- With HDR on, each display has two sliders. "SDR content" sets Windows' brightness for SDR
-  content (80 to 480 nits). "Monitor backlight" is the monitor's own setting, as with HDR off;
-  many monitors lock it in HDR mode, and a monitor found to ignore it there shows only the
-  first slider.
-- With HDR off there is one slider, the backlight, and 100 is all the monitor gives in its SDR
-  mode. That is often less bright than SDR content at 100 with HDR on (480 nits), so the same
-  picture can look darker with HDR off.
+- A monitor that can do HDR has two sliders, whatever its HDR state. "SDR content" sets
+  Windows' brightness for SDR content (80 to 480 nits) and does something only while HDR is
+  on; with HDR off it is greyed, "HDR Off – Not used". "Monitor backlight" is the monitor's own
+  setting. Most monitors ignore it in HDR mode, so while HDR is on it is greyed, "HDR On – Not
+  used", unless "Monitor backlight while HDR is on" is ticked in the menu's Settings; then a
+  monitor that is seen to ignore it is greyed again with the same tag.
+- With HDR off the backlight is the slider that works, and 100 is all the monitor gives in
+  its SDR mode. That is often less bright than SDR content at 100 with HDR on (480 nits), so
+  the same picture can look darker with HDR off.
 
 ### Windows Dynamic Lighting
 
@@ -120,8 +122,8 @@ were checked against OpenRGB 0.9 to 1.1.
 
   <img src="images/lighting-nothing-found-dark.png" width="300" alt="The Lighting page with no devices found and an Install OpenRGB button">
 
-- If OpenRGB stops answering, a **Restart OpenRGB** button appears at the bottom of the flyout
-  (it stays while the restart runs). Devices and troubleshooting always has the button; it
+- If OpenRGB stops answering, a **Restart OpenRGB** button appears at the foot of the Lighting
+  page (it stays while the restart runs). Devices and troubleshooting always has the button; it
   reads **Start OpenRGB** when there is no OpenRGB service and no copy that Lightswitch
   started. A restart says how far it has got: closing OpenRGB, closed and starting again,
   starting, back and looking for its devices, "Initializing" with the number found so far,

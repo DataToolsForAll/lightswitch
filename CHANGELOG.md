@@ -14,12 +14,17 @@ The first public release.
   (`hdr` may be left out). `on` and `off` exit with 1 when a display that can do HDR did not end
   up in the requested state.
 - **Brightness slider for every display**: built-in screens through Windows, external
-  monitors through DDC/CI (with NVIDIA's I2C route as a fallback). With HDR on, each display
-  has a slider for the brightness of SDR content and one for the backlight (on monitors that
-  allow it). When there are more displays than fit on screen, one slider sets them all. The
-  tray icon is a yellow sun while HDR is on and a grey one while it is off.
-- **Night light switch** on the Display page, for Windows' own Night light. It relies on an
-  undocumented Windows registry format and hides itself when the format is not the known one.
+  monitors through DDC/CI (with NVIDIA's I2C route as a fallback). A monitor that can do HDR
+  has a slider for the brightness of SDR content and one for the backlight; the one that does
+  nothing in the present HDR state is greyed with a tag that says so ("Monitor backlight while
+  HDR is on" in the menu's Settings keeps the backlight usable in HDR). Each display shows its
+  HDR state and whether it is the primary display. **Link displays** gives one pair of sliders
+  for all displays, and when there are more displays than fit on screen they are linked
+  anyway; **Redetect** looks for displays again. The tray icon is a yellow sun while HDR is on
+  and a grey one while it is off.
+- **Night light switch** in the flyout's bottom bar, beside the HDR and Lighting switches, for
+  Windows' own Night light. It relies on an undocumented Windows registry format and hides
+  itself when the format is not the known one.
 - **RGB lighting in one place**, through Windows Dynamic Lighting, OpenRGB, and Lightswitch's
   own drivers for Razer devices, Lian Li Strimer Wireless and Universal Screen, and Alienware
   monitors.

@@ -14,19 +14,24 @@ Version 0.9.0 is a beta. It is free and open source under the GPL (version 3 or 
 
 ## What it does
 
-- **HDR switch.** Click the tray icon and use the switch at the bottom, or middle-click the icon.
+- **HDR switch.** Click the tray icon and use the HDR switch in the flyout's bottom bar, or
+  middle-click the icon.
   **HDR for programs** switches HDR on by itself while a program you list is running (see
   [Settings](#settings)).
 - **Brightness for every display.** Laptop screens use the same control as Windows. External
-  monitors use DDC/CI (the monitor's own backlight setting). With HDR on, each display has two
-  sliders: one for the brightness of SDR content and one for the monitor's backlight (only
-  the first on a monitor that locks its backlight in HDR mode).
-- **Night light switch** on the Display page, for the Night light built into Windows. Windows
-  has no documented way to switch it, so Lightswitch reads and writes the state Windows keeps
-  in an undocumented registry value (CloudStore `bluelightreductionstate`). It only touches the
-  value when it matches the layout known from Windows 11, and hides the switch otherwise, so a
-  future Windows update may make the switch disappear. On some displays Night light has no
-  visible effect while HDR is on; the switch says so.
+  monitors use DDC/CI (the monitor's own backlight setting). A monitor that can do HDR has two
+  sliders: one for the brightness of SDR content and one for the monitor's backlight. The one
+  that does nothing in the present HDR state is greyed and says so ("HDR On – Not used" for the
+  backlight while HDR is on, "HDR Off – Not used" for SDR content while it is off). Each
+  display's name has a tag with its HDR state, and with more than one display, whether it is
+  the primary display. **Link displays** at the foot of the Display page gives one pair of
+  sliders for all displays; **Redetect** looks for displays again.
+- **Night light switch** in the flyout's bottom bar, for the Night light built into
+  Windows. Windows has no documented way to switch it, so Lightswitch reads and writes the
+  state Windows keeps in an undocumented registry value (CloudStore
+  `bluelightreductionstate`). It only touches the value when it matches the layout known from
+  Windows 11, and hides the switch otherwise, so a future Windows update may make the switch
+  disappear. On some displays Night light has no visible effect while HDR is on.
 - **One place for RGB lighting.** Devices are listed by type (motherboard, memory, graphics
   card, fans and strips, keyboard, mouse and so on), each with its own switch. Six effects:
   Static, Breathe, Cycle, Rainbow, Gradient and Heat. **Gradient** runs from a first colour to
@@ -84,9 +89,11 @@ Lightswitch appears as an icon in the notification area (you may need to open th
 the clock to see it). The icon is a yellow sun while HDR is on and the same sun in grey while
 it is off.
 
-- **Click** the icon to open the flyout. The **Display** page has the brightness sliders, the
-  Night light switch and the HDR switch. The **Lighting** page lists the lighting devices that
-  were found. A **Screen** tab is there only when a Lian Li Universal Screen is connected.
+- **Click** the icon to open the flyout. The **Display** page has the brightness sliders,
+  Link displays and Redetect. The **Lighting** page lists the lighting devices that were found.
+  A **Screen** tab is there only when a Lian Li Universal Screen is connected. The bar at the
+  bottom has the HDR, Night light and Lighting switches, a button for Windows' display
+  settings and the gear that opens the menu.
 - **Middle-click** switches HDR on or off.
 - **Right-click** opens the menu (the gear in the flyout opens it too).
 
@@ -120,10 +127,10 @@ notes, and has the buttons to switch a zone on or off, identify it, use the grou
 set its LED count and split it, the Razer option (Lightswitch's own driver or Synapse's Chroma
 SDK), and **Rescan**, **Restart OpenRGB**, **Open the log** and **Run the self-test**.
 
-If OpenRGB stops answering, a **Restart OpenRGB** button also appears at the bottom of the
-flyout. A restart says how far it is: closing, starting again, "Initializing" with the number
-of devices found so far, and "Restart complete" once OpenRGB has as many devices as before
-the restart (the message stays for ten seconds), or that OpenRGB did not come back.
+If OpenRGB stops answering, a **Restart OpenRGB** button also appears at the foot of the
+Lighting page. A restart says how far it is: closing, starting again, "Initializing" with the
+number of devices found so far, and "Restart complete" once OpenRGB has as many devices as
+before the restart (the message stays for ten seconds), or that OpenRGB did not come back.
 
 ### The colour editor
 
@@ -162,17 +169,19 @@ for administrator rights for that.
 
 - **Use HDR**, **Lighting…**, and **Scenes** (when there is lighting): your saved scenes, and
   saving, updating, renaming and deleting them.
-- **Displays:** Link all displays (one slider for all; with HDR on, one for SDR content and
-  one for the backlight), Redetect displays, Windows display settings.
-- **Settings:** Start when signing in, Memory temperatures, Lights out when locked or asleep,
-  Hotkeys, HDR for programs, Scenes by time, Export settings, Import settings. See
-  [Settings](#settings).
+- **Settings:** Start when signing in, Memory temperatures, Monitor backlight while HDR is on,
+  Lights out when locked or asleep, Hotkeys, HDR for programs, Scenes by time, Export settings,
+  Import settings. See [Settings](#settings).
 - **Help and troubleshooting:** Quick guide, Devices and troubleshooting, Run the self-test,
   Open diagnostics log.
 - **Quit Lightswitch.**
 
 ### Settings
 
+- **Monitor backlight while HDR is on** is off at first. Most monitors ignore their backlight
+  setting in HDR mode, so while HDR is on its slider is greyed. Tick this for a monitor that
+  does act on it: the slider then stays usable in HDR. A monitor that is then seen to ignore
+  it is greyed again, with the same tag.
 - **Lights out when locked or asleep** is on at first. When the session is locked, the
   displays switch off or the PC goes to sleep, everything that is switched on goes dark, as
   with the master switch. It comes back when you unlock, the displays come on or the PC wakes.

@@ -234,6 +234,7 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
 | Value | What |
 |---|---|
 | `AutoDark` | 1 or 0: **Lights out when locked or asleep** on or off, written when you change it (on when the value is missing) |
+| `BacklightInHdr` | 1 or 0: **Monitor backlight while HDR is on** on or off, written when you change it (off when the value is missing) |
 | `HotkeyLightingOnOff`, `HotkeyHdrOnOff`, `HotkeyNextScene`, `HotkeyPreviousScene`, `HotkeyBrighter`, `HotkeyDimmer` | The shortcut you set for each (key and Ctrl, Alt, Shift); removed when you clear it |
 | `HdrPrograms` | The **HDR for programs** list: file names only, no paths; removed when the list is empty |
 | `SceneTimes` | The **Scenes by time** list, one time and scene name each (`07:00 Day`); removed when the list is empty |
