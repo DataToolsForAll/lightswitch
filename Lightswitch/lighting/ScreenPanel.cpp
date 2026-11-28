@@ -1188,6 +1188,27 @@ struct MemorySensorReader
         return r.HottestDegrees();
     }
 
+    /// Each module's temperature in whole degrees, in slot order, the modules without a reading
+    /// left out; none when the block is missing, malformed or stale (as for HottestDegrees)
+    std::vector<int> ModuleDegrees()
+    {
+        std::vector<int> out;
+        if (!Open())
+            return out;
+        memsensors::Section s;
+        bool whole = Copy(s);
+        uint64_t now = GetTickCount64();
+        memsensors::Reading r = whole ? memsensors::Validate(s.memory, now) : memsensors::Reading {};
+        if (!r.valid) {
+            CloseIfStale(s, now);
+            return out;
+        }
+        for (uint32_t i = 0; i < r.count; i++)
+            if (int t = r.tenths[i]; t != memsensors::no_reading)
+                out.push_back(t >= 0 ? (t + 5) / 10 : -((-t + 5) / 10));
+        return out;
+    }
+
     /* The helper's mainboard reading (fans, fan controls, temperature inputs), copied and judged
      * at most twice a second and logged when it changes kind; `valid` is false when there is none.
      * The values below take it only when it is fresh, and else their `fallback`. */
@@ -2231,6 +2252,7 @@ struct Panel::Impl
         }
         // Their temperatures, when the user installed the sensor helper ("Memory temperatures and CPU fan")
         int ram_temp = hardware ? memory_sensors.HottestDegrees() : -1;
+        std::vector<int> ram_modules = hardware ? memory_sensors.ModuleDegrees() : std::vector<int> {}; // each module's, for the ring's opening
         std::wstring ram_name;
         int ram_clock = -1;
         ram->Get(ram_name, ram_clock);
@@ -2322,6 +2344,7 @@ struct Panel::Impl
             int fan = -1;                   // turns a minute, -1 none
             const std::vector<float>* history = nullptr; // the last minute of load
             int fan_pct = -1, pump_pct = -1; // the fans' and the pump's share of full speed, -1 none
+            std::vector<int> modules;       // the memory modules' temperatures in °C
         };
         std::vector<int> thread_bars;
         for (const auto& pr : cpu.procs)
@@ -2359,6 +2382,7 @@ struct Panel::Impl
         };
         tiles[0].fan_pct = cpu_fan_pct, tiles[0].pump_pct = cpu_pump_pct;
         tiles[1].fan_pct = gpu_fan_pct;
+        tiles[2].modules = ram_modules;
         // One accent colour for every tile, if chosen. A very dark one is lifted so the numbers
         // stay readable on the dark cards.
         D2D1_COLOR_F down_color = D2D1::ColorF(0.62f, 0.86f, 0.98f); // download, on the network tile (upload is the tile's colour)
@@ -2418,11 +2442,15 @@ struct Panel::Impl
             { 78.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // the numbers in the gauges
             { 64.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // clocks (number; unit and word stacked after it)
             { 29.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // usage lines
-            { 28.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // the rings' openings: words, fans, units
+            { 24.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // the rings' openings: words, fans, units
         };
         const float kStack = 0.36f; // a clock's unit and word, stacked after it, in parts of its size
         D2D1_COLOR_F col_white = D2D1::ColorF(0.96f, 0.96f, 0.96f);
         D2D1_COLOR_F col_dim = on_picture ? D2D1::ColorF(0.76f, 0.76f, 0.76f) : D2D1::ColorF(0.57f, 0.57f, 0.57f);
+        // The same grey a step darker for the grey words drawn larger than the usage lines (the
+        // rings' openings, the clocks' words): heavier strokes reach the full grey more often, so
+        // at the same colour they read lighter
+        D2D1_COLOR_F col_dim_large = on_picture ? D2D1::ColorF(0.733f, 0.733f, 0.733f) : D2D1::ColorF(0.55f, 0.55f, 0.55f);
         struct Span { UINT32 start, length; D2D1_COLOR_F color; };
         struct Item
         {
@@ -2436,14 +2464,17 @@ struct Panel::Impl
             // A value's unit over its word ("GHz" over "Avg"), small, after the number; the
             // qualifier then only keeps the place for the wider of the two
             std::wstring stack_top, stack_bottom;
-            enum Mark { MarkFan, MarkDrop }; // the drawn marks over the fans' and the pump's values
+            // Drawn marks in place of characters of `text` (a fan, a drop, a memory module), at
+            // those positions
+            enum Mark { MarkFan, MarkDrop, MarkModule };
+            std::vector<std::pair<UINT32, Mark>> marks;
         };
         std::vector<Item> items;
         auto add = [&](Kind k, const std::wstring& text, D2D1_RECT_F r, D2D1_COLOR_F c, const std::wstring& qualifier = L"",
                        std::optional<D2D1_COLOR_F> qualifier_color = std::nullopt) -> Item* {
             if (text.empty())
                 return nullptr;
-            items.push_back({ k, text, r, c, qualifier, qualifier_color.value_or(col_dim), {}, {}, {} });
+            items.push_back({ k, text, r, c, qualifier, qualifier_color.value_or(col_dim), {}, {}, {}, {} });
             return &items.back();
         };
 
@@ -2478,6 +2509,15 @@ struct Panel::Impl
                 }
                 rt->SetTransform(was);
                 rt->FillEllipse(D2D1::Ellipse(c, rad * 0.2f, rad * 0.2f), with);
+                return;
+            }
+            if (mark == Item::MarkModule) {
+                // A memory module: a low, wide board with a row of contacts beneath
+                float w = rad * 1.1f, h = rad * 0.62f, top = c.y - rad * 0.7f;
+                rt->FillRoundedRectangle({ D2D1::RectF(c.x - w, top, c.x + w, top + h * 1.6f), rad * 0.12f, rad * 0.12f }, with);
+                float teeth_top = top + h * 1.6f + rad * 0.12f, step = 2 * w / 5;
+                for (int k = 0; k < 5; k++)
+                    rt->FillRectangle(D2D1::RectF(c.x - w + step * k + step * 0.2f, teeth_top, c.x - w + step * (k + 1) - step * 0.2f, teeth_top + rad * 0.32f), with);
                 return;
             }
             Com<ID2D1PathGeometry> drop;
@@ -2720,9 +2760,9 @@ struct Panel::Impl
                     float cx = (lx + rx) / 2 + apart * (float(g) - 0.5f);
                     float nw = d * 0.625f, nh = d * 0.605f, ny = cy - R * 0.08f;
                     D2D1_RECT_F number = D2D1::RectF(cx - nw / 2, ny - nh / 2, cx + nw / 2, ny + nh / 2);
-                    // The openings' line, under the ring's ends: the words, the fans' values and the
-                    // network's units share it, and the fans' marks stand above it between the ends
-                    float wy = cy + R * 1.0f, wh = R * 0.6f;
+                    // The openings' line, just under the ring's ends: the words, the fans' and the
+                    // modules' values with their marks and the network's units share it
+                    float wy = cy + R * 0.92f, wh = R * 0.5f;
                     if (t.graph) {
                         // The network: download and upload, the number alone inside, the arrow and
                         // unit in the opening (as a fan's speed is). The ring fills on a logarithmic
@@ -2743,7 +2783,7 @@ struct Panel::Impl
                         }
                         add(KindGauge, value, number, color);
                         std::wstring arrow = g < int(t.row1.size()) ? t.row1[g].second : L"";
-                        if (auto* it = add(KindFan, arrow + L" " + unit, D2D1::RectF(cx - d * 0.37f, wy - wh / 2, cx + d * 0.37f, wy + wh / 2), col_dim))
+                        if (auto* it = add(KindFan, arrow + L" " + unit, D2D1::RectF(cx - d * 0.37f, wy - wh / 2, cx + d * 0.37f, wy + wh / 2), col_dim_large))
                             it->spans.push_back({ 0, UINT32(arrow.size()), color });
                         continue;
                     }
@@ -2763,26 +2803,42 @@ struct Panel::Impl
                         add(KindGauge, deg(reading), number, color);
                     else
                         add(KindGauge, std::to_wstring(reading), number, color, L"%", color);
-                    // The fans and the pump that cool the part, each value under its drawn mark:
-                    // their share of full speed, or where only that is known the fans' turns a
-                    // minute (the number alone: the mark says what it is). The marks are grey, the
-                    // values in the tile's colour.
-                    std::vector<std::pair<Item::Mark, std::wstring>> coolers;
-                    if (temperature && (t.fan_pct >= 0 || t.fan >= 0))
-                        coolers.push_back({ Item::MarkFan, t.fan_pct >= 0 ? std::to_wstring(t.fan_pct) + L"%" : std::to_wstring(t.fan) });
-                    if (temperature && t.pump_pct >= 0)
-                        coolers.push_back({ Item::MarkDrop, std::to_wstring(t.pump_pct) + L"%" });
-                    if (!coolers.empty()) {
-                        accent->SetColor(col_dim);
-                        for (size_t k = 0; k < coolers.size(); k++) {
-                            float x = coolers.size() == 1 ? cx : cx + d * 0.27f * (k ? 1.f : -1.f), half = coolers.size() == 1 ? d * 0.3f : d * 0.27f;
-                            draw_mark(coolers[k].first, D2D1::Point2F(x, cy + R * 0.62f), R * 0.18f, accent.p);
-                            add(KindFan, coolers[k].second, D2D1::RectF(x - half, wy - wh / 2, x + half, wy + wh / 2), t.color);
+                    /* Under the temperature, each after its drawn grey mark and in the tile's
+                     * colour: the fans and the pump that cool the part (their share of full speed,
+                     * or where only that is known the fans' turns a minute, the number alone: the
+                     * mark says what it is); for the memory, its modules' temperatures, two of them
+                     * side by side, three or more as the coolest to the hottest (one would only
+                     * repeat the ring). */
+                    std::wstring line;
+                    std::vector<std::pair<UINT32, Item::Mark>> marks;
+                    auto after_mark = [&](Item::Mark mark, const std::wstring& value) {
+                        if (!line.empty())
+                            line += L"  "; // (two thin spaces between two: the mark that follows sets them apart)
+                        marks.push_back({ UINT32(line.size()), mark });
+                        // the mark's place: an en space (a module, wider, an em space)
+                        line += mark == Item::MarkModule ? L" " : L" ";
+                        line += value;
+                    };
+                    if (temperature) {
+                        if (t.fan_pct >= 0 || t.fan >= 0)
+                            after_mark(Item::MarkFan, t.fan_pct >= 0 ? std::to_wstring(t.fan_pct) + L"%" : std::to_wstring(t.fan));
+                        if (t.pump_pct >= 0)
+                            after_mark(Item::MarkDrop, std::to_wstring(t.pump_pct) + L"%");
+                        if (t.modules.size() == 2) {
+                            after_mark(Item::MarkModule, deg(t.modules[0]) + L" " + deg(t.modules[1]));
+                        } else if (t.modules.size() > 2) {
+                            auto [lo, hi] = std::minmax_element(t.modules.begin(), t.modules.end());
+                            std::wstring low = deg(*lo);
+                            after_mark(Item::MarkModule, low.substr(0, low.size() - 1) + L"–" + deg(*hi));
                         }
-                        accent->SetColor(t.color);
+                    }
+                    if (!line.empty()) {
+                        // (it sits below the ring's ends, so it may be a little wider than the ring)
+                        if (auto* it = add(KindFan, line, D2D1::RectF(cx - d * 0.54f, wy - wh / 2, cx + d * 0.54f, wy + wh / 2), t.color, L"", col_dim_large))
+                            it->marks = marks;
                     } else {
                         // (in the openings' one size, as the fans and the network's units are)
-                        add(KindFan, temperature ? L"Temp" : L"Load", D2D1::RectF(cx - d * 0.31f, wy - wh / 2, cx + d * 0.31f, wy + wh / 2), col_dim);
+                        add(KindFan, temperature ? L"Temp" : L"Load", D2D1::RectF(cx - d * 0.31f, wy - wh / 2, cx + d * 0.31f, wy + wh / 2), col_dim_large);
                     }
                 }
                 accent->SetColor(t.color);
@@ -2790,7 +2846,7 @@ struct Panel::Impl
             // Clocks (the network's peaks of the last minute), centred between the rings and the
             // bar
             const D2D1_COLOR_F rate_colors[2] = { down_color, t.color };
-            row(t.row2, 0.505f, 0.69f, t.graph ? rate_colors : nullptr);
+            row(t.row2, 0.488f, 0.673f, t.graph ? rate_colors : nullptr);
             // Usage: one bar per thread for the CPU, otherwise a single bar; text beneath
             // The usage band is the same for every tile: the CPU fills it with one bar per thread,
             // the others with a single bar of the same height
@@ -2943,7 +2999,8 @@ struct Panel::Impl
                     }
                     while (i < it.text.size() && it.text[i] >= L'0' && it.text[i] <= L'9')
                         i++;
-                    w.text += i < it.text.size() && it.text[i] == L'%' ? L"888" : L"8888";
+                    bool rpm = i >= it.text.size() || it.text[i] == L' ' || it.text[i] == L' ';
+                    w.text += rpm ? L"8888" : L"888"; // (a share, a temperature: three digits at most)
                 }
                 break;
             }
@@ -3023,14 +3080,24 @@ struct Panel::Impl
             if (squeeze < 1.f)
                 rt->SetTransform(D2D1::Matrix3x2F::Scale(squeeze, 1.f, D2D1::Point2F(it.rect.left, 0)) * before);
             rt->DrawTextLayout(at, layout.p, brush.p, D2D1_DRAW_TEXT_OPTIONS_CLIP);
-            if (stacked) {
+            if (stacked || !it.marks.empty()) {
                 DWRITE_TEXT_METRICS tm {};
                 DWRITE_LINE_METRICS lm {};
                 UINT32 lines = 0;
                 layout->GetMetrics(&tm);
                 layout->GetLineMetrics(&lm, 1, &lines);
                 float baseline = at.y + tm.top + lm.baseline;
-                {
+                // The marks, in the place kept for them, on the middle of the digits' height
+                for (const auto& [pos, mark] : it.marks) {
+                    DWRITE_HIT_TEST_METRICS hm {};
+                    FLOAT sx = 0, sy = 0;
+                    layout->HitTestTextPosition(pos, FALSE, &sx, &sy, &hm);
+                    float em = sizes[it.kind];
+                    brush->SetColor(it.qualifier_color);
+                    draw_mark(mark, D2D1::Point2F(at.x + sx + em * (mark == Item::MarkModule ? 0.5f : 0.24f), baseline - em * sign_cap / 2),
+                              em * 0.34f, brush.p);
+                }
+                if (stacked) {
                     // The unit over the word, the pair centred on the digits' height
                     DWRITE_HIT_TEST_METRICS hm {};
                     FLOAT sx = 0, sy = 0;
@@ -3055,7 +3122,7 @@ struct Panel::Impl
                         };
                         line(it.stack_top, top_base, it.qualifier_color);
                         if (two)
-                            line(it.stack_bottom, bottom_base, col_dim);
+                            line(it.stack_bottom, bottom_base, col_dim_large);
                     }
                 }
             }
