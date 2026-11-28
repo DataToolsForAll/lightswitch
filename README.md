@@ -166,7 +166,9 @@ ring gauges. A temperature's ring and number keep the tile's colour while the pa
 calm, turn amber when it is warm and red when it is hot. At the foot of each of these tiles a
 graph shows its load over the last minute (for memory, the share in use). Under a temperature stands the speed of the fan that cools the part: as a
 percentage of full speed with a small fan mark where its control value can be read (on the CPU
-tile also the pump, marked with a drop), else in RPM, else the word "Temp". The row beneath the
+tile also the pump, marked with a drop), else in RPM, else the word "Temp". On the memory
+tile the ring shows the hottest module and the line under it the modules one by one (the
+coolest and the hottest when there are more than two). The row beneath the
 rings shows each value with its unit and label beside it. The graphics card's fan comes from its
 driver; the CPU's fan and pump sit on the mainboard, which Windows does not read. On a board with
 an ITE sensor chip the sensor helper reads them when **Memory temperatures and CPU fan** is on
