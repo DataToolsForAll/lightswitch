@@ -43,10 +43,18 @@ struct Screen
     State state = State::Unavailable;
     OutputRef id;
     bool internal = false;            ///< a laptop's own panel (or another embedded one)
-    /// A display that is no screen at all: its driver says so (see ListScreens for what counts)
+    /// A display that is no screen at all: its driver or its adapter says so (see ListScreens
+    /// for what counts)
     bool virtual_display = false;
+    /// The connection as the driver reports it (a DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY value)
+    std::uint32_t output_technology = 0;
     std::wstring gdi_device_name;    ///< "\\.\DISPLAY1": what HMONITOR-based APIs call it
-    std::wstring monitor_device_path; ///< the monitor's device interface (for SetupAPI and WMI)
+    /// The monitor's device interface (for SetupAPI and WMI); empty when Windows has no monitor
+    /// device for this display
+    std::wstring monitor_device_path;
+    /// The graphics adapter's device interface ("\\?\PCI#VEN_10DE&..."); empty when Windows
+    /// did not give it
+    std::wstring adapter_device_path;
 };
 
 /// The state of the PC: the greatest state of any active display

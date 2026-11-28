@@ -94,6 +94,34 @@ static std::wstring DevicePathToInstanceId(const std::wstring& path)
     return ToUpper(s);
 }
 
+/// The connection a display's driver reports, for the log
+static const wchar_t* ConnectionName(std::uint32_t technology)
+{
+    switch (DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY(technology)) {
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_OTHER: return L"other";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_HD15: return L"VGA";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_SVIDEO: return L"S-Video";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_COMPOSITE_VIDEO: return L"composite";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_COMPONENT_VIDEO: return L"component";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DVI: return L"DVI";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_HDMI: return L"HDMI";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS: return L"LVDS";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_D_JPN: return L"D-Jpn";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_SDI: return L"SDI";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EXTERNAL: return L"DisplayPort";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED: return L"embedded DisplayPort";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EXTERNAL: return L"UDI";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED: return L"embedded UDI";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_SDTVDONGLE: return L"SDTV dongle";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_MIRACAST: return L"Miracast";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_WIRED: return L"indirect wired";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL: return L"indirect virtual";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_USB_TUNNEL: return L"DisplayPort over USB";
+    case DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL: return L"internal";
+    default: return L"unknown";
+    }
+}
+
 /* WMI instance names look like "DISPLAY\BOE0900\4&1234&0&UID8388688_0"; strip the "_0" suffix */
 static std::wstring WmiInstanceToInstanceId(const std::wstring& name)
 {
@@ -150,8 +178,9 @@ struct Service::Worker
     bool listing_complete = false;
 
     /* Every monitor that has answered DDC/CI in this run, by key, with the route it answered on
-     * last. Only these can be judged switched off: a monitor that never answered may be one
-     * without DDC/CI, and that one cannot be told apart from one that is on. */
+     * last. Only these can be judged switched off by their silence: a monitor that never
+     * answered may be one without DDC/CI, and that one cannot be told apart from one that is
+     * on. (A display with no monitor device behind it needs no answer: see NoMonitorDevice.) */
     struct Known
     {
         std::wstring name;
@@ -266,6 +295,15 @@ struct Service::Worker
         return !info.monitor_device_path.empty() ? info.monitor_device_path
                                                  : info.gdi_device_name + L"/" + std::to_wstring(info.id.target_id);
     }
+
+    /* A display Windows lists with no monitor device behind it. A monitor that is plugged in
+     * and on always has one (one without an EDID gets a generic one), so this is a connector
+     * with nothing awake on it: a DisplayPort monitor switched off with its own button drops
+     * off the link, and Windows can keep the display it had listed, still under the monitor's
+     * name. Nothing is asked of it. When the monitor comes back, its device path becomes the
+     * display's key (see KeyOf), so the next look finds the list changed and detects again. */
+    static bool NoMonitorDevice(const hdrctl::Screen& info) { return info.monitor_device_path.empty(); }
+
     /// Write an external monitor's backlight while HDR is on (copied from the service before each round)
     bool backlight_in_hdr = false;
     std::vector<PHYSICAL_MONITOR> physical_monitors;
@@ -666,17 +704,33 @@ struct Service::Worker
         for (auto& d : displays) {
             const Known* before = FindKnown(d);
             const char* remembered = !before ? "no" : before->this_run ? "yes, in this run" : "yes, from an earlier run";
+            // What Windows says of it: whether a monitor is behind it, the connection, virtual or not
+            bool no_monitor = NoMonitorDevice(d.info);
+            std::wstring about = no_monitor ? L"monitor device none" : L"monitor device listed";
+            about += L", connection " + std::wstring(ConnectionName(d.info.output_technology)) + L" ("
+                + std::to_wstring(int32_t(d.info.output_technology)) + L")";
+            if (!d.info.virtual_display)
+                about += L", not virtual";
+            else if (d.info.output_technology == UINT32(DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL))
+                about += L", virtual (indirect virtual)";
+            else
+                about += L", virtual (adapter enumerated by software: " + DevicePathToInstanceId(d.info.adapter_device_path) + L")";
             if (d.info.internal) {
-                hdrlog::Write("Brightness: found %ls: built in (Windows' own brightness, no DDC/CI)", d.info.name.c_str());
+                hdrlog::Write("Brightness: found %ls: %ls; built in (Windows' own brightness, no DDC/CI)", d.info.name.c_str(),
+                              about.c_str());
                 continue;
             }
             /* No entry at all from Windows' physical monitor list is no reason to skip the
              * NVIDIA route: a monitor switched off can be listed by Windows without one (the
-             * detection then used to say nothing at all about it) */
+             * detection then used to say nothing at all about it). A display with no monitor
+             * device is not asked on either route: nothing is there to answer. */
             const char* handle = "none (no physical monitor listed for it)";
             const char* through_windows = "not asked";
             auto it = physical_by_device.find(ToUpper(d.info.gdi_device_name));
-            if (it != physical_by_device.end() && !it->second.empty()) {
+            if (no_monitor) {
+                if (it != physical_by_device.end() && !it->second.empty())
+                    handle = "listed for its display, not used (no monitor device)";
+            } else if (it != physical_by_device.end() && !it->second.empty()) {
                 d.physical_monitor = it->second.front();
                 it->second.erase(it->second.begin());
                 handle = d.physical_monitor ? "given" : "null";
@@ -701,7 +755,9 @@ struct Service::Worker
             }
             std::string nv_text = "not tried (Windows' route answers)";
             NvSaid said = NvSaid::NoDriver;
-            if (!d.ddc_ok) {
+            if (no_monitor) {
+                nv_text = "not tried (no monitor device)";
+            } else if (!d.ddc_ok) {
                 int status = 0;
                 TryNvRoute(d, false, &said, &status);
                 switch (said) {
@@ -714,12 +770,12 @@ struct Service::Worker
             }
             if (!d.ddc_ok)
                 ddc_missing = true;
-            hdrlog::Write("Brightness: found %ls: physical monitor handle %s, DDC/CI through Windows %s, NVIDIA route %s; "
+            hdrlog::Write("Brightness: found %ls: %ls; physical monitor handle %s, DDC/CI through Windows %s, NVIDIA route %s; "
                           "remembered as answering: %s",
-                          d.info.name.c_str(), handle, through_windows, nv_text.c_str(), remembered);
+                          d.info.name.c_str(), about.c_str(), handle, through_windows, nv_text.c_str(), remembered);
             if (d.ddc_ok) {
                 Answered(d);
-            } else if (before) {
+            } else if (before && !no_monitor) {
                 /* Silent counts only when it was asked on the route it answered on: a monitor
                  * that answers only over NVIDIA's route says nothing through Windows even when
                  * it is on. NVIDIA no longer listing it (switched off) counts as asked. */
@@ -986,7 +1042,7 @@ struct Service::Worker
         }
         for (auto& d : displays) {
             const Known* known = FindKnown(d);
-            if (d.info.internal || !known)
+            if (d.info.internal || !known || NoMonitorDevice(d.info))
                 continue;
             std::optional<bool> answers;
             if (d.ddc_ok) {
@@ -1011,9 +1067,10 @@ struct Service::Worker
     }
 
     /* The judgement after a detection or a look. A display counts as on unless it is virtual
-     * (see ListScreens) or a monitor that answered DDC/CI earlier (in this run or an earlier one)
-     * and was silent when asked this time; one never seen answering always counts as on, as
-     * nothing can be known about it. A list Windows could not give in full counts as "something is on".
+     * (see ListScreens), is listed with no monitor device behind it (see NoMonitorDevice), or
+     * is a monitor that answered DDC/CI earlier (in this run or an earlier one) and was silent
+     * when asked this time; a monitor never seen answering always counts as on, as nothing can
+     * be known about it. A list Windows could not give in full counts as "something is on".
      * "None on" only holds once it has been seen in two looks in a row, at least a few seconds
      * apart, so one hiccup does nothing; one display counting as on ends it at once. */
     void Judge(bool complete)
@@ -1029,6 +1086,10 @@ struct Service::Worker
         for (const auto& d : displays) {
             if (d.info.virtual_display) {
                 off_because.push_back(d.info.name + L" is virtual");
+                continue;
+            }
+            if (NoMonitorDevice(d.info)) {
+                off_because.push_back(d.info.name + L" is listed with no monitor behind it");
                 continue;
             }
             if (d.silent) {

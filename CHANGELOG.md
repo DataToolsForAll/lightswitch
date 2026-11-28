@@ -52,11 +52,13 @@ The first public release.
     or the PC goes to sleep, everything that is switched on goes dark, and comes back on
     unlock, display on or resume. On by default; "Lights out when locked or asleep" in the
     Settings menu switches it off. It also goes dark when no display is on any more: when
-    Windows drives no display or only virtual ones, or when every monitor that has answered
+    every display Windows drives is virtual (its driver says so, or its graphics adapter is one
+    Windows enumerates from software, as the virtual displays of game streaming and remote
+    desktop programs are, even where they report HDMI), is still listed with no monitor behind
+    it (a monitor switched off with its own power button), or is a monitor that has answered
     DDC/CI before (in this run or an earlier one: Lightswitch remembers which monitors answer)
-    has stopped answering, switched off with its own power button, while Windows still lists
-    it. That is seen on two looks in a row a few seconds apart before the lights go out, and
-    they come back as soon as a monitor answers again or a new display appears. The monitors
+    and has stopped answering. That is seen on two looks in a row a few seconds apart before
+    the lights go out, and they come back as soon as a monitor answers again or a new display appears. The monitors
     are asked every 5 seconds (every 2 while the lights are out for this), with one brightness
     read each, and not at all with the setting off or while the lights are out for another
     reason. A monitor never seen answering DDC/CI cannot be told apart from one that is on, so

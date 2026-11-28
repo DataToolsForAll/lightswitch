@@ -191,6 +191,17 @@ bool IsBuiltInTechnology(DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY technology)
     }
 }
 
+/// A graphics adapter Windows enumerates from software (the ROOT or SWD enumerator), not on a bus
+bool IsSoftwareAdapter(const std::wstring& adapter_path)
+{
+    for (const wchar_t* prefix : { L"\\\\?\\ROOT#", L"\\\\?\\SWD#" }) {
+        size_t length = wcslen(prefix);
+        if (adapter_path.size() > length && _wcsnicmp(adapter_path.c_str(), prefix, length) == 0)
+            return true;
+    }
+    return false;
+}
+
 /// A name for a display whose EDID has none: its number in Windows ("Display 2", from
 /// \\.\DISPLAY2) tells two of them apart; a laptop has only one built-in panel
 std::wstring FallbackName(bool internal, const std::wstring& gdi_name)
@@ -265,16 +276,26 @@ std::vector<Screen> ListScreens(bool* complete)
         screen.id = route.Ref();
         screen.state = ReadState(route);
         screen.monitor_device_path = target.monitorDevicePath;
+        screen.output_technology = UINT32(target.outputTechnology);
+        Request<DISPLAYCONFIG_ADAPTER_NAME> adapter(DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME, route.adapter, route.target);
+        if (adapter.Ask())
+            screen.adapter_device_path.assign(adapter.adapterDevicePath,
+                                              wcsnlen(adapter.adapterDevicePath, std::size(adapter.adapterDevicePath)));
 
-        /* Virtual: only a display whose driver reports it as an indirect virtual display, the
-         * kind Windows itself documents as having no physical screen behind it (a remote
-         * session's display, a virtual display driver that says what it is). Everything else
-         * counts as a real screen, even where it may not be one: USB docks and wireless
-         * displays (indirect wired, Miracast) are screens somebody looks at, "other" is too
-         * vague to judge, and a virtual display driver or dummy plug that reports HDMI or
-         * DisplayPort cannot be told apart from a monitor. Wrongly real keeps the lights on;
-         * wrongly virtual could put them out in front of someone. */
-        screen.virtual_display = target.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL;
+        /* Virtual: a display whose driver reports it as an indirect virtual display, the kind
+         * Windows itself documents as having no physical screen behind it (a remote session's
+         * display), or one on a graphics adapter that Windows enumerates from software instead
+         * of finding it on a bus (its device path starts with ROOT# or SWD#). Such an adapter
+         * has no connector a screen could be plugged into: these are the virtual display
+         * drivers that game streaming and remote desktop programs install, which report HDMI
+         * or DisplayPort for their displays. A screen on a USB display adapter, a dock or a
+         * wireless link is found on its bus and stays real. The one known cost: a tablet used
+         * as an extra screen through such a driver counts as virtual too, which matters only
+         * when it is the only display that is on. When the adapter's name cannot be read, this
+         * rule does not make a display virtual. Wrongly real keeps the lights on; wrongly
+         * virtual could put them out in front of someone. */
+        screen.virtual_display = target.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL
+            || IsSoftwareAdapter(screen.adapter_device_path);
 
         // A panel reached through a dock or a wireless link reports that link as its
         // technology; the "base" technology is the panel's own
