@@ -1,18 +1,5 @@
 # Changelog
 
-## Unreleased
-
-- **Lights out when nobody is looking** also goes dark when no display is on any more: when
-  Windows drives no display or only virtual ones, or when every monitor that answered DDC/CI
-  earlier in the run has stopped answering (switched off with its own power button) while
-  Windows still lists it. It is seen on two looks in a row a few seconds apart before the
-  lights go out, and they come back as soon as a monitor answers again or a new display
-  appears. The monitors are asked every 5 seconds (every 2 while the lights are out for this),
-  with one brightness read each, and not at all with the setting off or while the lights are
-  out for another reason. A monitor without DDC/CI cannot be told apart from one that is on,
-  so it keeps the lights on. The log says each time the lights go out or come back for this,
-  and why.
-
 ## 0.9.0 (beta)
 
 The first public release.
@@ -64,7 +51,17 @@ The first public release.
   - **Lights out when nobody is looking**: when the session is locked, the displays switch off
     or the PC goes to sleep, everything that is switched on goes dark, and comes back on
     unlock, display on or resume. On by default; "Lights out when locked or asleep" in the
-    Settings menu switches it off.
+    Settings menu switches it off. It also goes dark when no display is on any more: when
+    Windows drives no display or only virtual ones, or when every monitor that has answered
+    DDC/CI before (in this run or an earlier one: Lightswitch remembers which monitors answer)
+    has stopped answering, switched off with its own power button, while Windows still lists
+    it. That is seen on two looks in a row a few seconds apart before the lights go out, and
+    they come back as soon as a monitor answers again or a new display appears. The monitors
+    are asked every 5 seconds (every 2 while the lights are out for this), with one brightness
+    read each, and not at all with the setting off or while the lights are out for another
+    reason. A monitor never seen answering DDC/CI cannot be told apart from one that is on, so
+    it keeps the lights on. The log says what each detection found about every display, when
+    the watch starts, and each time the lights go out or come back for this, and why.
   - **Scenes**: save the lighting (colours, effects, which devices are on) under a name, and
     bring it back with Scenes… on the Lighting page, from the tray menu or with a hotkey.
     **Scenes by time** brings a scene on at a time of day, also after the PC was asleep or off

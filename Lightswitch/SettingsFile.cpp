@@ -69,8 +69,10 @@ constexpr size_t kMaxDataBytes = 1024 * 1024;
  *                   product id may have other firmware, which would then get commands it was
  *                   never seen to take.
  *   Lighting\Stats  what the stats page's network tile measured on this PC (its fastest speeds
- *                   and today's traffic): no setting, and meaningless on another PC. */
-constexpr const wchar_t* kNotMoved[] = { L"Lighting\\Razer", L"Lighting\\Stats" };
+ *                   and today's traffic): no setting, and meaningless on another PC.
+ *   Brightness      which of this PC's monitors answered DDC/CI (for "lights out"): a
+ *                   measurement, learned again by itself, keyed by this PC's device paths. */
+constexpr const wchar_t* kNotMoved[] = { L"Lighting\\Razer", L"Lighting\\Stats", L"Brightness" };
 
 constexpr wchar_t kExportTitle[] = L"Lightswitch — Export settings";
 constexpr wchar_t kImportTitle[] = L"Lightswitch — Import settings";

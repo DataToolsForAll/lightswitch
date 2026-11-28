@@ -212,11 +212,12 @@ for administrator rights for that.
   displays switch off or the PC goes to sleep, everything that is switched on goes dark, as
   with the master switch. It comes back when you unlock, the displays come on or the PC wakes.
   The same happens when no display is on any more: Windows drives no display, or only
-  virtual ones, or every monitor that answered DDC/CI earlier has stopped answering (switched
-  off with its own button), seen twice a few seconds apart. The lights come back as soon as
-  a monitor answers again or a new display appears. A monitor without DDC/CI cannot be told
-  apart from one that is on, so while one of those is connected the lights stay on. The
-  master switch and your stored settings are not changed.
+  virtual ones, or every monitor that has answered DDC/CI before (in this run or an earlier
+  one, as Lightswitch remembers which do) has stopped answering (switched off with its own
+  button), seen twice a few seconds apart. The lights come back as soon as a monitor answers
+  again or a new display appears. A monitor never seen answering DDC/CI cannot be told apart
+  from one that is on, so while one of those is connected the lights stay on. The master
+  switch and your stored settings are not changed.
 - **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next
   scene, previous scene, lighting brighter, lighting dimmer (in steps of 10). None is set at
   first. A shortcut needs Ctrl or Alt; F13 to F24 also work alone. A shortcut that another

@@ -106,7 +106,9 @@ struct Presence
 class Service
 {
 public:
-    Service(HWND notify_wnd, UINT notify_msg);
+    /// `remember`: which monitors answer DDC/CI is stored for the next run (the program
+    /// itself; a diagnostic mode only reads it)
+    Service(HWND notify_wnd, UINT notify_msg, bool remember = false);
     ~Service();
 
     /// Request re-detection of displays and re-reading brightness values.
@@ -132,6 +134,7 @@ public:
 private:
     HWND notify_wnd;
     UINT notify_msg;
+    bool remember;
 
     struct Worker;
     std::unique_ptr<Worker> worker;

@@ -149,7 +149,7 @@ Controller::Controller(HWND window_)
     settings::RepairSignInEntry();
     hdrlog::Write("%ls " VERSION_STR " starting, Windows build %lu", app_ids::product, winbuild::Current());
 
-    brightness = std::make_unique<brightness::Service>(window, kMsgBrightness);
+    brightness = std::make_unique<brightness::Service>(window, kMsgBrightness, true);
     brightness->SetBacklightInHdr(settings::GetBacklightInHdr());
     lighting = std::make_unique<lighting::Engine>(window, kMsgLighting);
     AwayChanged(); // (starts asking the monitors whether they are on, if the setting is on)
