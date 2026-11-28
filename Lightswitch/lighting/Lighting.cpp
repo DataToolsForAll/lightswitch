@@ -815,13 +815,14 @@ struct Engine::Impl
     /// nothing is handed back, until it is on again. False where the master was never on.
     std::atomic<bool> lights_out { false };
     std::atomic<bool> away { false };       // nobody is looking: dark for the time being (SetAway)
-    uint64_t dark_since = 0;                // when `away` last came on (mutex)
+    uint64_t dark_since = 0;                // when the lights last went from lit to dark (mutex)
     /* The Windows session ends with the lights out (EndSession; mutex): nothing is handed back
      * from then on. Each of the two threads makes one pass with the dark and says so (the
-     * lighting thread once its device threads have had time to send it, and the LCD has taken
-     * its backlight 0), until leave_until at most. */
+     * lighting thread once its device threads have had time to send it, the LCD has taken its
+     * backlight 0 and the wireless devices show their dark upload), until leave_until at most. */
     bool leaving = false, left_native = false, left_orgb = false;
     bool lcd_left_dark = false;             // ... the LCD took backlight 0 (or isn't driven)
+    bool wireless_left_dark = false;        // ... the driven wireless devices show their dark upload
     uint64_t leave_until = 0;
     /* Heat: the graphics card's temperature, read every two seconds while a look uses the
      * effect, in a few steps between cool and hot so that the lights change now and then and
@@ -3018,13 +3019,15 @@ struct Engine::Impl
 
     /* The session ends and this thread's dark pass has been handed to the drivers (lighting
      * thread). Their threads send it at once, each to its own devices, in well under a second;
-     * the LCD's backlight is the one thing they say they have done. So: until the dark has been
-     * on for a moment and the LCD (if it is driven) has taken backlight 0, or until leave_until.
-     * Returns whether the LCD has. */
-    bool SettleDark(const Snapshot& s)
+     * the LCD's backlight and the wireless devices' uploads are the things they say they have
+     * done. So: until the dark has been on for a moment, the LCD (if it is there and driven) has
+     * taken backlight 0, no picture is being written to it (one cut off part way leaves the
+     * panel out of step), and every driven wireless device shows its dark upload; or until
+     * leave_until. Sets whether the LCD and the wireless devices have. */
+    void SettleDark(const Snapshot& s, bool& lcd_dark, bool& wireless_dark)
     {
         constexpr uint64_t settle_ms = 800;
-        bool lcd = drive_outputs && s.Driven("lianli|screen", "lianli|screen|lcd");
+        bool lcd = drive_outputs && lianli_presence.lcd && s.Driven("lianli|screen", "lianli|screen|lcd");
         uint64_t settled_at, until;
         {
             std::lock_guard lock(mutex);
@@ -3032,10 +3035,16 @@ struct Engine::Impl
             until = leave_until;
         }
         for (;;) {
-            bool lcd_dark = !lcd || lianli->ShownScreenBrightness() == 0;
+            lcd_dark = !lcd || lianli->ShownScreenBrightness() == 0;
+            bool writing = lianli->ScreenPictureInFlight();
+            wireless_dark = true;
+            if (drive_outputs)
+                for (const auto& d : lianli->GetDevices())
+                    if (d.wireless && !d.confirmed && s.Driven("lianli|dongle", "lianli|dongle|" + d.id))
+                        wireless_dark = false;
             uint64_t now = GetTickCount64();
-            if ((lcd_dark && now >= settled_at) || now >= until)
-                return lcd_dark;
+            if ((lcd_dark && !writing && wireless_dark && now >= settled_at) || now >= until)
+                return;
             Sleep(20);
         }
     }
@@ -3123,10 +3132,16 @@ struct Engine::Impl
                 last_screen = screen;
             }
             if (leave) {
-                bool lcd_dark = SettleDark(s);
+                /* No more pictures for the LCD, and the stats page ends here: it saves today's
+                 * network count as its thread ends, which the process's end would cut off */
+                lianli->HoldScreenPictures();
+                panel.reset();
+                bool lcd_dark = false, wireless_dark = false;
+                SettleDark(s, lcd_dark, wireless_dark);
                 std::lock_guard l(mutex);
                 left_native = true;
                 lcd_left_dark = lcd_dark;
+                wireless_left_dark = wireless_dark;
                 cond.notify_all();
             }
 
@@ -3329,6 +3344,8 @@ void Engine::SetMaster(bool on)
             return;
         impl->master = on;
         impl->lights_out = !on; // off by hand: what is switched on goes dark and is held dark
+        if (!on && !impl->away)
+            impl->dark_since = GetTickCount64();
         impl->SaveMaster();
         hdrlog::Write("Lighting: master switch %s", on ? "on" : "off (everything that is switched on goes dark)");
         if (on)
@@ -3786,7 +3803,8 @@ void Engine::SetAway(bool away)
         if (impl->away == away || impl->leaving)
             return;
         impl->away = away;
-        if (away)
+        // (only a change from lit to dark has anything to settle; with the master off it was dark)
+        if (away && impl->master)
             impl->dark_since = GetTickCount64();
         hdrlog::Write("Lighting: %s", away ? "nobody is looking (locked, asleep, displays off, no display on, or the session ending): dark for now"
                                             : "somebody is back: the lights as they were");
@@ -3800,7 +3818,7 @@ std::string Engine::EndSession(DWORD ms)
     uint64_t start = GetTickCount64();
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     std::unique_lock lock(impl->mutex);
-    if (!impl->away)
+    if (!impl->away && impl->master)
         impl->dark_since = start;
     impl->away = true;
     impl->leaving = true;
@@ -3860,7 +3878,7 @@ std::string Engine::EndSession(DWORD ms)
     if (alienware)
         add(dark, "Alienware " + count(alienware, "monitor", "monitors"));
     if (wireless)
-        add(dark, "Lian Li wireless");
+        add(dark, impl->wireless_left_dark ? "Lian Li wireless" : "Lian Li wireless (not confirmed)");
     if (ring)
         add(dark, "Lian Li ring");
     if (lcd)

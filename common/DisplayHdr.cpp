@@ -191,9 +191,15 @@ bool IsBuiltInTechnology(DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY technology)
     }
 }
 
-/// A graphics adapter Windows enumerates from software (the ROOT or SWD enumerator), not on a bus
+/// A graphics adapter Windows enumerates from software (the ROOT or SWD enumerator), not on a bus.
+/// Windows' own fallback driver (ROOT\BasicDisplay) is enumerated that way too, but it shows the
+/// real screen while the graphics card's driver is missing, failed or being replaced, so it does
+/// not count.
 bool IsSoftwareAdapter(const std::wstring& adapter_path)
 {
+    static constexpr wchar_t fallback[] = L"\\\\?\\ROOT#BASICDISPLAY#";
+    if (_wcsnicmp(adapter_path.c_str(), fallback, std::size(fallback) - 1) == 0)
+        return false;
     for (const wchar_t* prefix : { L"\\\\?\\ROOT#", L"\\\\?\\SWD#" }) {
         size_t length = wcslen(prefix);
         if (adapter_path.size() > length && _wcsnicmp(adapter_path.c_str(), prefix, length) == 0)
@@ -285,7 +291,8 @@ std::vector<Screen> ListScreens(bool* complete)
         /* Virtual: a display whose driver reports it as an indirect virtual display, the kind
          * Windows itself documents as having no physical screen behind it (a remote session's
          * display), or one on a graphics adapter that Windows enumerates from software instead
-         * of finding it on a bus (its device path starts with ROOT# or SWD#). Such an adapter
+         * of finding it on a bus (its device path starts with ROOT# or SWD#; Windows' own
+         * fallback driver, ROOT#BasicDisplay, is the exception and stays real). Such an adapter
          * has no connector a screen could be plugged into: these are the virtual display
          * drivers that game streaming and remote desktop programs install, which report HDMI
          * or DisplayPort for their displays. A screen on a USB display adapter, a dock or a

@@ -208,6 +208,8 @@ better.
 - A device that was never switched on is never written to.
 - Quitting Lightswitch hands every device back to its own software. Devices without any
   (Lian Li, an OpenRGB device in its direct mode) then keep showing what they showed last.
+  Signing out or shutting down with "Lights out when locked or asleep" on is the exception:
+  everything that is switched on is left dark and nothing is handed back (see the README).
 
 If a device is reachable both through OpenRGB and through Lightswitch's own driver, both are
 listed, with a note. Switch on only one of the two.

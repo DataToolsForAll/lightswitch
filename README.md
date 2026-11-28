@@ -218,14 +218,16 @@ for administrator rights for that.
   it with no monitor behind it (a monitor switched off with its own button often looks like
   that), or when a monitor that has answered DDC/CI before (in this run or an earlier one, as
   Lightswitch remembers which do) has stopped answering. The lights come back as soon as a
-  monitor answers again or a new display appears. A monitor never seen answering DDC/CI cannot be told apart
-  from one that is on, so while one of those is connected the lights stay on. The master
-  switch and your stored settings are not changed. When you sign out or shut down, the lights
-  go dark as Windows asks the programs to close, and they are left dark instead of being handed
-  back to their own software: they stay so for as long as each device and its software keep
-  them (OpenRGB's devices, the Lian Li devices and the Universal Screen's LCD, a LampArray
-  device, an Alienware monitor). Razer devices go back to Synapse once Lightswitch has ended.
-  At the next start Lightswitch takes the devices over as usual.
+  monitor answers again or a new display appears. A monitor never seen answering DDC/CI
+  cannot be told apart from one that is on, so while one of those is connected the lights stay
+  on. The master switch and your stored settings are not changed. When you sign out or shut
+  down, the lights go dark when Windows tells Lightswitch to close, before the other programs,
+  and they are left dark instead of being handed back to their own software: they stay so for
+  as long as each device and its software keep them (OpenRGB's devices, the Lian Li devices
+  and the Universal Screen's LCD, a LampArray device, an Alienware monitor). Razer devices go
+  back to Synapse once Lightswitch has ended. If another program then calls the sign-out or
+  shut-down off, the lights stay dark until Lightswitch is started again. At the next start
+  Lightswitch takes the devices over as usual.
 - **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next
   scene, previous scene, lighting brighter, lighting dimmer (in steps of 10). None is set at
   first. A shortcut needs Ctrl or Alt; F13 to F24 also work alone. A shortcut that another
@@ -314,8 +316,8 @@ missing, the Lighting page offers **Install OpenRGB**. After you confirm, it run
 `winget install OpenRGB.OpenRGB` (or opens openrgb.org if winget is not there). If OpenRGB is
 already running, Lightswitch connects to it. If it is installed under Program Files but not
 running, Lightswitch starts it in the background, without a window, once you switch lighting on,
-and stops that copy when Lightswitch quits. An OpenRGB you started yourself, or one that runs as
-a Windows service, is left running.
+and stops that copy when Lightswitch quits (at sign-out or shut-down Windows ends it). An
+OpenRGB you started yourself, or one that runs as a Windows service, is left running.
 
 **Is it an OpenRGB problem or a Lightswitch problem?** Quit Lightswitch and open OpenRGB's own
 window. If the device is missing there, or does not change colour from there, report it to

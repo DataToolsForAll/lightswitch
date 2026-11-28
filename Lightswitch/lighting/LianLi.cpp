@@ -813,6 +813,8 @@ struct Manager::Impl
     uint64_t next_screen_open = 0;
     std::optional<int> screen_sent;
     std::atomic<int> screen_shown { -1 }; // screen_sent for other threads (-1: none, or in doubt)
+    std::atomic<bool> pictures_held { false };     // HoldScreenPictures: no picture goes out any more
+    std::atomic<bool> picture_in_flight { false }; // a picture write is under way
     uint32_t screen_timestamp = 0;
     uint64_t screen_session_start = NowMs();
     std::shared_ptr<const std::vector<uint8_t>> picture_sent;
@@ -1248,16 +1250,18 @@ struct Manager::Impl
                     next_dongle_open = 0; // something on USB came or went: maybe the dongle
                 busy = ServiceDongle(dongle_status);
             }
+            lock.lock();
             std::vector<DeviceInfo> list;
             for (auto& [id, e] : wireless) {
                 if (!e.seen)
                     continue;
                 DeviceInfo info = e.info;
                 info.id = id;
-                info.confirmed = e.confirmed;
+                // (an upload acknowledged earlier says nothing about a newer one still to go out)
+                auto it = wanted.find(id);
+                info.confirmed = e.confirmed && e.has_uploaded && (it == wanted.end() || it->second == e.uploaded);
                 list.push_back(info);
             }
-            lock.lock();
             wireless_devices = std::move(list);
             if (!is_enabled)
                 status = "Released";
@@ -1698,7 +1702,8 @@ struct Manager::Impl
         uint64_t now = NowMs();
         unsigned wait_ms = 250;
         bool brightness_due = brightness && brightness != screen_sent;
-        bool picture_due = picture && picture != picture_sent && now >= screen_hold_until;
+        bool held = pictures_held;
+        bool picture_due = picture && picture != picture_sent && now >= screen_hold_until && !held;
         // A strained panel gets one picture every few seconds (the newest; the ones between are skipped)
         uint64_t paced_until = 0;
         // (the user's own change goes out at once, half a second after the last picture at the earliest)
@@ -1713,7 +1718,7 @@ struct Manager::Impl
             picture_due = false;
             screen_buffered = 0; // learn the real count from the next reply
         }
-        if (picture && picture != picture_sent && !picture_due) {
+        if (picture && picture != picture_sent && !picture_due && !held) {
             uint64_t until = std::max(screen_hold_until, paced_until);
             wait_ms = static_cast<unsigned>(std::clamp<uint64_t>(until > now ? until - now : 1, 1, 1000));
         }
@@ -1741,7 +1746,7 @@ struct Manager::Impl
                     last_screen_error.clear();
                     announce_picture = true;
                     picture_sent.reset(); // a reopened panel may have lost it
-                    picture_due = picture != nullptr;
+                    picture_due = picture != nullptr && !held;
                     lcd_last_ok = now;
                 }
             }
@@ -1761,14 +1766,19 @@ struct Manager::Impl
                     }
                 }
                 if (ok && picture_due) {
-                    if (!screen_initialized)
+                    /* Marked under way before the hold is read again: either this sees the hold, or
+                     * the thread that set it sees the write under way and waits for its end */
+                    picture_in_flight = true;
+                    bool sending = !pictures_held;
+                    if (sending && !screen_initialized)
                         ok = InitScreen();
-                    if (ok) {
+                    if (sending && ok) {
                         uint32_t size = static_cast<uint32_t>(picture->size());
                         uint8_t size_be[4] = { uint8_t(size >> 24), uint8_t(size >> 16), uint8_t(size >> 8), uint8_t(size) };
                         ok = ScreenCommand(0x65, size_be, 4, picture.get());
                     }
-                    if (ok) {
+                    picture_in_flight = false;
+                    if (sending && ok) {
                         picture_sent = picture;
                         last_picture_at = now;
                         picture_at_once = false;
@@ -1794,7 +1804,7 @@ struct Manager::Impl
                             hdrlog::Write("Lian Li: a picture reached the LCD %llu ms after it was asked for (%zu bytes)",
                                           static_cast<unsigned long long>(took), picture->size());
                         }
-                    } else {
+                    } else if (sending) {
                         picture_failures++;
                         if (picture_failures <= 3 || picture_failures % 100 == 0)
                             hdrlog::Write("Lian Li: LCD picture failed (%zu bytes): %s", picture->size(), screen.error.c_str());
@@ -1959,6 +1969,16 @@ unsigned Manager::ScreenPicturesSent() const
 int Manager::ShownScreenBrightness() const
 {
     return impl->screen_shown;
+}
+
+void Manager::HoldScreenPictures()
+{
+    impl->pictures_held = true;
+}
+
+bool Manager::ScreenPictureInFlight() const
+{
+    return impl->picture_in_flight;
 }
 
 void Manager::SetEnabled(bool enabled)

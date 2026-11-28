@@ -271,8 +271,8 @@ void Controller::Stop(bool leave_dark)
 /* Signing out or shutting down: Windows ends the process soon after this returns. With "Lights
  * out when locked or asleep" on, the lights go dark and stay so: their last state is the dark,
  * nothing is handed back, and this waits at most 2.5 s for the dark to reach the devices (it
- * went out already when Windows asked, see WM_QUERYENDSESSION). Otherwise, and when an installer
- * closes the program, the devices are handed back as on quitting. */
+ * was set a moment before, when Windows asked, see WM_QUERYENDSESSION). Otherwise, and when an
+ * installer closes the program, the devices are handed back as on quitting. */
 void Controller::SessionEnds(LPARAM how)
 {
     if ((how & ENDSESSION_CLOSEAPP) || !lighting || !settings::GetAutoDark()) {
@@ -963,8 +963,11 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
     case WM_QUERYENDSESSION:
         /* Windows asks whether the session may end (not: an installer asking the program to
          * close). With "Lights out when locked or asleep" the lights go dark already, as for a
-         * lock, while the other programs are asked: the session's end then has little left to
-         * wait for. The answer is yes, at once. */
+         * lock. The answer is yes, at once. This program is asked before the session's other
+         * programs (see SetProcessShutdownParameters), and Windows ends it as soon as it has
+         * answered WM_ENDSESSION, before asking the next one: a sign-out or shut-down that
+         * another program calls off later leaves the lights dark until Lightswitch is started
+         * again. */
         if (!(lparam & ENDSESSION_CLOSEAPP) && !session_ending && settings::GetAutoDark()) {
             session_ending = true;
             hdrlog::Write("Session ending (%s): Windows asks; lights out already",
@@ -977,7 +980,8 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         if (wparam) {
             SessionEnds(lparam);
         } else if (session_ending) {
-            // Called off (a program refused, or the user went back): the lights as before
+            /* Called off before this program was told to end: Windows does that only when
+             * one of this program's own windows refuses. The lights as before */
             session_ending = false;
             hdrlog::Write("Session ending: called off; the lights as before");
             AwayChanged();

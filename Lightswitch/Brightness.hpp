@@ -89,8 +89,9 @@ enum class Watch
 /// Whether any display counts as on, as the last looks found
 struct Presence
 {
-    /// No display counts as on: every listed display is virtual, or a monitor that answered
-    /// DDC/CI earlier and has stopped answering, or Windows lists none
+    /// No display counts as on: every listed display is virtual, is listed with no monitor
+    /// device behind it, or is a monitor that answered DDC/CI earlier and has stopped
+    /// answering; or Windows lists none
     bool none_on = false;
     /// What the latest change of `none_on` was down to, the monitors named
     std::wstring why;

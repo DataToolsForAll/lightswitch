@@ -58,19 +58,21 @@ The first public release.
     it (a monitor switched off with its own power button), or is a monitor that has answered
     DDC/CI before (in this run or an earlier one: Lightswitch remembers which monitors answer)
     and has stopped answering. That is seen on two looks in a row a few seconds apart before
-    the lights go out, and they come back as soon as a monitor answers again or a new display appears. The monitors
-    are asked every 5 seconds (every 2 while the lights are out for this), with one brightness
-    read each, and not at all with the setting off or while the lights are out for another
-    reason. A monitor never seen answering DDC/CI cannot be told apart from one that is on, so
-    it keeps the lights on. The log says what each detection found about every display, when
-    the watch starts, and each time the lights go out or come back for this, and why.
+    the lights go out, and they come back as soon as a monitor answers again or a new
+    display appears. The monitors are asked every 5 seconds (every 2 while the lights are out
+    for this), with one brightness read each, and not at all with the setting off or while the
+    lights are out for another reason. A monitor never seen answering DDC/CI cannot be told
+    apart from one that is on, so it keeps the lights on. The log says what each detection
+    found about every display, when the watch starts, and each time the lights go out or come
+    back for this, and why.
     Signing out and shutting down leave the lights dark as well: they go dark when Windows
-    asks whether the session may end (and come back if it is called off), and when it ends
-    nothing is handed back to its own software; Lightswitch waits at most 2.5 s for the dark
-    to reach the devices and logs what it left dark. Razer devices go back to Synapse once
-    Lightswitch has ended. Lightswitch asks Windows to be told before the other programs, so
-    that a running OpenRGB server or Synapse still passes the dark on. Quitting by hand, and
-    the setting off, hand every device back as before.
+    asks whether the session may end, and when it ends nothing is handed back to its own
+    software; Lightswitch waits at most 2.5 s for the dark to reach the devices and logs what
+    it left dark. Razer devices go back to Synapse once Lightswitch has ended. Lightswitch asks
+    Windows to be told before the other programs, so that a running OpenRGB server or Synapse
+    still passes the dark on; Windows closes it before asking the others, so a sign-out or
+    shut-down that another program calls off leaves the lights dark until Lightswitch is
+    started again. Quitting by hand, and the setting off, hand every device back as before.
   - **Scenes**: save the lighting (colours, effects, which devices are on) under a name, and
     bring it back with Scenes… on the Lighting page, from the tray menu or with a hotkey.
     **Scenes by time** brings a scene on at a time of day, also after the PC was asleep or off

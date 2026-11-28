@@ -707,8 +707,11 @@ struct Service::Worker
             // What Windows says of it: whether a monitor is behind it, the connection, virtual or not
             bool no_monitor = NoMonitorDevice(d.info);
             std::wstring about = no_monitor ? L"monitor device none" : L"monitor device listed";
-            about += L", connection " + std::wstring(ConnectionName(d.info.output_technology)) + L" ("
-                + std::to_wstring(int32_t(d.info.output_technology)) + L")";
+            // The number only where the connection has no name
+            const wchar_t* connection = ConnectionName(d.info.output_technology);
+            about += L", connection " + std::wstring(connection);
+            if (!wcscmp(connection, L"unknown"))
+                about += L" (" + std::to_wstring(d.info.output_technology) + L")";
             if (!d.info.virtual_display)
                 about += L", not virtual";
             else if (d.info.output_technology == UINT32(DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL))

@@ -294,9 +294,10 @@ public:
      * the user said no.
      */
     bool ReconnectScreen();
-    /// Nobody is looking (the PC is locked, asleep or its displays are off): everything that
-    /// is switched on goes dark, as with the master switch, until this is taken back. The
-    /// master switch itself and what is stored are not touched.
+    /// Nobody is looking (the PC is locked, asleep, its displays are off, no display is on, or
+    /// the session is ending): everything that is switched on goes dark, as with the master
+    /// switch, until this is taken back. The master switch itself and what is stored are not
+    /// touched.
     void SetAway(bool away);
     /**
      * The Windows session ends (signing out, shutting down) with the lights out: everything

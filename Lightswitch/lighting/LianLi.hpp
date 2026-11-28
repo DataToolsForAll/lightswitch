@@ -41,7 +41,7 @@ struct DeviceInfo
     unsigned leds_per_lane = 0;
     bool verified = true;   ///< LED count known to be right
     bool wireless = true;
-    bool confirmed = false; ///< Last upload acknowledged
+    bool confirmed = false; ///< Shows what is wanted now: the last upload acknowledged, none newer waiting
     uint8_t device_type = 0;
     unsigned LedCount() const { return lanes * leds_per_lane; }
 };
@@ -103,6 +103,12 @@ public:
     /// The backlight the LCD last took (0-100); -1 while none was taken since it was opened, or
     /// what it shows is in doubt
     int ShownScreenBrightness() const;
+    /// No more pictures go to the LCD (the session ends with the process: a picture cut off
+    /// part way leaves the panel reading every later command out of step). The backlight is
+    /// still sent.
+    void HoldScreenPictures();
+    /// A picture is being written to the LCD now
+    bool ScreenPictureInFlight() const;
     /**
      * Picture for the Universal Screen LCD: a baseline JPEG, 480 wide by 1920 tall (the panel's
      * own orientation), at most 512000 bytes. Sent once, and again whenever the panel is
