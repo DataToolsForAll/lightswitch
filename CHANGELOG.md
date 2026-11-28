@@ -77,8 +77,8 @@ The first public release.
   CPU, graphics card, memory and network, in your order, in °C or °F, with a 12- or 24-hour
   clock and an optional accent colour; each tile is named after the PC's own part (processor,
   graphics card, memory, network adapter). Load and temperature are ring gauges; a
-  temperature turns amber, then red, as the part gets hot; a faint graph of the last
-  minute's load runs behind each tile; and the graphics card's and the CPU's fan speed stand
+  temperature turns amber, then red, as the part gets hot; a graph of the last minute's load
+  runs along the foot of each of these tiles; and the graphics card's and the CPU's fan speed stand
   under their temperatures where they can be read (the CPU's comes from the sensor helper on
   boards with an ITE sensor chip when Memory temperatures and CPU fan is on, else from
   LibreHardwareMonitor or Open Hardware Monitor when one runs). **Reconnect** restarts the screen's USB connection when

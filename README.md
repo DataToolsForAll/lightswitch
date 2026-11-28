@@ -163,9 +163,8 @@ switch.
 
 On the stats page, the CPU, graphics card and memory tiles show load and temperature as
 ring gauges. A temperature's ring and number keep the tile's colour while the part is
-calm, turn amber when it is warm and red when it is hot. Behind each of these tiles runs a
-faint graph of its load over the last minute: the tile fills from its bottom edge, and is
-full at 100 %. Under a temperature stands the speed of the fan that cools the part, where
+calm, turn amber when it is warm and red when it is hot. At the foot of each of these tiles a
+graph shows its load over the last minute (for memory, the share in use). Under a temperature stands the speed of the fan that cools the part, where
 it can be read: the graphics card's comes from its driver; the CPU's fan sits on the
 mainboard, which Windows does not read. On a board with an ITE sensor chip (most Gigabyte
 boards, among others) the sensor helper reads it when **Memory temperatures and CPU fan** is on

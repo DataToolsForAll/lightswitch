@@ -103,8 +103,13 @@ select (which the helper puts back as it found it), the configuration exit, and 
 to the chip's index port. The fan speeds are then read: a register number written to the
 environment controller's index port and the value read from its data port. No fan control,
 PWM or configuration value is ever written, so the helper cannot change any fan's speed or
-how FanControl or the BIOS controls it. A chip that is not one of the ITE chips above is left
-alone after it has answered with its id, and is not asked again until the next sign-in. The
+how FanControl or the BIOS controls it. An ITE chip not in the list is only taken out of
+configuration mode again, as LibreHardwareMonitor does. Another maker's chip that answered with
+its id gets one byte more, 0xAA, the configuration exit of SMSC/Microchip, Winbond, Nuvoton and
+Fintek chips: the 0x55 bytes of ITE's key are SMSC's enter key, so such a chip may have been put
+into configuration mode, and LibreHardwareMonitor's own detection ends with the same byte.
+Neither is asked again until the helper starts again (the next start of Windows, or switching
+the setting off and on). The
 mainboard's maker and model are read from `HKLM\HARDWARE\DESCRIPTION\System\BIOS` (written by
 Windows at start-up) to pick the CPU fan header on the two boards named above.
 

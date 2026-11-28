@@ -444,6 +444,10 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\${EXE}"
   Delete /REBOOTOK "$INSTDIR\${CLI}"
   Delete /REBOOTOK "$INSTDIR\${HELPER}"
+  ; The PawnIO modules an administrator may have placed beside the helper (it looks there first);
+  ; the folder is administrators-only, so nothing a user put there is deleted
+  Delete /REBOOTOK "$INSTDIR\LpcIO.bin"
+  Delete /REBOOTOK "$INSTDIR\SmbusPIIX4.bin"
   Delete /REBOOTOK "$INSTDIR\libusb-1.0.dll"
   Delete /REBOOTOK "$INSTDIR\LICENSE.txt"
   Delete /REBOOTOK "$INSTDIR\THIRD-PARTY-NOTICES.txt"

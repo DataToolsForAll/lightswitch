@@ -6,10 +6,11 @@
  *   - the DDR5 memory modules' temperature sensors (SPD5118 hubs on the SMBus, through PawnIO with
  *     the SMBus module OpenRGB ships, SmbusPIIX4.bin);
  *   - the fan speeds counted by the mainboard's ITE Super I/O chip at port 0x2E, among them the
- *     CPU fan's (through PawnIO with the LPC module, LpcIO.bin, also shipped by OpenRGB). Only its
- *     tachometers are read: no fan control, PWM or configuration value is ever written. Finding
- *     the chip writes only what finding it takes (its configuration key and exit, the logical
- *     device select, which is put back, and register indexes), as LibreHardwareMonitor does.
+ *     CPU fan's (through PawnIO with the LPC module, LpcIO.bin, also shipped by OpenRGB). Finding
+ *     the chip reads its identification and setup registers; after that only its tachometers are
+ *     read. No fan control, PWM or configuration value is ever written: finding the chip writes
+ *     only what finding it takes, as LibreHardwareMonitor does (its configuration key and exit,
+ *     the logical device select, and register indexes), and the device select is put back.
  * Each holds the bus mutex the other monitoring programs use (SMBus and ISA bus), and either
  * works without the other.
  *
@@ -404,6 +405,45 @@ bool TakeBusMutex(HANDLE mutex, DWORD ms)
     return w == WAIT_OBJECT_0 || w == WAIT_ABANDONED;
 }
 
+/* One burst on the ISA bus: its mutex taken, and this thread at time-critical priority for exactly
+ * as long as it holds it. The helper otherwise runs below normal priority, and Windows does not
+ * raise a thread for holding a mutex, so under load the burst could be preempted while FanControl
+ * or LibreHardwareMonitor, which wait only 10 ms for this mutex, skip a reading or a fan-speed
+ * write. The priority goes back on every path: when the mutex isn't had, on Release, and when the
+ * holder goes out of scope. */
+class IsaBurst
+{
+public:
+    IsaBurst(HANDLE m, DWORD ms) : mutex(m), previous(GetThreadPriority(GetCurrentThread()))
+    {
+        if (previous == THREAD_PRIORITY_ERROR_RETURN)
+            previous = THREAD_PRIORITY_NORMAL;
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        held = TakeBusMutex(mutex, ms);
+        if (!held)
+            SetThreadPriority(GetCurrentThread(), previous);
+    }
+    ~IsaBurst() { Release(); }
+    IsaBurst(const IsaBurst&) = delete;
+    IsaBurst& operator=(const IsaBurst&) = delete;
+
+    explicit operator bool() const { return held; }
+
+    void Release()
+    {
+        if (!held)
+            return;
+        ReleaseMutex(mutex);
+        held = false;
+        SetThreadPriority(GetCurrentThread(), previous);
+    }
+
+private:
+    HANDLE mutex;
+    int previous;
+    bool held = false;
+};
+
 /* A bus is shared with the other monitoring programs through a mutex of a fixed name. If none of
  * them has made it yet, it is made here with the access list they use themselves (anyone may wait
  * for and release it), so an elevated OpenRGB, LibreHardwareMonitor or FanControl can still open it. */
@@ -543,6 +583,7 @@ private:
     bool fan_off[6] = {};
     uint8_t cpu_index = 0;
     uint16_t rpm[memsensors::max_fans] = {};
+    bool fans_read = false; ///< rpm[] holds a full read of the chip found
     memsensors::FanStatus fan_status = memsensors::FanStatus::Starting;
     uint64_t fan_tick = 0;
     uint64_t next_fan_init = 0, next_detect = 0;
@@ -577,7 +618,9 @@ private:
         fans->port = ec_port;
         fans->tick = fan_tick;
         fans->status = uint32_t(fan_status);
-        uint32_t n = chip_found && part && (fan_status == memsensors::FanStatus::Ok || fan_status == memsensors::FanStatus::BusBusy)
+        // Speeds only once they have been read in full: a busy bus before the first read publishes none
+        uint32_t n = chip_found && part
+                && (fan_status == memsensors::FanStatus::Ok || (fan_status == memsensors::FanStatus::BusBusy && fans_read))
             ? part->fans : 0;
         if (n > memsensors::max_fans)
             n = memsensors::max_fans;
@@ -809,8 +852,13 @@ private:
     bool SelectDevice(unsigned ldn) { return Lpc("ioctl_superio_outb", { 0x07, ldn }); }
 
     /// ITE's configuration mode on 0x2E, entered with its key and left through its configuration
-    /// control register (LibreHardwareMonitor's IT87Enter / IT87Exit)
-    bool EnterConfig() { return PortOut(0x2E, 0x87) && PortOut(0x2E, 0x01) && PortOut(0x2E, 0x55) && PortOut(0x2E, 0x55); }
+    /// control register (LibreHardwareMonitor's IT87Enter / IT87Exit). `sent` says whether any
+    /// byte of the key reached the chip, so that a key cut short is still followed by the exit.
+    bool EnterConfig(bool& sent)
+    {
+        sent = PortOut(0x2E, 0x87);
+        return sent && PortOut(0x2E, 0x01) && PortOut(0x2E, 0x55) && PortOut(0x2E, 0x55);
+    }
     void ExitConfig()
     {
         PortOut(0x2E, 0x02);
@@ -829,7 +877,8 @@ private:
 
     void GiveUp(memsensors::FanStatus status)
     {
-        // Nothing to read on this PC: the chip is not looked at again until the next sign-in
+        // Nothing to read on this PC: the chip is not looked at again until the helper starts
+        // again (the next start of Windows, or switching the setting off and on)
         CloseHandle(fan_pawn);
         fan_pawn = nullptr;
         fan_given_up = true;
@@ -839,28 +888,39 @@ private:
     /* Finds the chip at 0x2E and its environment controller, holding the ISA bus mutex. The only
      * writes are the ones finding it takes, as LibreHardwareMonitor makes them: the configuration
      * key, the logical device select (by this code and by the module's ioctl_find_bars, which
-     * also tells the module which ports it may let through), the exit, and register indexes.
-     * The device select is put back to what it was. */
+     * also tells the module which ports it may let through), the exit (0xAA for another maker's
+     * chip, see below), and register indexes. The device select is put back to what it was. */
     void Detect()
     {
-        if (!TakeBusMutex(isa_mutex, 100)) {
+        IsaBurst bus(isa_mutex, 100);
+        if (!bus) {
             next_detect = GetTickCount64() + 5000;
             PublishFans(memsensors::FanStatus::BusBusy, false);
             return;
         }
         unsigned id = 0;
-        bool ok = Lpc("ioctl_select_slot", { 0 }) && EnterConfig() && ConfigInWord(0x20, id);
+        bool key_sent = false;
+        bool entered = Lpc("ioctl_select_slot", { 0 }) && EnterConfig(key_sent);
+        bool ok = entered && ConfigInWord(0x20, id);
         chip_id = ok ? uint16_t(id) : 0;
         part = nullptr;
         for (const ItePart& p : kIteParts)
             if (ok && p.id == id)
                 part = &p;
         if (!part) {
-            // An ITE chip this helper doesn't read is left configuration mode as LibreHardwareMonitor
-            // leaves it; anything else is not written to again (its register 0x02 means something else)
-            if (ok && (id >> 8 == 0x86 || id >> 8 == 0x87))
+            /* Configuration mode is left on every path. Another maker's chip that answered gets
+             * 0xAA, the exit of SMSC/Microchip, Winbond, Nuvoton and Fintek parts: the ITE key's
+             * 0x55 bytes are the SMSC enter key, and LibreHardwareMonitor's own detection ends with
+             * that byte too; ITE's exit (register 0x02) would mean something else to it. Otherwise,
+             * once any byte of the key was sent (an ITE chip this helper doesn't read, nothing
+             * answering, or an id read that failed), ITE's exit, as LibreHardwareMonitor leaves an
+             * ITE chip; a chip the key did not put into configuration mode ignores it. */
+            bool other_maker = ok && id != 0 && id != 0xFFFF && id >> 8 != 0x86 && id >> 8 != 0x87;
+            if (other_maker)
+                PortOut(0x2E, 0xAA);
+            else if (key_sent)
                 ExitConfig();
-            ReleaseMutex(isa_mutex);
+            bus.Release();
             GiveUp(ok && id != 0 && id != 0xFFFF ? memsensors::FanStatus::UnknownChip : memsensors::FanStatus::NoChip);
             return;
         }
@@ -878,7 +938,7 @@ private:
         unsigned vendor = 0, config = 0, modes = 0;
         ok = ok && ControllerIn(0x58, vendor) && (vendor == 0x90 || vendor == 0x7F) && ControllerIn(0x00, config) && (config & 0x10)
             && ControllerIn(0x0C, modes);
-        ReleaseMutex(isa_mutex);
+        bus.Release();
         if (!ok) {
             GiveUp(memsensors::FanStatus::NoController);
             return;
@@ -897,12 +957,14 @@ private:
         std::wstring maker = BoardName(L"BaseBoardManufacturer"), board = BoardName(L"BaseBoardProduct");
         cpu_index = (maker.rfind(L"BIOSTAR", 0) == 0 && board == L"B660GTN") || (maker.rfind(L"SHUTTLE", 0) == 0 && board == L"FH67") ? 1 : 0;
         chip_found = true;
+        fans_read = false; // nothing is published as a speed before the first full read
     }
 
     /// Every tachometer of the chip found (holding the ISA bus mutex): reads only
     void ReadFans()
     {
-        if (!TakeBusMutex(isa_mutex, 50)) {
+        IsaBurst bus(isa_mutex, 50);
+        if (!bus) {
             PublishFans(memsensors::FanStatus::BusBusy, false);
             return;
         }
@@ -923,7 +985,8 @@ private:
             else if (count > 0x3F)
                 rpm[i] = uint16_t((1350000u + count) / (2u * count));
         }
-        ReleaseMutex(isa_mutex);
+        bus.Release();
+        fans_read = true;
         PublishFans(memsensors::FanStatus::Ok, true);
     }
 };

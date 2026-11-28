@@ -1797,7 +1797,8 @@ struct Panel::Impl
         if (gpu.temperature < 0)
             gpu.temperature = external.GpuTemperature();
         // Fans: the card's from its driver, else from Afterburner or a monitoring program. The
-        // CPU's sits on the mainboard's sensor chip, which only a monitoring program reads.
+        // CPU's sits on the mainboard's Super I/O chip: read by the sensor helper when it is on
+        // and has a fresh reading, else by a monitoring program.
         if (gpu.fan_rpm < 0)
             gpu.fan_rpm = afterburner.GpuFanRpm();
         if (gpu.fan_rpm < 0)
@@ -1848,7 +1849,7 @@ struct Panel::Impl
                 CoUninitialize();
             }).detach();
         }
-        // Their temperatures, when the user installed the sensor helper ("Memory temperatures")
+        // Their temperatures, when the user installed the sensor helper ("Memory temperatures and CPU fan")
         int ram_temp = hardware ? memory_sensors.HottestDegrees() : -1;
         std::wstring ram_name;
         int ram_clock = -1;

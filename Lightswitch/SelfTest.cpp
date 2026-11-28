@@ -473,8 +473,22 @@ static void MemorySensorReport(FILE* f)
     if (view) {
         MEMORY_BASIC_INFORMATION mbi {};
         if (VirtualQuery(view, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT && mbi.RegionSize >= size) {
-            memcpy(&s, view, size);
-            copied = true;
+            // A consistent copy, as the stats page takes it: the helper makes the sequence odd
+            // while it writes, so the copy counts only when the sequence was the same even
+            // number before and after it
+            const auto* bytes = static_cast<const uint8_t*>(view);
+            for (int attempt = 0; attempt < 4 && !copied; attempt++) {
+                s = {};
+                uint32_t before = 0, after = 0;
+                memcpy(&before, bytes + offsetof(memsensors::Block, sequence), 4);
+                MemoryBarrier();
+                memcpy(&s, bytes, size);
+                MemoryBarrier();
+                memcpy(&after, bytes + offsetof(memsensors::Block, sequence), 4);
+                copied = before == after && !(before & 1);
+                if (!copied)
+                    Sleep(1);
+            }
         }
         UnmapViewOfFile(view);
     }
