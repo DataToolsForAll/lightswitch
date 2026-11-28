@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* lsw-sensors: the one part of Lightswitch that runs with administrator rights.
  *
- * It reads the DDR5 memory modules' temperature sensors (SPD5118 hubs on the SMBus, through
- * PawnIO with the SMBus module OpenRGB ships) and publishes them in a 64-byte block that the tray
- * program reads (layout: common/MemorySensors.h). Nothing else.
+ * It reads two things and publishes them in a 128-byte block that the tray program reads (layout:
+ * common/MemorySensors.h), and nothing else:
+ *   - the DDR5 memory modules' temperature sensors (SPD5118 hubs on the SMBus, through PawnIO with
+ *     the SMBus module OpenRGB ships, SmbusPIIX4.bin);
+ *   - the fan speeds counted by the mainboard's ITE Super I/O chip at port 0x2E, among them the
+ *     CPU fan's (through PawnIO with the LPC module, LpcIO.bin, also shipped by OpenRGB). Only its
+ *     tachometers are read: no fan control, PWM or configuration value is ever written. Finding
+ *     the chip writes only what finding it takes (its configuration key and exit, the logical
+ *     device select, which is put back, and register indexes), as LibreHardwareMonitor does.
+ * Each holds the bus mutex the other monitoring programs use (SMBus and ISA bus), and either
+ * works without the other.
  *
  * Verbs (the whole command line is one of these words; anything else is refused):
  *   run        the reader; started by the scheduled task, as SYSTEM
@@ -12,14 +20,15 @@
  *   uninstall  stops and removes the task and the HKLM value
  *
  * What it does not do, by design: read anything from HKEY_CURRENT_USER, from the environment
- * or from a folder a user can write; take any other input; write any file; open a window;
+ * or from a folder a user can write (it reads the mainboard's name from HKLM\HARDWARE, which only
+ * Windows writes); take any other input; write any file; change any fan's speed; open a window;
  * touch the network. COM is used only by install and uninstall, for the Task Scheduler, from
  * ole32.dll loaded by its System32 path (an elevated process ignores per-user COM
  * registrations); `run` loads no COM, no shell and nothing from a user profile.
  *
  * Before install and run it checks, from the permissions Windows enforces, that its own file and
  * every folder above it can be changed by administrators only (common/PathTrust.h), and refuses
- * otherwise. PawnIO's library and the SMBus module are checked the same way before use. */
+ * otherwise. PawnIO's library and both modules are checked the same way before use. */
 
 #include "MemorySensors.h"
 #include "PathTrust.h"
@@ -42,6 +51,8 @@
 
 #include <cstdint>
 #include <cwchar>
+#include <cwctype>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -243,8 +254,9 @@ int Install(const std::wstring& exe)
     IRegistrationInfo* reg = nullptr;
     if (SUCCEEDED(def->get_RegistrationInfo(&reg)) && reg) {
         Com::Str author(com, L"Lightswitch");
-        Com::Str text(com, L"Reads the memory modules' temperatures for Lightswitch's stats page (lsw-sensors.exe). Made by "
-                           L"Lightswitch's \"Memory temperatures\" setting; switching that off removes this task.");
+        Com::Str text(com, L"Reads the memory modules' temperatures and the CPU fan's speed for Lightswitch's stats page "
+                           L"(lsw-sensors.exe). Made by Lightswitch's \"Memory temperatures and CPU fan\" setting; switching "
+                           L"that off removes this task.");
         reg->put_Author(author);
         reg->put_Description(text);
         Release(reg);
@@ -382,7 +394,7 @@ int Uninstall()
 // ---------------------------------------------------------------------------
 // run: the reader
 
-/// The shared bus mutex every sensor program on Windows honours. WAIT_ABANDONED (its last owner
+/// The shared bus mutexes every sensor program on Windows honours. WAIT_ABANDONED (its last owner
 /// died holding it) grants ownership just as WAIT_OBJECT_0 does: taken, and released after.
 bool TakeBusMutex(HANDLE mutex, DWORD ms)
 {
@@ -392,10 +404,65 @@ bool TakeBusMutex(HANDLE mutex, DWORD ms)
     return w == WAIT_OBJECT_0 || w == WAIT_ABANDONED;
 }
 
+/* A bus is shared with the other monitoring programs through a mutex of a fixed name. If none of
+ * them has made it yet, it is made here with the access list they use themselves (anyone may wait
+ * for and release it), so an elevated OpenRGB, LibreHardwareMonitor or FanControl can still open it. */
+HANDLE OpenSharedMutex(const wchar_t* name)
+{
+    HANDLE m = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, name);
+    if (!m) {
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;WD)", SDDL_REVISION_1, &sd, nullptr)) {
+            SECURITY_ATTRIBUTES sa = { sizeof(sa), sd, FALSE };
+            m = CreateMutexW(&sa, FALSE, name);
+            LocalFree(sd);
+        }
+        if (!m)
+            m = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, name);
+    }
+    return m;
+}
+
+/// One of the mainboard's names as Windows recorded them at start-up, from HKLM\HARDWARE (which
+/// only the system writes), upper-cased; empty when it isn't there
+std::wstring BoardName(const wchar_t* value)
+{
+    wchar_t buf[128] = {};
+    DWORD size = sizeof(buf) - sizeof(wchar_t);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS", value, RRF_RT_REG_SZ, nullptr, buf, &size)
+        != ERROR_SUCCESS)
+        return {};
+    std::wstring s = buf;
+    for (auto& c : s)
+        c = wchar_t(towupper(c));
+    while (!s.empty() && s.back() == L' ')
+        s.pop_back();
+    return s;
+}
+
+/* The ITE Super I/O chips whose fan tachometers this helper reads, as LibreHardwareMonitor reads
+ * them (its IT87XX.cs): 16-bit counters, and no bank switch needed before a reading (IT8655E and
+ * IT8665E need one, a write on every round, so they are left out). Only the chip at 0x2E, the
+ * mainboard's first: that is where the CPU fan header is wired. */
+struct ItePart
+{
+    uint16_t id;
+    uint8_t fans;
+    bool alt_sixth; ///< the sixth tachometer is at 0x93/0x94 rather than 0x4C/0x4D
+};
+constexpr ItePart kIteParts[] = {
+    { 0x8613, 5, false }, { 0x8620, 5, false }, { 0x8625, 6, true },  { 0x8628, 6, false }, { 0x8631, 2, false },
+    { 0x8638, 2, false }, { 0x8686, 6, false }, { 0x8688, 6, false }, { 0x8689, 6, false }, { 0x8696, 6, false },
+    { 0x8721, 5, false }, { 0x8728, 5, false }, { 0x8771, 5, false }, { 0x8772, 5, false },
+};
+// The tachometers' count registers, low byte and high byte, in LibreHardwareMonitor's order
+constexpr uint8_t kTachLow[6] = { 0x0D, 0x0E, 0x0F, 0x80, 0x82, 0x4C };
+constexpr uint8_t kTachHigh[6] = { 0x18, 0x19, 0x1A, 0x81, 0x83, 0x4D };
+
 class Reader
 {
 public:
-    explicit Reader(memsensors::Block* out) : block(out) { }
+    explicit Reader(memsensors::Section* out) : section(out) { }
 
     ~Reader()
     {
@@ -403,19 +470,25 @@ public:
             CloseHandle(pawn);
         if (bus_mutex)
             CloseHandle(bus_mutex);
+        if (fan_pawn)
+            CloseHandle(fan_pawn);
+        if (isa_mutex)
+            CloseHandle(isa_mutex);
         // PawnIOLib stays loaded until the process ends
     }
 
     void Loop()
     {
-        Publish(memsensors::Status::Starting, false);
+        fan_tick = GetTickCount64();
+        PublishMemory(memsensors::Status::Starting, false);
         for (;;) {
             uint64_t now = GetTickCount64();
+            // The memory modules, as they always were
             if (!pawn && now >= next_init) {
                 next_init = now + 60000;
                 memsensors::Status s = Init();
                 if (s != memsensors::Status::Ok)
-                    Publish(s, false);
+                    PublishMemory(s, false);
             }
             if (pawn && modules.empty() && now >= next_probe) {
                 next_probe = now + 60000;
@@ -423,6 +496,20 @@ public:
             }
             if (pawn && !modules.empty())
                 ReadAll();
+            // Then the fans, on their own PawnIO handle and their own bus: either works without the other
+            now = GetTickCount64();
+            if (!fan_pawn && !fan_given_up && now >= next_fan_init) {
+                next_fan_init = now + 60000;
+                memsensors::FanStatus s = FanInit();
+                if (s != memsensors::FanStatus::Ok)
+                    PublishFans(s, false);
+            }
+            if (fan_pawn && !chip_found && now >= next_detect)
+                Detect();
+            if (fan_pawn && chip_found)
+                ReadFans();
+            else if (fan_status != memsensors::FanStatus::BusBusy)
+                PublishFans(fan_status, false); // a state, kept fresh so the tray can tell it from a stopped helper
             Sleep(5000);
         }
     }
@@ -432,30 +519,45 @@ private:
     typedef HRESULT(STDAPICALLTYPE* load_t)(HANDLE, const UCHAR*, SIZE_T);
     typedef HRESULT(STDAPICALLTYPE* exec_t)(HANDLE, PCSTR, const ULONG64*, SIZE_T, PULONG64, SIZE_T, PSIZE_T);
 
-    memsensors::Block* block;
+    memsensors::Section* section;
     HMODULE lib = nullptr;
+    open_t open = nullptr;
+    load_t load = nullptr;
     exec_t execute = nullptr;
+
+    // The memory modules (SMBus, module SmbusPIIX4.bin)
     HANDLE pawn = nullptr;
     HANDLE bus_mutex = nullptr;
     std::vector<uint8_t> modules; // SMBus addresses of the SPD5118 hubs found
     int16_t tenths[memsensors::max_modules] = {};
+    memsensors::Status mem_status = memsensors::Status::Starting;
     uint64_t last_tick = 0;
     uint64_t next_init = 0, next_probe = 0;
 
-    /// Writes the block: odd sequence while writing, even when complete
-    void Publish(memsensors::Status status, bool fresh)
+    // The fans (the Super I/O chip at 0x2E, module LpcIO.bin)
+    HANDLE fan_pawn = nullptr;
+    HANDLE isa_mutex = nullptr;
+    bool chip_found = false, fan_given_up = false;
+    const ItePart* part = nullptr;
+    uint16_t chip_id = 0, ec_port = 0;
+    bool fan_off[6] = {};
+    uint8_t cpu_index = 0;
+    uint16_t rpm[memsensors::max_fans] = {};
+    memsensors::FanStatus fan_status = memsensors::FanStatus::Starting;
+    uint64_t fan_tick = 0;
+    uint64_t next_fan_init = 0, next_detect = 0;
+
+    /// Writes the whole section from the state above: odd sequence while writing, even when complete
+    void Write()
     {
+        memsensors::Block* block = &section->memory;
         volatile LONG* seq = reinterpret_cast<volatile LONG*>(&block->sequence);
         InterlockedIncrement(seq); // odd
         MemoryBarrier();
         block->magic = memsensors::magic;
         block->version = memsensors::version;
         block->size = sizeof(memsensors::Block);
-        if (fresh)
-            last_tick = GetTickCount64();
-        else if (status != memsensors::Status::BusBusy)
-            last_tick = GetTickCount64(); // a state, not a reading: the count says there's nothing
-        uint32_t count = status == memsensors::Status::Ok || status == memsensors::Status::BusBusy ? uint32_t(modules.size()) : 0;
+        uint32_t count = mem_status == memsensors::Status::Ok || mem_status == memsensors::Status::BusBusy ? uint32_t(modules.size()) : 0;
         if (count > memsensors::max_modules)
             count = memsensors::max_modules;
         block->count = count;
@@ -464,41 +566,79 @@ private:
             block->tenths[i] = i < count ? tenths[i] : memsensors::no_reading;
             block->address[i] = i < count ? modules[i] : 0;
         }
-        block->status = uint32_t(status);
+        block->status = uint32_t(mem_status);
+        block->fan_layout = memsensors::fan_layout;
+        block->fan_size = sizeof(memsensors::FanBlock);
         memset(block->reserved, 0, sizeof(block->reserved));
+
+        memsensors::FanBlock* fans = &section->fans;
+        fans->magic = memsensors::fan_magic;
+        fans->chip = chip_id;
+        fans->port = ec_port;
+        fans->tick = fan_tick;
+        fans->status = uint32_t(fan_status);
+        uint32_t n = chip_found && part && (fan_status == memsensors::FanStatus::Ok || fan_status == memsensors::FanStatus::BusBusy)
+            ? part->fans : 0;
+        if (n > memsensors::max_fans)
+            n = memsensors::max_fans;
+        fans->count = uint8_t(n);
+        fans->cpu = cpu_index < n ? cpu_index : memsensors::no_cpu_fan;
+        fans->reserved0 = 0;
+        for (uint32_t i = 0; i < memsensors::max_fans; i++)
+            fans->rpm[i] = i < n ? rpm[i] : memsensors::no_rpm;
+        memset(fans->reserved, 0, sizeof(fans->reserved));
         MemoryBarrier();
         InterlockedIncrement(seq); // even
     }
 
-    /// PawnIO's library, the SMBus module and the bus mutex; all from administrators-only places
-    memsensors::Status Init()
+    void PublishMemory(memsensors::Status status, bool fresh)
     {
-        std::wstring pf = ProgramFiles();
-        if (pf.empty())
-            return memsensors::Status::NoPawnIO;
+        mem_status = status;
+        if (fresh)
+            last_tick = GetTickCount64();
+        else if (status != memsensors::Status::BusBusy)
+            last_tick = GetTickCount64(); // a state, not a reading: the count says there's nothing
+        Write();
+    }
+
+    void PublishFans(memsensors::FanStatus status, bool fresh)
+    {
+        fan_status = status;
+        if (fresh || status != memsensors::FanStatus::BusBusy)
+            fan_tick = GetTickCount64(); // when busy, the last speeds stand until they go stale
+        Write();
+    }
+
+    /// PawnIO's library, from its administrators-only folder; shared by both readings
+    bool LoadPawnIO(const std::wstring& pf)
+    {
         if (!lib) {
             std::wstring path = pf + L"\\PawnIO\\PawnIOLib.dll";
             if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
-                return memsensors::Status::NoPawnIO;
+                return false;
             // Loaded by the final path the check judged, never by the path it started from
             pathtrust::Result trust = pathtrust::CheckFile(path);
             if (!trust.ok || trust.final_path.empty())
-                return memsensors::Status::NoPawnIO;
+                return false;
             lib = LoadLibraryExW(trust.final_path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
             if (!lib)
-                return memsensors::Status::NoPawnIO;
+                return false;
         }
-        auto open = reinterpret_cast<open_t>(reinterpret_cast<void*>(GetProcAddress(lib, "pawnio_open")));
-        auto load = reinterpret_cast<load_t>(reinterpret_cast<void*>(GetProcAddress(lib, "pawnio_load")));
+        open = reinterpret_cast<open_t>(reinterpret_cast<void*>(GetProcAddress(lib, "pawnio_open")));
+        load = reinterpret_cast<load_t>(reinterpret_cast<void*>(GetProcAddress(lib, "pawnio_load")));
         execute = reinterpret_cast<exec_t>(reinterpret_cast<void*>(GetProcAddress(lib, "pawnio_execute")));
-        if (!open || !load || !execute)
-            return memsensors::Status::NoPawnIO;
-        // The SMBus module (AMD chipsets): beside this program, else OpenRGB's copy
+        return open && load && execute;
+    }
+
+    /// A PawnIO module by file name: beside this program, else OpenRGB's copy; each only from a
+    /// place that administrators alone can change, read by the final path the check judged
+    static std::vector<uint8_t> ReadModule(const std::wstring& pf, const wchar_t* file)
+    {
         std::vector<uint8_t> blob;
         wchar_t own[MAX_PATH] = {};
         DWORD n = GetModuleFileNameW(nullptr, own, MAX_PATH);
         std::wstring own_dir = n && n < MAX_PATH ? DirectoryOf(own) : std::wstring();
-        for (const std::wstring& path : { own_dir.empty() ? std::wstring() : own_dir + L"\\SmbusPIIX4.bin", pf + L"\\OpenRGB\\SmbusPIIX4.bin" }) {
+        for (const std::wstring& path : { own_dir.empty() ? std::wstring() : own_dir + L"\\" + file, pf + L"\\OpenRGB\\" + file }) {
             if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
                 continue;
             pathtrust::Result trust = pathtrust::CheckFile(path);
@@ -508,6 +648,17 @@ private:
                 break;
             blob.clear();
         }
+        return blob;
+    }
+
+    /// PawnIO's library, the SMBus module and the bus mutex; all from administrators-only places
+    memsensors::Status Init()
+    {
+        std::wstring pf = ProgramFiles();
+        if (pf.empty() || !LoadPawnIO(pf))
+            return memsensors::Status::NoPawnIO;
+        // The SMBus module (AMD chipsets)
+        std::vector<uint8_t> blob = ReadModule(pf, L"SmbusPIIX4.bin");
         if (blob.empty())
             return memsensors::Status::NoModule;
         HANDLE h = nullptr;
@@ -517,21 +668,7 @@ private:
             CloseHandle(h);
             return memsensors::Status::NoModule;
         }
-        /* The bus is shared with the other monitoring programs through this mutex. If none of
-         * them has made it yet, it is made here with the access list they use themselves (anyone
-         * may wait for and release it), so an elevated OpenRGB or FanControl can still open it. */
-        const wchar_t* name = L"Global\\Access_SMBUS.HTP.Method";
-        HANDLE m = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, name);
-        if (!m) {
-            PSECURITY_DESCRIPTOR sd = nullptr;
-            if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;WD)", SDDL_REVISION_1, &sd, nullptr)) {
-                SECURITY_ATTRIBUTES sa = { sizeof(sa), sd, FALSE };
-                m = CreateMutexW(&sa, FALSE, name);
-                LocalFree(sd);
-            }
-            if (!m)
-                m = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, name);
-        }
+        HANDLE m = OpenSharedMutex(L"Global\\Access_SMBUS.HTP.Method");
         if (!m) {
             // Never touch the bus without it: another program may be mid-transaction
             CloseHandle(h);
@@ -558,7 +695,7 @@ private:
     void Probe()
     {
         if (!TakeBusMutex(bus_mutex, 500)) {
-            Publish(memsensors::Status::BusBusy, false);
+            PublishMemory(memsensors::Status::BusBusy, false);
             next_probe = GetTickCount64() + 5000;
             return;
         }
@@ -571,14 +708,14 @@ private:
         ReleaseMutex(bus_mutex);
         for (auto& t : tenths)
             t = memsensors::no_reading;
-        Publish(modules.empty() ? memsensors::Status::NoSensors : memsensors::Status::Ok, false);
+        PublishMemory(modules.empty() ? memsensors::Status::NoSensors : memsensors::Status::Ok, false);
     }
 
     /// Every module's temperature (holding the bus mutex)
     void ReadAll()
     {
         if (!TakeBusMutex(bus_mutex, 500)) {
-            Publish(memsensors::Status::BusBusy, false); // the last readings stand until they go stale
+            PublishMemory(memsensors::Status::BusBusy, false); // the last readings stand until they go stale
             return;
         }
         for (size_t i = 0; i < modules.size() && i < memsensors::max_modules; i++) {
@@ -594,7 +731,200 @@ private:
             tenths[i] = t < memsensors::min_tenths || t > memsensors::max_tenths ? memsensors::no_reading : int16_t(t);
         }
         ReleaseMutex(bus_mutex);
-        Publish(memsensors::Status::Ok, true);
+        PublishMemory(memsensors::Status::Ok, true);
+    }
+
+    // ---- The fans ----
+
+    /// PawnIO's library, the LPC module and the ISA bus mutex; all from administrators-only places
+    memsensors::FanStatus FanInit()
+    {
+        std::wstring pf = ProgramFiles();
+        if (pf.empty() || !LoadPawnIO(pf))
+            return memsensors::FanStatus::NoPawnIO;
+        std::vector<uint8_t> blob = ReadModule(pf, L"LpcIO.bin");
+        if (blob.empty())
+            return memsensors::FanStatus::NoModule;
+        HANDLE h = nullptr;
+        if (FAILED(open(&h)) || !h)
+            return memsensors::FanStatus::PawnIORefused;
+        if (FAILED(load(h, blob.data(), blob.size()))) {
+            CloseHandle(h);
+            return memsensors::FanStatus::ModuleRefused;
+        }
+        // The Super I/O chip is shared through this mutex (LibreHardwareMonitor's Mutexes.cs, and
+        // the one LpcIO's own comments name); never touched without it
+        HANDLE m = OpenSharedMutex(L"Global\\Access_ISABUS.HTP.Method");
+        if (!m) {
+            CloseHandle(h);
+            return memsensors::FanStatus::NoMutex;
+        }
+        fan_pawn = h;
+        isa_mutex = m;
+        next_detect = 0;
+        return memsensors::FanStatus::Ok;
+    }
+
+    bool Lpc(const char* ioctl, std::initializer_list<ULONG64> in, ULONG64* out = nullptr)
+    {
+        ULONG64 args[2] = {};
+        size_t n = 0;
+        for (ULONG64 v : in)
+            if (n < 2)
+                args[n++] = v;
+        ULONG64 result[1] = {};
+        SIZE_T ret = 0;
+        if (FAILED(execute(fan_pawn, ioctl, n ? args : nullptr, n, out ? result : nullptr, out ? 1 : 0, &ret)))
+            return false;
+        if (out)
+            *out = result[0];
+        return true;
+    }
+    bool PortOut(unsigned port, unsigned value) { return Lpc("ioctl_pio_outb", { port, value }); }
+    bool PortIn(unsigned port, unsigned& value)
+    {
+        ULONG64 v = 0;
+        if (!Lpc("ioctl_pio_inb", { port }, &v))
+            return false;
+        value = unsigned(v & 0xFF);
+        return true;
+    }
+    bool ConfigIn(unsigned reg, unsigned& value)
+    {
+        ULONG64 v = 0;
+        if (!Lpc("ioctl_superio_inb", { reg }, &v))
+            return false;
+        value = unsigned(v & 0xFF);
+        return true;
+    }
+    bool ConfigInWord(unsigned reg, unsigned& value)
+    {
+        ULONG64 v = 0;
+        if (!Lpc("ioctl_superio_inw", { reg }, &v))
+            return false;
+        value = unsigned(v & 0xFFFF);
+        return true;
+    }
+    /// The one configuration register written: 0x07, which logical device the next reads address
+    bool SelectDevice(unsigned ldn) { return Lpc("ioctl_superio_outb", { 0x07, ldn }); }
+
+    /// ITE's configuration mode on 0x2E, entered with its key and left through its configuration
+    /// control register (LibreHardwareMonitor's IT87Enter / IT87Exit)
+    bool EnterConfig() { return PortOut(0x2E, 0x87) && PortOut(0x2E, 0x01) && PortOut(0x2E, 0x55) && PortOut(0x2E, 0x55); }
+    void ExitConfig()
+    {
+        PortOut(0x2E, 0x02);
+        PortOut(0x2F, 0x02);
+    }
+
+    /// One environment controller register: its index to base+5, the value from base+6, and the
+    /// index read back to see that the controller really answered (the IT8688E doesn't echo it)
+    bool ControllerIn(unsigned reg, unsigned& value)
+    {
+        unsigned echo = 0;
+        if (!PortOut(ec_port + 5u, reg) || !PortIn(ec_port + 6u, value) || !PortIn(ec_port + 5u, echo))
+            return false;
+        return echo == reg || chip_id == 0x8688;
+    }
+
+    void GiveUp(memsensors::FanStatus status)
+    {
+        // Nothing to read on this PC: the chip is not looked at again until the next sign-in
+        CloseHandle(fan_pawn);
+        fan_pawn = nullptr;
+        fan_given_up = true;
+        PublishFans(status, false);
+    }
+
+    /* Finds the chip at 0x2E and its environment controller, holding the ISA bus mutex. The only
+     * writes are the ones finding it takes, as LibreHardwareMonitor makes them: the configuration
+     * key, the logical device select (by this code and by the module's ioctl_find_bars, which
+     * also tells the module which ports it may let through), the exit, and register indexes.
+     * The device select is put back to what it was. */
+    void Detect()
+    {
+        if (!TakeBusMutex(isa_mutex, 100)) {
+            next_detect = GetTickCount64() + 5000;
+            PublishFans(memsensors::FanStatus::BusBusy, false);
+            return;
+        }
+        unsigned id = 0;
+        bool ok = Lpc("ioctl_select_slot", { 0 }) && EnterConfig() && ConfigInWord(0x20, id);
+        chip_id = ok ? uint16_t(id) : 0;
+        part = nullptr;
+        for (const ItePart& p : kIteParts)
+            if (ok && p.id == id)
+                part = &p;
+        if (!part) {
+            // An ITE chip this helper doesn't read is left configuration mode as LibreHardwareMonitor
+            // leaves it; anything else is not written to again (its register 0x02 means something else)
+            if (ok && (id >> 8 == 0x86 || id >> 8 == 0x87))
+                ExitConfig();
+            ReleaseMutex(isa_mutex);
+            GiveUp(ok && id != 0 && id != 0xFFFF ? memsensors::FanStatus::UnknownChip : memsensors::FanStatus::NoChip);
+            return;
+        }
+        unsigned ldn = 0, base = 0, verify = 0;
+        bool have_ldn = ConfigIn(0x07, ldn);
+        ok = Lpc("ioctl_find_bars", {}) && SelectDevice(0x04) && ConfigInWord(0x60, base);
+        Sleep(1);
+        ok = ok && ConfigInWord(0x60, verify);
+        if (have_ldn)
+            SelectDevice(ldn);
+        ExitConfig();
+        ok = ok && base == verify && base >= 0x100 && (base & 0xF007) == 0;
+        ec_port = ok ? uint16_t(base) : 0;
+        // The controller's own checks (IT87XX.cs): ITE's vendor id, and bit 4 of its configuration
+        unsigned vendor = 0, config = 0, modes = 0;
+        ok = ok && ControllerIn(0x58, vendor) && (vendor == 0x90 || vendor == 0x7F) && ControllerIn(0x00, config) && (config & 0x10)
+            && ControllerIn(0x0C, modes);
+        ReleaseMutex(isa_mutex);
+        if (!ok) {
+            GiveUp(memsensors::FanStatus::NoController);
+            return;
+        }
+        // Tachometers 4 to 6 count only when their 16-bit mode is on (register 0x0C)
+        for (auto& off : fan_off)
+            off = false;
+        if (part->fans >= 5) {
+            fan_off[3] = !(modes & 0x10);
+            fan_off[4] = !(modes & 0x20);
+        }
+        if (part->fans >= 6)
+            fan_off[5] = !(modes & 0x04);
+        /* The CPU fan header is the first tachometer on every ITE board LibreHardwareMonitor names
+         * (the X870E AORUS PRO ICE's "CPU Fan" among them), except two where it is the second */
+        std::wstring maker = BoardName(L"BaseBoardManufacturer"), board = BoardName(L"BaseBoardProduct");
+        cpu_index = (maker.rfind(L"BIOSTAR", 0) == 0 && board == L"B660GTN") || (maker.rfind(L"SHUTTLE", 0) == 0 && board == L"FH67") ? 1 : 0;
+        chip_found = true;
+    }
+
+    /// Every tachometer of the chip found (holding the ISA bus mutex): reads only
+    void ReadFans()
+    {
+        if (!TakeBusMutex(isa_mutex, 50)) {
+            PublishFans(memsensors::FanStatus::BusBusy, false);
+            return;
+        }
+        for (uint32_t i = 0; i < memsensors::max_fans; i++) {
+            rpm[i] = memsensors::no_rpm;
+            if (i >= part->fans || fan_off[i])
+                continue;
+            unsigned lo = 0, hi = 0;
+            uint8_t low_reg = i == 5 && part->alt_sixth ? 0x93 : kTachLow[i];
+            uint8_t high_reg = i == 5 && part->alt_sixth ? 0x94 : kTachHigh[i];
+            if (!ControllerIn(low_reg, lo) || !ControllerIn(high_reg, hi))
+                continue;
+            // LibreHardwareMonitor's formula: 1.35 MHz over twice the count; all ones is a stopped
+            // fan, a count this small is no fan at all
+            unsigned count = lo | hi << 8;
+            if (count == 0xFFFF)
+                rpm[i] = 0;
+            else if (count > 0x3F)
+                rpm[i] = uint16_t((1350000u + count) / (2u * count));
+        }
+        ReleaseMutex(isa_mutex);
+        PublishFans(memsensors::FanStatus::Ok, true);
     }
 };
 
@@ -703,7 +1033,9 @@ int Run()
         return exit_running;
     }
     SECURITY_ATTRIBUTES section_sa = { sizeof(section_sa), section_sd, FALSE };
-    HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, &section_sa, PAGE_READWRITE, 0, sizeof(memsensors::Block),
+    // The whole section (memory block and fan block); a tray from before the fan block maps only
+    // the first 64 bytes of it, which are laid out as they always were
+    HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, &section_sa, PAGE_READWRITE, 0, sizeof(memsensors::Section),
                                         memsensors::section_name);
     DWORD err = GetLastError();
     free_sds();
@@ -713,12 +1045,12 @@ int Run()
         CloseHandle(section);
         return exit_running;
     }
-    auto* block = static_cast<memsensors::Block*>(MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, sizeof(memsensors::Block)));
-    if (!block)
+    auto* view = static_cast<memsensors::Section*>(MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, sizeof(memsensors::Section)));
+    if (!view)
         return exit_section;
-    memset(block, 0, sizeof(*block));
+    memset(view, 0, sizeof(*view));
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
-    Reader reader(block);
+    Reader reader(view);
     reader.Loop(); // until the task is stopped
     return exit_ok;
 }

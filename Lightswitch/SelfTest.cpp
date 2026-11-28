@@ -444,12 +444,12 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     return ok ? 0 : 1;
 }
 
-/// The memory sensor helper, as the tray sees it (read only)
+/// The sensor helper (memory temperatures and CPU fan), as the tray sees it (read only)
 static void MemorySensorReport(FILE* f)
 {
     std::wstring problem;
     auto availability = settings::SensorHelperAvailability(&problem);
-    Out(f, "\nMemory sensor helper: %s; installed: %s\n",
+    Out(f, "\nSensor helper (Memory temperatures and CPU fan): %s; installed: %s\n",
         availability == settings::SensorHelper::Available ? "beside this program, folder administrators-only"
         : availability == settings::SensorHelper::Missing ? "not beside this program (portable)"
                                                           : "beside this program, but its folder can be changed by others",
@@ -461,20 +461,42 @@ static void MemorySensorReport(FILE* f)
         Out(f, "  its block: not there (the helper isn't running)\n");
         return;
     }
-    memsensors::Block b {};
+    // The whole section from a current helper; only the memory block from one before the fan reading
+    memsensors::Section s {};
     bool copied = false;
-    if (const void* view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(b))) {
+    size_t size = sizeof(s);
+    const void* view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, size);
+    if (!view) {
+        size = sizeof(memsensors::Block);
+        view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, size);
+    }
+    if (view) {
         MEMORY_BASIC_INFORMATION mbi {};
-        if (VirtualQuery(view, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT && mbi.RegionSize >= sizeof(b)) {
-            memcpy(&b, view, sizeof(b));
+        if (VirtualQuery(view, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT && mbi.RegionSize >= size) {
+            memcpy(&s, view, size);
             copied = true;
         }
         UnmapViewOfFile(view);
     }
     CloseHandle(mapping);
-    memsensors::Reading r = copied ? memsensors::Validate(b, GetTickCount64()) : memsensors::Reading {};
+    uint64_t now = GetTickCount64();
+    memsensors::Reading r = copied ? memsensors::Validate(s.memory, now) : memsensors::Reading {};
     Out(f, "  its block: %s, status %u, %u module(s), hottest %d C\n", r.valid ? "valid" : "not valid (or stale)",
-        unsigned(copied ? b.status : 0), r.count, r.HottestDegrees());
+        unsigned(copied ? s.memory.status : 0), r.count, r.HottestDegrees());
+    memsensors::FanReading fans = copied ? memsensors::ValidateFans(s, now) : memsensors::FanReading {};
+    if (!fans.present) {
+        Out(f, "  fans: none published (a helper from before the fan reading)\n");
+        return;
+    }
+    Out(f, "  fans: %s, status %u, chip %04X at port 0x%04X, %u tachometer(s), CPU fan %d RPM (tachometer %d)\n",
+        fans.valid ? "valid" : "not valid (or stale)", unsigned(s.fans.status), unsigned(s.fans.chip), unsigned(s.fans.port),
+        fans.count, fans.CpuRpm(), fans.cpu < fans.count ? fans.cpu + 1 : 0);
+    for (uint32_t i = 0; i < fans.count; i++) {
+        if (fans.rpm[i] == memsensors::no_rpm)
+            Out(f, "    #%u: no reading\n", i + 1);
+        else
+            Out(f, "    #%u: %u RPM\n", i + 1, unsigned(fans.rpm[i]));
+    }
 }
 
 /// Says something to the console the self-test was started from, if there is one

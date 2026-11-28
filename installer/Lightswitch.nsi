@@ -361,7 +361,7 @@ Section "${NAME} (required)" SEC_MAIN
   ${EndIf}
   ${If} $0 <> 0
   ${OrIf} $1 <> 0
-    DetailPrint "The install folder's access list could not be set ($0, $1); Memory temperatures will refuse to install"
+    DetailPrint "The install folder's access list could not be set ($0, $1); Memory temperatures and CPU fan will refuse to install"
   ${EndIf}
   SetOverwrite on
   File "${STAGE}\${EXE}"
@@ -386,10 +386,10 @@ Section "${NAME} (required)" SEC_MAIN
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKLM "${UNINST_KEY}" "EstimatedSize" "$0"
 
-  ; Memory temperatures were on before this upgrade: on again, with the new helper
+  ; Memory temperatures and CPU fan were on before this upgrade: on again, with the new helper
   ${If} $8 = 1
     ExecWait '"$INSTDIR\${HELPER}" install' $0
-    DetailPrint "Memory sensor helper installed again ($0)"
+    DetailPrint "Sensor helper (Memory temperatures and CPU fan) installed again ($0)"
   ${EndIf}
 SectionEnd
 

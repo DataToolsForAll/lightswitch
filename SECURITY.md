@@ -4,12 +4,15 @@
 
 The tray program (`Lightswitch.exe`) and the command-line tool (`lsw.exe`) never run with
 administrator rights; started elevated, the tray program starts itself again as the user. The
-one feature that needs those rights, Memory temperatures, is done by a separate helper,
-`lsw-sensors.exe`: installed only by the installer, off by default, started by a machine-wide
-scheduled task as SYSTEM once the user switches it on (one UAC prompt). The helper takes no
-input (its command line is one of three fixed words; it reads no user registry, environment or
-user-writable file), writes no files, opens no window and makes no network connection; it
-publishes the temperatures in a 64-byte block, in a private namespace that only SYSTEM can
+one feature that needs those rights, Memory temperatures and CPU fan, is done by a separate
+helper, `lsw-sensors.exe`: installed only by the installer, off by default, started by a
+machine-wide scheduled task as SYSTEM once the user switches it on (one UAC prompt). Through
+PawnIO it reads the DDR5 modules' temperature sensors on the SMBus and the fan tachometers of an
+ITE Super I/O chip, and it writes no fan control, PWM or configuration value to the chip (only
+the configuration key, logical-device select, exit and register numbers that reading takes).
+The helper takes no input (its command line is one of three fixed words; it reads no user
+registry, environment or user-writable file), writes no files, opens no window and makes no
+network connection; it publishes the readings in a 128-byte block, in a private namespace that only SYSTEM can
 create, which the tray program validates as untrusted input. Before anything runs with
 administrator rights, the program's file and every folder above it are checked, from their
 actual permissions, to be changeable by administrators only, and it is started by the path

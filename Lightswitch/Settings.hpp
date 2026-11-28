@@ -11,7 +11,7 @@
  * Persistent settings (HKCU\Software\<product>), autostart and the rights model.
  *
  * Rights: this program never runs with administrator rights (it refuses to: see Main.cpp). The
- * one feature that needs them, the memory temperatures on the Universal Screen's stats page, is
+ * one feature that needs them, the memory temperatures and CPU fan on the Universal Screen's stats page, is
  * a separate helper, lsw-sensors.exe, installed beside it and started by a machine-wide
  * scheduled task; this program only reads what the helper publishes. Switching the feature on
  * or off runs the helper's "install" or "uninstall" through one UAC prompt. Whether it is on

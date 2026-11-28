@@ -25,7 +25,7 @@ BEGIN
         POPUP "&Settings"
         BEGIN
             MENUITEM "&Start when signing in",        CMD_SIGN_IN_START
-            MENUITEM "Memory &temperatures",          CMD_MEMORY_TEMPS
+            MENUITEM "Memory &temperatures and CPU fan", CMD_MEMORY_TEMPS
             MENUITEM "Monitor &backlight while HDR is on", CMD_BACKLIGHT_IN_HDR
             MENUITEM SEPARATOR
             MENUITEM "Lights out when &locked or asleep", CMD_AUTO_DARK

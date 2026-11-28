@@ -378,18 +378,18 @@ void Controller::FillMenu(HMENU menu)
         SetMenuItemInfoW(menu, id, FALSE, &item);
     };
 
-    // Memory temperatures come from the helper installed beside this program; where there is
-    // none, or it can't be trusted, the item is greyed and says why
+    // Memory temperatures and the CPU fan come from the helper installed beside this program;
+    // where there is none, or it can't be trusted, the item is greyed and says why
     switch (settings::SensorHelperAvailability()) {
     case settings::SensorHelper::Available:
-        set_item(CMD_MEMORY_TEMPS, L"Memory &temperatures (asks for administrator rights)",
+        set_item(CMD_MEMORY_TEMPS, L"Memory &temperatures and CPU fan (asks for administrator rights)",
                  (settings::MemorySensorsInstalled() ? MFS_CHECKED : MFS_UNCHECKED) | (sensor_helper_busy ? MFS_DISABLED : 0u));
         break;
     case settings::SensorHelper::Missing:
-        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures: not in the portable version (use the installer)", MFS_DISABLED);
+        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures and CPU fan: not in the portable version (use the installer)", MFS_DISABLED);
         break;
     case settings::SensorHelper::Untrusted:
-        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures: off, the program folder can be changed by non-administrators",
+        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures and CPU fan: off, the program folder can be changed by non-administrators",
                  MFS_DISABLED);
         break;
     }
@@ -668,7 +668,7 @@ void Controller::SceneTimeCheck()
     lighting_setup::Refresh();
 }
 
-/* Memory temperatures on or off: the helper beside this program installs or removes its own
+/* Memory temperatures and CPU fan on or off: the helper beside this program installs or removes its own
  * scheduled task, with administrator rights from one UAC prompt. The helper is started by the
  * final path the permission check resolved and judged (links followed, every folder on it one
  * only administrators can change), never by a path rebuilt afterwards, with nothing but the verb;
@@ -679,12 +679,12 @@ void Controller::MemoryTemperaturesClicked()
     std::wstring problem, helper;
     if (sensor_helper_busy || settings::SensorHelperAvailability(&problem, &helper) != settings::SensorHelper::Available) {
         if (!problem.empty())
-            hdrlog::Write("Memory temperatures: the helper isn't used (%ls)", problem.c_str());
+            hdrlog::Write("Memory temperatures and CPU fan: the helper isn't used (%ls)", problem.c_str());
         return;
     }
     bool turn_on = !settings::MemorySensorsInstalled();
     sensor_helper_busy = true;
-    hdrlog::Write("Memory temperatures: asking for administrator rights to %s the sensor helper", turn_on ? "install" : "remove");
+    hdrlog::Write("Memory temperatures and CPU fan: asking for administrator rights to %s the sensor helper", turn_on ? "install" : "remove");
     wchar_t system32[MAX_PATH] = {};
     UINT length = GetSystemDirectoryW(system32, MAX_PATH);
     std::wstring work_dir = length && length < MAX_PATH ? std::wstring(system32, length) : std::wstring();
@@ -728,11 +728,11 @@ void Controller::MemoryTemperaturesDone(bool wanted, unsigned long exit_code)
 {
     sensor_helper_busy = false;
     bool now_on = settings::MemorySensorsInstalled();
-    hdrlog::Write("Memory temperatures: the helper's %s ended with %lu; now %s", wanted ? "install" : "uninstall", exit_code,
+    hdrlog::Write("Memory temperatures and CPU fan: the helper's %s ended with %lu; now %s", wanted ? "install" : "uninstall", exit_code,
                   now_on ? "on" : "off");
     if (wanted == now_on) {
-        Balloon(now_on ? L"Memory temperatures are on. They appear on the stats page within a few seconds."
-                       : L"Memory temperatures are off; the sensor helper and its task are removed.");
+        Balloon(now_on ? L"Memory temperatures and CPU fan are on. They appear on the stats page within a few seconds."
+                       : L"Memory temperatures and CPU fan are off; the sensor helper and its task are removed.");
         return;
     }
     const wchar_t* reason = L"They need administrator rights, which were not given.";
@@ -740,7 +740,9 @@ void Controller::MemoryTemperaturesDone(bool wanted, unsigned long exit_code)
         reason = L"The program folder can be changed by accounts other than administrators, so the helper refused.";
     else if (exit_code == 5)
         reason = L"The Task Scheduler refused the change.";
-    Balloon(std::wstring(wanted ? L"Memory temperatures stay off. " : L"Memory temperatures are still on. ") + reason, NIIF_WARNING);
+    Balloon(std::wstring(wanted ? L"Memory temperatures and CPU fan stay off. " : L"Memory temperatures and CPU fan are still on. ")
+                + reason,
+            NIIF_WARNING);
 }
 
 void Controller::LookChanged()

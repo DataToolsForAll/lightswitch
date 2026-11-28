@@ -66,8 +66,8 @@ Get the latest version from the [Releases page](../../releases/latest). There ar
   Files and asks for administrator rights once (a UAC prompt) to do that. It upgrades an
   earlier version in place and adds an uninstaller to Settings > Apps.
 - **`Lightswitch-0.9.0-portable.zip`**. Unzip it anywhere and run `Lightswitch.exe`. Nothing is
-  installed. Everything works except memory temperatures, whose helper comes only with the
-  installer (see [Administrator rights](#administrator-rights)).
+  installed. Everything works except memory temperatures and the CPU fan reading, whose
+  helper comes only with the installer (see [Administrator rights](#administrator-rights)).
 
 You need 64-bit Windows 10 version 1803 or newer, or Windows 11.
 
@@ -167,8 +167,11 @@ calm, turn amber when it is warm and red when it is hot. Behind each of these ti
 faint graph of its load over the last minute: the tile fills from its bottom edge, and is
 full at 100 %. Under a temperature stands the speed of the fan that cools the part, where
 it can be read: the graphics card's comes from its driver; the CPU's fan sits on the
-mainboard, which Windows does not read, so it shows only while LibreHardwareMonitor or
-Open Hardware Monitor is running. Without a reading, the word "Temp" stands there.
+mainboard, which Windows does not read. On a board with an ITE sensor chip (most Gigabyte
+boards, among others) the sensor helper reads it when **Memory temperatures and CPU fan** is on
+(see [Administrator rights](#administrator-rights)); otherwise it shows only while
+LibreHardwareMonitor or Open Hardware Monitor is running. Without a reading, the word "Temp"
+stands there.
 
 If the screen's picture freezes, or the screen is not found, press **Reconnect**: it restarts
 the screen's USB connection, like unplugging its cable and plugging it in again. Windows asks
@@ -178,7 +181,7 @@ for administrator rights for that.
 
 - **Use HDR**, **Lighting…**, and **Scenes** (when there is lighting): your saved scenes, and
   saving, updating, renaming and deleting them.
-- **Settings:** Start when signing in, Memory temperatures, Monitor backlight while HDR is on,
+- **Settings:** Start when signing in, Memory temperatures and CPU fan, Monitor backlight while HDR is on,
   Lights out when locked or asleep, Hotkeys, HDR for programs, Scenes by time, Export settings,
   Import settings. See [Settings](#settings).
 - **Help and troubleshooting:** Quick guide, Devices and troubleshooting, Run the self-test,
@@ -299,16 +302,21 @@ not in Lightswitch, report it [here](../../issues/new/choose).
   Lighting off for a device if you want Lightswitch to drive it.
 - English only. Screen readers see only the window title, not the controls in the flyout.
 - Memory temperatures on the stats page work only for DDR5 on AMD chipsets, with
-  [PawnIO](https://pawnio.eu) and OpenRGB installed, and only in the installed version.
+  [PawnIO](https://pawnio.eu) and OpenRGB installed, and only in the installed version. The
+  helper's CPU fan reading needs PawnIO and OpenRGB too, and a mainboard whose first sensor chip
+  is one of the ITE chips listed in [HOW-IT-USES-RIGHTS.md](docs/HOW-IT-USES-RIGHTS.md); on other
+  boards (Nuvoton, Fintek and the rest) the CPU fan needs LibreHardwareMonitor or Open Hardware
+  Monitor running.
 
 ## Administrator rights
 
 Lightswitch never runs with administrator rights. Started with "Run as administrator", it
 starts itself again as you. Sign-in start is a plain per-user entry.
 
-- **Memory temperatures** shows the memory temperature on the Universal Screen's stats page.
-  Reading the memory sensors needs administrator rights, so it is done by a small separate
-  helper, `lsw-sensors.exe`, that reads those sensors and nothing else. It is off by default and
+- **Memory temperatures and CPU fan** shows the memory temperature and the CPU fan's speed on
+  the Universal Screen's stats page. Reading the memory sensors and the mainboard's fan counters
+  needs administrator rights, so it is done by a small separate helper, `lsw-sensors.exe`, that
+  reads those and nothing else; it never sets a fan's speed. It is off by default and
   comes only with the installer. Ticking it in the menu shows one UAC prompt, which installs a
   scheduled task that starts the helper at sign-in; unticking it removes the task (one prompt).
   Lightswitch itself only reads the numbers the helper publishes.

@@ -79,8 +79,9 @@ The first public release.
   graphics card, memory, network adapter). Load and temperature are ring gauges; a
   temperature turns amber, then red, as the part gets hot; a faint graph of the last
   minute's load runs behind each tile; and the graphics card's and the CPU's fan speed stand
-  under their temperatures where they can be read (the CPU's needs LibreHardwareMonitor or
-  Open Hardware Monitor running). **Reconnect** restarts the screen's USB connection when
+  under their temperatures where they can be read (the CPU's comes from the sensor helper on
+  boards with an ITE sensor chip when Memory temperatures and CPU fan is on, else from
+  LibreHardwareMonitor or Open Hardware Monitor when one runs). **Reconnect** restarts the screen's USB connection when
   its picture has frozen, as unplugging its cable does (Windows asks for administrator rights).
 - **Hotkeys** for lighting on or off, HDR on or off, next and previous scene, and lighting
   brighter or dimmer. None is set at first; each needs Ctrl or Alt (F13 to F24 also work
@@ -90,8 +91,9 @@ The first public release.
 - **Alienware AW2725QF**: supported when Alienware Command Center is installed, or when you copy
   its key file into the settings folder. Lightswitch ships no key.
 - **Never runs with administrator rights.** The tray program refuses them (started elevated,
-  it starts itself again as you). The optional Memory temperatures come from a small separate
-  helper, `lsw-sensors.exe`, that only reads the memory modules' sensors; it is installed only
+  it starts itself again as you). The optional Memory temperatures and CPU fan come from a small
+  separate helper, `lsw-sensors.exe`, that only reads the memory modules' sensors and the fan
+  counters of the mainboard's ITE sensor chip (it never sets a fan's speed); it is installed only
   by the installer, switched on and off with one UAC prompt, and started by a scheduled task.
   Before anything gets administrator rights, its file and folders are checked to be
   changeable by administrators only, from their real permissions.

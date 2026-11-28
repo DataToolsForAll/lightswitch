@@ -9,7 +9,7 @@ not have one yet.
 - **Windows SmartScreen warns** when you start the installer ("Windows protected your PC",
   publisher unknown). Choosing "More info" and then "Run anyway" starts it.
 - **The UAC prompts say "Unknown publisher".** Lightswitch shows a UAC prompt in three places
-  only: the installer and uninstaller, ticking or unticking **Memory temperatures** (the prompt is
+  only: the installer and uninstaller, ticking or unticking **Memory temperatures and CPU fan** (the prompt is
   for `lsw-sensors.exe`), and **Restart OpenRGB** when OpenRGB runs as a service (the prompt is
   for Windows' own `cmd.exe`). It never asks at start-up or at sign-in. A prompt for
   `Lightswitch.exe` itself is never Lightswitch's: the tray program never asks for

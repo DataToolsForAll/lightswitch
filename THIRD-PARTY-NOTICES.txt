@@ -682,6 +682,11 @@ Protocol information from:
   - lian-li-linux by sgtaziz (MIT), https://github.com/sgtaziz/lian-li-linux
   - OpenRazer (GPL-2.0-or-later), https://github.com/openrazer/openrazer
   - OpenRGB's SDK protocol documentation and Razer and Alienware controllers
+  - LibreHardwareMonitor (MPL-2.0),
+    https://github.com/LibreHardwareMonitor/LibreHardwareMonitor
+    (ITE Super I/O detection and fan tachometer registers)
+  - PawnIO.Modules by namazso (LGPL-2.1-or-later),
+    https://github.com/namazso/PawnIO.Modules (the SMBus and LPC module ioctls)
 
 Optional components used at run time if installed (not distributed with
 Lightswitch): NVIDIA NVAPI, AMD ADL, Razer Chroma SDK, PawnIO and OpenRGB's PawnIO

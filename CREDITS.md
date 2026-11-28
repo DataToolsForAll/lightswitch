@@ -27,6 +27,8 @@ No code was copied from these. They document how the hardware or software talks.
 | [OpenRazer](https://github.com/openrazer/openrazer) | The Razer USB report layout, its checksum, the command classes and identifiers. | GPL-2.0-or-later |
 | [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) | Its network protocol (the SDK documentation), which Lightswitch speaks to a running OpenRGB, and its Razer and Alienware controllers. | GPL-2.0-or-later |
 | [lian-li-linux](https://github.com/sgtaziz/lian-li-linux) by sgtaziz | The Lian Li Universal Screen's LCD and LED ring commands. | MIT |
+| [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) | How the sensor helper finds an ITE Super I/O chip and reads its fan tachometers: chip ids, the configuration key and exit, the environment controller's port, the tachometer registers and the RPM formula, the ISA bus mutex, and which header is the CPU fan. | MPL-2.0 |
+| [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) by namazso | The ioctls of the SMBus and LPC modules (`SmbusPIIX4`, `LpcIO`) the sensor helper calls. | LGPL-2.1-or-later |
 | Microsoft's HID Usage Tables | The LampArray usages behind Windows Dynamic Lighting. | Public specification |
 
 ## Device support through OpenRGB

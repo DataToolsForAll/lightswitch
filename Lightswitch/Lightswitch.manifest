@@ -20,7 +20,7 @@
     </windowsSettings>
   </application>
   <!-- Runs as the user, and never with administrator rights: started elevated, it starts
-       itself again unelevated (see Main.cpp). The memory temperatures come from lsw-sensors.exe -->
+       itself again unelevated (see Main.cpp). The memory temperatures and the CPU fan come from lsw-sensors.exe -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

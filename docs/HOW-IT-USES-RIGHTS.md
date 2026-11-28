@@ -9,11 +9,12 @@ to. To report a security problem, see [SECURITY.md](../SECURITY.md).
 - `Lightswitch.exe` (the tray program) and `lsw.exe` (the command-line tool) **never run with
   administrator rights**. Their manifests ask for none (`asInvoker`), and if you start
   `Lightswitch.exe` with "Run as administrator", it starts itself again as you and leaves.
-- The only feature that needs administrator rights is **Memory temperatures**. It is not done by
-  the tray program but by a small separate helper, `lsw-sensors.exe`, which only reads the
-  memory modules' temperature sensors and publishes the numbers. It is off by default, is only
-  in the installed version, and asks for rights once (one UAC prompt) when you switch it on or
-  off.
+- The only feature that needs administrator rights is **Memory temperatures and CPU fan**. It is
+  not done by the tray program but by a small separate helper, `lsw-sensors.exe`, which only
+  reads the memory modules' temperature sensors and the fan speeds counted by the mainboard's
+  ITE sensor chip, and publishes the numbers. It never sets a fan's speed. It is off by default,
+  is only in the installed version, and asks for rights once (one UAC prompt) when you switch it
+  on or off.
 - Lightswitch makes no internet connections. It connects only to OpenRGB on this PC
   (127.0.0.1). The only download it can start is an OpenRGB install that you confirm, which
   Windows' package manager (winget) does.
@@ -35,18 +36,29 @@ the kind.
 |---|---|---|
 | `Lightswitch.exe` | Yours, always | HDR, brightness, lighting, the stats page, hotkeys, HDR for programs, lights out and the settings file need no more |
 | `lsw.exe` | Yours | Switching HDR needs no more |
-| `lsw-sensors.exe run` | SYSTEM, started by the scheduled task "Lightswitch memory sensors" | Reading the memory modules' sensors goes through PawnIO, which accepts only administrators |
-| `lsw-sensors.exe install` / `uninstall` | Administrator, one UAC prompt, when you tick or untick **Memory temperatures** | Creating or deleting a machine-wide scheduled task needs it |
+| `lsw-sensors.exe run` | SYSTEM, started by the scheduled task "Lightswitch memory sensors" | Reading the memory modules' sensors and the mainboard's fan tachometers goes through PawnIO, which accepts only administrators |
+| `lsw-sensors.exe install` / `uninstall` | Administrator, one UAC prompt, when you tick or untick **Memory temperatures and CPU fan** | Creating or deleting a machine-wide scheduled task needs it |
 | The installer and the uninstaller | Administrator (one UAC prompt) | They write to Program Files and to the machine's list of installed programs |
 | "Restart OpenRGB", when OpenRGB runs as a Windows service | Administrator, one UAC prompt each time you press it | Stopping and starting a service needs it |
 
-### Memory temperatures: the helper
+### Memory temperatures and CPU fan: the helper
 
-Shown on the stats page of the Lian Li Universal Screen. The DDR5 memory modules carry
-temperature sensors on the SMBus; they are read through [PawnIO](https://pawnio.eu), a
-separately installed driver, with OpenRGB's SMBus module for AMD chipsets (`SmbusPIIX4.bin`).
+Shown on the stats page of the Lian Li Universal Screen. Both are read through
+[PawnIO](https://pawnio.eu), a separately installed driver, with two of the PawnIO modules
+OpenRGB ships:
 
-**Switching it on.** Tick **Memory temperatures** in the menu. Lightswitch first checks that
+- The DDR5 memory modules carry temperature sensors on the SMBus, read with the SMBus module for
+  AMD chipsets (`SmbusPIIX4.bin`).
+- The CPU fan is plugged into the mainboard, whose sensor chip (the "Super I/O") counts every fan
+  header's turns. On boards with an ITE chip (most Gigabyte boards, and others) the helper reads
+  those counters with the LPC module (`LpcIO.bin`), the same file LibreHardwareMonitor ships. The
+  ITE chips it reads are IT8613E, IT8620E, IT8625E, IT8628E, IT8631E, IT8638E, IT8686E, IT8688E,
+  IT8689E, IT8696E, IT8721F, IT8728F, IT8771E and IT8772E, as the mainboard's first chip at port
+  0x2E. The first fan header of that chip is taken as the CPU fan, as LibreHardwareMonitor names it
+  (on the Biostar B660GTN and the Shuttle FH67, the second). Boards with a Nuvoton, Fintek or other
+  chip still need LibreHardwareMonitor or Open Hardware Monitor running for the CPU fan.
+
+**Switching it on.** Tick **Memory temperatures and CPU fan** in the menu. Lightswitch first checks that
 `lsw-sensors.exe` and every folder above it can be changed by administrators only (see "The
 permission check" below), then starts `lsw-sensors.exe install` by the final path that check
 resolved and judged (never by a path built again afterwards, so a link the tray was started
@@ -68,23 +80,43 @@ task, waits up to five seconds for the helper to end, deletes the task and delet
 registry or your files can switch it on.
 
 **What the helper does, all of it.** Once it runs, it loads PawnIO's library from
-`%ProgramFiles%\PawnIO\PawnIOLib.dll` and the SMBus module from its own folder or from
-`%ProgramFiles%\OpenRGB\`, each only after the permission check has passed for that file, and
-by the final path the check judged (`%ProgramFiles%` read from the machine's registry, not from
-the environment). Every five
-seconds it takes the SMBus lock that every sensor program on Windows shares
-(`Global\Access_SMBUS.HTP.Method`; an abandoned lock counts as taken; it always releases it; it
-never touches the bus without it), reads each module's temperature, and publishes the numbers.
+`%ProgramFiles%\PawnIO\PawnIOLib.dll`, and each module (`SmbusPIIX4.bin`, `LpcIO.bin`) from its
+own folder or from `%ProgramFiles%\OpenRGB\`, each only after the permission check has passed
+for that file, and by the final path the check judged (`%ProgramFiles%` read from the machine's
+registry, not from the environment). The two readings are independent: each has its own PawnIO
+handle and its own lock, and either works when the other can't (no memory sensors, no ITE chip,
+a module missing). Every five seconds it:
+
+- takes the SMBus lock that every sensor program on Windows shares
+  (`Global\Access_SMBUS.HTP.Method`), reads each memory module's temperature and lets go;
+- takes the ISA bus lock that LibreHardwareMonitor, FanControl and PawnIO's LPC module use for
+  the sensor chip (`Global\Access_ISABUS.HTP.Method`, waiting at most 50 ms and skipping the round
+  when another program holds it), reads the chip's fan counters and lets go;
+- publishes the numbers.
+
+An abandoned lock counts as taken; it always releases a lock; it never touches a bus without
+its lock.
+
+Finding the sensor chip, once after each start, writes only what finding it takes, as
+LibreHardwareMonitor does it: the chip's configuration key to port 0x2E, its logical-device
+select (which the helper puts back as it found it), the configuration exit, and register numbers
+to the chip's index port. The fan speeds are then read: a register number written to the
+environment controller's index port and the value read from its data port. No fan control,
+PWM or configuration value is ever written, so the helper cannot change any fan's speed or
+how FanControl or the BIOS controls it. A chip that is not one of the ITE chips above is left
+alone after it has answered with its id, and is not asked again until the next sign-in. The
+mainboard's maker and model are read from `HKLM\HARDWARE\DESCRIPTION\System\BIOS` (written by
+Windows at start-up) to pick the CPU fan header on the two boards named above.
 
 **What the helper does not do.** It reads nothing from any user's registry or environment and no
 file from a folder users can write to. It takes no input: its command line is one of three fixed
-words (`run`, `install`, `uninstall`), and anything else is refused. It writes no files, opens
-no window, and makes no network connection. It loads system libraries from System32 only
+words (`run`, `install`, `uninstall`), and anything else is refused. It writes no files, sets no
+fan speed, opens no window, and makes no network connection. It loads system libraries from System32 only
 (`SetDefaultDllDirectories` before anything else; its imports are Windows' own known libraries).
 COM is used only by `install` and `uninstall`, for the Task Scheduler; `run` loads no COM, no
 shell and nothing from a user profile.
 
-**What it publishes.** A block of 64 bytes in the memory section `Block` inside a private
+**What it publishes.** A block of 128 bytes in the memory section `Block` inside a private
 namespace (`Lightswitch.MemorySensors`) whose boundary holds the SYSTEM account. Windows lets
 only a process running as SYSTEM create that namespace, so no other account can take its names
 first and keep the helper from starting. One copy runs at a time: the helper holds a mutex in
@@ -93,13 +125,19 @@ left by a copy that was stopped (a reader may still hold it), it can take that m
 old copy is gone, destroys the old namespace and makes a new one.
 Signed-in users may only look names up in the namespace, and the section can be written by
 SYSTEM and Administrators and only read by signed-in users. The block holds a version, the number of modules,
-each module's temperature in tenths of a degree, the time of the reading and a status. The
+each module's temperature in tenths of a degree, the time of the reading and a status; then the
+sensor chip's id and port, each fan header's speed, which of them is the CPU fan, their own time
+and a status. The first 64 bytes are laid out as the first helper wrote them, so an older
+Lightswitch reads its memory temperatures as before and sees no fan block, and a newer
+Lightswitch next to an older helper finds no fan block and shows no fan speed from it. The
 layout is in [`common/MemorySensors.h`](../common/MemorySensors.h). The tray program treats it as
 untrusted: it checks that the section belongs to SYSTEM or Administrators and checks every field
 (version, size, count, value ranges, age) before it shows a number.
 
 **Without it.** The portable version has no helper: its menu item is greyed out and says so.
-Without PawnIO, or on a PC whose memory has no such sensors, the stats page shows "--".
+Without PawnIO, or on a PC whose memory has no such sensors, the stats page shows "--" for the
+memory. Without `LpcIO.bin`, or on a board without one of the ITE chips above, the CPU fan's speed
+comes from LibreHardwareMonitor or Open Hardware Monitor when one of them runs, as before.
 
 **The Universal Screen's USB recovery.** When the screen's LCD freezes or drops off USB,
 restarting the USB hub inside the screen can bring it back, but that needs administrator rights.
@@ -150,7 +188,7 @@ message.
 | Your web browser, at https://openrgb.org | Instead of winget, when winget is not installed | Through Windows' default browser, as you |
 | `sc.exe`, `taskkill.exe` and `timeout.exe` in `cmd.exe` | You press **Restart OpenRGB** and OpenRGB runs as a service | Each by its full path in the Windows System32 folder, with fixed arguments, after a UAC prompt |
 | `pnputil.exe /restart-device` | You press **Reconnect** for the Lian Li Universal Screen | By its full path in the Windows System32 folder, after a UAC prompt, for one device: the USB hub inside the screen, taken from Windows' device list (a hub of the screen's own kind that its ring or LCD is on). Its device id is checked to hold only the characters such an id has before it goes on the command line |
-| `lsw-sensors.exe install` or `uninstall` | You tick or untick **Memory temperatures** | By the final path the permission check judged (in the install folder, links resolved), through a UAC prompt |
+| `lsw-sensors.exe install` or `uninstall` | You tick or untick **Memory temperatures and CPU fan** | By the final path the permission check judged (in the install folder, links resolved), through a UAC prompt |
 | `Lightswitch.exe --selftest` (a second copy of itself) | You choose **Run the self-test** (menu, or Devices and troubleshooting) | As you, with no window. It only reads, writes `selftest.txt` and `selftest-*.png` beside the log, and ends; the report then opens in the program Windows uses for text files |
 | `Lightswitch.exe --import-settings <process id> "<file>"` (a new copy of itself) | You choose **Import settings…**, the file has passed the check and you confirm | As you. The running copy quits; the new one waits for it to end (15 seconds at most), checks the file again, writes the settings and then starts as usual. The log shows the command line without the file's path |
 | Windows Settings pages (Display, Dynamic Lighting) | You click the button for them | As you |
@@ -179,7 +217,7 @@ None of this needs administrator rights.
 | **Add a file…** (in HDR for programs) | When you pick a file | Only its file name is kept. The file is not opened |
 | **Lights out when locked or asleep** | While Lightswitch runs | Windows' notifications for this session's lock and unlock (`WTSRegisterSessionNotification`), for the displays' power state (`GUID_CONSOLE_DISPLAY_STATE`), and for sleep and resume. With the setting off, they change nothing |
 | **Heat** (a lighting effect) | Every two seconds, only while a look uses the effect | The graphics card's temperature, through the same vendor library calls as the stats page: NVIDIA's `nvapi64.dll` or AMD's `atiadlxx.dll`, both part of the graphics driver and loaded from System32 only |
-| **Stats page** (Universal Screen) | Once a second, only while the screen shows it | Load, memory and network traffic from Windows. The graphics card's load, temperature, clocks and fan speed from its driver's library (`nvapi64.dll` or `atiadlxx.dll`, System32 only). The CPU's temperature and clock, and a graphics card's fan the driver does not report, from MSI Afterburner's shared memory when Afterburner is running. Temperatures and fan speeds from LibreHardwareMonitor or Open Hardware Monitor (their WMI providers) when one of them is running. All of it is read only; nothing is set, and no fan is controlled |
+| **Stats page** (Universal Screen) | Once a second, only while the screen shows it | Load, memory and network traffic from Windows. The graphics card's load, temperature, clocks and fan speed from its driver's library (`nvapi64.dll` or `atiadlxx.dll`, System32 only). The CPU's temperature and clock, and a graphics card's fan the driver does not report, from MSI Afterburner's shared memory when Afterburner is running. The memory temperatures and the CPU fan's speed from the helper's block, when **Memory temperatures and CPU fan** is on. Temperatures and fan speeds from LibreHardwareMonitor or Open Hardware Monitor (their WMI providers) when one of them is running. All of it is read only; nothing is set, and no fan is controlled |
 | **Scenes by time** | Once a minute, only while there are times set | The local time |
 
 ## What it writes, and where
@@ -203,8 +241,8 @@ files at all.
 Save dialog, and nowhere else. It holds your switches, colours, scenes, hotkeys, the HDR for
 programs list, scenes by time and the other options. It does not hold: what this PC's Razer
 devices answered when they were first asked (`Lighting\Razer`, a cache that is learned again
-and could be wrong for another PC's devices), the sign-in entry, the Memory temperatures
-setting in HKLM, the AW2725QF key file or the log. **Import settings…** reads only the file you
+and could be wrong for another PC's devices), the sign-in entry, the Memory temperatures and
+CPU fan setting in HKLM, the AW2725QF key file or the log. **Import settings…** reads only the file you
 pick. Before anything changes, the whole file is checked: it must be a file on disk of at most
 4 MB, start with Lightswitch's header and a format version this version knows, hold only
 numbers, text and binary values, stay within fixed limits on the number of keys and values and
@@ -224,7 +262,7 @@ may place there yourself (see [DEVICES.md](DEVICES.md)).
 | `HKCU\Software\Lightswitch` | Lightswitch, as you | All settings: brightness options, the guide, the options listed below, and under `Lighting` the switches, colours, your saved colours (`CustomColors`), the scenes (`Lighting\Presets`) and Universal Screen options. Only the device and zone switches you set are stored, at most 4096 of each, whatever an OpenRGB server reports. `Lighting\Razer` keeps what this PC's Razer devices answered when they were first asked |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\CloudStore\...\windows.data.bluelightreduction.bluelightreductionstate`, value `Data` | Lightswitch, as you, when you use the Night light switch | Windows' own Night light state (on or off, and when it changed). An undocumented format: written only when the value read matches the known layout |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Lightswitch` | Lightswitch, as you | Sign-in start, when you turn it on (`"<path>\Lightswitch.exe" --autostart`) |
-| `HKLM\SOFTWARE\Lightswitch`, value `MemorySensors` | `lsw-sensors.exe install` (removed by `uninstall`) | 1 while Memory temperatures are on |
+| `HKLM\SOFTWARE\Lightswitch`, value `MemorySensors` | `lsw-sensors.exe install` (removed by `uninstall`) | 1 while Memory temperatures and CPU fan are on (the name is the first version's, kept so upgrades find it) |
 | Task Scheduler, `\Lightswitch memory sensors` | `lsw-sensors.exe install` (removed by `uninstall`) | Starts the helper at sign-in (see above) |
 | `HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Lightswitch` | The installer | The entry in Settings > Apps |
 
@@ -271,8 +309,9 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
   sets the folder's access list explicitly, as described above, and records the folder in HKLM
   as soon as that has worked, so an install that stops halfway can be run again into it.
 - An upgrade stays in the installed version's folder; the folder page is not shown then.
-- On an upgrade with Memory temperatures on, it stops and removes the helper's task before
-  replacing the files and installs it again afterwards; whether it was on is read from HKLM. The
+- On an upgrade with Memory temperatures and CPU fan on, it stops and removes the helper's task
+  before replacing the files and installs it again afterwards, within the installer's own UAC
+  prompt (no second one); whether it was on is read from HKLM. The
   old helper is run only from the installed version's folder, never from any other folder.
   Nothing per-user decides anything the installer does.
 - At the end, it starts Lightswitch through Explorer, so the program runs as you, not with the

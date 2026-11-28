@@ -974,17 +974,22 @@ struct GenericGpuMeter
     }
 };
 
-/* The memory modules' temperatures, as the helper lsw-sensors.exe publishes them (it runs as
- * SYSTEM, from a scheduled task the user installed with "Memory temperatures"; this program never
- * has the rights to read the SMBus itself). The block is untrusted input: the section's owner must
- * be SYSTEM or Administrators, the view must be the block's size and committed, and every field
- * is checked by memsensors::Validate. */
+/* The memory modules' temperatures and the CPU fan's speed, as the helper lsw-sensors.exe
+ * publishes them (it runs as SYSTEM, from a scheduled task the user installed with "Memory
+ * temperatures and CPU fan"; this program never has the rights to read the SMBus or the Super I/O
+ * chip itself). The section is untrusted input: its owner must be SYSTEM or Administrators, the
+ * view must be committed and as big as mapped, and every field is checked by memsensors::Validate
+ * and memsensors::ValidateFans. A helper from before the fan reading made a 64-byte section with
+ * no fan block: then only those 64 bytes are mapped, and there is no fan speed. */
 struct MemorySensorReader
 {
     HANDLE mapping = nullptr;
     const uint8_t* view = nullptr;
+    size_t view_size = 0;
     uint64_t next_try = 0;
     bool logged_open = false, logged_refused = false;
+    std::string fan_kind;   // what the last fan line in the log was about
+    int fan_lines = 0;      // ...and how many there were (a bus fought over can't fill the log)
 
     ~MemorySensorReader() { Close(); }
 
@@ -995,6 +1000,7 @@ struct MemorySensorReader
         if (mapping)
             CloseHandle(mapping);
         view = nullptr;
+        view_size = 0;
         mapping = nullptr;
     }
 
@@ -1028,16 +1034,54 @@ struct MemorySensorReader
             Close();
             return false;
         }
-        view = static_cast<const uint8_t*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(memsensors::Block)));
+        // The whole section; an older helper's is only the memory block, which can't be mapped bigger
+        view_size = sizeof(memsensors::Section);
+        view = static_cast<const uint8_t*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, view_size));
+        if (!view) {
+            view_size = sizeof(memsensors::Block);
+            view = static_cast<const uint8_t*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, view_size));
+        }
         MEMORY_BASIC_INFORMATION mbi {};
         if (!view || !VirtualQuery(view, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))
-            || mbi.RegionSize < sizeof(memsensors::Block)) {
+            || mbi.RegionSize < view_size) {
             Close();
             return false;
         }
         if (!std::exchange(logged_open, true))
-            hdrlog::Write("Screen: reading the memory temperatures from the sensor helper");
+            hdrlog::Write("Screen: reading the memory temperatures%s from the sensor helper",
+                          view_size >= sizeof(memsensors::Section) ? " and fan speeds" : "");
         return true;
+    }
+
+    /// A consistent copy of the view (the helper makes the sequence odd while it writes); the fan
+    /// block stays zero when the view has none. False when the sequence stayed odd.
+    bool Copy(memsensors::Section& s)
+    {
+        for (int attempt = 0; attempt < 4; attempt++) {
+            s = {};
+            uint32_t before = 0, after = 0;
+            memcpy(&before, view + offsetof(memsensors::Block, sequence), 4);
+            MemoryBarrier();
+            memcpy(&s, view, std::min(view_size, sizeof(s)));
+            MemoryBarrier();
+            memcpy(&after, view + offsetof(memsensors::Block, sequence), 4);
+            if (before == after && !(before & 1))
+                return true;
+            Sleep(1);
+        }
+        return false;
+    }
+
+    /* Lets go of a helper that has stopped (uninstalled, or ended), so that a new helper's section
+     * is found and the old one is not kept alive by this program: when neither its memory time
+     * nor its fan time has moved for stale_ms. Also when the sequence stays odd: the task's Stop
+     * can end the helper in the middle of a write, and the block will never be whole again. */
+    void CloseIfStale(const memsensors::Section& s, uint64_t now)
+    {
+        auto stale = [now](uint64_t tick) { return tick <= now && now - tick > memsensors::stale_ms; };
+        bool fans_there = s.memory.fan_layout == memsensors::fan_layout && s.fans.magic == memsensors::fan_magic;
+        if (stale(s.memory.tick) && (!fans_there || stale(s.fans.tick)))
+            Close();
     }
 
     /// The hottest module in degrees C, or -1
@@ -1045,36 +1089,104 @@ struct MemorySensorReader
     {
         if (!Open())
             return -1;
-        // A consistent copy: the helper makes the sequence odd while it writes
-        memsensors::Block b {};
-        for (int attempt = 0; attempt < 4; attempt++) {
-            uint32_t before = 0, after = 0;
-            memcpy(&before, view + offsetof(memsensors::Block, sequence), 4);
-            MemoryBarrier();
-            memcpy(&b, view, sizeof(b));
-            MemoryBarrier();
-            memcpy(&after, view + offsetof(memsensors::Block, sequence), 4);
-            if (before == after && !(before & 1)) {
-                uint64_t now = GetTickCount64();
-                memsensors::Reading r = memsensors::Validate(b, now);
-                if (!r.valid) {
-                    // Stale: the helper has stopped (uninstalled, or ended); look for it again later
-                    if (b.tick <= now && now - b.tick > memsensors::stale_ms)
-                        Close();
-                    return -1;
-                }
-                return r.HottestDegrees();
-            }
-            Sleep(1);
-        }
-        /* The sequence stayed odd: either a write is under way, or the helper was stopped in the
-         * middle of one (the task's Stop ends it at any point) and the block will never be whole
-         * again. In that case let go of it once its time is stale, as above, so a new helper's
-         * section is found and the old one is not kept alive by this program. */
+        memsensors::Section s;
+        bool whole = Copy(s);
         uint64_t now = GetTickCount64();
-        if (b.tick <= now && now - b.tick > memsensors::stale_ms)
-            Close();
-        return -1;
+        memsensors::Reading r = whole ? memsensors::Validate(s.memory, now) : memsensors::Reading {};
+        if (!r.valid) {
+            CloseIfStale(s, now);
+            return -1;
+        }
+        return r.HottestDegrees();
+    }
+
+    /* The CPU fan's speed: the helper's, when it is fresh and says something; else `fallback`
+     * (the monitoring program's). A CPU fan header that reads 0 while the monitoring program has
+     * a speed gives way to it too: the cooler may be wired to another header. */
+    int CpuFanRpm(int fallback)
+    {
+        if (!Open()) {
+            LogFans("none", [&] { return std::string("Screen: CPU fan: no sensor helper running"); });
+            return fallback;
+        }
+        memsensors::Section s;
+        if (!Copy(s)) {
+            CloseIfStale(s, GetTickCount64());
+            return fallback;
+        }
+        uint64_t now = GetTickCount64();
+        memsensors::FanReading f = memsensors::ValidateFans(s, now);
+        if (!f.valid)
+            CloseIfStale(s, now);
+        LogFans(f);
+        int rpm = f.CpuRpm();
+        if (rpm < 0 || (rpm == 0 && fallback > 0))
+            return fallback;
+        return rpm;
+    }
+
+    template<typename Line> void LogFans(const std::string& kind, Line line)
+    {
+        if (kind == fan_kind || fan_lines >= 20)
+            return;
+        fan_kind = kind;
+        fan_lines++;
+        hdrlog::Write("%s", line().c_str());
+    }
+
+    /// One line when the fan reading starts, and again whenever it changes kind (another chip,
+    /// another state); every tachometer's speed is in it, and which one is taken as the CPU fan's
+    void LogFans(const memsensors::FanReading& f)
+    {
+        char kind[64];
+        if (!f.present) {
+            LogFans("old", [] {
+                return std::string("Screen: CPU fan: the sensor helper publishes no fan speeds (a helper from before the fan "
+                                   "reading); from LibreHardwareMonitor / Open Hardware Monitor when one runs");
+            });
+            return;
+        }
+        if (!f.valid) {
+            LogFans("stale", [] { return std::string("Screen: CPU fan: the sensor helper's fan reading is stale; not used"); });
+            return;
+        }
+        // A bus held by another program for a moment keeps the last speeds: not a change of kind
+        memsensors::FanStatus st = f.status == memsensors::FanStatus::BusBusy && f.count ? memsensors::FanStatus::Ok : f.status;
+        snprintf(kind, sizeof(kind), "%u:%04x:%04x:%u:%u", unsigned(st), f.chip, f.port, unsigned(f.count), unsigned(f.cpu));
+        LogFans(kind, [&] {
+            char buf[512];
+            if (st == memsensors::FanStatus::Ok) {
+                int n = snprintf(buf, sizeof(buf), "Screen: CPU fan from the sensor helper: ITE chip %04X at port 0x%04X, %u tachometers:",
+                                 f.chip, f.port, unsigned(f.count));
+                for (uint32_t i = 0; i < f.count && n > 0 && size_t(n) < sizeof(buf); i++)
+                    n += f.rpm[i] == memsensors::no_rpm ? snprintf(buf + n, sizeof(buf) - n, " #%u -", i + 1)
+                                                        : snprintf(buf + n, sizeof(buf) - n, " #%u %u", i + 1, unsigned(f.rpm[i]));
+                if (n > 0 && size_t(n) < sizeof(buf)) {
+                    if (f.cpu < f.count)
+                        snprintf(buf + n, sizeof(buf) - n, " RPM; the CPU fan is #%u", unsigned(f.cpu) + 1);
+                    else
+                        snprintf(buf + n, sizeof(buf) - n, " RPM; none is taken as the CPU fan");
+                }
+                return std::string(buf);
+            }
+            const char* why = "unknown";
+            switch (f.status) {
+            case memsensors::FanStatus::Starting: why = "starting"; break;
+            case memsensors::FanStatus::NoPawnIO: why = "PawnIO isn't installed, or its folder isn't administrators-only"; break;
+            case memsensors::FanStatus::PawnIORefused: why = "PawnIO wouldn't open"; break;
+            case memsensors::FanStatus::NoModule: why = "no LpcIO.bin beside the helper or in OpenRGB's folder (administrators-only)"; break;
+            case memsensors::FanStatus::ModuleRefused: why = "PawnIO refused to load LpcIO.bin"; break;
+            case memsensors::FanStatus::NoMutex: why = "the ISA bus mutex couldn't be made or opened"; break;
+            case memsensors::FanStatus::BusBusy: why = "another program held the ISA bus"; break;
+            case memsensors::FanStatus::NoChip: why = "no ITE chip answered at port 0x2E"; break;
+            case memsensors::FanStatus::UnknownChip: why = "the chip at port 0x2E isn't an ITE chip this helper reads"; break;
+            case memsensors::FanStatus::NoController: why = "the ITE chip's environment controller didn't check out"; break;
+            default: break;
+            }
+            snprintf(buf, sizeof(buf), "Screen: CPU fan: no reading from the sensor helper: %s (status %u, chip id %04X, port 0x%04X)",
+                     why, unsigned(f.status), f.chip, f.port);
+            return std::string(buf);
+        });
     }
 };
 
@@ -1690,7 +1802,7 @@ struct Panel::Impl
             gpu.fan_rpm = afterburner.GpuFanRpm();
         if (gpu.fan_rpm < 0)
             gpu.fan_rpm = external.GpuFanRpm();
-        int cpu_fan = external.CpuFanRpm();
+        int cpu_fan = hardware ? memory_sensors.CpuFanRpm(external.CpuFanRpm()) : external.CpuFanRpm(); // the helper reads the chip
         if (demo_history) {
             auto made_up = [](std::vector<float>& h, int now, float bump, float where, float width) {
                 h.clear();

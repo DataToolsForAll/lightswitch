@@ -68,7 +68,7 @@ The result is in `out`:
 
 - `Lightswitch.exe`, the tray program
 - `lsw.exe`, the command-line tool
-- `lsw-sensors.exe`, the memory sensor helper: the only part that runs with administrator
+- `lsw-sensors.exe`, the sensor helper (memory temperatures and CPU fan): the only part that runs with administrator
   rights (see [HOW-IT-USES-RIGHTS.md](HOW-IT-USES-RIGHTS.md)). It is its own target
   (`lsw-sensors/`) and uses nothing of the tray program: only `common/PathTrust.cpp` (the
   permission check) and `common/MemorySensors.h` (the layout of what it publishes). Only the
@@ -167,7 +167,7 @@ change them.
 | `Lightswitch/` | The tray program: tray icon, flyout, brightness, settings, autostart, presets, self-test |
 | `Lightswitch/lighting/` | The lighting engine and its drivers (OpenRGB client, Razer, Lian Li, Alienware, Windows Dynamic Lighting) and the Universal Screen's stats page |
 | `lsw/` | The command-line tool |
-| `lsw-sensors/` | The memory sensor helper (administrator rights; reads the memory modules' temperatures and nothing else) |
+| `lsw-sensors/` | The sensor helper (administrator rights; reads the memory modules' temperatures and the ITE sensor chip's fan tachometers, and nothing else) |
 | `common/` | HDR switching and shared Windows set-up, used by the programs. `AppIds.h` holds every name the program leaves on a PC; `PathTrust.*` is the permission check; `MemorySensors.h` the helper's output |
 | `ext/` | Third-party code, each with its own licence: libusb, tinyuz, HDiffPatch's libdivsufsort |
 | `installer/` | The NSIS script |
