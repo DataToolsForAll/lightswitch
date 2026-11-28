@@ -2284,7 +2284,17 @@ struct Panel::Impl
         } else if (options.clock == ClockFormat::Hours24) {
             GetTimeFormatEx(nullptr, 0, &now, L"HH:mm", time_text, 64);
         } else {
+            // The user's own format. Where it ends in an AM/PM marker, that marker is drawn small
+            // after the time as in the 12-hour form, so the digits keep their size.
+            wchar_t bare[64] = {};
             GetTimeFormatEx(nullptr, TIME_NOSECONDS, &now, nullptr, time_text, 64);
+            if (GetTimeFormatEx(nullptr, TIME_NOSECONDS | TIME_NOTIMEMARKER, &now, nullptr, bare, 64) > 1) {
+                size_t n = wcslen(bare);
+                if (n && wcsncmp(time_text, bare, n) == 0 && time_text[n] == L' ' && time_text[n + 1]) {
+                    wcsncpy(am_pm, time_text + n + 1, 31);
+                    time_text[n] = 0;
+                }
+            }
         }
         GetDateFormatEx(nullptr, 0, &now, L"ddd'.'", day_text, 32, nullptr);
         GetDateFormatEx(nullptr, DATE_SHORTDATE, &now, nullptr, short_date, 64, nullptr);
@@ -2304,14 +2314,14 @@ struct Panel::Impl
         std::wstring vram_usage;
         int vram_pct = -1;
         if (gpu.memory_used_mb >= 0 && gpu.memory_total_mb >= 512) { // (less is an integrated adapter's carve-out)
-            swprintf(buf, 96, L"%.1f of %.0f GB  |  %.1f GB Free", gpu.memory_used_mb / 1024.0, gpu.memory_total_mb / 1024.0,
-                     (gpu.memory_total_mb - gpu.memory_used_mb) / 1024.0);
+            swprintf(buf, 96, L"VRAM\t%.1f of %.0f GB", gpu.memory_used_mb / 1024.0, gpu.memory_total_mb / 1024.0);
             vram_usage = buf;
             vram_pct = int(std::lround(100.0 * gpu.memory_used_mb / gpu.memory_total_mb));
         }
-        swprintf(buf, 96, L"%d of %d threads  |  %d Idle", cpu.threads_busy, cpu.threads, cpu.threads - cpu.threads_busy);
+        // (each line: what its bar shows, a tab, the reading; drawn at the two ends of the line)
+        swprintf(buf, 96, L"Threads\t%d of %d busy", cpu.threads_busy, cpu.threads);
         std::wstring cpu_usage = buf;
-        swprintf(buf, 96, L"%.1f of %.0f GB  |  %.1f GB Free", ram_used_gb, ram_total_gb, ram_total_gb - ram_used_gb);
+        swprintf(buf, 96, L"Memory\t%.1f of %.0f GB", ram_used_gb, ram_total_gb);
         std::wstring ram_usage = buf;
         std::wstring net_name = TidyNetName(net.adapter, net.adapter_link_bps, net.wifi);
         // The network's last minute: its peaks, and the graph's one scale for both directions,
@@ -2333,7 +2343,7 @@ struct Panel::Impl
             std::wstring name;              // right of the label
             std::vector<Cell> row1, row2;   // the network's rates for its rings; the clocks (or peaks) with their captions
             int percent;                    // bar fill, -1 none
-            std::wstring usage;             // text under the bar
+            std::wstring usage;             // the line under the bar: its label, a tab, its reading
             D2D1_COLOR_F color;
             bool graph = false;
             std::vector<int> bars;          // one small bar per entry instead of the single bar
@@ -2378,7 +2388,7 @@ struct Panel::Impl
               ram_pct, ram_temp, 45.f, 52.f, 62.f, -1, &ram_hist },
             { L"NET", net_name, { { NetMeter::Rate(net.down_bps), L"↓" }, { NetMeter::Rate(net.up_bps), L"↑" } },
               { { NetMeter::Rate(peak_down), L"Peak ↓" }, { NetMeter::Rate(peak_up), L"Peak ↑" } },
-              -1, L"Today  ↓ " + net_down_total + L"  |  ↑ " + net_up_total, D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
+              -1, L"Today\t↓ " + net_down_total + L"   ↑ " + net_up_total, D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
         };
         tiles[0].fan_pct = cpu_fan_pct, tiles[0].pump_pct = cpu_pump_pct;
         tiles[1].fan_pct = gpu_fan_pct;
@@ -2430,7 +2440,7 @@ struct Panel::Impl
         rt->CreateSolidColorBrush(on_picture ? D2D1::ColorF(0.34f, 0.34f, 0.34f, 0.55f) : D2D1::ColorF(0.245f, 0.245f, 0.245f), &track);
         rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &accent);
 
-        enum Kind { KindTime, KindDate, KindLabel, KindName, KindGauge, KindClock, KindUsage, KindFan, KindCount };
+        enum Kind { KindTime, KindDate, KindLabel, KindName, KindGauge, KindClock, KindUsage, KindFan, KindUsageValue, KindCount };
         struct Style { float size; DWRITE_FONT_WEIGHT weight; DWRITE_TEXT_ALIGNMENT align; const wchar_t* family; };
         const wchar_t* text_face = L"Segoe UI";
         const wchar_t* number_face = L"Bahnschrift"; // used semi-condensed: narrow digits, larger numbers in the same width
@@ -2441,8 +2451,9 @@ struct Panel::Impl
             { 30.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, text_face },     // name (the label's size)
             { 78.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // the numbers in the gauges
             { 64.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // clocks (number; unit and word stacked after it)
-            { 29.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // usage lines
+            { 29.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, text_face },      // the lines under the bars: the label
             { 24.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // the rings' openings: words, fans, units
+            { 29.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, text_face },     // the lines under the bars: the reading
         };
         const float kStack = 0.36f; // a clock's unit and word, stacked after it, in parts of its size
         D2D1_COLOR_F col_white = D2D1::ColorF(0.96f, 0.96f, 0.96f);
@@ -2478,6 +2489,17 @@ struct Panel::Impl
             return &items.back();
         };
 
+        // How wide a label of the lines under the bars is at their largest size (it keeps that room)
+        Com<IDWriteTextFormat> usage_format;
+        gfx.dwrite->CreateTextFormat(text_face, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                     styles[KindUsage].size, L"en-us", &usage_format);
+        auto usage_width = [&](const std::wstring& s) {
+            Com<IDWriteTextLayout> one;
+            DWRITE_TEXT_METRICS mt {};
+            if (usage_format && SUCCEEDED(gfx.dwrite->CreateTextLayout(s.c_str(), UINT32(s.size()), usage_format.p, 1e6f, 1e6f, &one)))
+                one->GetMetrics(&mt);
+            return mt.width;
+        };
         // A part of a ring: from the lower left, clockwise, `sweep` degrees (270 is the whole gauge)
         Com<ID2D1StrokeStyle> round_ends;
         gfx.d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND), nullptr, 0,
@@ -2653,7 +2675,7 @@ struct Panel::Impl
         // The rows between the rings and that strip, in parts of the tile's height. Set by
         // measuring the page: the values row's digits stand midway between the openings' text
         // and the bar, and the usage line under its bar leaves the same room above the strip.
-        const float kRowTop = 0.4787f, kRowBottom = 0.6637f, kBarTop = 0.6743f, kBarHeight = 0.0917f, kUsageTop = 0.7634f, kUsageBottom = 0.8534f;
+        const float kRowTop = 0.4787f, kRowBottom = 0.6637f, kBarTop = 0.6743f, kBarHeight = 0.0917f, kUsageTop = 0.767f, kUsageBottom = 0.857f;
         for (const Placed& pl : placed) {
             const Tile& t = *pl.tile;
             float x0 = pl.x0, y0 = pl.y0;
@@ -2730,9 +2752,17 @@ struct Panel::Impl
                 // (reaching a little into the card's side padding, as the rings do, with a narrow
                 // gap between the cells: the numbers can then be large)
                 float rl = lx - 12.f, rr = rx + 12.f;
-                float colw = (rr - rl) / std::max<size_t>(1, cells.size());
+                // The cells share the width by what they hold at most: a clock in MHz has four
+                // digits at work, the others three, so it gets that much more room, and the
+                // row's size holds for both without the cells moving with the readings
+                auto weight = [](const Cell& cell) { return cell.first.find(L"MHz") != std::wstring::npos ? 3.4f : 2.9f; };
+                float total = 0, before = 0;
+                for (const Cell& cell : cells)
+                    total += weight(cell);
                 for (size_t c = 0; c < cells.size(); c++) {
-                    float cl = rl + colw * c + 2, cr = rl + colw * (c + 1) - 2;
+                    float cl = rl + (rr - rl) * before / total + 2;
+                    before += weight(cells[c]);
+                    float cr = rl + (rr - rl) * before / total - 2;
                     D2D1_COLOR_F color = colors ? colors[c] : t.color;
                     std::wstring value = cells[c].first, unit;
                     if (auto sp = value.find_last_of(L' '); sp != std::wstring::npos) {
@@ -2905,12 +2935,19 @@ struct Panel::Impl
                     rt->FillRoundedRectangle(fg, accent.p);
                 }
             }
-            // Right under the bars, above the graph's strip; level across the tiles that have bars
-            // (the network's totals with their arrows in their directions' colours)
-            if (auto* it = add(KindUsage, t.usage, D2D1::RectF(lx, y0 + th * kUsageTop, rx, y0 + th * kUsageBottom), col_dim); it && t.graph) {
-                for (UINT32 i = 0; i < it->text.size(); i++)
-                    if (it->text[i] == L'↑' || it->text[i] == L'↓')
-                        it->spans.push_back({ i, 1, it->text[i] == L'↓' ? down_color : t.color });
+            /* Right under the bar, above the graph's strip, level across the tiles: what the bar
+             * shows at the left and its reading at the right, as the tile's label and name stand
+             * at the top (the network's totals with their arrows in their directions' colours).
+             * A reading too wide for the room the label leaves is drawn narrower. */
+            if (size_t tab = t.usage.find(L'\t'); tab != std::wstring::npos) {
+                std::wstring label = t.usage.substr(0, tab), value = t.usage.substr(tab + 1);
+                float top = y0 + th * kUsageTop, bottom = y0 + th * kUsageBottom, room = usage_width(label) * 1.05f + 12.f;
+                add(KindUsage, label, D2D1::RectF(lx, top, lx + room, bottom), col_dim);
+                if (auto* it = add(KindUsageValue, value, D2D1::RectF(lx + room, top, rx, bottom), col_dim); it && t.graph) {
+                    for (UINT32 i = 0; i < it->text.size(); i++)
+                        if (it->text[i] == L'↑' || it->text[i] == L'↓')
+                            it->spans.push_back({ i, 1, it->text[i] == L'↓' ? down_color : t.color });
+                }
             }
         }
         // A stacked unit and word keep the place of the wider of the two
@@ -2995,7 +3032,7 @@ struct Panel::Impl
                     c = L'8';
             return s;
         };
-        auto steady = [](Kind k) { return k == KindGauge || k == KindFan; };
+        auto steady = [](Kind k) { return k == KindGauge || k == KindFan || k == KindUsageValue; };
         auto usual = [&](const Item& it) {
             Item w = it;
             switch (it.kind) {
@@ -3005,7 +3042,13 @@ struct Panel::Impl
                     w.qualifier = L"%"; // (no reading, or a rate: measured like a load)
                 break;
             case KindClock: // the card's core clock in MHz has three digits at rest and four at work
-                w.text = it.qualifier.find(L"MHz") != std::wstring::npos ? std::wstring(L"8888") : eights(it.text);
+                // (the unit stands in the stack; the qualifier only keeps the wider word's place)
+                w.text = it.stack_top.find(L"MHz") != std::wstring::npos || it.qualifier.find(L"MHz") != std::wstring::npos
+                    ? std::wstring(L"8888")
+                    : eights(it.text);
+                break;
+            case KindUsageValue: // (a usual reading; a longer one, the network's totals, is drawn narrower)
+                w.text = L"88.8 of 88 GB";
                 break;
             case KindFan: { // a fan's share or a temperature in two digits, turns a minute in four
                 w.text.clear();
@@ -3037,6 +3080,7 @@ struct Panel::Impl
         }
         // The part's name is as large as the tile's title: the two share a size
         sizes[KindLabel] = sizes[KindName] = std::min(sizes[KindLabel], sizes[KindName]);
+        sizes[KindUsage] = sizes[KindUsageValue] = std::min(sizes[KindUsage], sizes[KindUsageValue]);
         step("text laid out");
         Com<ID2D1SolidColorBrush> brush, clear;
         rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &brush);
