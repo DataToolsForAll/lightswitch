@@ -78,11 +78,15 @@ The first public release.
   clock and an optional accent colour; each tile is named after the PC's own part (processor,
   graphics card, memory, network adapter). Load and temperature are ring gauges; a
   temperature turns amber, then red, as the part gets hot; a graph of the last minute's load
-  runs along the foot of each of these tiles; and the graphics card's and the CPU's fan speed stand
-  under their temperatures where they can be read. The CPU's temperature, its fan's and its
-  pump's speed and percentage come from the sensor helper on boards with an ITE sensor chip
-  when Memory temperatures and CPU fan is on (the temperature and the pump on the boards in
-  LibreHardwareMonitor's table of those chips), else from MSI Afterburner (the temperature) or
+  runs along the foot of each of these tiles; under a temperature stands the speed of the fan
+  that cools the part, as a percentage of full speed with a small fan mark where its control
+  value can be read (on the CPU tile also the pump, marked with a drop), else in RPM, else the
+  word "Temp"; and the row beneath the rings shows each value with its unit and label beside it.
+  The CPU's temperature, its fan's and its pump's speed and percentage come from the sensor
+  helper on boards with an ITE sensor chip when Memory temperatures and CPU fan is on (the
+  temperature and the pump only for the 138 board names in LibreHardwareMonitor's table of those
+  chips, 128 of them Gigabyte up to Z790, B650, X870 and X870E; the pump for the 69 with a second
+  CPU header), else from MSI Afterburner (the temperature) or
   LibreHardwareMonitor / Open Hardware Monitor; the clocks, average and fastest core, from
   Windows' own counters; the graphics card's fan percentage from its driver. The network tile has the same
   layout: rings for download and upload on a logarithmic scale whose full mark is the fastest

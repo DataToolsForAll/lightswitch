@@ -495,22 +495,29 @@ struct ItePart
     uint8_t controls;
     bool duty_regs; ///< 8-bit duty registers (0x63...); else the 7-bit value in the control register
     uint8_t temps;
+    bool on_off;    ///< fan outputs 1-3 have an ON/OFF mode (register 0x13): Linux's FEAT_FANCTL_ONOFF
 };
-// Per chip, LibreHardwareMonitor's IT87XX.cs constructor: Fans, Controls and Temperatures arrays,
-// _hasExtReg (the duty registers), _hasAlt6thFanReg and FAN_PWM_CTRL_REG
+/* Per chip, LibreHardwareMonitor's IT87XX.cs constructor: Fans, Controls and Temperatures arrays,
+ * _hasExtReg (the duty registers), _hasAlt6thFanReg and FAN_PWM_CTRL_REG; the ON/OFF mode from
+ * Linux's it87.c chip table. The IT8771E publishes no fan control values (controls 0): where its
+ * duty is held, LibreHardwareMonitor (the 7-bit value in the control register) and Linux (the
+ * 8-bit duty register, FEAT_NEWER_AUTOPWM) disagree, and an unknown value beats a wrong one. */
 constexpr ItePart kIteParts[] = {
-    { 0x8613, 5, false, 4, true, 4 },  { 0x8620, 5, false, 5, true, 3 }, { 0x8625, 6, true, 6, true, 3 },
-    { 0x8628, 6, false, 6, true, 6 },  { 0x8631, 2, false, 2, true, 2 }, { 0x8638, 2, false, 2, true, 2 },
-    { 0x8686, 6, false, 5, true, 7 },  { 0x8688, 6, false, 5, true, 6 }, { 0x8689, 6, false, 6, true, 6 },
-    { 0x8696, 6, false, 6, true, 6 },  { 0x8721, 5, false, 3, true, 3 }, { 0x8728, 5, false, 3, true, 3 },
-    { 0x8771, 5, false, 3, false, 3 }, { 0x8772, 5, false, 3, true, 3 },
+    { 0x8613, 5, false, 4, true, 4, false }, { 0x8620, 5, false, 5, true, 3, true },  { 0x8625, 6, true, 6, true, 3, false },
+    { 0x8628, 6, false, 6, true, 6, true },  { 0x8631, 2, false, 2, true, 2, false }, { 0x8638, 2, false, 2, true, 2, false },
+    { 0x8686, 6, false, 5, true, 7, false }, { 0x8688, 6, false, 5, true, 6, false }, { 0x8689, 6, false, 6, true, 6, true },
+    { 0x8696, 6, false, 6, true, 6, false }, { 0x8721, 5, false, 3, true, 3, true },  { 0x8728, 5, false, 3, true, 3, true },
+    { 0x8771, 5, false, 0, false, 3, true }, { 0x8772, 5, false, 3, true, 3, true },
 };
 // The tachometers' count registers, low byte and high byte, in LibreHardwareMonitor's order
 constexpr uint8_t kTachLow[6] = { 0x0D, 0x0E, 0x0F, 0x80, 0x82, 0x4C };
 constexpr uint8_t kTachHigh[6] = { 0x18, 0x19, 0x1A, 0x81, 0x83, 0x4D };
 // The fan controls (IT87XX.cs FAN_PWM_CTRL_REG and FAN_PWM_CTRL_EXT_REG; the same in Linux's it87.c,
 // IT87_REG_PWM, IT87_REG_PWM_8665 and IT87_REG_PWM_DUTY). Bit 7 of a control register set means
-// the chip's own automatic control runs that fan, and LibreHardwareMonitor reads no value then.
+// the chip's own automatic control runs that fan; the helper, like LibreHardwareMonitor, reports
+// no value then. On the chips with an ON/OFF mode, a clear bit 0-2 in register 0x13 means fan
+// output 1-3 runs at full speed whatever the PWM registers hold (Linux's pwm_mode): no value either.
+constexpr uint8_t kFanMainControl = 0x13;
 constexpr uint8_t kControl[6] = { 0x15, 0x16, 0x17, 0x7F, 0xA7, 0xAF };
 constexpr uint8_t kControlAlt[6] = { 0x15, 0x16, 0x17, 0x1E, 0x1F, 0x92 };
 constexpr uint8_t kDuty[6] = { 0x63, 0x6B, 0x73, 0x7B, 0xA3, 0xAB };
@@ -996,7 +1003,16 @@ private:
         unsigned ldn = 0, base = 0, verify = 0;
         bool have_ldn = ConfigIn(0x07, ldn);
         ok = Lpc("ioctl_find_bars", {}) && SelectDevice(0x04) && ConfigInWord(0x60, base);
-        Sleep(1);
+        /* LibreHardwareMonitor reads the base again 1 ms later. Spun on the performance counter,
+         * not slept: Sleep(1) can last a whole timer tick (about 15 ms), longer than the 10 ms
+         * FanControl waits for this bus; and the bus can't be let go for the wait, because the
+         * chip is in configuration mode until the exit below. */
+        LARGE_INTEGER freq {}, start {}, now {};
+        QueryPerformanceFrequency(&freq);
+        QueryPerformanceCounter(&start);
+        do
+            QueryPerformanceCounter(&now);
+        while (now.QuadPart - start.QuadPart < freq.QuadPart / 1000);
         ok = ok && ConfigInWord(0x60, verify);
         if (have_ldn)
             SelectDevice(ldn);
@@ -1056,7 +1072,7 @@ private:
         if (!ControllerIn(part->alt_regs ? kControlAlt[i] : kControl[i], control))
             return memsensors::no_percent;
         if (control & 0x80)
-            return memsensors::no_percent; // the chip's own automatic control: no value to read
+            return memsensors::no_percent; // the chip's own automatic control: not reported (as in LibreHardwareMonitor)
         if (!part->duty_regs)
             return uint8_t(((control & 0x7F) * 100 + 63) / 127); // 7-bit value, rounded
         if (!ControllerIn(kDuty[i], duty))
@@ -1073,6 +1089,9 @@ private:
             PublishFans(memsensors::FanStatus::BusBusy, false);
             return;
         }
+        // On the chips with an ON/OFF mode, which of fan outputs 1-3 are in it (once a burst)
+        unsigned main_control = 0;
+        bool main_control_read = !part->on_off || ControllerIn(kFanMainControl, main_control);
         for (uint32_t i = 0; i < memsensors::max_fans; i++) {
             rpm[i] = memsensors::no_rpm;
             percent[i] = memsensors::no_percent;
@@ -1090,8 +1109,10 @@ private:
                 rpm[i] = 0;
             else if (count > 0x3F)
                 rpm[i] = uint16_t((1350000u + count) / (2u * count));
-            // Its control, numbered as the tachometer is (as the board table pairs them)
-            if (i < part->controls && !controls_unpaired)
+            // Its control, numbered as the tachometer is (as the board table pairs them); none for
+            // an output in ON/OFF mode (full speed), or when register 0x13 couldn't be read
+            bool full_speed = part->on_off && i < 3 && (!main_control_read || !(main_control & (1u << i)));
+            if (i < part->controls && !controls_unpaired && !full_speed)
                 percent[i] = ControlPercent(i);
         }
         // Each input a signed byte in degrees; above 0 and below 127 counts (IT87XX.Update)

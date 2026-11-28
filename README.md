@@ -164,13 +164,14 @@ switch.
 On the stats page, the CPU, graphics card and memory tiles show load and temperature as
 ring gauges. A temperature's ring and number keep the tile's colour while the part is
 calm, turn amber when it is warm and red when it is hot. At the foot of each of these tiles a
-graph shows its load over the last minute (for memory, the share in use). Under a temperature stands the speed of the fan that cools the part, where
-it can be read: the graphics card's comes from its driver; the CPU's fan sits on the
-mainboard, which Windows does not read. On a board with an ITE sensor chip (most Gigabyte
-boards, among others) the sensor helper reads it when **Memory temperatures and CPU fan** is on
-(see [Administrator rights](#administrator-rights)); otherwise it shows only while
-LibreHardwareMonitor or Open Hardware Monitor is running. Without a reading, the word "Temp"
-stands there.
+graph shows its load over the last minute (for memory, the share in use). Under a temperature stands the speed of the fan that cools the part: as a
+percentage of full speed with a small fan mark where its control value can be read (on the CPU
+tile also the pump, marked with a drop), else in RPM, else the word "Temp". The row beneath the
+rings shows each value with its unit and label beside it. The graphics card's fan comes from its
+driver; the CPU's fan and pump sit on the mainboard, which Windows does not read. On a board with
+an ITE sensor chip the sensor helper reads them when **Memory temperatures and CPU fan** is on
+(see [Administrator rights](#administrator-rights)); otherwise they show only while
+LibreHardwareMonitor or Open Hardware Monitor is running.
 
 The network tile is laid out the same way. Its rings show download and upload on a
 logarithmic scale; a ring is full at the fastest speed this PC has reached in that direction,
@@ -316,9 +317,13 @@ not in Lightswitch, report it [here](../../issues/new/choose).
   [HOW-IT-USES-RIGHTS.md](docs/HOW-IT-USES-RIGHTS.md), with PawnIO and OpenRGB installed and the
   helper on, the stats page needs no other program: the CPU's temperature, the CPU fan's and the
   pump's speed and percentage come from the helper, the clocks from Windows and the graphics
-  card's values from its driver. The CPU temperature and the pump header are known for the boards
-  in LibreHardwareMonitor's table of those chips (most Gigabyte boards with them); on other ITE
-  boards only the CPU fan is. On boards with a Nuvoton, Fintek or other chip, the CPU temperature
+  card's values from its driver. The board table the helper uses is LibreHardwareMonitor's: 138 board
+  names (128 Gigabyte boards from the P67/H67 generation to Z790, B650, X870 and X870E, among them
+  the X870E AORUS PRO ICE; 6 ASUS, 2 Biostar, 1 ECS and 1 Shuttle), and none from Gigabyte's
+  B760, B850 or Z890 lines. For those boards the CPU temperature input is known, and the CPU's
+  second header (the pump's) for the 69 of them that have one; other ITE boards get the fan speeds
+  and percentages, with the first header taken as the CPU fan, but no CPU temperature or pump
+  from the helper. On boards with a Nuvoton, Fintek or other chip, the CPU temperature
   still needs MSI Afterburner, LibreHardwareMonitor or Open Hardware Monitor running, and the CPU
   fan and pump one of the latter two.
 

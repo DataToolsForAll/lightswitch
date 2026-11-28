@@ -288,8 +288,11 @@ The report has these parts, top to bottom:
    temperature input and which is the CPU's, or why there is none. The mainboard is read on
    boards with an ITE Super I/O chip (IT8613E, IT8620E, IT8625E, IT8628E, IT8631E, IT8638E,
    IT8686E, IT8688E, IT8689E, IT8696E, IT8721F, IT8728F, IT8771E, IT8772E), with PawnIO and
-   OpenRGB's `LpcIO.bin` installed; the CPU input and the pump header are known only for the boards
-   in LibreHardwareMonitor's table of those chips. On other boards the CPU fan needs
+   OpenRGB's `LpcIO.bin` installed (the IT8771E without control values). The CPU input is known
+   for the 138 board names in LibreHardwareMonitor's table of those chips (128 Gigabyte boards
+   up to Z790, B650, X870 and X870E, and a few ASUS, Biostar, ECS and Shuttle ones) and the pump
+   header for the 69 of them that have one; other ITE boards get the fan speeds and percentages
+   but no CPU temperature or pump from the helper. On other boards the CPU fan needs
    LibreHardwareMonitor or Open Hardware Monitor running, and the CPU temperature one of those or
    MSI Afterburner.
 7. **The end of Lightswitch's log.**

@@ -144,6 +144,7 @@ struct MonitorWmi
             return false;
         }
         int best_cpu = 1000, best_gpu = 1000, best_cpu_fan = 1000, best_fan_control = 1000, best_pump = 1000, found = 0;
+        int best_pump_fan = 1000, pump_rpm = -1; // the pump header's speed, to judge its control's 0
         IWbemClassObject* obj = nullptr;
         ULONG got = 0;
         while (e->Next(2000, 1, &obj, &got) == WBEM_S_NO_ERROR && got) {
@@ -163,15 +164,20 @@ struct MonitorWmi
                 found++;
                 std::wstring kind = Lower(type.bstrVal);
                 if (kind == L"control") {
-                    // The card's highest; on the mainboard's sensor chip the CPU fan's and the pump's,
-                    // named as their fans are (a control the board's own automatic mode runs may
-                    // be missing, or read as nothing)
+                    /* The card's highest; on the mainboard's sensor chip the CPU fan's and the
+                     * pump's, named as their fans are. Through WMI a control the program can't read
+                     * (the board's own automatic mode) reads 0 (Open Hardware Monitor writes 0 for
+                     * no value), so a 0 is judged against the fan's speed below. The generic name
+                     * "Fan #1" counts only on an ITE chip, whose first header is the CPU's; on
+                     * other makers' chips header 1 is often a system fan. */
                     if (d >= 0 && d <= 100) {
                         int v = int(std::lround(d));
                         if (p.find(L"gpu") != std::wstring::npos) {
                             controls.gpu = std::max(controls.gpu, v);
                         } else if (p.find(L"lpc") != std::wstring::npos || p.find(L"motherboard") != std::wstring::npos) {
                             int rank = CpuFanRank(label);
+                            if (rank == 3 && p.find(L"/lpc/it") == std::wstring::npos)
+                                rank = 1000;
                             if (rank != 2 && rank < best_fan_control) {
                                 best_fan_control = rank;
                                 controls.cpu_fan = v;
@@ -194,6 +200,11 @@ struct MonitorWmi
                             if (rank < best_cpu_fan && (rank < 3 || v > 0)) {
                                 best_cpu_fan = rank;
                                 cpu_fan = v;
+                            }
+                            int pump = PumpRank(label);
+                            if (pump < best_pump_fan) {
+                                best_pump_fan = pump;
+                                pump_rpm = v;
                             }
                         }
                     }
@@ -221,6 +232,13 @@ struct MonitorWmi
             obj->Release();
         }
         e->Release();
+        // A control at 0 % beside a fan that turns is a control that couldn't be read: not known
+        if (controls.cpu_fan == 0 && cpu_fan > 0)
+            controls.cpu_fan = -1;
+        if (controls.pump == 0 && pump_rpm > 0)
+            controls.pump = -1;
+        if (controls.gpu == 0 && gpu_fan > 0)
+            controls.gpu = -1;
         return found > 0;
     }
 };

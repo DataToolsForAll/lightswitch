@@ -52,21 +52,26 @@ OpenRGB ships:
   AMD chipsets (`SmbusPIIX4.bin`).
 - The CPU fan, the pump and the CPU's temperature sensor are wired to the mainboard, whose sensor
   chip (the "Super I/O") counts every fan header's turns, drives each header's fan control (its
-  PWM duty) and reads several temperature inputs. On boards with an ITE chip (most Gigabyte
-  boards, and others) the helper reads all three with the LPC module (`LpcIO.bin`), the same file
+  PWM duty) and reads several temperature inputs. On boards with an ITE chip the helper reads all three with the LPC module (`LpcIO.bin`), the same file
   LibreHardwareMonitor ships. The ITE chips it reads are IT8613E, IT8620E, IT8625E, IT8628E,
   IT8631E, IT8638E, IT8686E, IT8688E, IT8689E, IT8696E, IT8721F, IT8728F, IT8771E and IT8772E, as
-  the mainboard's first chip at port 0x2E.
+  the mainboard's first chip at port 0x2E. The IT8771E's control values are not published:
+  LibreHardwareMonitor and Linux's driver disagree about where that chip keeps them.
 - Which header is the CPU fan, which is the CPU's second header (CPU_OPT, where an AIO pump
   usually sits) and which temperature input is the CPU's comes from LibreHardwareMonitor's table
-  of boards with these chips, matched by the maker and board name the BIOS reports. On a board
-  in that table (the X870E AORUS PRO ICE among them: CPU fan on the first header, the second CPU
-  header on the fifth, the CPU on the third input) all three are known. On a board that isn't,
-  the first header is taken as the CPU fan, and there is no pump header and no CPU temperature
-  from the helper.
+  of boards with these chips, matched by the maker and board name the BIOS reports. It holds 138
+  board names: 128 Gigabyte boards from the P67/H67 generation to Z790, B650, X870 and X870E (no
+  B760, B850 or Z890), 6 ASUS, 2 Biostar, 1 ECS and 1 Shuttle. For each of them the CPU's
+  temperature input is known, and the second CPU header for the 69 that have one (the X870E AORUS
+  PRO ICE: CPU fan on the first header, the second CPU header on the fifth, the CPU on the third
+  input). On a board that isn't in it, the first header is taken as the CPU fan, and there is no
+  pump header and no CPU temperature from the helper. The table is LibreHardwareMonitor's,
+  reduced to indexes, and stays under its licence, the MPL-2.0 (`lsw-sensors/boards.inc`).
 - A fan's control value is shown only while software (FanControl, say) or a fixed setting runs
-  that fan: while the board's own automatic curve runs it, the chip's register holds no value to
-  read, and LibreHardwareMonitor shows none either.
+  that fan: while the board's own automatic curve runs it, the helper, like
+  LibreHardwareMonitor, reports no value. Nor for fan outputs 1 to 3 of the chips with an ON/OFF
+  mode (IT8620E, IT8628E, IT8689E, IT8721F, IT8728F, IT8772E) while that mode runs them at full
+  speed (register 0x13, as Linux's driver reads it).
 - Boards with a Nuvoton, Fintek or other chip still need LibreHardwareMonitor or Open Hardware
   Monitor running for the CPU fan and the CPU temperature (MSI Afterburner also gives the CPU
   temperature).

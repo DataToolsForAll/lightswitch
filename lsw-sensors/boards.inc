@@ -1,9 +1,19 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-// The helper's board table (included by lsw-sensors.cpp inside kBoards): maker, board name as the
-// BIOS reports it (upper case), the CPU temperature input, the CPU fan header, the CPU's second
-// header (-1: none), and whether the fan controls are paired with other headers. Taken from
-// LibreHardwareMonitor's SuperIOHardware.cs (GetIteConfigurationsB) and Identification.cs at its
-// master of 2026-11-11 (commit 9e2d677); each line names the Model and the line of its case there.
+// SPDX-License-Identifier: MPL-2.0
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of
+// the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.
+//
+// Derived from LibreHardwareMonitor's LibreHardwareMonitorLib/Hardware/Motherboard/SuperIOHardware.cs
+// (GetIteConfigurationsB) and Identification.cs, at its master of 2026-11-11 (commit 9e2d677),
+// https://github.com/LibreHardwareMonitor/LibreHardwareMonitor.
+// Copyright (C) LibreHardwareMonitor and Contributors.
+// Partial Copyright (C) Michael Möller <mmoeller@openhardwaremonitor.org> and Contributors.
+// What was done to it (by Lightswitch's contributors): each board's fan, fan control and temperature
+// names were reduced to indexes, and its Model to the BIOS board names Identification.cs matches.
+//
+// The sensor helper's board table, included by lsw-sensors.cpp inside kBoards: maker, board name as
+// the BIOS reports it (upper case), the CPU temperature input, the CPU fan header, the CPU's second
+// header (-1: none), and whether the fan controls are paired with other headers. Each line names the
+// Model and the line of its case in SuperIOHardware.cs.
     { Maker::ASUS, L"PRIME X370-PRO", 0, 0, 4, false }, // PRIME_X370_PRO, line 1407
     { Maker::ASUS, L"TUF X470-PLUS GAMING", 0, 0, -1, false }, // TUF_X470_PLUS_GAMING, line 1441
     { Maker::ASUS, L"ROG STRIX B450-F GAMING", 0, 0, -1, false }, // ROG_STRIX_B450_F_GAMING, line 1441

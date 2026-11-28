@@ -618,7 +618,7 @@ struct CpuClockMeter
     HQUERY query = nullptr;
     HCOUNTER counter = nullptr, per_core = nullptr;
     int base_mhz = 0;
-    int max_mhz = -1;           // from the last Mhz() call
+    int avg_mhz = -1, max_mhz = -1; // from the last Mhz() call
     std::vector<BYTE> items;    // the per-processor array's buffer, kept between calls
 
     CpuClockMeter()
@@ -646,7 +646,7 @@ struct CpuClockMeter
     /// The average over all processors in MHz, or -1; also takes the fastest one for MaxMhz()
     int Mhz()
     {
-        max_mhz = -1;
+        avg_mhz = max_mhz = -1;
         if (!query || !base_mhz)
             return -1;
         if (PdhCollectQueryData(query) != ERROR_SUCCESS)
@@ -676,10 +676,12 @@ struct CpuClockMeter
         PDH_FMT_COUNTERVALUE v {};
         if (!counter || PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE, nullptr, &v) != ERROR_SUCCESS)
             return -1;
-        return int(std::lround(base_mhz * v.doubleValue / 100.0));
+        avg_mhz = int(std::lround(base_mhz * v.doubleValue / 100.0));
+        return avg_mhz;
     }
 
-    /// The fastest logical processor at the last Mhz() call, in MHz, or -1
+    /// The average and the fastest logical processor at the last Mhz() call, in MHz, or -1
+    int LastMhz() const { return avg_mhz; }
     int MaxMhz() const { return max_mhz; }
 };
 
@@ -689,13 +691,29 @@ struct CpuClockMeter
 struct CpuTemperatureSource
 {
     int last = -1; // 0 helper, 1 Afterburner, 2 monitoring program, 3 none
+    int lines = 0; // source changes logged (a source that comes and goes can't fill the log)
+    int helper_value = -1;
+    uint64_t helper_tick = 0;
 
     int Pick(int helper, int afterburner_value, int external_value, const wchar_t* external_name)
     {
+        // One missed helper reading doesn't switch the source: its last good value stands for as
+        // long as the helper's own block would (memsensors::stale_ms)
+        uint64_t now = GetTickCount64();
+        if (helper > 0) {
+            helper_value = helper;
+            helper_tick = now;
+        } else if (helper_value > 0 && now - helper_tick <= memsensors::stale_ms) {
+            helper = helper_value;
+        } else {
+            helper_value = -1;
+        }
         int which = helper > 0 ? 0 : afterburner_value >= 0 ? 1 : external_value >= 0 ? 2 : 3;
         int t = which == 0 ? helper : which == 1 ? afterburner_value : which == 2 ? external_value : -1;
         if (which != last) {
             last = which;
+            if (++lines > 20)
+                return t;
             if (which == 0)
                 hdrlog::Write("Screen: CPU temperature from the sensor helper (the mainboard's sensor chip; %d degrees)", t);
             else if (which == 1)
@@ -2217,12 +2235,21 @@ struct Panel::Impl
         int ram_clock = -1;
         ram->Get(ram_name, ram_clock);
         // Clocks: Windows' own performance counters (always there, no rights needed), else Afterburner
+        // Average and fastest from one source, so the two always agree: both from Windows when it
+        // has both, else both from Afterburner; and the fastest never below the average
         int cpu_mhz = cpu_clock.Mhz();
         int cpu_max_mhz = cpu_clock.MaxMhz();
-        if (cpu_mhz < 0)
+        if (cpu_mhz < 0 || cpu_max_mhz < 0) {
             cpu_mhz = afterburner.CpuClockMhz();
-        if (cpu_max_mhz < 0)
             cpu_max_mhz = afterburner.CpuMaxClockMhz();
+            if (cpu_mhz < 0) {
+                // Not even that: Windows' average alone, as before there was a "Max"
+                cpu_mhz = cpu_clock.LastMhz();
+                cpu_max_mhz = -1;
+            }
+        }
+        if (cpu_max_mhz >= 0 && cpu_mhz >= 0 && cpu_max_mhz < cpu_mhz)
+            cpu_max_mhz = cpu_mhz;
         SYSTEMTIME now;
         GetLocalTime(&now);
         // Initialised: a call that fails (a long AM/PM marker) leaves an empty string, not garbage.
