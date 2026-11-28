@@ -2461,7 +2461,7 @@ struct Panel::Impl
             auto band = [&](float a, float b2) { return D2D1::RectF(lx, y0 + th * a, rx, y0 + th * b2); };
             // Label line: the label in the tile's colour, the part's name on the right
             // (high on the card, so it has air between it and the rings)
-            D2D1_RECT_F label = band(0.028f, 0.118f);
+            D2D1_RECT_F label = band(0.010f, 0.100f);
             float label_w = 0;
             {
                 Com<IDWriteTextLayout> layout;
@@ -2505,7 +2505,7 @@ struct Panel::Impl
                 // ring, with a gap between them; on a wide card they stand over the two columns
                 // of the row below
                 const float reach = 8.f, between = 16.f;
-                float top = y0 + th * 0.147f, bottom = y0 + th * 0.482f, colw = (rx - lx) / 2;
+                float top = y0 + th * 0.132f, bottom = y0 + th * 0.467f, colw = (rx - lx) / 2;
                 float d = std::min((rx - lx + 2 * reach - between) / 2, bottom - top), R = d / 2, stroke = d * 0.075f, r = R - stroke / 2;
                 float apart = std::max(d + between, colw), cy = (top + bottom) / 2;
                 for (int g = 0; g < 2; g++) {
@@ -2592,11 +2592,11 @@ struct Panel::Impl
             // Clocks (the network's peaks of the last minute), centred between the rings and the
             // bar
             const D2D1_COLOR_F rate_colors[2] = { down_color, t.color };
-            row(t.row2, 0.50f, 0.69f, t.graph ? rate_colors : nullptr);
+            row(t.row2, 0.489f, 0.679f, t.graph ? rate_colors : nullptr);
             // Usage: one bar per thread for the CPU, otherwise a single bar; text beneath
             // The usage band is the same for every tile: the CPU fills it with one bar per thread,
             // the others with a single bar of the same height
-            float bar_y = y0 + th * 0.70f, bar_h = th * 0.075f;
+            float bar_y = y0 + th * 0.693f, bar_h = th * 0.075f;
             if (!t.bars.empty()) {
                 float top = bar_y, bottom = bar_y + bar_h;
                 float slot = (rx - lx) / t.bars.size(), w = std::max(3.f, slot - 5.f);
@@ -2648,7 +2648,7 @@ struct Panel::Impl
             }
             // Right under the bars, above the graph's strip; level across the tiles that have bars
             // (the network's totals with their arrows in their directions' colours)
-            if (auto* it = add(KindUsage, t.usage, D2D1::RectF(lx, y0 + th * 0.78f, rx, y0 + th * 0.87f), col_dim); it && t.graph) {
+            if (auto* it = add(KindUsage, t.usage, D2D1::RectF(lx, y0 + th * 0.776f, rx, y0 + th * 0.866f), col_dim); it && t.graph) {
                 for (UINT32 i = 0; i < it->text.size(); i++)
                     if (it->text[i] == L'↑' || it->text[i] == L'↓')
                         it->spans.push_back({ i, 1, it->text[i] == L'↓' ? down_color : t.color });
