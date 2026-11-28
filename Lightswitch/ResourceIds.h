@@ -22,6 +22,7 @@
 // (0x6000-0x64FF is taken by the lighting presets, see Presets.hpp.)
 #define CMD_QUIT                      0x4001
 #define CMD_HDR                       0x4010
+// (the three display commands are no longer in the menu: the flyout's controls post them)
 #define CMD_LINK_DISPLAYS             0x4020
 #define CMD_REDETECT                  0x4023
 #define CMD_WINDOWS_DISPLAY_SETTINGS  0x4024
@@ -42,6 +43,7 @@
 #define CMD_IMPORT_SETTINGS           0x4055
 #define CMD_SCENE_TIMES               0x4056
 #define CMD_AUTO_DARK                 0x4057
+#define CMD_BACKLIGHT_IN_HDR          0x4058
 
 // Strings, by where they are shown
 #define TXT_PRODUCT                   300
@@ -57,10 +59,7 @@
 // the flyout
 #define TXT_BRIGHTNESS                320
 #define TXT_ALL_DISPLAYS              321
-#define TXT_DISPLAY_COUNT             322
-#define TXT_BUILT_IN                  323
-#define TXT_VIA_DDC                   324
-#define TXT_BACKLIGHT_IN_HDR          325
+#define TXT_MONITOR_BACKLIGHT         324
 #define TXT_SDR_NITS                  326
 #define TXT_FIXED                     327
 #define TXT_DDC_OFF                   328
@@ -71,3 +70,16 @@
 #define TXT_STATE_OFF                 333
 #define TXT_STATE_UNAVAILABLE         334
 #define TXT_STATE_SWITCHING           335
+#define TXT_SDR_CONTENT               336
+#define TXT_TAG_HDR_ON                337
+#define TXT_TAG_HDR_OFF               338
+#define TXT_TAG_NO_HDR                339
+#define TXT_NOT_USED_HDR_ON           340
+#define TXT_NOT_USED_HDR_OFF          341
+#define TXT_PRIMARY                   342
+#define TXT_SECONDARY                 343
+#define TXT_MIXED                     344
+#define TXT_LINK_DISPLAYS             345
+#define TXT_REDETECT                  346
+#define TXT_NIGHT_LIGHT               347
+#define TXT_LIGHTING                  348

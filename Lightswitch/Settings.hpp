@@ -23,6 +23,11 @@ namespace settings {
 bool GetLinkDisplays();
 void SetLinkDisplays(bool link);
 
+/// Write an external monitor's backlight while HDR is on (off at first: most monitors ignore
+/// it in HDR, so its slider is greyed then)
+bool GetBacklightInHdr();
+void SetBacklightInHdr(bool on);
+
 /// Lights out while the PC is locked, asleep or its displays are off (on unless switched off)
 bool GetAutoDark();
 void SetAutoDark(bool on);

@@ -52,9 +52,10 @@ static constexpr float flyout_width = 360.f;
 static constexpr float pad_x = 16.f;
 static constexpr float pad_top = 14.f;
 static constexpr float pad_bottom = 14.f;
-static constexpr float header_height = 22.f;
-static constexpr float caption_height = 16.f; // above a display's second slider: its caption alone, closer
-static constexpr float slider_row_height = 36.f;
+static constexpr float header_height = 22.f;    // a display's name, its HDR tag and its role
+static constexpr float caption_height = 18.f;   // above each slider: what it sets, its value or why it is greyed
+static constexpr float slider_row_height = 36.f;  // the Screen tab's backlight
+static constexpr float display_row_height = 32.f; // a display's slider, under its caption line
 static constexpr float item_gap = 10.f;
 static constexpr float message_height = 56.f;
 static constexpr float footer_height = 60.f;
@@ -62,7 +63,9 @@ static constexpr float thumb_outer_radius = 10.f;
 static constexpr float rail_height = 4.f;
 static constexpr float toggle_width = 40.f;
 static constexpr float toggle_height = 20.f;
-static constexpr float night_light_height = 40.f; // label and status line, like the HDR switch
+static constexpr float tag_height = 18.f;       // the HDR tag beside a display's name
+static constexpr float note_tag_height = 16.f;  // "HDR On – Not used" in a caption line
+static constexpr float cell_caption_height = 16.f; // the bottom bar: a switch's name above it
 static constexpr float button_size = 36.f;
 static constexpr float screen_margin = 12.f;
 static constexpr float slide_distance = 28.f;
@@ -76,6 +79,7 @@ static constexpr wchar_t glyph_settings[] = L"";
 static constexpr wchar_t glyph_monitor[] = L"";
 static constexpr wchar_t glyph_laptop[] = L"";
 static constexpr wchar_t glyph_all_displays[] = L"";
+static constexpr wchar_t glyph_display_settings[] = L""; // a monitor (TVMonitor)
 
 template<typename T> static void SafeRelease(T*& p)
 {
@@ -115,10 +119,10 @@ enum class Target
 {
     None,
     Slider,
-    Toggle,
-    NightLight,       // display page: the Night light switch
+    Toggle,           // bottom bar: the HDR switch
+    NightLight,       // bottom bar: the Night light switch
     Settings,
-    OpenRGB,          // bottom bar: start / restart OpenRGB
+    OpenRGB,          // Lighting page, the row above the bottom bar: restart OpenRGB
     ScreenMode,       // screen page: Off / Picture / Stats (index = mode)
     ScreenPicture,    // screen page: "Picture…"
     ScreenBackground, // screen page: "Background…"
@@ -128,6 +132,10 @@ enum class Target
     ScreenReconnect,  // screen page: restart the screen's USB hub (a frozen or lost LCD)
     Tab,              // the Display / Lighting / Screen tabs (index = tab)
     Panel,            // a control on the Lighting page (index = its place in the page's focus order)
+    LightingSwitch,   // bottom bar: the lighting master switch (the same as the Lighting page's)
+    DisplaySettings,  // bottom bar: Windows' display settings
+    LinkDisplays,     // display page: the Link displays switch
+    Redetect,         // display page: look for displays again
 };
 
 struct HitResult
@@ -144,25 +152,28 @@ struct Item
     std::wstring name;
     bool internal = false;
     bool all = false;
-    int display_count = 0;
-    /* With HDR on a display can have two sliders, one per kind: the first of them carries the
-     * display's name, and each has its own caption above it */
+    /* A display that can do HDR has two sliders, SDR content and its backlight, whatever the HDR
+     * state: the first of them carries the display's header line (name, HDR tag, role), and
+     * each has its own caption line above it */
     brightness::Kind kind = brightness::Kind::Backlight;
     bool first = true;   // the display's first (or only) slider
-    bool paired = false; // its display shows both kinds
     brightness::Method method = brightness::Method::None;
     hdrctl::State hdr_state = hdrctl::State::Unavailable;
-    bool enabled = false;
+    bool available = false; // the display has this control at all
+    bool enabled = false;   // ... and it does something now: it can be dragged (else greyed)
     bool has_value = false;
     int value = 0;
     steady_clock::time_point last_user_change;
+    std::wstring tag;  // the first slider: "HDR On", "HDR Off", "No HDR" (linked: all displays')
+    std::wstring role; // the first slider: "Primary" / "Secondary" (none with one display, or linked)
 
     // Animation state
     float thumb_radius = 6.f;
     float shown_value = 0.f;
 
     // Layout
-    D2D1_RECT_F header {};
+    D2D1_RECT_F header {};  // the display's header line (first slider only)
+    D2D1_RECT_F caption {}; // the slider's own caption line
     D2D1_RECT_F row {};
     float rail_x0 = 0, rail_x1 = 0;
 };
@@ -190,6 +201,7 @@ struct Flyout::Impl
     IDWriteTextFormat* fmt_icon_small = nullptr;
     IDWriteTextFormat* fmt_message = nullptr;
     IDWriteTextFormat* fmt_small = nullptr;
+    IDWriteTextFormat* fmt_tag = nullptr; ///< 11px, centred: the HDR tags
     IDWriteInlineObject* ellipsis = nullptr;
 
     // Lighting page
@@ -208,6 +220,7 @@ struct Flyout::Impl
     // Appearance
     Colors colors;
     bool dark = true;
+    bool high_contrast = false;
     bool use_backdrop = false;
     bool is_win11 = false;
     UINT dpi = 96;
@@ -216,15 +229,32 @@ struct Flyout::Impl
     std::vector<Item> items;
     bool ready = false;
     bool linked = false;
+    /// More displays than fit on the screen: shown linked, whatever the setting
+    bool forced_linked = false;
+    int display_count = 0;
     hdrctl::State hdr_state = hdrctl::State::Unavailable;
     bool hdr_switching = false;
+    /// Design aid (--render-flyout): these displays instead of the service's
+    std::optional<std::vector<brightness::DisplayState>> preview_displays;
+    bool preview_night = false; // ... and Night light as staged, not as read
 
-    // Night light (display page); its row is left out where the state can't be read
+    // The Display page's last row: Link displays and Redetect
+    D2D1_RECT_F link_row {};
+    D2D1_RECT_F link_toggle_rect {};
+    D2D1_RECT_F redetect_rect {};
+
+    // Night light (bottom bar); its switch is left out where the state can't be read
     bool night_supported = false;
     bool night_on = false;
     std::unique_ptr<nightlight::Watch> night_watch; // while the flyout is open
-    D2D1_RECT_F night_rect {};
     D2D1_RECT_F night_toggle_rect {};
+
+    // The bottom bar's switches, a cell each (a caption above the switch); the lighting master
+    // switch is the Lighting page's, the engine's state shown twice
+    D2D1_RECT_F hdr_cell {}, night_cell {}, lighting_cell {};
+    D2D1_RECT_F lighting_toggle_rect {};
+    D2D1_RECT_F display_settings_rect {};
+    bool lighting_on = false;
 
     // The Universal Screen's tab, and the lighting buttons of the bottom bar
     bool show_screen = false;
@@ -278,6 +308,10 @@ struct Flyout::Impl
     float toggle_knob = 12.f;  // knob diameter
     float night_pos = 0.f;     // the Night light switch, likewise
     float night_knob = 12.f;
+    float lighting_pos = 0.f;  // the lighting master switch
+    float lighting_knob = 12.f;
+    float link_pos = 0.f;      // Link displays
+    float link_knob = 12.f;
     float settings_hover = 0.f;
     bool sliding = false;
     steady_clock::time_point slide_start;
@@ -312,6 +346,7 @@ struct Flyout::Impl
         SafeRelease(fmt_icon_small);
         SafeRelease(fmt_message);
         SafeRelease(fmt_small);
+        SafeRelease(fmt_tag);
         SafeRelease(dwrite_factory);
         SafeRelease(d2d_factory);
     }
@@ -368,6 +403,7 @@ struct Flyout::Impl
         fmt_icon_small = MakeFormat(icon_font, 14.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
         fmt_message = MakeFormat(text_font, 14.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, true);
         fmt_small = MakeFormat(text_font, 12.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
+        fmt_tag = MakeFormat(text_font, 11.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
     }
 
     void CreateDeviceResources()
@@ -403,7 +439,7 @@ struct Flyout::Impl
     void UpdateColors(std::optional<bool> force_dark = std::nullopt)
     {
         dark = force_dark.value_or(theme::IsSystemDark());
-        bool high_contrast = !force_dark && theme::IsHighContrast();
+        high_contrast = !force_dark && theme::IsHighContrast();
         use_backdrop = !force_dark && winbuild::Current() >= winbuild::Win11_22H2 && theme::TransparencyEnabled() && !high_contrast;
         auto accent = theme::GetAccentColors();
 
@@ -501,9 +537,28 @@ struct Flyout::Impl
             return panel->TipAt(x, PanelY(y));
         switch (HitTest(x, y).target) {
         case Target::Settings:
-            return L"Menu: displays, settings, help";
+            return L"Menu: settings, help";
         case Target::Toggle:
+            // (the bar has no room for the state in words: "Switching…" and "not supported" are said here)
+            if (hdr_switching)
+                return L"HDR: " + ui_text::Get(TXT_STATE_SWITCHING);
+            if (hdr_state == hdrctl::State::Unavailable)
+                return ui_text::Get(TXT_TIP_NO_HDR);
             return L"HDR on or off. A middle-click on the tray icon does the same.";
+        case Target::NightLight:
+            return L"Windows' Night light: warmer colours";
+        case Target::LightingSwitch:
+            return L"All lighting on or off, as on the Lighting page";
+        case Target::DisplaySettings:
+            return L"Windows display settings";
+        case Target::LinkDisplays:
+            if (forced_linked)
+                return L"Linked: there are more displays than fit on the screen";
+            if (display_count < 2)
+                return L"There is only one display";
+            return L"One pair of sliders for all displays";
+        case Target::Redetect:
+            return L"Look for displays again";
         case Target::ScreenReconnect:
             return L"Restarts the screen's USB connection, like unplugging its cable and plugging it in again. "
                    L"Windows asks for administrator rights.";
@@ -546,32 +601,84 @@ struct Flyout::Impl
     //-----------------------------------------------------------------------
     // Content
 
-    static std::wstring CaptionFor(const Item& item)
+    /// The left of a slider's caption line: what it sets
+    static std::wstring LabelFor(const Item& item)
     {
-        if (item.all && !item.paired) {
-            return ui_text::WithNumber(TXT_DISPLAY_COUNT, item.display_count);
-        }
-        if (item.all && item.kind == brightness::Kind::Backlight)
-            return ui_text::Get(TXT_BACKLIGHT_IN_HDR);
-        switch (item.method) {
-        case brightness::Method::None:
-            if (!item.internal && item.hdr_state != hdrctl::State::On)
+        if (item.kind == brightness::Kind::SdrContent)
+            return ui_text::Get(TXT_SDR_CONTENT);
+        if (item.internal || item.method == brightness::Method::WMI)
+            return ui_text::Get(TXT_BRIGHTNESS);
+        return ui_text::Get(TXT_MONITOR_BACKLIGHT);
+    }
+
+    /// The right of it: SDR content's level in nits; why a control is greyed (`tag`: drawn as
+    /// a tag, it is there but not used in this HDR state); or nothing
+    static std::wstring NoteFor(const Item& item, bool& tag)
+    {
+        tag = false;
+        if (!item.available) {
+            if (!item.all && !item.internal && item.kind == brightness::Kind::Backlight)
                 return ui_text::Get(TXT_DDC_OFF);
             return ui_text::Get(TXT_FIXED);
-        case brightness::Method::WMI:
-            return ui_text::Get(TXT_BUILT_IN);
-        case brightness::Method::DDC:
-            if (item.hdr_state == hdrctl::State::On)
-                return ui_text::Get(TXT_BACKLIGHT_IN_HDR);
-            return ui_text::Get(TXT_VIA_DDC);
-        case brightness::Method::SdrWhite:
-            {
-                int nits = static_cast<int>(std::lround(hdrctl::kSdrWhiteMinNits
-                                                        + item.value * (hdrctl::kSdrWhiteMaxNits - hdrctl::kSdrWhiteMinNits) / 100.f));
-                return ui_text::WithNumber(TXT_SDR_NITS, nits);
-            }
+        }
+        if (!item.enabled) {
+            // (SDR content does nothing with HDR off, a monitor's backlight nothing with it on)
+            tag = true;
+            return ui_text::Get(item.kind == brightness::Kind::SdrContent ? TXT_NOT_USED_HDR_OFF : TXT_NOT_USED_HDR_ON);
+        }
+        if (item.kind == brightness::Kind::SdrContent && item.has_value) {
+            int nits = static_cast<int>(std::lround(hdrctl::kSdrWhiteMinNits
+                                                    + item.value * (hdrctl::kSdrWhiteMaxNits - hdrctl::kSdrWhiteMinNits) / 100.f));
+            return ui_text::WithNumber(TXT_SDR_NITS, nits);
         }
         return {};
+    }
+
+    static std::wstring HdrTag(hdrctl::State state)
+    {
+        switch (state) {
+        case hdrctl::State::On: return ui_text::Get(TXT_TAG_HDR_ON);
+        case hdrctl::State::Off: return ui_text::Get(TXT_TAG_HDR_OFF);
+        default: return ui_text::Get(TXT_TAG_NO_HDR);
+        }
+    }
+
+    /* The linked view's tag: the state all displays share, or, when they differ, spelled out:
+     * "Primary – HDR On, Secondary – HDR Off" (secondaries that differ among themselves:
+     * "Secondary – mixed"). Displays without HDR don't count towards a shared state. */
+    static std::wstring LinkedTag(const std::vector<brightness::DisplayState>& state)
+    {
+        std::optional<hdrctl::State> shared;
+        bool same = true;
+        for (const auto& s : state) {
+            if (s.hdr_state == hdrctl::State::Unavailable)
+                continue;
+            if (!shared)
+                shared = s.hdr_state;
+            else if (s.hdr_state != *shared)
+                same = false;
+        }
+        if (!shared)
+            return HdrTag(hdrctl::State::Unavailable);
+        if (same)
+            return HdrTag(*shared);
+        // (should Windows name no display primary, the first one stands for it)
+        auto primary = std::find_if(state.begin(), state.end(), [](const brightness::DisplayState& s) { return s.primary; });
+        if (primary == state.end())
+            primary = state.begin();
+        std::optional<hdrctl::State> others;
+        bool others_same = true;
+        for (auto it = state.begin(); it != state.end(); ++it) {
+            if (it == primary)
+                continue;
+            if (!others)
+                others = it->hdr_state;
+            else if (it->hdr_state != *others)
+                others_same = false;
+        }
+        std::wstring dash = L" – ";
+        return ui_text::Get(TXT_PRIMARY) + dash + HdrTag(primary->hdr_state) + L", " + ui_text::Get(TXT_SECONDARY) + dash
+            + (others_same && others ? HdrTag(*others) : ui_text::Get(TXT_MIXED));
     }
 
     /// What the lighting engine knows that the Screen tab and the bottom bar show; true
@@ -581,6 +688,7 @@ struct Flyout::Impl
         if (!lighting)
             return false;
         auto st = lighting->GetStatus();
+        ReadLightingSwitch(&st);
         bool restartable = st.openrgb_restarting
             || (st.openrgb_installed && st.openrgb_unresponsive && (st.openrgb_service || st.openrgb_ours));
         bool changed = restartable != openrgb_restartable || st.openrgb_restarting != openrgb_restarting;
@@ -611,31 +719,40 @@ struct Flyout::Impl
         return changed;
     }
 
+    /* The bottom bar's lighting switch shows the engine's master switch, as the Lighting page's
+     * does: the engine's own flag, which a click on either, a hotkey, the tray menu or a scene
+     * sets at once (the status the page reads follows a moment later). A design preview shows
+     * the staged status instead. */
+    void ReadLightingSwitch(const lighting::Status* st = nullptr)
+    {
+        if (!lighting)
+            return;
+        if (preview_screen)
+            lighting_on = st ? st->master : lighting->GetStatus().master;
+        else
+            lighting_on = lighting->GetMaster();
+    }
+
+    void ToggleLighting()
+    {
+        if (!lighting)
+            return;
+        lighting->SetMaster(!lighting->GetMaster());
+        ReadLightingSwitch();
+        // The Lighting page's switch, and what it shows below it
+        if (panel)
+            panel->OnStatusChanged();
+        StartAnimation();
+        Invalidate();
+    }
+
     std::wstring OpenRgbButtonText() const { return openrgb_restarting ? L"Restarting OpenRGB…" : L"Restart OpenRGB"; }
 
-    std::wstring HdrStatusText() const
-    {
-        int status_id = TXT_STATE_UNAVAILABLE;
-        if (hdr_switching)
-            status_id = TXT_STATE_SWITCHING;
-        else if (hdr_state == hdrctl::State::On)
-            status_id = TXT_STATE_ON;
-        else if (hdr_state == hdrctl::State::Off)
-            status_id = TXT_STATE_OFF;
-        return ui_text::Get(status_id);
-    }
-
-    /// Under "Night light": its state, or that HDR may hide it (some displays show no tint in HDR)
-    std::wstring NightStatusText() const
-    {
-        if (hdr_state == hdrctl::State::On)
-            return L"May have no effect while HDR is on";
-        return ui_text::Get(night_on ? TXT_STATE_ON : TXT_STATE_OFF);
-    }
-
-    /// Reads the Night light state; true when the row comes or goes
+    /// Reads the Night light state; true when its switch comes or goes
     bool ReadNightLight()
     {
+        if (preview_night)
+            return false;
         auto state = nightlight::Read();
         bool supported = state.has_value();
         bool changed = supported != night_supported;
@@ -675,73 +792,93 @@ struct Flyout::Impl
 
     void UpdateItems()
     {
-        ready = service.IsReady();
-        auto state = service.GetState();
+        ready = preview_displays ? true : service.IsReady();
+        auto state = preview_displays ? *preview_displays : service.GetState();
         auto now = steady_clock::now();
+        display_count = static_cast<int>(state.size());
 
-        /* A display's sliders: SDR content brightness first, then the backlight, each where the
-         * display has it (both only with HDR on); with neither, one greyed "Not adjustable" */
+        /* A display's sliders: SDR content brightness first, then the backlight. A display that
+         * can do HDR always has both, whatever its HDR state: the one that does nothing in that
+         * state is greyed and says so, rather than going away. Built-in panels and displays
+         * without HDR have the backlight alone. */
         constexpr brightness::Kind kinds[] = { brightness::Kind::SdrContent, brightness::Kind::Backlight };
-        auto mark_group = [](std::vector<Item>& list, size_t from) {
-            for (size_t i = from; i < list.size(); i++) {
-                list[i].first = i == from;
-                list[i].paired = list.size() - from > 1;
-            }
-        };
+        bool any_primary = std::any_of(state.begin(), state.end(), [](const brightness::DisplayState& s) { return s.primary; });
         std::vector<Item> new_items;
         for (const auto& s : state) {
             size_t from = new_items.size();
             for (auto kind : kinds) {
-                const auto& c = s.Of(kind);
-                if (c.method == brightness::Method::None && !(kind == brightness::Kind::Backlight && new_items.size() == from))
+                if (kind == brightness::Kind::SdrContent && (s.hdr_state == hdrctl::State::Unavailable || s.internal))
                     continue;
+                const auto& c = s.Of(kind);
                 Item item;
                 item.key = s.key;
                 item.name = s.name;
                 item.internal = s.internal;
                 item.kind = kind;
+                item.first = new_items.size() == from;
                 item.method = c.method;
                 item.hdr_state = s.hdr_state;
-                item.enabled = c.method != brightness::Method::None;
+                item.available = c.method != brightness::Method::None;
+                item.enabled = item.available && c.applies;
                 item.has_value = c.percent.has_value();
                 item.value = c.percent.value_or(0);
+                if (item.first) {
+                    item.tag = HdrTag(s.hdr_state);
+                    // (one display has no role to name, nor have they when Windows names none primary)
+                    if (state.size() > 1 && any_primary)
+                        item.role = ui_text::Get(s.primary ? TXT_PRIMARY : TXT_SECONDARY);
+                }
                 new_items.push_back(std::move(item));
             }
-            mark_group(new_items, from);
         }
 
         /* With more displays than the screen has room for (docks, capture cards, virtual
          * displays), the page would push the HDR switch and the menu button off screen: then
-         * one "All displays" slider per kind is shown instead. */
-        float needed = pad_top + pad_bottom + (panel ? tab_bar_height : 0.f) + footer_height
-            + (night_supported ? item_gap + night_light_height : 0.f);
-        for (const auto& item : new_items)
-            needed += (item.first ? item_gap + header_height : caption_height) + slider_row_height;
-        bool combine = linked || needed > max_height;
-        if (combine && state.size() > 1) {
+         * the linked view is shown instead, one "All displays" slider per kind. */
+        float needed = pad_top + pad_bottom + (panel ? tab_bar_height : 0.f) + footer_height + item_gap + control_height;
+        for (size_t i = 0; i < new_items.size(); i++) {
+            if (new_items[i].first)
+                needed += (i > 0 ? item_gap : 0.f) + header_height;
+            needed += caption_height + display_row_height;
+        }
+        forced_linked = !linked && state.size() > 1 && needed > max_height;
+        if ((linked || forced_linked) && state.size() > 1) {
             new_items.clear();
             for (auto kind : kinds) {
                 Item item;
                 item.all = true;
                 item.name = ui_text::Get(TXT_ALL_DISPLAYS);
-                item.display_count = static_cast<int>(state.size());
                 item.kind = kind;
+                item.first = new_items.empty();
+                bool any = false; // a display with this kind of slider
+                // Its value: the first display's for which it applies, else the first known
+                std::optional<int> applied_value, known_value;
                 for (const auto& s : state) {
+                    if (kind == brightness::Kind::SdrContent && (s.hdr_state == hdrctl::State::Unavailable || s.internal))
+                        continue;
+                    any = true;
                     const auto& c = s.Of(kind);
                     if (c.method == brightness::Method::None)
                         continue;
-                    item.enabled = true;
-                    item.method = c.method;
-                    if (c.percent && !item.has_value) {
-                        item.has_value = true;
-                        item.value = *c.percent;
-                    }
+                    if (!item.available || (c.applies && !item.enabled))
+                        item.method = c.method;
+                    item.available = true;
+                    item.enabled |= c.applies;
+                    if (c.percent && c.applies && !applied_value)
+                        applied_value = c.percent;
+                    if (c.percent && !known_value)
+                        known_value = c.percent;
                 }
-                // (a greyed one only when no display has either)
-                if (item.enabled || (kind == brightness::Kind::Backlight && new_items.empty()))
-                    new_items.push_back(std::move(item));
+                // (no display can do HDR: the backlight alone, as for each display)
+                if (!any)
+                    continue;
+                std::optional<int> value = applied_value ? applied_value : known_value;
+                item.has_value = value.has_value();
+                item.value = value.value_or(0);
+                if (item.first)
+                    item.tag = LinkedTag(state);
+                new_items.push_back(std::move(item));
             }
-            mark_group(new_items, 0);
         }
 
         // Carry over interaction & animation state
@@ -809,12 +946,18 @@ struct Flyout::Impl
     // The Display / Lighting tabs sit just above the bottom bar, where the mouse already is
     static constexpr float tab_bar_height = 42.f;
     static constexpr float control_height = 30.f;
+    static constexpr float openrgb_row_height = 42.f; // the Lighting page's "Restart OpenRGB" row
 
     void Layout()
     {
+        ReadLightingSwitch();
         float right = flyout_width - pad_x;
         float y = pad_top;
         float below = (panel ? tab_bar_height : 0.f) + footer_height; // under the content
+        if (OpenRgbRowShown())
+            below += openrgb_row_height;
+        openrgb_rect = {};
+        link_row = link_toggle_rect = redetect_rect = {};
         if (ScreenTabShown()) {
             LayoutScreenTab(y, right);
         } else if (tab == 1 && panel) {
@@ -824,36 +967,48 @@ struct Flyout::Impl
             viewport_height = std::max(80.f, std::min(panel_height, max_height - below));
             scroll = std::clamp(scroll, 0.f, std::max(0.f, panel_height - viewport_height));
             y += viewport_height;
-        } else if (items.empty()) {
-            message_rect = D2D1::RectF(pad_x, y, right, y + message_height);
-            y += message_height;
+            /* "Restart OpenRGB", while OpenRGB has stopped answering or restarts: a row of its
+             * own at the foot of the Lighting page (the bottom bar has no room for it) */
+            if (OpenRgbRowShown()) {
+                float top = y + (openrgb_row_height - control_height) / 2;
+                openrgb_rect = D2D1::RectF(pad_x, top, right, top + control_height);
+                y += openrgb_row_height;
+            }
         } else {
+            if (items.empty()) {
+                message_rect = D2D1::RectF(pad_x, y, right, y + message_height);
+                y += message_height;
+            }
             for (size_t i = 0; i < items.size(); i++) {
                 auto& item = items[i];
-                // A display's second slider follows its first without a gap
-                if (i > 0 && item.first)
-                    y += item_gap;
-                float h = item.first ? header_height : caption_height;
-                item.header = D2D1::RectF(pad_x, y, right, y + h);
-                y += h;
-                item.row = D2D1::RectF(pad_x, y, right, y + slider_row_height);
+                // A display's header line, then each slider's caption line and the slider
+                if (item.first) {
+                    if (i > 0)
+                        y += item_gap;
+                    item.header = D2D1::RectF(pad_x, y, right, y + header_height);
+                    y += header_height;
+                } else {
+                    item.header = {};
+                }
+                item.caption = D2D1::RectF(pad_x, y, right, y + caption_height);
+                y += caption_height;
+                item.row = D2D1::RectF(pad_x, y, right, y + display_row_height);
                 float slider_left = pad_x + 30.f;
                 float slider_right = right - 44.f;
                 item.rail_x0 = slider_left + thumb_outer_radius;
                 item.rail_x1 = slider_right - thumb_outer_radius;
-                y += slider_row_height;
+                y += display_row_height;
             }
-        }
-        if (NightLightShown()) {
-            // Night light: label and status at the left like the HDR switch, its switch at the right
+            // Link displays (its name, then its switch) and Redetect at the right edge
             y += item_gap;
-            night_rect = D2D1::RectF(pad_x, y, right, y + night_light_height);
-            float cy = y + night_light_height / 2;
-            night_toggle_rect = D2D1::RectF(right - toggle_width, cy - toggle_height / 2, right, cy + toggle_height / 2);
-            y += night_light_height;
-        } else {
-            night_rect = {};
-            night_toggle_rect = {};
+            link_row = D2D1::RectF(pad_x, y, right, y + control_height);
+            float cy = y + control_height / 2;
+            float label_w = MeasureText(ui_text::Get(TXT_LINK_DISPLAYS), fmt_message, 300.f);
+            float toggle_left = pad_x + label_w + 12.f;
+            link_toggle_rect = D2D1::RectF(toggle_left, cy - toggle_height / 2, toggle_left + toggle_width, cy + toggle_height / 2);
+            float redetect_w = MeasureText(ui_text::Get(TXT_REDETECT), fmt_small, 300.f) + 32.f;
+            redetect_rect = D2D1::RectF(right - redetect_w, y, right, y + control_height);
+            y += control_height;
         }
         if (tab != 1 || !panel)
             y += pad_bottom;
@@ -868,27 +1023,33 @@ struct Flyout::Impl
         footer_top = y;
         height = footer_top + footer_height;
 
-        /* Bottom bar: HDR label and its switch at the left; "Restart OpenRGB" (only when OpenRGB
-         * has stopped answering, and while it restarts) and the menu button at the right. Rescan is on
-         * the Lighting page (lighting devices) and in the menu (displays). */
+        /* Bottom bar: the switches at the left, HDR, Night light (where Windows' state can be
+         * read) and Lighting (where there is lighting), each a cell with its name above it,
+         * spread evenly; at the right Windows' display settings and the menu button. */
         float button_left = flyout_width - 12.f - button_size;
         float footer_center = footer_top + footer_height / 2;
         settings_rect = D2D1::RectF(button_left, footer_center - button_size / 2, button_left + button_size,
                                     footer_center + button_size / 2);
-        float x = button_left - 10.f;
-        if (lighting && openrgb_restartable) {
-            float bh = 28.f;
-            float ow = MeasureText(OpenRgbButtonText(), fmt_small, 300.f) + 20.f;
-            openrgb_rect = D2D1::RectF(x - ow, footer_center - bh / 2, x, footer_center + bh / 2);
-            x = openrgb_rect.left;
-        } else {
-            openrgb_rect = {};
+        display_settings_rect = D2D1::RectF(button_left - 4.f - button_size, settings_rect.top, button_left - 4.f, settings_rect.bottom);
+        D2D1_RECT_F* cells[3] = { &hdr_cell, &night_cell, &lighting_cell };
+        D2D1_RECT_F* toggles[3] = { &toggle_rect, &night_toggle_rect, &lighting_toggle_rect };
+        bool shown[3] = { true, night_supported, lighting != nullptr };
+        int count = int(shown[0]) + int(shown[1]) + int(shown[2]);
+        float cells_left = pad_x - 8.f, cells_right = display_settings_rect.left - 8.f;
+        float cell_w = (cells_right - cells_left) / count;
+        float cell_h = cell_caption_height + 4.f + toggle_height;
+        float cell_top = footer_center - cell_h / 2;
+        for (int i = 0, at = 0; i < 3; i++) {
+            if (!shown[i]) {
+                *cells[i] = *toggles[i] = {};
+                continue;
+            }
+            float left = cells_left + at++ * cell_w;
+            float cx = left + cell_w / 2;
+            *cells[i] = D2D1::RectF(left, cell_top - 4.f, left + cell_w, cell_top + cell_h + 4.f);
+            float ty = cell_top + cell_caption_height + 4.f;
+            *toggles[i] = D2D1::RectF(cx - toggle_width / 2, ty, cx + toggle_width / 2, ty + toggle_height);
         }
-        float label_w = std::max(MeasureText(ui_text::Get(TXT_HDR_LABEL), fmt_name, 300.f), MeasureText(HdrStatusText(), fmt_caption, 300.f));
-        label_w = std::min(label_w, x - 8.f - toggle_width - 12.f - pad_x);
-        float toggle_left = pad_x + label_w + 12.f;
-        toggle_rect = D2D1::RectF(toggle_left, footer_center - toggle_height / 2, toggle_left + toggle_width,
-                                  footer_center + toggle_height / 2);
     }
 
     /* The Screen tab: the header like a display's, Off / Picture / Stats, the three pickers in one
@@ -931,6 +1092,7 @@ struct Flyout::Impl
             Reposition(false);
         else
             Layout();
+        StartAnimation(); // (the bottom bar's lighting switch may have been switched on the Lighting page)
         Invalidate();
     }
 
@@ -1047,7 +1209,7 @@ struct Flyout::Impl
     /// The Screen tab is there only while there is a screen (and so a lighting engine)
     int TabCount() const { return !panel ? 0 : show_screen ? 3 : 2; }
     bool ScreenTabShown() const { return tab == 2 && panel && show_screen; }
-    bool NightLightShown() const { return tab == 0 && night_supported; }
+    bool OpenRgbRowShown() const { return tab == 1 && panel && lighting && openrgb_restartable; }
 
     static D2D1_RECT_F ToggleHitRect(D2D1_RECT_F r)
     {
@@ -1083,18 +1245,31 @@ struct Flyout::Impl
             if (Contains(screen_reconnect_rect, x, y))
                 return { Target::ScreenReconnect, -1 };
         }
-        if (NightLightShown() && Contains(ToggleHitRect(night_toggle_rect), x, y))
-            return { Target::NightLight, -1 };
-        if (Contains(ToggleHitRect(toggle_rect), x, y))
-            return { Target::Toggle, -1 };
-        if (lighting && Contains(openrgb_rect, x, y))
+        if (tab == 0) {
+            // (the switch's name is part of it)
+            auto link_hit = D2D1::RectF(link_row.left, link_toggle_rect.top, link_toggle_rect.right, link_toggle_rect.bottom);
+            if (Contains(ToggleHitRect(link_hit), x, y))
+                return { Target::LinkDisplays, -1 };
+            if (Contains(redetect_rect, x, y))
+                return { Target::Redetect, -1 };
+        }
+        if (OpenRgbRowShown() && Contains(openrgb_rect, x, y))
             return { Target::OpenRGB, -1 };
+        // The bottom bar: a switch's whole cell, its name too
+        if (Contains(hdr_cell, x, y))
+            return { Target::Toggle, -1 };
+        if (night_supported && Contains(night_cell, x, y))
+            return { Target::NightLight, -1 };
+        if (lighting && Contains(lighting_cell, x, y))
+            return { Target::LightingSwitch, -1 };
+        if (Contains(display_settings_rect, x, y))
+            return { Target::DisplaySettings, -1 };
         if (Contains(settings_rect, x, y))
             return { Target::Settings, -1 };
         return {};
     }
 
-    // Focus order: the tabs, enabled sliders, Night light (or the page's controls), toggle, the bottom bar's buttons
+    // Focus order: the tabs, the page's controls, then the bottom bar's switches and buttons
     std::vector<HitResult> FocusOrder() const
     {
         std::vector<HitResult> order;
@@ -1104,13 +1279,19 @@ struct Flyout::Impl
             // The Lighting page's own controls, in the order they are on the page
             for (int i = 0; tab == 1 && i < panel->FocusCount(); i++)
                 order.push_back({ Target::Panel, i });
+            if (OpenRgbRowShown() && Enabled({ Target::OpenRGB, -1 }))
+                order.push_back({ Target::OpenRGB, -1 });
         }
+        // (a greyed slider, and Link displays where it can't be changed, are skipped)
         for (size_t i = 0; tab == 0 && i < items.size(); i++) {
             if (items[i].enabled)
                 order.push_back({ Target::Slider, static_cast<int>(i) });
         }
-        if (NightLightShown())
-            order.push_back({ Target::NightLight, -1 });
+        if (tab == 0) {
+            if (Enabled({ Target::LinkDisplays, -1 }))
+                order.push_back({ Target::LinkDisplays, -1 });
+            order.push_back({ Target::Redetect, -1 });
+        }
         if (ScreenTabShown()) {
             for (int i = 0; i < 3; i++)
                 order.push_back({ Target::ScreenMode, i });
@@ -1125,8 +1306,11 @@ struct Flyout::Impl
         }
         if (hdr_state != hdrctl::State::Unavailable)
             order.push_back({ Target::Toggle, -1 });
-        if (lighting && openrgb_restartable)
-            order.push_back({ Target::OpenRGB, -1 });
+        if (night_supported)
+            order.push_back({ Target::NightLight, -1 });
+        if (lighting)
+            order.push_back({ Target::LightingSwitch, -1 });
+        order.push_back({ Target::DisplaySettings, -1 });
         order.push_back({ Target::Settings, -1 });
         return order;
     }
@@ -1137,8 +1321,11 @@ struct Flyout::Impl
         switch (hit.target) {
         case Target::Slider: return hit.index >= 0 && hit.index < int(items.size()) && items[hit.index].enabled;
         case Target::Toggle: return hdr_state != hdrctl::State::Unavailable && !hdr_switching;
-        case Target::NightLight: return NightLightShown();
-        case Target::OpenRGB: return lighting && openrgb_restartable && !openrgb_restarting;
+        case Target::NightLight: return night_supported;
+        case Target::LightingSwitch: return lighting != nullptr;
+        // One display has nothing to link; more than fit on the screen are linked anyway
+        case Target::LinkDisplays: return display_count > 1 && !forced_linked;
+        case Target::OpenRGB: return OpenRgbRowShown() && !openrgb_restarting;
         // The pickers for the other modes are greyed
         case Target::ScreenPicture: return screen_mode == int(screen::Mode::Picture);
         case Target::ScreenBackground:
@@ -1209,6 +1396,22 @@ struct Flyout::Impl
             break;
         case Target::NightLight:
             ToggleNightLight();
+            break;
+        case Target::LightingSwitch:
+            ToggleLighting();
+            break;
+        case Target::LinkDisplays:
+            // (the setting changes through the menu's command, which then calls SetLinked)
+            if (callbacks.toggle_link_displays)
+                callbacks.toggle_link_displays();
+            break;
+        case Target::Redetect:
+            if (callbacks.redetect_displays)
+                callbacks.redetect_displays();
+            break;
+        case Target::DisplaySettings:
+            if (callbacks.open_display_settings)
+                callbacks.open_display_settings();
             break;
         case Target::Settings:
             ShowMenu();
@@ -1462,6 +1665,12 @@ struct Flyout::Impl
         if (pressed.target == Target::NightLight || (hover.target == Target::NightLight && night_supported))
             night_knob_target = 14.f;
         approach(night_knob, night_knob_target);
+        approach(lighting_pos, lighting_on ? 1.f : 0.f, 0.002f);
+        approach(lighting_knob, pressed.target == Target::LightingSwitch || hover.target == Target::LightingSwitch ? 14.f : 12.f);
+        approach(link_pos, LinkShownOn() ? 1.f : 0.f, 0.002f);
+        bool link_hot = Enabled({ Target::LinkDisplays, -1 })
+            && (pressed.target == Target::LinkDisplays || hover.target == Target::LinkDisplays);
+        approach(link_knob, link_hot ? 14.f : 12.f);
         approach(settings_hover, hover.target == Target::Settings ? 1.f : 0.f);
 
         if (sliding) {
@@ -1539,27 +1748,70 @@ struct Flyout::Impl
         render_target->DrawRoundedRectangle(&rr, brush, 2.f, nullptr);
     }
 
+    /// The colour of a tag: a little lighter than the page in the dark theme, a little darker
+    /// in the light one (there is nothing lighter than its near-white)
+    D2D1_COLOR_F TagFill() const
+    {
+        if (high_contrast)
+            return colors.background;
+        return dark ? RGBColor(0xFFFFFF, 0.10f) : RGBColor(0x000000, 0.06f);
+    }
+
+    /// A small pill with a few words in it ("HDR On", "HDR On – Not used")
+    void DrawTag(const std::wstring& text, const D2D1_RECT_F& r)
+    {
+        float radius = (r.bottom - r.top) / 2;
+        auto rr = D2D1::RoundedRect(r, radius, radius);
+        SetColor(TagFill());
+        render_target->FillRoundedRectangle(&rr, brush);
+        if (high_contrast) {
+            SetColor(colors.border);
+            render_target->DrawRoundedRectangle(&rr, brush, 1.f, nullptr);
+        }
+        DrawTextIn(text, fmt_tag, r, colors.text_secondary);
+    }
+
+    float TagWidth(const std::wstring& text) { return MeasureText(text, fmt_tag, flyout_width) + 14.f; }
+
     void DrawItem(size_t index)
     {
         auto& item = items[index];
         const auto& c = colors;
 
-        // Header: icon, name, caption (a display's second slider: its caption alone)
-        auto caption = CaptionFor(item);
-        float caption_width = MeasureText(caption, fmt_caption, flyout_width);
-        auto caption_rect = D2D1::RectF(item.header.right - caption_width - 1.f, item.header.top, item.header.right,
-                                        item.header.bottom);
-        DrawTextIn(caption, fmt_caption, caption_rect, c.text_secondary);
-
+        // The display's header line: icon, name and its HDR tag; at the right its role, quietly
         if (item.first) {
-            auto icon_rect = D2D1::RectF(item.header.left, item.header.top, item.header.left + 20.f, item.header.bottom);
+            const auto& h = item.header;
+            float hy = (h.top + h.bottom) / 2;
+            auto icon_rect = D2D1::RectF(h.left, h.top, h.left + 20.f, h.bottom);
             const wchar_t* glyph = item.all ? glyph_all_displays : (item.internal ? glyph_laptop : glyph_monitor);
             DrawTextIn(glyph, fmt_icon_small, icon_rect, c.text_secondary);
-            auto name_rect = D2D1::RectF(item.header.left + 26.f, item.header.top, caption_rect.left - 10.f, item.header.bottom);
-            DrawTextIn(item.name, fmt_name, name_rect, item.enabled ? c.text : c.text_disabled);
+            float role_w = item.role.empty() ? 0.f : MeasureText(item.role, fmt_caption, flyout_width) + 1.f;
+            DrawTextIn(item.role, fmt_caption, D2D1::RectF(h.right - role_w, h.top, h.right, h.bottom), c.text_secondary);
+            float tag_w = item.tag.empty() ? 0.f : TagWidth(item.tag);
+            float name_left = h.left + 26.f;
+            float name_max = h.right - (role_w > 0 ? role_w + 12.f : 0.f) - (tag_w > 0 ? tag_w + 8.f : 0.f);
+            float name_w = std::min(MeasureText(item.name, fmt_name, flyout_width) + 1.f, std::max(0.f, name_max - name_left));
+            DrawTextIn(item.name, fmt_name, D2D1::RectF(name_left, h.top, name_left + name_w, h.bottom), c.text);
+            if (tag_w > 0) {
+                float tag_left = name_left + name_w + 8.f;
+                DrawTag(item.tag, D2D1::RectF(tag_left, hy - tag_height / 2, tag_left + tag_w, hy + tag_height / 2));
+            }
         }
 
-        // Slider row
+        // The slider's caption line: what it sets; its nits, or why it is greyed
+        const auto& cap = item.caption;
+        float label_w = MeasureText(LabelFor(item), fmt_caption, flyout_width) + 1.f;
+        DrawTextIn(LabelFor(item), fmt_caption, D2D1::RectF(cap.left, cap.top, cap.left + label_w, cap.bottom), c.text_secondary);
+        bool note_is_tag = false;
+        auto note = NoteFor(item, note_is_tag);
+        if (note_is_tag) {
+            float w = TagWidth(note), cy = (cap.top + cap.bottom) / 2;
+            DrawTag(note, D2D1::RectF(cap.right - w, cy - note_tag_height / 2, cap.right, cy + note_tag_height / 2));
+        } else {
+            DrawTextIn(note, fmt_caption, D2D1::RectF(cap.left + label_w + 8.f, cap.top, cap.right, cap.bottom), c.text_secondary);
+        }
+
+        // Slider row (a greyed one: rail, thumb, value and sun in the disabled colours, at its last value)
         auto sun_rect = D2D1::RectF(item.row.left, item.row.top, item.row.left + 20.f, item.row.bottom);
         DrawTextIn(glyph_brightness, fmt_icon, sun_rect, item.enabled ? c.text : c.text_disabled);
 
@@ -1573,13 +1825,13 @@ struct Flyout::Impl
         auto rail = D2D1::RoundedRect(D2D1::RectF(item.rail_x0 - thumb_outer_radius + 2.f, cy - rail_height / 2,
                                                   item.rail_x1 + thumb_outer_radius - 2.f, cy + rail_height / 2),
                                       rail_height / 2, rail_height / 2);
-        SetColor(item.enabled ? c.rail : WithAlpha(c.text_disabled, 0.6f));
+        SetColor(item.enabled ? c.rail : WithAlpha(c.text_disabled, 0.5f));
         render_target->FillRoundedRectangle(&rail, brush);
-        if (item.enabled && item.has_value) {
+        if (item.has_value) {
             auto filled = rail;
             filled.rect.right = thumb_x;
             if (filled.rect.right > filled.rect.left) {
-                SetColor(c.accent);
+                SetColor(item.enabled ? c.accent : c.text_disabled);
                 render_target->FillRoundedRectangle(&filled, brush);
             }
         }
@@ -1597,9 +1849,9 @@ struct Flyout::Impl
             render_target->FillEllipse(&inner, brush);
         }
 
-        // Value
+        // Value (a greyed slider keeps showing its last one)
         auto value_rect = D2D1::RectF(item.row.right - 36.f, item.row.top, item.row.right, item.row.bottom);
-        std::wstring value_text = item.has_value && item.enabled ? std::to_wstring(item.value) : L"–";
+        std::wstring value_text = item.has_value ? std::to_wstring(item.value) : L"–";
         DrawTextIn(value_text, fmt_value, value_rect, item.enabled ? c.text : c.text_disabled);
 
         if (show_focus) {
@@ -1621,21 +1873,28 @@ struct Flyout::Impl
         auto line = D2D1::RectF(0, footer_top, flyout_width, footer_top + 1.f / Scale());
         render_target->FillRectangle(&line, brush);
 
-        // HDR label & status
-        bool supported = hdr_state != hdrctl::State::Unavailable;
-        float label_left = pad_x;
-        float center = footer_top + footer_height / 2;
-        auto label_rect = D2D1::RectF(label_left, center - 19.f, toggle_rect.left - 8.f, center + 1.f);
-        DrawTextIn(ui_text::Get(TXT_HDR_LABEL), fmt_name, label_rect, supported ? c.text : c.text_disabled);
-        auto status_rect = D2D1::RectF(label_left, center + 1.f, toggle_rect.left - 8.f, center + 18.f);
-        // fmt_caption is right aligned; draw left aligned via layout trick: measure and place
-        auto status = HdrStatusText();
-        float status_width = MeasureText(status, fmt_caption, flyout_width);
-        status_rect.right = std::min(status_rect.right, status_rect.left + status_width + 1.f);
-        DrawTextIn(status, fmt_caption, status_rect, c.text_secondary);
+        // The switches, each with its name above it (what HDR is doing is in its tooltip)
+        auto cell = [&](const D2D1_RECT_F& r, const D2D1_RECT_F& toggle, const std::wstring& name, float pos, float knob,
+                        bool enabled, Target self) {
+            auto name_rect = D2D1::RectF(r.left, toggle.top - 4.f - cell_caption_height, r.right, toggle.top - 4.f);
+            DrawTextIn(name, fmt_small, name_rect, enabled ? c.text_secondary : c.text_disabled);
+            DrawSwitch(toggle, pos, knob, enabled, self);
+        };
+        cell(hdr_cell, toggle_rect, ui_text::Get(TXT_HDR_LABEL), toggle_pos, toggle_knob, Enabled({ Target::Toggle, -1 }),
+             Target::Toggle);
+        if (night_supported)
+            cell(night_cell, night_toggle_rect, ui_text::Get(TXT_NIGHT_LIGHT), night_pos, night_knob, true, Target::NightLight);
+        if (lighting)
+            cell(lighting_cell, lighting_toggle_rect, ui_text::Get(TXT_LIGHTING), lighting_pos, lighting_knob, true,
+                 Target::LightingSwitch);
 
-        // Toggle switch
-        DrawSwitch(toggle_rect, toggle_pos, toggle_knob, supported && !hdr_switching, Target::Toggle);
+        // Windows' display settings
+        {
+            HitResult self { Target::DisplaySettings, -1 };
+            UiContext ui = MakeUiContext();
+            ui.ButtonBack(display_settings_rect, hover == self, pressed == self);
+            DrawTextIn(glyph_display_settings, fmt_icon, display_settings_rect, pressed == self ? c.text_secondary : c.text);
+        }
 
         // Settings button
         if (settings_hover > 0.001f || pressed.target == Target::Settings) {
@@ -1646,14 +1905,16 @@ struct Flyout::Impl
         DrawTextIn(glyph_settings, fmt_icon, settings_rect,
                    pressed.target == Target::Settings ? c.text_secondary : c.text);
 
-        // Lighting: rescan everything, start or restart OpenRGB
-        if (lighting && openrgb_restartable)
-            DrawButton(openrgb_rect, OpenRgbButtonText(), { Target::OpenRGB, -1 });
-
         if (show_focus) {
             auto ft = FocusTarget();
             if (ft.target == Target::Toggle)
                 DrawFocusRect(toggle_rect, toggle_height / 2);
+            else if (ft.target == Target::NightLight)
+                DrawFocusRect(night_toggle_rect, toggle_height / 2);
+            else if (ft.target == Target::LightingSwitch)
+                DrawFocusRect(lighting_toggle_rect, toggle_height / 2);
+            else if (ft.target == Target::DisplaySettings)
+                DrawFocusRect(display_settings_rect, 4.f);
             else if (ft.target == Target::Settings)
                 DrawFocusRect(settings_rect, 4.f);
         }
@@ -1698,23 +1959,20 @@ struct Flyout::Impl
         render_target->FillRoundedRectangle(&knob, brush);
     }
 
-    /// The Night light row of the display page: label and status line, then its switch
-    void DrawNightLight()
+    /// Link displays shows on while linked, and while the displays are linked because they don't fit
+    bool LinkShownOn() const { return linked || forced_linked; }
+
+    /// The Display page's last row: Link displays and its switch, Redetect at the right
+    void DrawLinkRow()
     {
         const auto& c = colors;
-        float center = (night_rect.top + night_rect.bottom) / 2;
-        auto label_rect = D2D1::RectF(night_rect.left, center - 19.f, night_toggle_rect.left - 8.f, center + 1.f);
-        DrawTextIn(L"Night light", fmt_name, label_rect, c.text);
-        // fmt_caption is right aligned: measure and place, as under "HDR"
-        auto status = NightStatusText();
-        auto status_rect = D2D1::RectF(night_rect.left, center + 1.f, night_toggle_rect.left - 8.f, center + 18.f);
-        float status_width = MeasureText(status, fmt_caption, flyout_width);
-        status_rect.right = std::min(status_rect.right, status_rect.left + status_width + 1.f);
-        DrawTextIn(status, fmt_caption, status_rect, c.text_secondary);
-
-        DrawSwitch(night_toggle_rect, night_pos, night_knob, true, Target::NightLight);
-        if (show_focus && FocusTarget() == HitResult { Target::NightLight, -1 })
-            DrawFocusRect(night_toggle_rect, toggle_height / 2);
+        bool enabled = Enabled({ Target::LinkDisplays, -1 });
+        auto label_rect = D2D1::RectF(link_row.left, link_row.top, link_toggle_rect.left - 4.f, link_row.bottom);
+        DrawTextIn(ui_text::Get(TXT_LINK_DISPLAYS), fmt_message, label_rect, enabled ? c.text : c.text_disabled);
+        DrawSwitch(link_toggle_rect, link_pos, link_knob, enabled, Target::LinkDisplays);
+        if (show_focus && FocusTarget() == HitResult { Target::LinkDisplays, -1 })
+            DrawFocusRect(link_toggle_rect, toggle_height / 2);
+        DrawButton(redetect_rect, ui_text::Get(TXT_REDETECT), { Target::Redetect, -1 });
     }
 
     /// A Windows 11 style push button; its text in fmt_small
@@ -1820,14 +2078,15 @@ struct Flyout::Impl
             DrawScreenTab();
         } else if (tab == 1 && panel) {
             DrawPanel();
-        } else if (items.empty()) {
-            DrawTextIn(ui_text::Get(ready ? TXT_NO_DISPLAYS : TXT_DETECTING), fmt_message, message_rect, colors.text_secondary);
+            if (OpenRgbRowShown())
+                DrawButton(openrgb_rect, OpenRgbButtonText(), { Target::OpenRGB, -1 });
         } else {
+            if (items.empty())
+                DrawTextIn(ui_text::Get(ready ? TXT_NO_DISPLAYS : TXT_DETECTING), fmt_message, message_rect, colors.text_secondary);
             for (size_t i = 0; i < items.size(); i++)
                 DrawItem(i);
+            DrawLinkRow();
         }
-        if (NightLightShown())
-            DrawNightLight();
         DrawFooter();
 
         if (!is_win11 && colors.fill_background) {
@@ -2151,10 +2410,10 @@ struct Flyout::Impl
         }
         int index = -1;
         for (size_t i = 0; i < items.size(); i++) {
-            // Whole item area (header + row) reacts to the wheel, and half the gap between displays
+            // Whole item area (header, caption and row) reacts to the wheel, and half the gap between displays
             const auto& item = items[i];
             bool next_follows = i + 1 < items.size() && !items[i + 1].first;
-            float top = item.header.top - (item.first ? item_gap / 2 : 0.f);
+            float top = item.first ? item.header.top - item_gap / 2 : item.caption.top;
             float bottom = item.row.bottom + (next_follows ? 0.f : item_gap / 2);
             if (pt.y / scale >= top && pt.y / scale < bottom) {
                 index = static_cast<int>(i);
@@ -2419,6 +2678,10 @@ void Flyout::Show(const RECT& anchor)
     impl->night_watch = std::make_unique<nightlight::Watch>(hwnd, WM_NIGHT_LIGHT_CHANGED);
     impl->Reposition(false); // the monitor's height first: it decides whether the displays fit
     impl->UpdateItems();
+    // The switches show their state at once, without sliding there
+    impl->ReadLightingSwitch();
+    impl->lighting_pos = impl->lighting_on ? 1.f : 0.f;
+    impl->link_pos = impl->LinkShownOn() ? 1.f : 0.f;
     impl->hover = {};
     impl->pressed = {};
     impl->show_focus = false;
@@ -2476,7 +2739,7 @@ void Flyout::SetHdrState(hdrctl::State status, bool switching)
         return;
     impl->hdr_state = status;
     impl->hdr_switching = switching;
-    impl->Layout(); // the status word's width places the switch
+    impl->Layout();
     impl->StartAnimation();
     impl->Invalidate();
 }
@@ -2496,6 +2759,9 @@ bool Flyout::RenderPreview(const wchar_t* path, UINT dpi, bool dark)
     impl->toggle_pos = impl->hdr_state == hdrctl::State::On ? 1.f : 0.f;
     impl->ReadNightLight();
     impl->night_pos = impl->night_on ? 1.f : 0.f;
+    impl->ReadLightingSwitch();
+    impl->lighting_pos = impl->lighting_on ? 1.f : 0.f;
+    impl->link_pos = impl->LinkShownOn() ? 1.f : 0.f;
     bool result = impl->RenderToFile(path, dpi);
     impl->UpdateColors();
     return result;
@@ -2514,6 +2780,15 @@ void Flyout::PreviewScreenSection()
     impl->Relayout();
 }
 
+void Flyout::PreviewDisplays(std::vector<brightness::DisplayState> displays, std::optional<bool> night_light)
+{
+    impl->preview_displays = std::move(displays);
+    impl->preview_night = true;
+    impl->night_supported = night_light.has_value();
+    impl->night_on = night_light.value_or(false);
+    impl->UpdateItems();
+}
+
 void Flyout::PreviewLightingExpanded(bool expanded)
 {
     if (impl->panel)
@@ -2528,6 +2803,7 @@ void Flyout::OnLightingChanged()
         impl->Relayout();
     else
         impl->Invalidate();
+    impl->StartAnimation(); // the bottom bar's lighting switch follows a hotkey, the menu, a scene
 }
 
 void Flyout::SetTab(int tab)

@@ -43,8 +43,12 @@ struct Control
 {
     /// None: the display has no control of this kind (right now)
     Method method = Method::None;
-    /// In percent, if known
+    /// In percent, if known; where the control doesn't apply now, the last value known
     std::optional<int> percent;
+    /// False: the display has this control, but it does nothing in the present HDR state (the
+    /// backlight while HDR is on, SDR content while it is off). It is shown greyed, says why,
+    /// and is not written to.
+    bool applies = true;
 };
 
 /// State of a single display
@@ -55,10 +59,14 @@ struct DisplayState
     /// Display name
     std::wstring name;
     bool internal = false;
+    /// The primary display (MONITORINFOF_PRIMARY: the one at the desktop's origin)
+    bool primary = false;
+    /// This display's own HDR state (Unavailable: it can't do HDR)
     hdrctl::State hdr_state = hdrctl::State::Unavailable;
     /// WMI, DDC or None
     Control backlight;
-    /// SdrWhite or None (None with HDR off, on built-in displays, or where Windows refused it)
+    /// SdrWhite or None (None on displays without HDR, on built-in displays, or where Windows
+    /// refused it); with HDR off it is there but doesn't apply
     Control sdr;
     /// SDR white level, if sdr.method is SdrWhite
     float nits = 0;
@@ -86,6 +94,9 @@ public:
     void SetBrightness(const std::wstring& key, Kind kind, int percent);
     /// Set one kind of brightness of all displays that have it
     void SetBrightnessAll(Kind kind, int percent);
+    /// Whether an external monitor's backlight is written while HDR is on (off: it is shown
+    /// greyed then, as most monitors ignore it in HDR)
+    void SetBacklightInHdr(bool on);
 
     /// Get current state of all displays
     std::vector<DisplayState> GetState() const;
@@ -108,6 +119,7 @@ private:
     std::map<Kind, int> pending_all;
     std::vector<DisplayState> state;
     bool ready = false;
+    bool backlight_in_hdr = false;
 
     std::thread thread;
 

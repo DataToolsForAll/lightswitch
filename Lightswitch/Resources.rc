@@ -22,16 +22,11 @@ BEGIN
         MENUITEM "Use &HDR",                          CMD_HDR
         MENUITEM "L&ighting…",                        CMD_LIGHTING_PAGE
         MENUITEM SEPARATOR
-        POPUP "&Displays"
-        BEGIN
-            MENUITEM "&Link all displays",            CMD_LINK_DISPLAYS
-            MENUITEM "&Redetect displays",            CMD_REDETECT
-            MENUITEM "&Windows display settings…",    CMD_WINDOWS_DISPLAY_SETTINGS
-        END
         POPUP "&Settings"
         BEGIN
             MENUITEM "&Start when signing in",        CMD_SIGN_IN_START
             MENUITEM "Memory &temperatures",          CMD_MEMORY_TEMPS
+            MENUITEM "Monitor &backlight while HDR is on", CMD_BACKLIGHT_IN_HDR
             MENUITEM SEPARATOR
             MENUITEM "Lights out when &locked or asleep", CMD_AUTO_DARK
             MENUITEM "Hot&keys…",                     CMD_HOTKEYS
@@ -68,13 +63,10 @@ BEGIN
 
     TXT_BRIGHTNESS              "Brightness"
     TXT_ALL_DISPLAYS            "All displays"
-    TXT_DISPLAY_COUNT           "%d displays"
-    TXT_BUILT_IN                "Built-in"
-    TXT_VIA_DDC                 "Monitor backlight"
-    TXT_BACKLIGHT_IN_HDR        "Monitor backlight"
-    TXT_SDR_NITS                "SDR content · %d nits"
+    TXT_MONITOR_BACKLIGHT       "Monitor backlight"
+    TXT_SDR_NITS                "%d nits"
     TXT_FIXED                   "Not adjustable"
-    TXT_DDC_OFF                 "Not adjustable (turn on DDC/CI in its menu)"
+    TXT_DDC_OFF                 "Turn on DDC/CI in its menu"
     TXT_DETECTING               "Detecting displays…"
     TXT_NO_DISPLAYS             "No adjustable displays found"
     TXT_HDR_LABEL               "HDR"
@@ -82,6 +74,19 @@ BEGIN
     TXT_STATE_OFF               "Off"
     TXT_STATE_UNAVAILABLE       "Not supported"
     TXT_STATE_SWITCHING         "Switching…"
+    TXT_SDR_CONTENT             "SDR content"
+    TXT_TAG_HDR_ON              "HDR On"
+    TXT_TAG_HDR_OFF             "HDR Off"
+    TXT_TAG_NO_HDR              "No HDR"
+    TXT_NOT_USED_HDR_ON         "HDR On – Not used"
+    TXT_NOT_USED_HDR_OFF        "HDR Off – Not used"
+    TXT_PRIMARY                 "Primary"
+    TXT_SECONDARY               "Secondary"
+    TXT_MIXED                   "mixed"
+    TXT_LINK_DISPLAYS           "Link displays"
+    TXT_REDETECT                "Redetect"
+    TXT_NIGHT_LIGHT             "Night light"
+    TXT_LIGHTING                "Lighting"
 END
 
 #include "version.rc"

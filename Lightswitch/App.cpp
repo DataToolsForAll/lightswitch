@@ -146,6 +146,7 @@ Controller::Controller(HWND window_)
     hdrlog::Write("%ls " VERSION_STR " starting, Windows build %lu", app_ids::product, winbuild::Current());
 
     brightness = std::make_unique<brightness::Service>(window, kMsgBrightness);
+    brightness->SetBacklightInHdr(settings::GetBacklightInHdr());
     lighting = std::make_unique<lighting::Engine>(window, kMsgLighting);
     BuildFlyout();
     hotkeys::RegisterAll(window);
@@ -196,6 +197,10 @@ void Controller::BuildFlyout()
     on.pick_screen_background = [this] { PostMessageW(window, WM_COMMAND, CMD_SCREEN_BACKGROUND, 0); };
     on.open_screen_stats = [this] { PostMessageW(window, WM_COMMAND, CMD_SCREEN_STATS, 0); };
     on.return_focus = [this] { tray.ReturnFocus(); };
+    // The Display page's Link displays and Redetect, and the bottom bar's display settings button
+    on.toggle_link_displays = [this] { PostMessageW(window, WM_COMMAND, CMD_LINK_DISPLAYS, 0); };
+    on.redetect_displays = [this] { PostMessageW(window, WM_COMMAND, CMD_REDETECT, 0); };
+    on.open_display_settings = [this] { PostMessageW(window, WM_COMMAND, CMD_WINDOWS_DISPLAY_SETTINGS, 0); };
     flyout = std::make_unique<Flyout>(*brightness, lighting.get(), std::move(on));
     flyout->SetHdrState(hdr.Current(), false);
     flyout->SetLinked(settings::GetLinkDisplays());
@@ -267,7 +272,8 @@ std::wstring Controller::Tooltip() const
         hdr_line = TXT_TIP_HDR_OFF;
     std::wstring text = ui_text::Get(hdr_line) + L"\n";
 
-    auto known_value = [](const brightness::Control& c) { return c.method != brightness::Method::None && c.percent; };
+    // (a greyed control, one that doesn't apply in this HDR state, isn't named)
+    auto known_value = [](const brightness::Control& c) { return c.method != brightness::Method::None && c.applies && c.percent; };
     std::vector<brightness::DisplayState> known;
     if (brightness) {
         for (auto& display : brightness->GetState())
@@ -359,7 +365,7 @@ void Controller::FillMenu(HMENU menu)
 {
     auto tick = [menu](UINT id, bool on) { CheckMenuItem(menu, id, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED)); };
     tick(CMD_SIGN_IN_START, settings::StartsAtSignIn());
-    tick(CMD_LINK_DISPLAYS, settings::GetLinkDisplays());
+    tick(CMD_BACKLIGHT_IN_HDR, settings::GetBacklightInHdr());
     tick(CMD_AUTO_DARK, settings::GetAutoDark());
 
     // A menu item's text and state in one call (SetMenuItemInfoW copies the text)
@@ -495,6 +501,14 @@ void Controller::Command(UINT id)
     case CMD_REDETECT:
         brightness->Refresh(true);
         break;
+    case CMD_BACKLIGHT_IN_HDR: {
+        bool on = !settings::GetBacklightInHdr();
+        settings::SetBacklightInHdr(on);
+        brightness->SetBacklightInHdr(on);
+        // A detection forgets which monitors were seen to ignore it, so each gets a new try
+        brightness->Refresh(true);
+        break;
+    }
     case CMD_WINDOWS_DISPLAY_SETTINGS:
         hide_flyout();
         shell_run::OpenAsUser(L"ms-settings:display");

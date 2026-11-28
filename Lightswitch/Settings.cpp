@@ -100,6 +100,16 @@ void SetLinkDisplays(bool link)
     WriteDword(L"LinkDisplays", link ? 1 : 0);
 }
 
+bool GetBacklightInHdr()
+{
+    return ReadDword(L"BacklightInHdr", 0) != 0;
+}
+
+void SetBacklightInHdr(bool on)
+{
+    WriteDword(L"BacklightInHdr", on ? 1 : 0);
+}
+
 bool GetAutoDark()
 {
     return ReadDword(L"AutoDark", 1) != 0;

@@ -113,10 +113,12 @@ static void OutText(FILE* f, const std::string& text)
 static void DumpState(FILE* f, const brightness::Service& service)
 {
     auto percent = [](const brightness::Control& c) { return c.percent ? std::to_string(*c.percent) : std::string("unknown"); };
+    // (a control "not used" is there but does nothing in the display's HDR state: greyed in the flyout)
+    auto used = [](const brightness::Control& c) { return c.method == brightness::Method::None || c.applies ? "" : " (not used now)"; };
     for (const auto& s : service.GetState()) {
-        Out(f, "  - %s: hdr=%s backlight=%s percent=%s sdr=%s percent=%s nits=%.0f\n", Narrow(s.name).c_str(),
-            StateName(s.hdr_state), MethodName(s.backlight.method), percent(s.backlight).c_str(), MethodName(s.sdr.method),
-            percent(s.sdr).c_str(), s.nits);
+        Out(f, "  - %s%s: hdr=%s backlight=%s%s percent=%s sdr=%s%s percent=%s nits=%.0f\n", Narrow(s.name).c_str(),
+            s.primary ? " (primary)" : "", StateName(s.hdr_state), MethodName(s.backlight.method), used(s.backlight),
+            percent(s.backlight).c_str(), MethodName(s.sdr.method), used(s.sdr), percent(s.sdr).c_str(), s.nits);
     }
 }
 
@@ -351,6 +353,24 @@ static lighting::Status DemoStatus(int which)
     return st;
 }
 
+/// Made-up displays for the design previews: the two monitors the lighting previews show,
+/// each in the HDR state given
+static std::vector<brightness::DisplayState> DemoDisplays(hdrctl::State first, hdrctl::State second)
+{
+    auto make = [](const wchar_t* key, const wchar_t* name, bool primary, hdrctl::State hdr, int backlight, int sdr) {
+        brightness::DisplayState s;
+        s.key = key;
+        s.name = name;
+        s.primary = primary;
+        s.hdr_state = hdr;
+        s.backlight = { brightness::Method::DDC, backlight, hdr != hdrctl::State::On };
+        s.sdr = { brightness::Method::SdrWhite, sdr, hdr == hdrctl::State::On };
+        s.nits = hdrctl::kSdrWhiteMinNits + sdr * (hdrctl::kSdrWhiteMaxNits - hdrctl::kSdrWhiteMinNits) / 100.f;
+        return s;
+    };
+    return { make(L"demo-1", L"AW3225QF", true, first, 100, 100), make(L"demo-2", L"AW2725QF", false, second, 80, 55) };
+}
+
 int RenderFlyoutPreviews(const std::wstring& dir)
 {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -364,7 +384,25 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     flyout.OnBrightnessChanged();
     flyout.OnLightingChanged();
     flyout.PreviewScreenSection();
+    // The Display page, on made-up displays: HDR on, then off, then linked with HDR on the primary alone
+    using hdrctl::State;
+    flyout.SetHdrState(State::On, false);
+    flyout.PreviewDisplays(DemoDisplays(State::On, State::On), false);
     bool ok = flyout.RenderPreview((dir + L"\\flyout-display.png").c_str(), 144, true);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-display-light.png").c_str(), 144, false);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-display-100.png").c_str(), 96, true);
+    flyout.PreviewDisplays(DemoDisplays(State::On, State::On), std::nullopt); // (a PC whose Night light can't be read)
+    ok &= flyout.RenderPreview((dir + L"\\flyout-display-no-night-light.png").c_str(), 144, true);
+    flyout.SetHdrState(State::Off, false);
+    flyout.PreviewDisplays(DemoDisplays(State::Off, State::Off), true);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-display-hdr-off.png").c_str(), 144, true);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-display-hdr-off-light.png").c_str(), 144, false);
+    flyout.SetHdrState(State::On, false);
+    flyout.PreviewDisplays(DemoDisplays(State::On, State::Off), false);
+    flyout.SetLinked(true);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-display-linked-mixed.png").c_str(), 144, true);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-display-linked-mixed-light.png").c_str(), 144, false);
+    flyout.SetLinked(false);
     flyout.SetTab(2);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen.png").c_str(), 144, true);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen-light.png").c_str(), 144, false);
@@ -393,6 +431,15 @@ int RenderFlyoutPreviews(const std::wstring& dir)
             ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-" + names[i] + L"-open-dark.png").c_str(), 144, true);
             ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-" + names[i] + L"-open-light.png").c_str(), 144, false);
         }
+    }
+    // OpenRGB has stopped answering: "Restart OpenRGB" in its row above the bottom bar
+    {
+        auto st = DemoStatus(1);
+        st.openrgb_installed = st.openrgb_connected = st.openrgb_unresponsive = st.openrgb_service = true;
+        lighting_engine.SetPreviewStatus(st);
+        flyout.PreviewLightingExpanded(false);
+        flyout.OnLightingChanged();
+        ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-openrgb-restart-dark.png").c_str(), 144, true);
     }
     return ok ? 0 : 1;
 }

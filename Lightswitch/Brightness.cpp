@@ -118,7 +118,9 @@ struct Service::Worker
         std::optional<int> ddc_percent; // Value read during detection
         clock::time_point ddc_last_command;
         /* Some monitors ignore DDC/CI brightness in HDR mode (eg Alienware QD-OLEDs in
-         * "HDR Peak 1000"): writes fail or don't stick. Then only the SDR white level is offered in HDR. */
+         * "HDR Peak 1000"): writes fail or don't stick. Where the backlight is written in HDR at
+         * all (an opt-in setting), such a monitor's backlight is then greyed while HDR is on,
+         * until the next detection. */
         int ddc_hdr_failures = 0;
         bool ddc_hdr_locked = false;
         /* Windows' monitor API has failed on a monitor that answers the same DDC/CI request
@@ -136,8 +138,11 @@ struct Service::Worker
         std::optional<int> percent;     // backlight
         std::optional<int> sdr_percent; // SDR content brightness
         float nits = 0;
+        bool primary = false;
     };
     std::vector<Display> displays;
+    /// Write an external monitor's backlight while HDR is on (copied from the service before each round)
+    bool backlight_in_hdr = false;
     std::vector<PHYSICAL_MONITOR> physical_monitors;
 
     bool com_initialized = false;
@@ -482,7 +487,8 @@ struct Service::Worker
         {
             Worker* self;
             std::map<std::wstring, std::vector<HANDLE>> physical_by_device;
-        } ctx { this, {} };
+            std::wstring primary_device; ///< the GDI name of the primary display
+        } ctx { this, {}, {} };
         EnumDisplayMonitors(
             nullptr, nullptr,
             [](HMONITOR monitor, HDC, LPRECT, LPARAM param) -> BOOL {
@@ -491,6 +497,9 @@ struct Service::Worker
                 mi.cbSize = sizeof(mi);
                 if (!GetMonitorInfoW(monitor, &mi))
                     return TRUE;
+                // Windows' primary display: the one at the desktop's origin
+                if (mi.dwFlags & MONITORINFOF_PRIMARY)
+                    ctx->primary_device = ToUpper(mi.szDevice);
                 DWORD num = 0;
                 if (!GetNumberOfPhysicalMonitorsFromHMONITOR(monitor, &num) || num == 0)
                     return TRUE;
@@ -506,6 +515,8 @@ struct Service::Worker
             },
             reinterpret_cast<LPARAM>(&ctx));
         auto& physical_by_device = ctx.physical_by_device;
+        for (auto& d : displays)
+            d.primary = !ctx.primary_device.empty() && ToUpper(d.info.gdi_device_name) == ctx.primary_device;
 
         for (auto& d : displays) {
             if (d.info.internal)
@@ -564,19 +575,41 @@ struct Service::Worker
         }
     }
 
-    /* With HDR on an external monitor can have two controls at once: its backlight (where it
-     * takes DDC/CI in HDR) and the SDR content brightness. Built-in displays keep the one they
-     * have always had, Windows' own brightness. */
+    /* An external monitor that can do HDR has two controls, whatever the HDR state: its
+     * backlight (DDC/CI) and the SDR content brightness. Which of them does something depends
+     * on the state (Applies). Built-in displays keep the one they have always had, Windows'
+     * own brightness. */
     Method GetMethod(const Display& d, Kind kind) const
     {
-        bool hdr_on = d.info.state == hdrctl::State::On;
         if (kind == Kind::SdrContent)
-            return hdr_on && d.wmi_instance.empty() && !d.sdr_write_failed ? Method::SdrWhite : Method::None;
+            return d.info.state != hdrctl::State::Unavailable && d.wmi_instance.empty() && !d.sdr_write_failed
+                ? Method::SdrWhite
+                : Method::None;
         if (!d.wmi_instance.empty())
             return Method::WMI;
-        if (d.ddc_ok && !(hdr_on && d.ddc_hdr_locked))
+        if (d.ddc_ok)
             return Method::DDC;
         return Method::None;
+    }
+
+    /* SDR content brightness only means something while HDR is on. A monitor's backlight with
+     * HDR on: most monitors ignore it in HDR (they run their panel at full power and map the
+     * picture themselves), so it is only written when the user asked for that, and not on a
+     * monitor that was then seen to ignore it. */
+    bool Applies(const Display& d, Kind kind) const
+    {
+        bool hdr_on = d.info.state == hdrctl::State::On;
+        switch (GetMethod(d, kind)) {
+        case Method::SdrWhite:
+            return hdr_on;
+        case Method::DDC:
+            return !hdr_on || (backlight_in_hdr && !d.ddc_hdr_locked);
+        case Method::WMI:
+            return true;
+        case Method::None:
+            break;
+        }
+        return false;
     }
 
     void ReadAll()
@@ -593,6 +626,14 @@ struct Service::Worker
 
         std::vector<std::pair<std::wstring, int>> wmi_values;
         bool wmi_queried = false;
+
+        /* Each display's own HDR state, read again: one display can be switched (in Windows'
+         * settings, by a game) while the PC as a whole stays "on", which starts no detection */
+        for (const auto& screen : hdrctl::ListScreens()) {
+            for (auto& d : displays)
+                if (d.info.id == screen.id)
+                    d.info.state = screen.state;
+        }
 
         for (auto& d : displays) {
             switch (GetMethod(d, Kind::Backlight)) {
@@ -621,6 +662,7 @@ struct Service::Worker
             case Method::SdrWhite:
                 break;
             }
+            // (with HDR off the level Windows keeps is read where it can be; else the last one stays)
             if (GetMethod(d, Kind::SdrContent) != Method::SdrWhite) {
                 d.sdr_percent.reset();
             } else if (auto nits = hdrctl::ReadSdrWhite(d.info.id)) {
@@ -638,6 +680,8 @@ struct Service::Worker
         for (auto& d : displays) {
             if (d.key != key)
                 continue;
+            if (!Applies(d, kind))
+                return false; // greyed: nothing is written
             bool ok = false;
             switch (GetMethod(d, kind)) {
             case Method::None:
@@ -655,11 +699,11 @@ struct Service::Worker
                     if (stuck) {
                         hdrlog::Write("Brightness: %ls DDC/CI in HDR: wrote %d%%, %s %d%%", d.info.name.c_str(), percent,
                                       ok ? "read back" : "write failed, last", got);
-                        /* Then its backlight slider goes while HDR is on; the SDR content
-                         * brightness beside it stays */
+                        /* Then its backlight slider is greyed while HDR is on (it stays in
+                         * view, with its last value); the SDR content brightness beside it stays */
                         if (++d.ddc_hdr_failures >= 2) {
                             d.ddc_hdr_locked = true;
-                            hdrlog::Write("Brightness: %ls ignores DDC/CI brightness in HDR mode, backlight not shown in HDR",
+                            hdrlog::Write("Brightness: %ls ignores DDC/CI brightness in HDR mode, backlight greyed in HDR",
                                           d.info.name.c_str());
                         }
                         ok = false;
@@ -698,11 +742,14 @@ struct Service::Worker
             s.key = d.key;
             s.name = d.info.name;
             s.internal = d.info.internal;
+            s.primary = d.primary;
             s.hdr_state = d.info.state;
             s.backlight.method = GetMethod(d, Kind::Backlight);
             s.backlight.percent = s.backlight.method != Method::None ? d.percent : std::nullopt;
+            s.backlight.applies = Applies(d, Kind::Backlight);
             s.sdr.method = GetMethod(d, Kind::SdrContent);
             s.sdr.percent = s.sdr.method != Method::None ? d.sdr_percent : std::nullopt;
+            s.sdr.applies = Applies(d, Kind::SdrContent);
             s.nits = d.nits;
             result.push_back(std::move(s));
         }
@@ -744,7 +791,7 @@ void Service::SetBrightness(const std::wstring& key, Kind kind, int percent)
         pending[{ key, kind }] = percent;
         // Optimistically update the state, so readers see the new value right away
         for (auto& s : state) {
-            if (s.key == key && s.Of(kind).method != Method::None)
+            if (s.key == key && s.Of(kind).method != Method::None && s.Of(kind).applies)
                 s.Of(kind).percent = percent;
         }
     }
@@ -758,9 +805,21 @@ void Service::SetBrightnessAll(Kind kind, int percent)
         std::erase_if(pending, [kind](const auto& p) { return p.first.second == kind; });
         pending_all[kind] = percent;
         for (auto& s : state) {
-            if (s.Of(kind).method != Method::None)
+            if (s.Of(kind).method != Method::None && s.Of(kind).applies)
                 s.Of(kind).percent = percent;
         }
+    }
+    cond.notify_all();
+}
+
+void Service::SetBacklightInHdr(bool on)
+{
+    {
+        std::lock_guard lock(mutex);
+        if (backlight_in_hdr == on)
+            return;
+        backlight_in_hdr = on;
+        want_refresh = true; // (the state says what applies: published again)
     }
     cond.notify_all();
 }
@@ -785,7 +844,7 @@ void Service::PublishState(std::vector<DisplayState> new_state)
         for (auto& s : new_state) {
             for (Kind kind : { Kind::Backlight, Kind::SdrContent }) {
                 auto& control = s.Of(kind);
-                if (control.method == Method::None)
+                if (control.method == Method::None || !control.applies)
                     continue;
                 if (auto it = pending.find({ s.key, kind }); it != pending.end())
                     control.percent = it->second;
@@ -834,6 +893,7 @@ void Service::ThreadFunc()
         pending.clear();
         auto set_all = std::move(pending_all);
         pending_all.clear();
+        worker->backlight_in_hdr = backlight_in_hdr;
         lock.unlock();
 
         if (redetect) {

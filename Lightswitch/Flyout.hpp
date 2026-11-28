@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,12 @@ public:
         std::function<void()> open_screen_stats;
         /// Esc closed the flyout: give the keyboard focus back to the notification area
         std::function<void()> return_focus;
+        /// The Display page's "Link displays" switch: link or unlink (the setting, then SetLinked)
+        std::function<void()> toggle_link_displays;
+        /// The Display page's "Redetect": look for displays again
+        std::function<void()> redetect_displays;
+        /// The bottom bar's monitor button: Windows' display settings (the flyout hides first)
+        std::function<void()> open_display_settings;
     };
 
     Flyout(brightness::Service& service, lighting::Engine* lighting, Callbacks callbacks);
@@ -67,6 +74,9 @@ public:
     void PreviewLightingExpanded(bool expanded);
     /// Design aid: show the Screen tab with a sample state, whatever the engine says
     void PreviewScreenSection();
+    /// Design aid: these displays instead of the brightness service's, and Night light as given
+    /// (nothing: not supported on this PC)
+    void PreviewDisplays(std::vector<brightness::DisplayState> displays, std::optional<bool> night_light);
     /// 0 = displays page, 1 = lighting page, 2 = Universal Screen page (only while there is one)
     void SetTab(int tab);
     int GetTab() const;
