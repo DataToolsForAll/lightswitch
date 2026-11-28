@@ -33,8 +33,10 @@ The first public release.
     in steps between; it reads the card's temperature (NVIDIA or Radeon) every two seconds,
     only while a look uses it, and shows the first colour when there is no reading.
   - A colour can be set for everything, for a group or for one zone. The colour editor has ten
-    base colours, ten slots for colours of your own (the same in every editor: click an empty
-    slot to save the current colour, right-click to replace or remove), a colour bar, and a
+    base colours; under them a second row, the same in every editor, that shows ten slots for
+    colours of your own (click an empty slot to save the current colour; a middle click
+    replaces or empties a slot, a right-click has a menu) or one of eight ready-made palettes
+    (Pastel, Neon, Gothic, Sunset, Ocean, Forest, Ice, White tones); a colour bar; and a
     saturation slider from white to the full colour. For the two-colour effects it has a First
     colour / Second colour choice.
   - Devices that cannot be set LED by LED offer their own built-in modes instead.
@@ -68,7 +70,8 @@ The first public release.
 - **Lian Li Universal Screen**, on its own Screen tab in the flyout: a picture, a GIF or a live
   stats page on its LCD, its rotation and its backlight. The stats page can show any of clock,
   CPU, graphics card, memory and network, in your order, in °C or °F, with a 12- or 24-hour
-  clock and an optional accent colour. **Reconnect** restarts the screen's USB connection when
+  clock and an optional accent colour; each tile is named after the PC's own part (processor,
+  graphics card, memory, network adapter). **Reconnect** restarts the screen's USB connection when
   its picture has frozen, as unplugging its cable does (Windows asks for administrator rights).
 - **Hotkeys** for lighting on or off, HDR on or off, next and previous scene, and lighting
   brighter or dimmer. None is set at first; each needs Ctrl or Alt (F13 to F24 also work

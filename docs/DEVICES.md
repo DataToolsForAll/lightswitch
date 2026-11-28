@@ -125,7 +125,8 @@ were checked against OpenRGB 0.9 to 1.1.
   reads **Start OpenRGB** when there is no OpenRGB service and no copy that Lightswitch
   started. A restart says how far it has got: closing OpenRGB, closed and starting again,
   starting, back and looking for its devices, "Initializing" with the number found so far,
-  then "Restart complete" once that number has stood still for eight seconds (shown for ten),
+  then "Restart complete" once OpenRGB has as many devices as before the restart and that
+  number has stood still for three seconds (twenty when there are fewer; shown for ten),
   or that OpenRGB did not come back after two minutes. Restarting the OpenRGB
   service asks for administrator rights each time.
 

@@ -122,15 +122,19 @@ SDK), and **Rescan**, **Restart OpenRGB**, **Open the log** and **Run the self-t
 
 If OpenRGB stops answering, a **Restart OpenRGB** button also appears at the bottom of the
 flyout. A restart says how far it is: closing, starting again, "Initializing" with the number
-of devices found so far, and "Restart complete" once that number has stopped changing (the
-message stays for ten seconds), or that OpenRGB did not come back.
+of devices found so far, and "Restart complete" once OpenRGB has as many devices as before
+the restart (the message stays for ten seconds), or that OpenRGB did not come back.
 
 ### The colour editor
 
 - **Ten base colours** in a row. A click on one makes it the colour, at full saturation.
-- **Ten slots for colours of your own**, the same in every colour editor. Click an empty slot
-  to save the current colour; click a saved one to use it; right-click a slot to replace or
-  remove it. A group's or a zone's editor shows this row only once a colour is saved.
+- **A second row**, the same in every colour editor, with a name and two arrows above it. It
+  shows **My colours**, ten slots for colours of your own, or one of eight ready-made
+  palettes: Pastel, Neon, Gothic, Sunset, Ocean, Forest, Ice and White tones (from
+  candlelight to daylight). The arrows go from one to the next.
+- **My colours:** click an empty slot to save the current colour; click a saved one to use
+  it. A middle click on a slot puts the current colour there, or empties the slot when it
+  already holds that colour. A right-click opens a menu with the same two choices.
 - **A colour bar** for any colour, and **a saturation slider** that takes it from white to the
   full colour.
 - **The effects**, in two rows of three: Static, Breathe, Cycle, Rainbow, Gradient, Heat. When
