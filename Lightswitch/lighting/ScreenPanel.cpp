@@ -575,6 +575,13 @@ struct AfterburnerReader
         return std::isnan(v) || v <= 0.f ? -1 : int(std::lround(v));
     }
 
+    /// The graphics card's fan, turns a minute (for cards whose driver library has no reading)
+    int GpuFanRpm()
+    {
+        float v = Value("Fan tachometer");
+        return std::isnan(v) || v < 0.f || v > 20000.f ? -1 : int(std::lround(v));
+    }
+
     /// The fastest core right now ("CPU1 clock" ... "CPU64 clock")
     int CpuMaxClockMhz()
     {
@@ -1259,6 +1266,10 @@ struct Panel::Impl
     bool stats_logged = false;
     bool stats_failed_logged = false;
     float net_scale_down = 1e5f, net_scale_up = 1e5f; // the graph halves' full scale: follows the peak up at once, down slowly
+    // Load of the last minute in percent, one sample a second, newest last (the faint graph in each tile)
+    std::vector<float> cpu_hist, gpu_hist, ram_hist;
+    uint64_t hist_tick = 0;
+    bool demo_history = false;      // rendering to a file: a made-up minute that ends at the real reading
     bool graphics_logged = false;
     std::wstring dump_path;
     Com<IDWriteTextFormat> fmt_time, fmt_date, fmt_label, fmt_value, fmt_caption, fmt_line, fmt_small, fmt_label_left, fmt_name_right, fmt_tiny_right;
@@ -1532,7 +1543,8 @@ struct Panel::Impl
     /// Draw a filled curve of up to 60 samples (newest right) scaled to `peak`
     /// A smoothed, filled traffic curve growing from one edge of its box: upward from the bottom,
     /// or hanging down from the top (the upload half of the mirrored graph)
-    void Area(ID2D1RenderTarget* rt, const std::vector<float>& hist, float peak, D2D1_RECT_F box, D2D1_COLOR_F color, bool downward)
+    void Area(ID2D1RenderTarget* rt, const std::vector<float>& hist, float peak, D2D1_RECT_F box, D2D1_COLOR_F color, bool downward,
+              float alpha_far = 0.55f, float alpha_base = 0.06f, float alpha_line = 1.f, float line_width = 2.f)
     {
         if (hist.size() < 2)
             return;
@@ -1570,11 +1582,11 @@ struct Panel::Impl
         trace(sink.p);
         sink->EndFigure(D2D1_FIGURE_END_OPEN);
         sink->Close();
-        // Fade from the curve to the base line
+        // Fade from the box's far edge to the base line
         Com<ID2D1GradientStopCollection> stops;
         D2D1_COLOR_F strong = color, faint = color;
-        strong.a = 0.55f;
-        faint.a = 0.06f;
+        strong.a = alpha_far;
+        faint.a = alpha_base;
         D2D1_GRADIENT_STOP gs[2] = { { 0.f, strong }, { 1.f, faint } };
         Com<ID2D1LinearGradientBrush> gradient;
         if (SUCCEEDED(rt->CreateGradientStopCollection(gs, 2, &stops))) {
@@ -1582,9 +1594,11 @@ struct Panel::Impl
             rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(from, to), stops.p, &gradient);
         }
         Com<ID2D1SolidColorBrush> brush;
-        rt->CreateSolidColorBrush(color, &brush);
+        D2D1_COLOR_F line_color = color;
+        line_color.a = alpha_line;
+        rt->CreateSolidColorBrush(line_color, &brush);
         rt->FillGeometry(fill.p, gradient ? static_cast<ID2D1Brush*>(gradient.p) : brush.p);
-        rt->DrawGeometry(line.p, brush.p, 2.f);
+        rt->DrawGeometry(line.p, brush.p, line_width);
     }
 
     void Curve(ID2D1RenderTarget* rt, const std::vector<float>& hist, float peak, D2D1_RECT_F area, D2D1_COLOR_F color,
@@ -1669,6 +1683,47 @@ struct Panel::Impl
             cpu_temp = external.CpuTemperature();
         if (gpu.temperature < 0)
             gpu.temperature = external.GpuTemperature();
+        // Fans: the card's from its driver, else from Afterburner or a monitoring program. The
+        // CPU's sits on the mainboard's sensor chip, which only a monitoring program reads.
+        if (gpu.fan_rpm < 0)
+            gpu.fan_rpm = afterburner.GpuFanRpm();
+        if (gpu.fan_rpm < 0)
+            gpu.fan_rpm = external.GpuFanRpm();
+        int cpu_fan = external.CpuFanRpm();
+        if (demo_history) {
+            auto made_up = [](std::vector<float>& h, int now, float bump, float where, float width) {
+                h.clear();
+                for (int i = 0; i < 60 && now >= 0; i++) {
+                    float t = i / 59.f;
+                    float v = float(now) + bump * std::exp(-std::pow((t - where) / width, 2.f)) + 1.5f * std::sin(i * 1.3f) * std::sin(i * 0.41f);
+                    h.push_back(i == 59 ? float(now) : std::clamp(v, 0.f, 100.f));
+                }
+            };
+            made_up(cpu_hist, cpu.percent, 55.f, 0.45f, 0.10f);
+            made_up(gpu_hist, gpu.utilization, 70.f, 0.55f, 0.16f);
+            made_up(ram_hist, ram_pct, 5.f, 0.3f, 0.2f);
+        } else {
+            // A gap (the page was off for a while) starts the minute anew
+            uint64_t tick = GetTickCount64();
+            if (tick - hist_tick > 5000) {
+                cpu_hist.clear();
+                gpu_hist.clear();
+                ram_hist.clear();
+            }
+            hist_tick = tick;
+            auto sample = [](std::vector<float>& h, int v) {
+                if (v < 0) {
+                    h.clear();
+                    return;
+                }
+                h.push_back(float(v));
+                if (h.size() > 60)
+                    h.erase(h.begin());
+            };
+            sample(cpu_hist, cpu.percent);
+            sample(gpu_hist, gpu.utilization);
+            sample(ram_hist, ram_pct);
+        }
         // The modules' name and speed: once, on a thread of its own (WMI can take a while; the
         // thread holds the RamInfo it fills, so it may outlive this page)
         if (!ram_queried && hardware && lcd && lcd->HasScreen()) {
@@ -1708,7 +1763,6 @@ struct Panel::Impl
         wchar_t date_text[100] = {};
         swprintf(date_text, 100, L"%ls%ls%ls", day_text, day_text[0] && short_date[0] ? L" " : L"", short_date);
 
-        auto pct = [](int v) { return v < 0 ? std::wstring(L"--") : std::to_wstring(v) + L"%"; };
         // Temperatures arrive in \u00B0C (below zero: no reading); the page shows the bare degree sign
         bool fahrenheit = options.fahrenheit;
         auto deg = [fahrenheit](int v) {
@@ -1738,12 +1792,18 @@ struct Panel::Impl
         {
             const wchar_t* label;
             std::wstring name;              // right of the label
-            std::vector<Cell> row1, row2;   // big numbers with captions
+            std::vector<Cell> row1, row2;   // the network rates; the clocks with their captions
             int percent;                    // bar fill, -1 none
             std::wstring usage;             // text under the bar
             D2D1_COLOR_F color;
             bool graph = false;
             std::vector<int> bars;          // one small bar per entry instead of the single bar
+            // The two gauges: load in percent and temperature in \u00B0C (-1: no reading), and the
+            // temperatures up to which the part is calm, at which it is warm (amber) and hot (red)
+            int load = -1, temp = -1;
+            float calm = 0, warm = 0, hot = 0;
+            int fan = -1;                   // turns a minute, -1 none
+            const std::vector<float>* history = nullptr; // the last minute of load
         };
         std::vector<int> thread_bars;
         for (const auto& pr : cpu.procs)
@@ -1775,13 +1835,13 @@ struct Panel::Impl
         if (cpu_max_mhz >= 0)
             cpu_row2.push_back({ ghz(cpu_max_mhz), L"Max" });
         std::vector<Tile> tiles = {
-            { L"CPU", cpu_name, { { pct(cpu.percent), L"Load" }, { deg(cpu_temp), L"Temp" } }, cpu_row2, cpu.percent, cpu_usage,
-              D2D1::ColorF(1.0f, 0.62f, 0.3f), false, thread_bars },
-            { L"GPU", gpu_name, { { pct(gpu.utilization), L"Load" }, { deg(gpu.temperature), L"Temp" } },
+            { L"CPU", cpu_name, {}, cpu_row2, cpu.percent, cpu_usage, D2D1::ColorF(1.0f, 0.62f, 0.3f), false, thread_bars,
+              cpu.percent, cpu_temp, 68.f, 75.f, 90.f, cpu_fan, &cpu_hist },
+            { L"GPU", gpu_name, {},
               { { ghz(gpu.core_mhz), L"Core" }, { gpu.memory_is_data_rate ? gbps(gpu.memory_mhz) : mhz(gpu.memory_mhz), L"Memory" } }, vram_pct, vram_usage,
-              D2D1::ColorF(0.45f, 0.88f, 0.52f) },
-            { L"RAM", ram_name, { { pct(ram_pct), L"Load" }, { deg(ram_temp), L"Temp" } }, { { mts(ram_clock), L"Speed" } }, ram_pct,
-              ram_usage, D2D1::ColorF(0.33f, 0.64f, 1.0f) },
+              D2D1::ColorF(0.45f, 0.88f, 0.52f), false, {}, gpu.utilization, gpu.temperature, 65.f, 72.f, 86.f, gpu.fan_rpm, &gpu_hist },
+            { L"RAM", ram_name, {}, { { mts(ram_clock), L"Speed" } }, ram_pct, ram_usage, D2D1::ColorF(0.33f, 0.64f, 1.0f), false, {},
+              ram_pct, ram_temp, 45.f, 52.f, 62.f, -1, &ram_hist },
             { L"NET", net_name, { { NetMeter::Rate(net.up_bps), L"Up" }, { NetMeter::Rate(net.down_bps), L"Down" } }, {},
               -1, L"", D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
         };
@@ -1832,8 +1892,8 @@ struct Panel::Impl
         rt->CreateSolidColorBrush(on_picture ? D2D1::ColorF(0.34f, 0.34f, 0.34f, 0.55f) : D2D1::ColorF(0.245f, 0.245f, 0.245f), &track);
         rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &accent);
 
-        enum Kind { KindTime, KindDate, KindLabel, KindName, KindBig, KindCaption, KindClock, KindClockCaption, KindRate,
-                    KindUsage, KindRateLabel, KindCount };
+        enum Kind { KindTime, KindDate, KindLabel, KindName, KindGauge, KindCaption, KindClock, KindClockCaption, KindRate,
+                    KindUsage, KindRateLabel, KindFan, KindCount };
         struct Style { float size; DWRITE_FONT_WEIGHT weight; DWRITE_TEXT_ALIGNMENT align; const wchar_t* family; };
         const wchar_t* text_face = L"Segoe UI";
         const wchar_t* number_face = L"Bahnschrift"; // used semi-condensed: narrow digits, larger numbers in the same width
@@ -1842,13 +1902,14 @@ struct Panel::Impl
             { 42.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // date
             { 30.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, text_face },   // label
             { 30.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, text_face },     // name (the label's size)
-            { 78.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // big numbers
-            { 24.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // their captions
+            { 78.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // the numbers in the gauges
+            { 24.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // their words
             { 56.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // clocks (number; the unit is the qualifier)
             { 22.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // clock captions
-            { 78.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, number_face }, // network rates: the big-number size, as far as they fit
+            { 72.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, number_face }, // network rates, as far as they fit
             { 29.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // usage lines
             { 24.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, text_face },     // "Up" / "Down" beside the rates
+            { 22.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // the fan under a temperature
         };
         D2D1_COLOR_F col_white = D2D1::ColorF(0.96f, 0.96f, 0.96f);
         D2D1_COLOR_F col_dim = on_picture ? D2D1::ColorF(0.76f, 0.76f, 0.76f) : D2D1::ColorF(0.57f, 0.57f, 0.57f);
@@ -1873,6 +1934,42 @@ struct Panel::Impl
             return &items.back();
         };
         int baseline_links = 0;
+
+        // A part of a ring: from the lower left, clockwise, `sweep` degrees (270 is the whole gauge)
+        Com<ID2D1StrokeStyle> round_ends;
+        gfx.d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND), nullptr, 0,
+                                   &round_ends);
+        auto arc = [&](float cx, float cy, float r, float sweep, ID2D1Brush* with, float width) {
+            const float to_rad = 3.14159265f / 180.f;
+            float a0 = 135.f * to_rad, a1 = (135.f + sweep) * to_rad;
+            Com<ID2D1PathGeometry> path;
+            Com<ID2D1GeometrySink> sink;
+            if (FAILED(gfx.d2d->CreatePathGeometry(&path)) || FAILED(path->Open(&sink)))
+                return;
+            sink->BeginFigure(D2D1::Point2F(cx + r * std::cos(a0), cy + r * std::sin(a0)), D2D1_FIGURE_BEGIN_HOLLOW);
+            sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(cx + r * std::cos(a1), cy + r * std::sin(a1)), D2D1::SizeF(r, r), 0.f,
+                                          D2D1_SWEEP_DIRECTION_CLOCKWISE, sweep > 180.f ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            sink->Close();
+            rt->DrawGeometry(path.p, with, width, round_ends.p);
+        };
+        // A part that gets hot shows it: its own colour while calm, amber when warm, red when hot
+        auto blend = [](D2D1_COLOR_F a, D2D1_COLOR_F b, float f) -> D2D1_COLOR_F {
+            f = std::clamp(f, 0.f, 1.f);
+            return D2D1::ColorF(a.r + (b.r - a.r) * f, a.g + (b.g - a.g) * f, a.b + (b.b - a.b) * f);
+        };
+        auto heat = [&](D2D1_COLOR_F own, int degrees, float calm, float warm, float hot) -> D2D1_COLOR_F {
+            const D2D1_COLOR_F amber = D2D1::ColorF(1.0f, 0.76f, 0.16f), red = D2D1::ColorF(1.0f, 0.2f, 0.2f);
+            if (degrees < 0 || float(degrees) <= calm)
+                return own;
+            if (float(degrees) < warm) {
+                // (kept as bright as its ends: halfway from blue to amber is otherwise a dull grey)
+                D2D1_COLOR_F c = blend(own, amber, (float(degrees) - calm) / (warm - calm));
+                float top = std::max({ c.r, c.g, c.b, 0.01f });
+                return D2D1::ColorF(c.r / top, c.g / top, c.b / top);
+            }
+            return blend(amber, red, (float(degrees) - warm) / (hot - warm));
+        };
 
         /* Layout, from the chosen parts in their order. Horizontal: one row, the clock a column of
          * 26 % of the width, the tiles sharing the rest. Vertical: the clock a band of 22 % of the
@@ -1975,14 +2072,41 @@ struct Panel::Impl
             float tw = pl.w;
             D2D1_ROUNDED_RECT rr = { D2D1::RectF(x0, y0, x0 + tw, y0 + th), 18.f, 18.f };
             rt->FillRoundedRectangle(rr, card.p);
+            // The last minute of load, faint, behind everything in the tile: the card fills from
+            // its bottom edge up to the load (the label line is 100 %)
+            if (t.history && t.history->size() >= 2) {
+                Com<ID2D1RoundedRectangleGeometry> shape;
+                Com<ID2D1Layer> layer;
+                if (SUCCEEDED(gfx.d2d->CreateRoundedRectangleGeometry(rr, &shape)) && SUCCEEDED(rt->CreateLayer(&layer))) {
+                    rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), shape.p), layer.p);
+                    Area(rt.p, *t.history, 100.f, D2D1::RectF(x0, y0 + th * 0.14f, x0 + tw, y0 + th), t.color, false, 0.05f, 0.22f, 0.42f,
+                         1.5f);
+                    rt->PopLayer();
+                }
+            }
+            // A glow in the tile's colour from the top edge, and the edge itself lit there
+            auto fading = [&](float alpha, float depth, Com<ID2D1LinearGradientBrush>& brush) {
+                D2D1_COLOR_F from = t.color, to = t.color;
+                from.a = alpha;
+                to.a = 0.f;
+                D2D1_GRADIENT_STOP gs[2] = { { 0.f, from }, { 1.f, to } };
+                Com<ID2D1GradientStopCollection> stops;
+                return SUCCEEDED(rt->CreateGradientStopCollection(gs, 2, &stops))
+                    && SUCCEEDED(rt->CreateLinearGradientBrush(
+                        D2D1::LinearGradientBrushProperties(D2D1::Point2F(x0, y0), D2D1::Point2F(x0, y0 + depth)), stops.p, &brush));
+            };
+            Com<ID2D1LinearGradientBrush> glow, lit;
+            if (fading(0.26f, std::min(th * 0.22f, 110.f), glow))
+                rt->FillRoundedRectangle(rr, glow.p);
             rt->DrawRoundedRectangle(rr, edge.p, 1.5f);
+            if (fading(0.95f, 30.f, lit))
+                rt->DrawRoundedRectangle(rr, lit.p, 2.f);
             accent->SetColor(t.color);
             float pad = std::max(14.f, tw * 0.06f);
             float lx = x0 + pad, rx = x0 + tw - pad;
             auto band = [&](float a, float b2) { return D2D1::RectF(lx, y0 + th * a, rx, y0 + th * b2); };
-            // Label line: accent mark, label, the part's name on the right
+            // Label line: the label in the tile's colour, the part's name on the right
             D2D1_RECT_F label = band(0.045f, 0.135f);
-            rt->FillRoundedRectangle({ D2D1::RectF(lx, label.top + (label.bottom - label.top) * 0.2f, lx + 6, label.bottom - (label.bottom - label.top) * 0.2f), 3, 3 }, accent.p);
             float label_w = 0;
             {
                 Com<IDWriteTextLayout> layout;
@@ -1992,8 +2116,8 @@ struct Panel::Impl
                     label_w = mt.width;
                 }
             }
-            add(KindLabel, t.label, D2D1::RectF(lx + 16, label.top, rx, label.bottom), col_dim);
-            add(KindName, t.name, D2D1::RectF(lx + 16 + label_w + 14, label.top, rx, label.bottom), col_white);
+            add(KindLabel, t.label, D2D1::RectF(lx, label.top, rx, label.bottom), t.color);
+            add(KindName, t.name, D2D1::RectF(lx + label_w + 14, label.top, rx, label.bottom), col_white);
             // A row of numbers with captions, evenly spaced
             // A row of values, evenly spaced. With a caption band, each cell's word goes beneath
             // its value; without one, it follows the value on the same line as a qualifier.
@@ -2069,9 +2193,53 @@ struct Panel::Impl
                 }
                 continue;
             }
-            row(t.row1, KindBig, 0.15f, 0.375f, 0.44f);
-            // Clocks like the big numbers: number large, unit as the qualifier, word beneath
-            row(t.row2, KindClock, 0.465f, 0.59f, 0.66f, nullptr, true);
+            // Load and temperature as gauges: a ring open at the bottom, the number inside it and
+            // its word in the opening. Where the fan that cools the part is known, its speed
+            // stands there in place of "Temp" (the degree sign says what the number is).
+            {
+                float top = y0 + th * 0.15f, bottom = y0 + th * 0.475f, colw = (rx - lx) / 2;
+                float d = std::min(colw - 8.f, bottom - top), R = d / 2, stroke = d * 0.085f, r = R - stroke / 2;
+                float cy = (top + bottom) / 2;
+                for (int g = 0; g < 2; g++) {
+                    bool temperature = g == 1;
+                    float cx = lx + colw * (float(g) + 0.5f);
+                    int reading = temperature ? t.temp : t.load;
+                    D2D1_COLOR_F color = temperature ? heat(t.color, t.temp, t.calm, t.warm, t.hot) : t.color;
+                    // Load fills the ring at 100 %; a temperature from 20\u00B0 to a little past hot
+                    float part = temperature ? (float(reading) - 20.f) / (t.hot + 8.f - 20.f) : float(reading) / 100.f;
+                    float sweep = std::max(1.f, 270.f * std::clamp(part, 0.f, 1.f));
+                    arc(cx, cy, r, 270.f, track.p, stroke);
+                    if (reading >= 0) {
+                        // (the glow around the ring grows with the heat)
+                        float hotness = temperature ? std::clamp((float(reading) - t.warm) / (t.hot - t.warm), 0.f, 1.f) : 0.f;
+                        D2D1_COLOR_F halo = color;
+                        halo.a = 0.20f + 0.22f * hotness;
+                        accent->SetColor(halo);
+                        arc(cx, cy, r, sweep, accent.p, stroke * 2.1f);
+                        accent->SetColor(color);
+                        arc(cx, cy, r, sweep, accent.p, stroke);
+                    }
+                    float nw = d * 0.66f, nh = d * 0.64f, ny = cy - R * 0.08f;
+                    D2D1_RECT_F number = D2D1::RectF(cx - nw / 2, ny - nh / 2, cx + nw / 2, ny + nh / 2);
+                    if (reading < 0)
+                        add(KindGauge, L"--", number, col_dim);
+                    else if (temperature)
+                        add(KindGauge, deg(reading), number, color);
+                    else
+                        add(KindGauge, std::to_wstring(reading), number, color, L"%", color);
+                    float wy = cy + R * 0.83f, wh = R * 0.48f;
+                    if (temperature && t.fan >= 0) {
+                        std::wstring turns = std::to_wstring(t.fan);
+                        if (auto* it = add(KindFan, turns + L" RPM", D2D1::RectF(cx - d * 0.37f, wy - wh / 2, cx + d * 0.37f, wy + wh / 2), col_dim))
+                            it->spans.push_back({ 0, UINT32(turns.size()), col_white });
+                    } else {
+                        add(KindCaption, temperature ? L"Temp" : L"Load", D2D1::RectF(cx - d * 0.31f, wy - wh / 2, cx + d * 0.31f, wy + wh / 2), col_dim);
+                    }
+                }
+                accent->SetColor(t.color);
+            }
+            // Clocks: number large, unit as the qualifier, word beneath
+            row(t.row2, KindClock, 0.49f, 0.60f, 0.665f, nullptr, true);
             // Usage: one bar per thread for the CPU, otherwise a single bar; text beneath
             // The usage band is the same for every tile: the CPU fills it with one bar per thread,
             // the others with a single bar of the same height
@@ -2117,12 +2285,14 @@ struct Panel::Impl
             f->SetTextAlignment(styles[it.kind].align);
             f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            std::wstring text = it.qualifier.empty() ? it.text : it.text + L" " + it.qualifier;
+            // (a gauge's "%" sits against its number; a unit follows after a space)
+            bool tight = it.kind == KindGauge;
+            std::wstring text = it.qualifier.empty() ? it.text : it.text + (tight ? L"" : L" ") + it.qualifier;
             if (FAILED(gfx.dwrite->CreateTextLayout(text.c_str(), UINT32(text.size()), f.p, maxw, maxh, &layout)))
                 return false;
             if (!it.qualifier.empty()) {
-                DWRITE_TEXT_RANGE range = { UINT32(it.text.size() + 1), UINT32(it.qualifier.size()) };
-                layout->SetFontSize(std::max(12.f, std::floor(size * 0.42f)), range);
+                DWRITE_TEXT_RANGE range = { UINT32(it.text.size() + (tight ? 0 : 1)), UINT32(it.qualifier.size()) };
+                layout->SetFontSize(std::max(12.f, std::floor(size * (tight ? 0.5f : 0.42f))), range);
                 layout->SetFontWeight(DWRITE_FONT_WEIGHT_NORMAL, range);
                 layout->SetFontFamilyName(text_face, range);
                 layout->SetFontStretch(DWRITE_FONT_STRETCH_NORMAL, range);
@@ -2151,14 +2321,14 @@ struct Panel::Impl
                     c = L'8';
             return s;
         };
-        auto steady = [](Kind k) { return k == KindBig || k == KindRate; };
+        auto steady = [](Kind k) { return k == KindGauge || k == KindRate; };
         auto usual = [&](const Item& it) {
             Item w = it;
             switch (it.kind) {
-            case KindBig: // a load or a temperature: two digits and its sign
-                w.text = L"88" + (it.text.empty() || it.text == L"--" || (it.text.back() >= L'0' && it.text.back() <= L'9')
-                                      ? std::wstring(L"%")
-                                      : std::wstring(1, it.text.back()));
+            case KindGauge: // a load (its "%" is the qualifier) or a temperature: two digits
+                w.text = !it.text.empty() && it.text.back() == L'\u00B0' ? L"88\u00B0" : L"88";
+                if (it.qualifier.empty() && w.text.size() == 2)
+                    w.qualifier = L"%"; // (no reading: measured like a load)
                 break;
             case KindRate: // "↓ 11" with "Mb/s" after it
                 w.text = it.text.substr(0, std::min<size_t>(2, it.text.size())) + L"88";
@@ -2179,9 +2349,6 @@ struct Panel::Impl
             if (scale < 1.f)
                 sizes[it.kind] = std::min(sizes[it.kind], std::max(11.f, std::floor(styles[it.kind].size * scale)));
         }
-        // Network speeds aim at the big-number size but fit their own cell: a wide "174 kb/s"
-        // must never shrink the load and temperature numbers of the other tiles
-        sizes[KindRate] = std::min(sizes[KindRate], sizes[KindBig]);
         // The part's name is as large as the tile's title: the two share a size
         sizes[KindLabel] = sizes[KindName] = std::min(sizes[KindLabel], sizes[KindName]);
         step("text laid out");
@@ -2205,7 +2372,7 @@ struct Panel::Impl
                 }
             };
             if (!it.qualifier.empty())
-                colour_range(UINT32(it.text.size() + 1), UINT32(it.qualifier.size()), it.qualifier_color);
+                colour_range(UINT32(it.text.size() + (it.kind == KindGauge ? 0 : 1)), UINT32(it.qualifier.size()), it.qualifier_color);
             for (const Span& s : it.spans)
                 colour_range(s.start, s.length, s.color);
             D2D1_POINT_2F at = D2D1::Point2F(it.rect.left, it.rect.top);
@@ -2263,6 +2430,7 @@ bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const Stat
     impl.cpu.Tick();
     impl.net.Tick();
     Sleep(1200); // the meters need two samples
+    impl.demo_history = true;
     // A made-up minute of traffic: a download burst, steady upload, some idle noise
     impl.net.down_hist.clear();
     impl.net.up_hist.clear();

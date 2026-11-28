@@ -179,6 +179,7 @@ None of this needs administrator rights.
 | **Add a file…** (in HDR for programs) | When you pick a file | Only its file name is kept. The file is not opened |
 | **Lights out when locked or asleep** | While Lightswitch runs | Windows' notifications for this session's lock and unlock (`WTSRegisterSessionNotification`), for the displays' power state (`GUID_CONSOLE_DISPLAY_STATE`), and for sleep and resume. With the setting off, they change nothing |
 | **Heat** (a lighting effect) | Every two seconds, only while a look uses the effect | The graphics card's temperature, through the same vendor library calls as the stats page: NVIDIA's `nvapi64.dll` or AMD's `atiadlxx.dll`, both part of the graphics driver and loaded from System32 only |
+| **Stats page** (Universal Screen) | Once a second, only while the screen shows it | Load, memory and network traffic from Windows. The graphics card's load, temperature, clocks and fan speed from its driver's library (`nvapi64.dll` or `atiadlxx.dll`, System32 only). The CPU's temperature and clock, and a graphics card's fan the driver does not report, from MSI Afterburner's shared memory when Afterburner is running. Temperatures and fan speeds from LibreHardwareMonitor or Open Hardware Monitor (their WMI providers) when one of them is running. All of it is read only; nothing is set, and no fan is controlled |
 | **Scenes by time** | Once a minute, only while there are times set | The local time |
 
 ## What it writes, and where

@@ -71,6 +71,7 @@ enum
     PMLOG_CLK_GFXCLK = 1,
     PMLOG_CLK_MEMCLK = 2,
     PMLOG_TEMPERATURE_EDGE = 8,
+    PMLOG_FAN_RPM = 14,
     PMLOG_INFO_ACTIVITY_GFX = 19,
 };
 
@@ -174,6 +175,11 @@ bool GetGpuStats(nvddc::GpuStats& out)
             if (log->data[PMLOG_CLK_MEMCLK].supported) {
                 out.memory_mhz = log->data[PMLOG_CLK_MEMCLK].value;
                 out.memory_is_data_rate = false;
+                any = true;
+            }
+            if (log->data[PMLOG_FAN_RPM].supported && log->data[PMLOG_FAN_RPM].value >= 0
+                && log->data[PMLOG_FAN_RPM].value < 20000) {
+                out.fan_rpm = log->data[PMLOG_FAN_RPM].value;
                 any = true;
             }
             if (log->data[PMLOG_INFO_ACTIVITY_GFX].supported) {

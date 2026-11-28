@@ -161,6 +161,15 @@ choose what the stats page shows and in what order, °C or °F, the clock and th
 **Rotation**; and **Backlight**. On the Lighting page, the screen's LCD row has only its
 switch.
 
+On the stats page, the CPU, graphics card and memory tiles show load and temperature as
+ring gauges. A temperature's ring and number keep the tile's colour while the part is
+calm, turn amber when it is warm and red when it is hot. Behind each of these tiles runs a
+faint graph of its load over the last minute: the tile fills from its bottom edge, and is
+full at 100 %. Under a temperature stands the speed of the fan that cools the part, where
+it can be read: the graphics card's comes from its driver; the CPU's fan sits on the
+mainboard, which Windows does not read, so it shows only while LibreHardwareMonitor or
+Open Hardware Monitor is running. Without a reading, the word "Temp" stands there.
+
 If the screen's picture freezes, or the screen is not found, press **Reconnect**: it restarts
 the screen's USB connection, like unplugging its cable and plugging it in again. Windows asks
 for administrator rights for that.

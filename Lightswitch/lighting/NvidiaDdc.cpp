@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
 
 namespace nvddc {
@@ -79,6 +80,8 @@ struct Api
     NvStatus (*memory_info)(NvHandle, void*) = nullptr;
     NvStatus (*full_name)(NvHandle, char*) = nullptr;
     NvStatus (*clocks)(NvHandle, void*) = nullptr;
+    NvStatus (*fan_status)(NvHandle, void*) = nullptr;
+    NvStatus (*tach)(NvHandle, uint32_t*) = nullptr;
 };
 
 struct ClockFrequencies // NV_GPU_CLOCK_FREQUENCIES_V2
@@ -125,6 +128,22 @@ struct MemoryInfo // NV_DISPLAY_DRIVER_MEMORY_INFO_V2, kilobytes
 };
 static_assert(sizeof(MemoryInfo) == 24, "NV_DISPLAY_DRIVER_MEMORY_INFO_V2 layout");
 
+/* The fans of a card, as the driver's own control panel reads them. Not in NVIDIA's public
+ * headers; the layout is the one the open monitoring programs use (LibreHardwareMonitor's
+ * NvFanCoolersStatus). Cards before the RTX 20 series answer the older tachometer call. */
+struct FanCoolersStatus
+{
+    uint32_t version;
+    uint32_t count;
+    uint64_t reserved[4];
+    struct
+    {
+        uint32_t id, rpm, min_level, max_level, level;
+        uint32_t reserved[8];
+    } item[32];
+};
+static_assert(sizeof(FanCoolersStatus) == 1704, "fan coolers status layout");
+
 std::mutex api_mutex;
 Api api;
 
@@ -160,6 +179,8 @@ bool Init()
     Load(api.memory_info, 0x07F9B368);   // NvAPI_GPU_GetMemoryInfo
     Load(api.full_name, 0xCEEE8E9F);     // NvAPI_GPU_GetFullName
     Load(api.clocks, 0xDCB616C3);        // NvAPI_GPU_GetAllClockFrequencies
+    Load(api.fan_status, 0x35AED5E8);    // NvAPI_GPU_ClientFanCoolersGetStatus
+    Load(api.tach, 0x5F608315);          // NvAPI_GPU_GetTachReading
     if (!api.initialize || !api.enum_gpus || !api.connected_ids || !api.gpu_and_output || !api.get_edid || !api.i2c_write
         || !api.i2c_read) {
         hdrlog::Write("NVIDIA DDC: this driver's NvAPI lacks a needed function");
@@ -326,6 +347,19 @@ bool GetGpuStats(GpuStats& out)
             out.memory_total_mb = int(m.dedicated / 1024);
             out.memory_used_mb = int((m.dedicated - std::min(m.cur_available_dedicated, m.dedicated)) / 1024);
         }
+    }
+    if (api.fan_status) {
+        auto status = std::make_unique<FanCoolersStatus>();
+        status->version = Version<FanCoolersStatus>(1);
+        if (api.fan_status(gpu, status.get()) == 0)
+            for (uint32_t i = 0; i < status->count && i < 32; i++)
+                if (status->item[i].rpm < 20000) // (a fan that is not there can read as garbage)
+                    out.fan_rpm = std::max(out.fan_rpm, int(status->item[i].rpm));
+    }
+    if (out.fan_rpm < 0 && api.tach) {
+        uint32_t rpm = 0;
+        if (api.tach(gpu, &rpm) == 0 && rpm < 20000)
+            out.fan_rpm = int(rpm);
     }
     return true;
 }

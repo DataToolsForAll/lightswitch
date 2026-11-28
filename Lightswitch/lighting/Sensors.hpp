@@ -10,7 +10,8 @@ namespace sensors {
  * Readings from whichever monitoring program is running: LibreHardwareMonitor or Open
  * Hardware Monitor (their WMI providers). Windows itself has no
  * CPU die temperature to offer, so these are the sources when neither NVAPI nor Afterburner
- * has a value. Cheap to call: the sources are polled at most once a second.
+ * has a value; and no fan speeds at all: the CPU fan sits on the mainboard's sensor chip,
+ * which only such a program reads. Cheap to call: the sources are polled at most once a second.
  */
 class External
 {
@@ -23,6 +24,9 @@ public:
     /// Degrees C, -1 when no program has it
     int CpuTemperature();
     int GpuTemperature();
+    /// Turns a minute, -1 when no program has it
+    int CpuFanRpm();
+    int GpuFanRpm();
     /// Which program the readings come from ("" when none)
     const wchar_t* Source();
 

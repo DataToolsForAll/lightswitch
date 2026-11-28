@@ -6,6 +6,7 @@
 
 #include <wbemidl.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <cwctype>
@@ -44,6 +45,23 @@ int Rank(const std::string& label, const char* const* list, int count)
 const char* const cpu_labels[] = { "CPU (Tctl/Tdie)", "Core (Tctl/Tdie)", "CPU Package", "CPU Die (average)", "Core Average",
                                    "CPU IA Cores", "Core Max", "CPU Cores", "CPU CCD1 (Tdie)", "CPU Tctl", "CPU" };
 const char* const gpu_labels[] = { "GPU Temperature", "GPU Core", "GPU Edge", "GPU Temperature (Edge)", "GPU" };
+
+/// How likely a fan on the mainboard's sensor chip is the CPU's (lower is better; 1000: not it).
+/// Boards the programs know by model name it "CPU Fan"; on others the first header is the CPU's.
+int CpuFanRank(const std::string& label)
+{
+    std::string l = LowerA(label);
+    bool cpu = l.find("cpu") != std::string::npos;
+    if (l == "cpu fan")
+        return 0;
+    if (cpu && l.find("opt") == std::string::npos && l.find("pump") == std::string::npos)
+        return 1;
+    if (cpu)
+        return 2;
+    if (l == "fan #1")
+        return 3;
+    return 1000;
+}
 
 /// LibreHardwareMonitor / Open Hardware Monitor through their WMI namespaces
 struct MonitorWmi
@@ -87,12 +105,12 @@ struct MonitorWmi
         return wmi != nullptr;
     }
 
-    bool Read(int& cpu, int& gpu)
+    bool Read(int& cpu, int& gpu, int& cpu_fan, int& gpu_fan)
     {
         if (!Connect())
             return false;
         BSTR wql = SysAllocString(L"WQL");
-        BSTR q = SysAllocString(L"SELECT Name, Value, Parent FROM Sensor WHERE SensorType='Temperature'");
+        BSTR q = SysAllocString(L"SELECT Name, Value, Parent, SensorType FROM Sensor WHERE SensorType='Temperature' OR SensorType='Fan'");
         IEnumWbemClassObject* e = nullptr;
         HRESULT hr = wmi->ExecQuery(wql, q, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &e);
         SysFreeString(wql);
@@ -103,23 +121,39 @@ struct MonitorWmi
             wmi = nullptr;
             return false;
         }
-        int best_cpu = 1000, best_gpu = 1000, found = 0;
+        int best_cpu = 1000, best_gpu = 1000, best_cpu_fan = 1000, found = 0;
         IWbemClassObject* obj = nullptr;
         ULONG got = 0;
         while (e->Next(2000, 1, &obj, &got) == WBEM_S_NO_ERROR && got) {
-            VARIANT name, value, parent;
+            VARIANT name, value, parent, type;
             VariantInit(&name);
             VariantInit(&value);
             VariantInit(&parent);
+            VariantInit(&type);
             if (SUCCEEDED(obj->Get(L"Name", 0, &name, nullptr, nullptr)) && name.vt == VT_BSTR && name.bstrVal
                 && SUCCEEDED(obj->Get(L"Value", 0, &value, nullptr, nullptr)) && (value.vt == VT_R4 || value.vt == VT_R8)
-                && SUCCEEDED(obj->Get(L"Parent", 0, &parent, nullptr, nullptr)) && parent.vt == VT_BSTR && parent.bstrVal) {
+                && SUCCEEDED(obj->Get(L"Parent", 0, &parent, nullptr, nullptr)) && parent.vt == VT_BSTR && parent.bstrVal
+                && SUCCEEDED(obj->Get(L"SensorType", 0, &type, nullptr, nullptr)) && type.vt == VT_BSTR && type.bstrVal) {
                 double d = value.vt == VT_R4 ? value.fltVal : value.dblVal;
                 std::wstring p = Lower(parent.bstrVal);
                 std::wstring n = name.bstrVal;
                 std::string label(n.begin(), n.end());
                 found++;
-                if (d > -100 && d < 300) {
+                if (Lower(type.bstrVal) == L"fan") {
+                    // The card's fastest fan; the CPU's among those of the mainboard's sensor chip
+                    if (d >= 0 && d < 20000) {
+                        int v = int(std::lround(d));
+                        if (p.find(L"gpu") != std::wstring::npos) {
+                            gpu_fan = std::max(gpu_fan, v);
+                        } else if (p.find(L"lpc") != std::wstring::npos || p.find(L"motherboard") != std::wstring::npos) {
+                            int rank = CpuFanRank(label);
+                            if (rank < best_cpu_fan && (rank < 3 || v > 0)) {
+                                best_cpu_fan = rank;
+                                cpu_fan = v;
+                            }
+                        }
+                    }
+                } else if (d > -100 && d < 300) {
                     int v = int(std::lround(d));
                     if (p.find(L"cpu") != std::wstring::npos) {
                         int rank = Rank(label, cpu_labels, int(std::size(cpu_labels)));
@@ -139,6 +173,7 @@ struct MonitorWmi
             VariantClear(&name);
             VariantClear(&value);
             VariantClear(&parent);
+            VariantClear(&type);
             obj->Release();
         }
         e->Release();
@@ -151,7 +186,7 @@ struct MonitorWmi
 struct External::Impl
 {
     MonitorWmi wmi;
-    int cpu = -1, gpu = -1;
+    int cpu = -1, gpu = -1, cpu_fan = -1, gpu_fan = -1;
     const wchar_t* source = L"";
     uint64_t next_read = 0;
     bool logged = false;
@@ -162,15 +197,18 @@ struct External::Impl
         if (now < next_read)
             return;
         next_read = now + 1000;
-        int c = -1, g = -1;
+        int c = -1, g = -1, cf = -1, gf = -1;
         const wchar_t* src = L"";
-        if (wmi.Read(c, g))
+        if (wmi.Read(c, g, cf, gf))
             src = wmi.which;
         cpu = c;
         gpu = g;
+        cpu_fan = cf;
+        gpu_fan = gf;
         if (src[0] && !logged) {
             logged = true;
-            hdrlog::Write("Sensors: temperatures from %ls (CPU %d, GPU %d)", src, c, g);
+            hdrlog::Write("Sensors: readings from %ls (CPU %d degrees, GPU %d; fans: CPU %d, GPU %d turns a minute)", src, c, g,
+                          cf, gf);
         }
         if (!src[0] && logged) {
             logged = false;
@@ -193,6 +231,18 @@ int External::GpuTemperature()
 {
     impl->Refresh();
     return impl->gpu;
+}
+
+int External::CpuFanRpm()
+{
+    impl->Refresh();
+    return impl->cpu_fan;
+}
+
+int External::GpuFanRpm()
+{
+    impl->Refresh();
+    return impl->gpu_fan;
 }
 
 const wchar_t* External::Source()
