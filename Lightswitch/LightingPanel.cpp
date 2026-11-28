@@ -180,6 +180,9 @@ LightingPanel::~LightingPanel()
 void LightingPanel::Refresh()
 {
     status = engine.GetStatus();
+    // The master switch from the engine's own flag: the status follows a moment after a
+    // change, and this switch and the one in the flyout's bottom bar must never differ
+    status.master = engine.GetMaster();
     main_look = engine.GetLook();
     for (int g = 0; g < lighting::GroupCount; g++)
         group_looks[g] = engine.GetGroupLook(Group(g));

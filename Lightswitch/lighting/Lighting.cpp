@@ -3476,6 +3476,7 @@ void Engine::SetPreviewStatus(const Status& status)
         impl->zone_look.clear();
         impl->custom_colors.fill(std::nullopt);
         impl->color_palette = 0;
+        impl->master = status.master; // (what GetMaster answers: the switches read that)
     }
 }
 

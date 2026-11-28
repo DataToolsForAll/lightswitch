@@ -6,7 +6,7 @@ display and your PC's RGB lighting in one place.
 <p>
   <img src="docs/images/lighting-first-start-dark.png" width="300" alt="The Lighting page on first start: devices grouped by type, every switch off">
   <img src="docs/images/lighting-many-devices-light.png" width="300" alt="The Lighting page in light mode with many devices, a notice about Corsair iCUE and one about Windows Dynamic Lighting">
-  <img src="docs/images/display-page-dark.png" width="300" alt="The Display page: a brightness slider per monitor, the Night light switch and the HDR switch">
+  <img src="docs/images/display-page-dark.png" width="300" alt="The Display page with HDR on: each monitor with its HDR tag, its role, an SDR content slider and a greyed backlight slider; Link displays and Redetect; the bottom bar with the HDR, Night light and Lighting switches">
   <img src="docs/images/screen-tab-dark.png" width="300" alt="The Screen tab: Off, Picture or Stats, the picture, background and stats page buttons, rotation, backlight and Reconnect">
 </p>
 
