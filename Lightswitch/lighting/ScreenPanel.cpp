@@ -1266,8 +1266,9 @@ struct Panel::Impl
     bool stats_logged = false;
     bool stats_failed_logged = false;
     float net_scale_down = 1e5f, net_scale_up = 1e5f; // the graph halves' full scale: follows the peak up at once, down slowly
-    // Load of the last minute in percent, one sample a second, newest last (the faint graph in each tile)
-    std::vector<float> cpu_hist, gpu_hist, ram_hist;
+    // Load of the last minute in percent, one sample a second, newest last (the graph at the
+    // foot of the CPU and GPU tiles; memory use hardly moves, so it has none)
+    std::vector<float> cpu_hist, gpu_hist;
     uint64_t hist_tick = 0;
     bool demo_history = false;      // rendering to a file: a made-up minute that ends at the real reading
     bool graphics_logged = false;
@@ -1701,14 +1702,12 @@ struct Panel::Impl
             };
             made_up(cpu_hist, cpu.percent, 55.f, 0.45f, 0.10f);
             made_up(gpu_hist, gpu.utilization, 70.f, 0.55f, 0.16f);
-            made_up(ram_hist, ram_pct, 5.f, 0.3f, 0.2f);
         } else {
             // A gap (the page was off for a while) starts the minute anew
             uint64_t tick = GetTickCount64();
             if (tick - hist_tick > 5000) {
                 cpu_hist.clear();
                 gpu_hist.clear();
-                ram_hist.clear();
             }
             hist_tick = tick;
             auto sample = [](std::vector<float>& h, int v) {
@@ -1722,7 +1721,6 @@ struct Panel::Impl
             };
             sample(cpu_hist, cpu.percent);
             sample(gpu_hist, gpu.utilization);
-            sample(ram_hist, ram_pct);
         }
         // The modules' name and speed: once, on a thread of its own (WMI can take a while; the
         // thread holds the RamInfo it fills, so it may outlive this page)
@@ -1841,7 +1839,7 @@ struct Panel::Impl
               { { ghz(gpu.core_mhz), L"Core" }, { gpu.memory_is_data_rate ? gbps(gpu.memory_mhz) : mhz(gpu.memory_mhz), L"Memory" } }, vram_pct, vram_usage,
               D2D1::ColorF(0.45f, 0.88f, 0.52f), false, {}, gpu.utilization, gpu.temperature, 65.f, 72.f, 86.f, gpu.fan_rpm, &gpu_hist },
             { L"RAM", ram_name, {}, { { mts(ram_clock), L"Speed" } }, ram_pct, ram_usage, D2D1::ColorF(0.33f, 0.64f, 1.0f), false, {},
-              ram_pct, ram_temp, 45.f, 52.f, 62.f, -1, &ram_hist },
+              ram_pct, ram_temp, 45.f, 52.f, 62.f, -1, nullptr },
             { L"NET", net_name, { { NetMeter::Rate(net.up_bps), L"Up" }, { NetMeter::Rate(net.down_bps), L"Down" } }, {},
               -1, L"", D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
         };
@@ -2066,21 +2064,30 @@ struct Panel::Impl
             add(KindDate, date_text, D2D1::RectF(clock_rect.left, clock_rect.top + h * 0.65f, clock_rect.right, clock_rect.top + h * 0.81f), col_dim);
         }
 
+        const float kGraphTop = 0.895f; // where the load graph's strip begins, in parts of the tile's height
         for (const Placed& pl : placed) {
             const Tile& t = *pl.tile;
             float x0 = pl.x0, y0 = pl.y0;
             float tw = pl.w;
             D2D1_ROUNDED_RECT rr = { D2D1::RectF(x0, y0, x0 + tw, y0 + th), 18.f, 18.f };
             rt->FillRoundedRectangle(rr, card.p);
-            // The last minute of load, faint, behind everything in the tile: the card fills from
-            // its bottom edge up to the load (the label line is 100 %)
-            if (t.history && t.history->size() >= 2) {
+            // The last minute of load in a strip of its own at the foot of the card, edge to edge
+            // and clipped to its rounded corners: nothing else is drawn there, so the graph
+            // covers no number and can be as clear as the network's
+            if (t.history) {
                 Com<ID2D1RoundedRectangleGeometry> shape;
                 Com<ID2D1Layer> layer;
                 if (SUCCEEDED(gfx.d2d->CreateRoundedRectangleGeometry(rr, &shape)) && SUCCEEDED(rt->CreateLayer(&layer))) {
                     rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), shape.p), layer.p);
-                    Area(rt.p, *t.history, 100.f, D2D1::RectF(x0, y0 + th * 0.14f, x0 + tw, y0 + th), t.color, false, 0.05f, 0.22f, 0.42f,
-                         1.5f);
+                    D2D1_RECT_F strip = D2D1::RectF(x0, y0 + th * kGraphTop, x0 + tw, y0 + th);
+                    // A faint wash marks the strip even when the load is low; the zero line sits
+                    // a little above the card's edge so an idle minute still shows as a line
+                    D2D1_COLOR_F wash = t.color;
+                    wash.a = 0.07f;
+                    accent->SetColor(wash);
+                    rt->FillRectangle(strip, accent.p);
+                    strip.bottom -= 4.f;
+                    Area(rt.p, *t.history, 100.f, strip, t.color, false);
                     rt->PopLayer();
                 }
             }
@@ -2210,12 +2217,6 @@ struct Panel::Impl
                     float sweep = std::max(1.f, 270.f * std::clamp(part, 0.f, 1.f));
                     arc(cx, cy, r, 270.f, track.p, stroke);
                     if (reading >= 0) {
-                        // (the glow around the ring grows with the heat)
-                        float hotness = temperature ? std::clamp((float(reading) - t.warm) / (t.hot - t.warm), 0.f, 1.f) : 0.f;
-                        D2D1_COLOR_F halo = color;
-                        halo.a = 0.20f + 0.22f * hotness;
-                        accent->SetColor(halo);
-                        arc(cx, cy, r, sweep, accent.p, stroke * 2.1f);
                         accent->SetColor(color);
                         arc(cx, cy, r, sweep, accent.p, stroke);
                     }
@@ -2243,7 +2244,7 @@ struct Panel::Impl
             // Usage: one bar per thread for the CPU, otherwise a single bar; text beneath
             // The usage band is the same for every tile: the CPU fills it with one bar per thread,
             // the others with a single bar of the same height
-            float bar_y = y0 + th * 0.70f, bar_h = th * 0.10f;
+            float bar_y = y0 + th * 0.70f, bar_h = th * 0.075f;
             if (!t.bars.empty()) {
                 float top = bar_y, bottom = bar_y + bar_h;
                 float slot = (rx - lx) / t.bars.size(), w = std::max(3.f, slot - 5.f);
@@ -2263,7 +2264,8 @@ struct Panel::Impl
                     rt->FillRoundedRectangle(fg, accent.p);
                 }
             }
-            add(KindUsage, t.usage, D2D1::RectF(lx, y0 + th * 0.835f, rx, y0 + th * 0.95f), col_dim);
+            // Right under the bars, above the graph's strip; level across the tiles that have bars
+            add(KindUsage, t.usage, D2D1::RectF(lx, y0 + th * 0.78f, rx, y0 + th * 0.87f), col_dim);
         }
         // The two cells of the clock row share the tile's width; a gap between a number's unit and
         // the next number keeps "5.3 GHz  5.3 GHz" from running together
@@ -2352,8 +2354,32 @@ struct Panel::Impl
         // The part's name is as large as the tile's title: the two share a size
         sizes[KindLabel] = sizes[KindName] = std::min(sizes[KindLabel], sizes[KindName]);
         step("text laid out");
-        Com<ID2D1SolidColorBrush> brush;
+        Com<ID2D1SolidColorBrush> brush, clear;
         rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &brush);
+        rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0), &clear);
+        /* A gauge's "%" is centred on the height of its digits rather than sitting on their
+         * baseline. DirectWrite can't raise part of a line, so the combined layout keeps placing
+         * and measuring it (the widths and shared sizes stay as they were) with the sign drawn
+         * invisibly, and the sign is drawn again on its own, raised by half the difference
+         * between the digits' cap height and its own. */
+        auto cap_height = [&](const wchar_t* family, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STRETCH stretch) {
+            float cap = 0.7f;
+            Com<IDWriteFontCollection> fonts;
+            Com<IDWriteFontFamily> fam;
+            Com<IDWriteFont> font;
+            UINT32 index = 0;
+            BOOL exists = FALSE;
+            if (SUCCEEDED(gfx.dwrite->GetSystemFontCollection(&fonts, FALSE)) && SUCCEEDED(fonts->FindFamilyName(family, &index, &exists)) && exists
+                && SUCCEEDED(fonts->GetFontFamily(index, &fam)) && SUCCEEDED(fam->GetFirstMatchingFont(weight, stretch, DWRITE_FONT_STYLE_NORMAL, &font))) {
+                DWRITE_FONT_METRICS fm {};
+                font->GetMetrics(&fm);
+                if (fm.designUnitsPerEm && fm.capHeight)
+                    cap = float(fm.capHeight) / fm.designUnitsPerEm;
+            }
+            return cap;
+        };
+        const float digit_cap = cap_height(number_face, styles[KindGauge].weight, DWRITE_FONT_STRETCH_SEMI_CONDENSED);
+        const float sign_cap = cap_height(text_face, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL);
         std::vector<ID2D1SolidColorBrush*> span_brushes; // kept until the layouts are drawn
         std::map<int, float> baselines;                  // baseline_link -> baseline y
         for (const Item& it : items) {
@@ -2371,8 +2397,11 @@ struct Panel::Impl
                     span_brushes.push_back(b);
                 }
             };
-            if (!it.qualifier.empty())
-                colour_range(UINT32(it.text.size() + (it.kind == KindGauge ? 0 : 1)), UINT32(it.qualifier.size()), it.qualifier_color);
+            bool raised_sign = it.kind == KindGauge && !it.qualifier.empty();
+            if (raised_sign)
+                layout->SetDrawingEffect(clear.p, { UINT32(it.text.size()), UINT32(it.qualifier.size()) });
+            else if (!it.qualifier.empty())
+                colour_range(UINT32(it.text.size() + 1), UINT32(it.qualifier.size()), it.qualifier_color);
             for (const Span& s : it.spans)
                 colour_range(s.start, s.length, s.color);
             D2D1_POINT_2F at = D2D1::Point2F(it.rect.left, it.rect.top);
@@ -2398,6 +2427,29 @@ struct Panel::Impl
             if (squeeze < 1.f)
                 rt->SetTransform(D2D1::Matrix3x2F::Scale(squeeze, 1.f, D2D1::Point2F(it.rect.left, 0)) * before);
             rt->DrawTextLayout(at, layout.p, brush.p, it.baseline_link >= 0 ? D2D1_DRAW_TEXT_OPTIONS_NONE : D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            if (raised_sign) {
+                // Where the combined layout put the sign, and the line's baseline
+                DWRITE_TEXT_METRICS tm {};
+                DWRITE_LINE_METRICS lm {};
+                DWRITE_HIT_TEST_METRICS hm {};
+                UINT32 lines = 0;
+                FLOAT sx = 0, sy = 0;
+                layout->GetMetrics(&tm);
+                layout->GetLineMetrics(&lm, 1, &lines);
+                layout->HitTestTextPosition(UINT32(it.text.size()), FALSE, &sx, &sy, &hm);
+                float digits = sizes[it.kind], sign = std::max(12.f, std::floor(digits * 0.5f));
+                float baseline = at.y + tm.top + lm.baseline - (digits * digit_cap - sign * sign_cap) / 2;
+                Com<IDWriteTextFormat> f;
+                Com<IDWriteTextLayout> alone;
+                if (SUCCEEDED(gfx.dwrite->CreateTextFormat(text_face, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                                           DWRITE_FONT_STRETCH_NORMAL, sign, L"en-us", &f))
+                    && SUCCEEDED(gfx.dwrite->CreateTextLayout(it.qualifier.c_str(), UINT32(it.qualifier.size()), f.p, 1e6f, 1e6f, &alone))) {
+                    DWRITE_LINE_METRICS sl {};
+                    alone->GetLineMetrics(&sl, 1, &lines);
+                    brush->SetColor(it.qualifier_color);
+                    rt->DrawTextLayout(D2D1::Point2F(at.x + sx, baseline - sl.baseline), alone.p, brush.p);
+                }
+            }
             if (squeeze < 1.f)
                 rt->SetTransform(before);
         }
