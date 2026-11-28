@@ -633,6 +633,97 @@ struct CpuClockMeter
     }
 };
 
+/* The names on the stats page are what this PC's hardware reports, shortened to what fits
+ * beside a tile's label. The rules below know the common ways makers write their names;
+ * what they do not know is shown as it is reported, and what says nothing ("To Be Filled By
+ * O.E.M.") is left out. */
+
+/// Removes every `junk`, whatever its case, and tidies the spaces that leaves
+static std::wstring Without(std::wstring s, std::initializer_list<const wchar_t*> junk)
+{
+    std::wstring lower = s;
+    for (auto& c : lower)
+        c = towlower(c);
+    for (const wchar_t* j : junk) {
+        std::wstring lj = j;
+        for (auto& c : lj)
+            c = towlower(c);
+        for (size_t p; (p = lower.find(lj)) != std::wstring::npos;) {
+            s.erase(p, lj.size());
+            lower.erase(p, lj.size());
+        }
+    }
+    std::wstring out;
+    for (wchar_t c : s)
+        if (!(c == L' ' && (out.empty() || out.back() == L' ')))
+            out += c;
+    while (!out.empty() && out.back() == L' ')
+        out.pop_back();
+    return out;
+}
+
+/// "AMD Ryzen 7 9800X3D 8-Core Processor" -> "Ryzen 7 9800X3D",
+/// "13th Gen Intel(R) Core(TM) i7-13700K" -> "Core i7-13700K"
+static std::wstring TidyCpuName(std::wstring s)
+{
+    // What follows the model: its clock ("@ 3.70GHz"), its graphics ("w/ Radeon 780M Graphics")
+    for (const wchar_t* tail : { L" @", L" w/", L" with " }) {
+        size_t p = s.find(tail);
+        if (p != std::wstring::npos)
+            s.erase(p);
+    }
+    s = Without(s, { L"(R)", L"(TM)", L"AMD ", L"Intel ", L" Processor", L" CPU" });
+    // "13th Gen "
+    size_t gen = s.find(L" Gen ");
+    if (gen != std::wstring::npos && gen <= 4 && iswdigit(s[0]))
+        s.erase(0, gen + 5);
+    // "8-Core", "Eight-Core" and what follows
+    size_t core = s.find(L"-Core");
+    if (core != std::wstring::npos) {
+        size_t sp = s.rfind(L' ', core);
+        s.erase(sp == std::wstring::npos ? 0 : sp, std::wstring::npos);
+    }
+    return Without(s, {});
+}
+
+/// "NVIDIA GeForce RTX 5080" -> "NVIDIA RTX 5080", "Intel(R) Arc(TM) A770 Graphics" -> "Intel Arc A770"
+static std::wstring TidyGpuName(std::wstring s)
+{
+    s = Without(s, { L"(R)", L"(TM)" });
+    for (const wchar_t* junk : { L"NVIDIA GeForce ", L"NVIDIA " })
+        if (s.rfind(junk, 0) == 0) {
+            s = L"NVIDIA " + s.substr(wcslen(junk));
+            break;
+        }
+    // A closing "Graphics" says nothing, unless too little is left without it ("AMD Radeon Graphics")
+    const std::wstring tail = L" Graphics";
+    if (s.size() > tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0) {
+        std::wstring rest = s.substr(0, s.size() - tail.size());
+        if (std::count(rest.begin(), rest.end(), L' ') >= 2)
+            s = rest;
+    }
+    return s;
+}
+
+/// The network tile's name: the adapter's maker and what kind of link it is ("Realtek 2.5GbE",
+/// "Intel Wi-Fi"), the adapter's full name when the speed is unknown
+static std::wstring TidyNetName(const std::wstring& adapter, uint64_t link_bps, bool wifi)
+{
+    std::wstring maker = adapter.substr(0, adapter.find(L' '));
+    if (wifi)
+        return maker.empty() ? L"Wi-Fi" : maker + L" Wi-Fi";
+    if (link_bps < 1000000)
+        return adapter;
+    wchar_t lb[32];
+    if (link_bps >= 1000000000) {
+        double g = link_bps / 1e9;
+        swprintf(lb, 32, g == std::floor(g) ? L"%.0fGbE" : L"%.1fGbE", g);
+    } else {
+        swprintf(lb, 32, L"%.0f Mb/s", link_bps / 1e6);
+    }
+    return maker.empty() ? std::wstring(lb) : maker + L" " + lb;
+}
+
 /// Memory speed, from Windows' SMBIOS data (one WMI query)
 struct RamInfo
 {
@@ -648,19 +739,55 @@ struct RamInfo
         clock = clock_mhz;
     }
 
-    /// Tidy a module maker's name as Windows reports it ("G.Skill Intl" -> "G.SKILL")
+    /// Tidy a module maker's name as Windows reports it ("G.Skill Intl" -> "G.SKILL"). Many PCs
+    /// report the maker's JEDEC code instead of a name ("80CE000080CE": Samsung), and some
+    /// boards a text that was never filled in: empty then, and the tile shows size and type
     static std::wstring Maker(std::wstring m)
     {
         while (!m.empty() && iswspace(m.back()))
             m.pop_back();
+        while (!m.empty() && iswspace(m.front()))
+            m.erase(0, 1);
         std::wstring lower = m;
         for (auto& c : lower)
             c = towlower(c);
-        if (lower.find(L"skill") != std::wstring::npos)
-            return L"G.SKILL";
-        if (lower.empty() || lower == L"unknown" || lower.rfind(L"0x", 0) == 0 || lower.find(L"manufacturer") != std::wstring::npos)
+        static constexpr struct
+        {
+            const wchar_t* part;
+            const wchar_t* name;
+        } brands[] = {
+            { L"skill", L"G.SKILL" },     { L"hynix", L"SK Hynix" },   { L"samsung", L"Samsung" },  { L"micron", L"Micron" },
+            { L"crucial", L"Crucial" },   { L"kingston", L"Kingston" }, { L"corsair", L"Corsair" },  { L"team", L"TeamGroup" },
+            { L"adata", L"ADATA" },       { L"a-data", L"ADATA" },     { L"patriot", L"Patriot" },  { L"nanya", L"Nanya" },
+            { L"ramaxel", L"Ramaxel" },   { L"apacer", L"Apacer" },    { L"transcend", L"Transcend" }, { L"pny", L"PNY" },
+        };
+        for (const auto& b : brands)
+            if (lower.find(b.part) != std::wstring::npos)
+                return b.name;
+        // A JEDEC maker code: four hex digits or more, with or without "0x"
+        std::wstring code = lower.rfind(L"0x", 0) == 0 ? lower.substr(2) : lower;
+        if (code.size() >= 4 && std::all_of(code.begin(), code.end(), [](wchar_t c) { return iswxdigit(c) != 0; })) {
+            static constexpr struct
+            {
+                const wchar_t* code;
+                const wchar_t* name;
+            } makers[] = {
+                { L"80ce", L"Samsung" }, { L"80ad", L"SK Hynix" }, { L"802c", L"Micron" },  { L"859b", L"Crucial" },
+                { L"0198", L"Kingston" }, { L"029e", L"Corsair" }, { L"04cd", L"G.SKILL" }, { L"04cb", L"ADATA" },
+                { L"830b", L"Nanya" },   { L"04ef", L"TeamGroup" }, { L"0443", L"Ramaxel" },
+            };
+            for (const auto& k : makers)
+                if (code.rfind(k.code, 0) == 0)
+                    return k.name;
             return L"";
-        // The first word is the brand ("Corsair", "Kingston", "Crucial Technology" -> "Crucial")
+        }
+        for (const wchar_t* nothing : { L"unknown", L"undefined", L"manufacturer", L"filled", L"o.e.m", L"not specified", L"default",
+                                        L"none", L"n/a" })
+            if (lower.find(nothing) != std::wstring::npos)
+                return L"";
+        if (lower.empty())
+            return L"";
+        // The first word is the brand ("Lexar Co Limited" -> "Lexar")
         size_t space = m.find(L' ');
         return space == std::wstring::npos ? m : m.substr(0, space);
     }
@@ -777,17 +904,19 @@ struct GenericGpuMeter
         // The adapter with the most memory of its own: a discrete card over an iGPU's carve-out
         IDXGIAdapter1* a = nullptr;
         SIZE_T best_memory = 0;
+        bool have = false;
         for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, &a)); i++) {
             DXGI_ADAPTER_DESC1 desc {};
             a->GetDesc1(&desc);
             bool software = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || desc.VendorId == 0x1414; // Microsoft Basic Render Driver
             IDXGIAdapter3* a3 = nullptr;
-            if (!software && desc.DedicatedVideoMemory > best_memory
+            if (!software && (!have || desc.DedicatedVideoMemory > best_memory)
                 && SUCCEEDED(a->QueryInterface(__uuidof(IDXGIAdapter3), reinterpret_cast<void**>(&a3)))) {
                 if (adapter)
                     adapter->Release();
                 adapter = a3;
                 best_memory = desc.DedicatedVideoMemory;
+                have = true;
                 name = desc.Description;
                 total_mb = int(desc.DedicatedVideoMemory / (1024 * 1024));
             }
@@ -949,6 +1078,7 @@ struct NetMeter
     double down_bps = 0, up_bps = 0;   // bits per second
     uint64_t link_bps = 0;             // fastest live adapter
     std::wstring adapter;              // its hardware name ("Realtek Gaming 2.5GbE")
+    bool wifi = false;                 // ...and whether it is a wireless one
     std::vector<float> down_hist, up_hist; // bits per second, newest last (60 entries)
 
     void Tick()
@@ -956,7 +1086,8 @@ struct NetMeter
         MIB_IF_TABLE2* table = nullptr;
         if (GetIfTable2(&table) != NO_ERROR)
             return;
-        uint64_t in = 0, out = 0, link = 0;
+        uint64_t in = 0, out = 0, link = 0, busiest = 0;
+        bool any = false;
         for (ULONG i = 0; i < table->NumEntries; i++) {
             const MIB_IF_ROW2& r = table->Table[i];
             if (r.OperStatus != IfOperStatusUp || r.Type == IF_TYPE_SOFTWARE_LOOPBACK || r.Type == IF_TYPE_TUNNEL
@@ -965,12 +1096,16 @@ struct NetMeter
             in += r.InOctets;
             out += r.OutOctets;
             uint64_t speed = std::max(r.TransmitLinkSpeed, r.ReceiveLinkSpeed);
-            if (speed >= link) {
+            // The tile is named after the adapter that has carried the most (with a cable and
+            // Wi-Fi both up, the faster link is not always the one in use)
+            uint64_t carried = r.InOctets + r.OutOctets;
+            if (!any || carried > busiest || (carried == busiest && speed > link)) {
+                any = true;
+                busiest = carried;
                 link = speed;
-                adapter = r.Description; // the hardware's name, not the user's label for the connection
-                for (const wchar_t* junk : { L"(R)", L"(TM)", L" Family Controller", L" Controller" })
-                    for (size_t q; (q = adapter.find(junk)) != std::wstring::npos;)
-                        adapter.erase(q, wcslen(junk));
+                wifi = r.Type == IF_TYPE_IEEE80211;
+                // the hardware's name, not the user's label for the connection
+                adapter = Without(r.Description, { L"(R)", L"(TM)", L" Family Controller", L" Controller" });
                 size_t hash = adapter.find(L" #");
                 if (hash != std::wstring::npos)
                     adapter.erase(hash);
@@ -1018,19 +1153,7 @@ std::wstring CpuName()
                      RRF_RT_REG_SZ, nullptr, name, &size)
         != ERROR_SUCCESS)
         return L"";
-    std::wstring s = name;
-    // "AMD Ryzen 7 9800X3D 8-Core Processor" -> "Ryzen 7 9800X3D"
-    for (const wchar_t* junk : { L"AMD ", L"Intel(R) ", L"(R)", L"(TM)", L" Processor", L" CPU" })
-        for (size_t p; (p = s.find(junk)) != std::wstring::npos;)
-            s.erase(p, wcslen(junk));
-    size_t core = s.find(L"-Core");
-    if (core != std::wstring::npos) {
-        size_t sp = s.rfind(L' ', core);
-        s.erase(sp == std::wstring::npos ? 0 : sp, std::wstring::npos);
-    }
-    while (!s.empty() && s.back() == L' ')
-        s.pop_back();
-    return s;
+    return TidyCpuName(name);
 }
 
 } // namespace
@@ -1595,13 +1718,10 @@ struct Panel::Impl
         };
         auto mhz = [](int v) { return v < 0 ? std::wstring(L"-- MHz") : std::to_wstring(v) + L" MHz"; };
         wchar_t buf[96];
-        std::wstring gpu_name = gpu.name;
-        for (const wchar_t* junk : { L"NVIDIA GeForce ", L"NVIDIA " })
-            if (gpu_name.rfind(junk, 0) == 0)
-                gpu_name = L"NVIDIA " + gpu_name.substr(wcslen(junk));
+        std::wstring gpu_name = TidyGpuName(gpu.name);
         std::wstring vram_usage;
         int vram_pct = -1;
-        if (gpu.memory_used_mb >= 0 && gpu.memory_total_mb > 0) {
+        if (gpu.memory_used_mb >= 0 && gpu.memory_total_mb >= 512) { // (less is an integrated adapter's carve-out)
             swprintf(buf, 96, L"%.1f of %.0f GB  |  %.1f GB Free", gpu.memory_used_mb / 1024.0, gpu.memory_total_mb / 1024.0,
                      (gpu.memory_total_mb - gpu.memory_used_mb) / 1024.0);
             vram_usage = buf;
@@ -1611,20 +1731,7 @@ struct Panel::Impl
         std::wstring cpu_usage = buf;
         swprintf(buf, 96, L"%.1f of %.0f GB  |  %.1f GB Free", ram_used_gb, ram_total_gb, ram_total_gb - ram_used_gb);
         std::wstring ram_usage = buf;
-        // The network tile's name: the adapter's maker and the link speed ("Realtek 2.5GbE"),
-        // the adapter's full name when the speed is unknown
-        std::wstring net_name = net.adapter;
-        if (net.link_bps >= 1000000) {
-            wchar_t lb[32];
-            if (net.link_bps >= 1000000000) {
-                double g = net.link_bps / 1e9;
-                swprintf(lb, 32, g == std::floor(g) ? L"%.0fGbE" : L"%.1fGbE", g);
-            } else {
-                swprintf(lb, 32, L"%.0fMbE", net.link_bps / 1e6);
-            }
-            std::wstring maker = net.adapter.substr(0, net.adapter.find(L' '));
-            net_name = maker.empty() ? std::wstring(lb) : maker + L" " + lb;
-        }
+        std::wstring net_name = TidyNetName(net.adapter, net.link_bps, net.wifi);
 
         using Cell = std::pair<std::wstring, std::wstring>; // value, caption
         struct Tile
