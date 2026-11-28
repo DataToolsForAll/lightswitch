@@ -2650,6 +2650,10 @@ struct Panel::Impl
         // straight line and the bar is filled whole)
         const float kNetSplitGap = 2.f;
         const float kGraphTop = 0.895f; // where the load graph's strip begins, in parts of the tile's height
+        // The rows between the rings and that strip, in parts of the tile's height. Set by
+        // measuring the page: the values row's digits stand midway between the openings' text
+        // and the bar, and the usage line under its bar leaves the same room above the strip.
+        const float kRowTop = 0.4787f, kRowBottom = 0.6637f, kBarTop = 0.6743f, kBarHeight = 0.0917f, kUsageTop = 0.7634f, kUsageBottom = 0.8534f;
         for (const Placed& pl : placed) {
             const Tile& t = *pl.tile;
             float x0 = pl.x0, y0 = pl.y0;
@@ -2813,10 +2817,11 @@ struct Panel::Impl
                     std::vector<std::pair<UINT32, Item::Mark>> marks;
                     auto after_mark = [&](Item::Mark mark, const std::wstring& value) {
                         if (!line.empty())
-                            line += L"  "; // (two thin spaces between two: the mark that follows sets them apart)
+                            line += L"\u2002"; // an en space sets two pairs apart
                         marks.push_back({ UINT32(line.size()), mark });
-                        // the mark's place: an en space (a module, wider, an em space)
-                        line += mark == Item::MarkModule ? L" " : L" ";
+                        // The mark's place: an em space, which the layout narrows to exactly the
+                        // mark's width and its gap, so the line is centred as it is seen
+                        line += L"\u2003";
                         line += value;
                     };
                     if (temperature) {
@@ -2846,11 +2851,11 @@ struct Panel::Impl
             // Clocks (the network's peaks of the last minute), centred between the rings and the
             // bar
             const D2D1_COLOR_F rate_colors[2] = { down_color, t.color };
-            row(t.row2, 0.488f, 0.673f, t.graph ? rate_colors : nullptr);
+            row(t.row2, kRowTop, kRowBottom, t.graph ? rate_colors : nullptr);
             // Usage: one bar per thread for the CPU, otherwise a single bar; text beneath
             // The usage band is the same for every tile: the CPU fills it with one bar per thread,
             // the others with a single bar of the same height
-            float bar_y = y0 + th * 0.693f, bar_h = th * 0.075f;
+            float bar_y = y0 + th * kBarTop, bar_h = th * kBarHeight;
             if (!t.bars.empty()) {
                 float top = bar_y, bottom = bar_y + bar_h;
                 float slot = (rx - lx) / t.bars.size(), w = std::max(3.f, slot - 5.f);
@@ -2902,7 +2907,7 @@ struct Panel::Impl
             }
             // Right under the bars, above the graph's strip; level across the tiles that have bars
             // (the network's totals with their arrows in their directions' colours)
-            if (auto* it = add(KindUsage, t.usage, D2D1::RectF(lx, y0 + th * 0.776f, rx, y0 + th * 0.866f), col_dim); it && t.graph) {
+            if (auto* it = add(KindUsage, t.usage, D2D1::RectF(lx, y0 + th * kUsageTop, rx, y0 + th * kUsageBottom), col_dim); it && t.graph) {
                 for (UINT32 i = 0; i < it->text.size(); i++)
                     if (it->text[i] == L'↑' || it->text[i] == L'↓')
                         it->spans.push_back({ i, 1, it->text[i] == L'↓' ? down_color : t.color });
@@ -2933,6 +2938,15 @@ struct Panel::Impl
         for (int k = 0; k < KindCount; k++)
             sizes[k] = styles[k].size;
         // A qualifier ("avg", "core") follows its value on the same line, small and dim
+        /* A drawn mark beside text of size `em`: its radius, how wide its ink is (a fan is round,
+         * a drop narrower, a module wider) and the room kept for it, which is the ink and one
+         * gap that is the same for every mark. */
+        struct MarkBox { float rad, ink, room; };
+        auto mark_box = [](Item::Mark mark, float em) -> MarkBox {
+            float rad = em * (mark == Item::MarkModule ? 0.36f : 0.40f);
+            float ink = rad * (mark == Item::MarkFan ? 2.0f : mark == Item::MarkDrop ? 1.24f : 2.2f);
+            return { rad, ink, ink + em * 0.2f };
+        };
         auto layout_for = [&](const Item& it, float size, float maxw, float maxh, Com<IDWriteTextLayout>& layout) -> bool {
             Com<IDWriteTextFormat> f;
             bool numbers = styles[it.kind].family == number_face;
@@ -2954,6 +2968,9 @@ struct Panel::Impl
                 layout->SetFontFamilyName(text_face, range);
                 layout->SetFontStretch(DWRITE_FONT_STRETCH_NORMAL, range);
             }
+            // (an em space is as wide as its font size: each mark's place gets its room's width)
+            for (const auto& [pos, mark] : it.marks)
+                layout->SetFontSize(mark_box(mark, size).room, { pos, 1 });
             return true;
         };
         auto measure = [&](const Item& it, float size, float& w, float& h) -> bool {
@@ -2978,7 +2995,7 @@ struct Panel::Impl
                     c = L'8';
             return s;
         };
-        auto steady = [](Kind k) { return k == KindGauge; };
+        auto steady = [](Kind k) { return k == KindGauge || k == KindFan; };
         auto usual = [&](const Item& it) {
             Item w = it;
             switch (it.kind) {
@@ -2990,7 +3007,7 @@ struct Panel::Impl
             case KindClock: // the card's core clock in MHz has three digits at rest and four at work
                 w.text = it.qualifier.find(L"MHz") != std::wstring::npos ? std::wstring(L"8888") : eights(it.text);
                 break;
-            case KindFan: { // a fan's share in three digits ("100%"), turns a minute in four
+            case KindFan: { // a fan's share or a temperature in two digits, turns a minute in four
                 w.text.clear();
                 for (size_t i = 0; i < it.text.size();) {
                     if (it.text[i] < L'0' || it.text[i] > L'9') {
@@ -3000,7 +3017,7 @@ struct Panel::Impl
                     while (i < it.text.size() && it.text[i] >= L'0' && it.text[i] <= L'9')
                         i++;
                     bool rpm = i >= it.text.size() || it.text[i] == L' ' || it.text[i] == L' ';
-                    w.text += rpm ? L"8888" : L"888"; // (a share, a temperature: three digits at most)
+                    w.text += rpm ? L"8888" : L"88"; // ("100%" is drawn narrower, as in the rings)
                 }
                 break;
             }
@@ -3093,9 +3110,9 @@ struct Panel::Impl
                     FLOAT sx = 0, sy = 0;
                     layout->HitTestTextPosition(pos, FALSE, &sx, &sy, &hm);
                     float em = sizes[it.kind];
+                    MarkBox box = mark_box(mark, em);
                     brush->SetColor(it.qualifier_color);
-                    draw_mark(mark, D2D1::Point2F(at.x + sx + em * (mark == Item::MarkModule ? 0.5f : 0.24f), baseline - em * sign_cap / 2),
-                              em * 0.34f, brush.p);
+                    draw_mark(mark, D2D1::Point2F(at.x + sx + box.ink / 2, baseline - em * sign_cap / 2), box.rad, brush.p);
                 }
                 if (stacked) {
                     // The unit over the word, the pair centred on the digits' height
