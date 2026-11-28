@@ -789,6 +789,8 @@ struct Engine::Impl
     bool restart_saw_down = false, restart_failed = false;
     // ... and the device count it came back with, and since when that count has not moved
     size_t restart_count = 0;
+    /// How many devices OpenRGB had before the restart (the most seen since Lightswitch started)
+    size_t restart_expected = 0, orgb_count_peak = 0;
     uint64_t restart_count_since = 0;
     bool conflicts_wanted = true;   // look for vendor programs now
     std::map<uint32_t, uint64_t> last_slow_send; // controller -> tick of last update (SMBus devices)
@@ -2822,10 +2824,12 @@ struct Engine::Impl
          * down first (right after the request it still answers), then to come back, and then its
          * device list has to stop moving: OpenRGB finds its devices one after the other, and for
          * a moment even loses the ones it had, so the restart is only complete once the count
-         * has stood still for a while. One that stays up for 20 s was not restarted after all (a
+         * has stood still for a while: a few seconds when it is back at the number it had before
+         * the restart, much longer below that (a slow device can follow ten seconds after the
+         * one before it). One that stays up for 20 s was not restarted after all (a
          * copy the user started is only reconnected to); one that is not back and settled after
          * two minutes has failed. */
-        constexpr uint64_t settle_ms = 8000, shown_ms = 10000;
+        constexpr uint64_t settle_ms = 3000, settle_short_ms = 20000, shown_ms = 10000;
         bool restarting, saw_down, failed;
         uint64_t ended;
         bool process = true;
@@ -2848,7 +2852,9 @@ struct Engine::Impl
                     restart_count = up ? count : 0;
                     restart_count_since = tick;
                 }
-                bool settled = up && (restart_saw_down || age > 20000) && tick - restart_count_since >= settle_ms;
+                bool all = restart_expected > 0 && count >= restart_expected;
+                bool settled = up && (restart_saw_down || age > 20000)
+                    && tick - restart_count_since >= (all ? settle_ms : settle_short_ms);
                 if (settled || age > 120000) {
                     openrgb_restarting = false;
                     restart_failed = !up;
@@ -2856,6 +2862,9 @@ struct Engine::Impl
                     hdrlog::Write("OpenRGB: restart %s after %llu s (%zu devices)", up ? "complete" : "failed: it did not come back",
                                   static_cast<unsigned long long>(age / 1000), count);
                 }
+            }
+            else if (st.openrgb_connected && !st.openrgb_unresponsive) {
+                orgb_count_peak = std::max(orgb_count_peak, count);
             }
             restarting = openrgb_restarting;
             saw_down = restart_saw_down;
@@ -3585,6 +3594,7 @@ bool Engine::Impl::RestartOpenRGB()
             openrgb_restarting = true;
             restart_started = GetTickCount64();
             restart_count_since = 0;
+            restart_expected = std::max(orgb_count.load(), orgb_count_peak);
             restart_saw_down = false;
             reconnect = true;
         }
@@ -3609,6 +3619,7 @@ bool Engine::Impl::RestartOpenRGB()
             openrgb_restarting = true;
             restart_started = GetTickCount64();
             restart_count_since = 0;
+            restart_expected = std::max(orgb_count.load(), orgb_count_peak);
             restart_saw_down = true; // (Lightswitch's own copy was stopped just now)
         }
     }
