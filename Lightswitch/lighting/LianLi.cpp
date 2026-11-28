@@ -844,14 +844,13 @@ struct Manager::Impl
     uint64_t diag_write_ms_total = 0, diag_write_ms_max = 0, diag_reply_ms_max = 0, diag_last_summary = 0;
     std::string diag_last_reply = "none";
     std::string last_screen_error = "-";
-    /* A panel under strain. Both lockups seen in testing came
-     * about five minutes after the panel's write times doubled while it was still taking a
-     * 145 KB picture every second, and after each crash it was reopened and fed at full rate
-     * again within 3 s (each time it crashed sooner, until it stayed dead). While strained it
-     * gets one picture every 3 s; set by doubled write times and by any failure. */
+    /* A panel under strain: one that has just failed. In early testing a panel that crashed
+     * was reopened and fed a picture every second again within 3 s, and each time it crashed
+     * sooner, until it stayed dead. For 10 minutes after a failure it gets one picture every 3 s.
+     * (Slowing down on write times alone did not help: in two days of logs the stalls came
+     * out of normal write times, and the panel failed while slowed down just the same.) */
     uint64_t strain_until = 0;
     uint64_t last_picture_at = 0;    // tick of the last picture that went out
-    uint64_t write_baseline_ms = 0;  // lowest per-minute average write time seen (a full minute of pictures)
     std::vector<uint64_t> recent_lcd_failures; // ticks of failures in the last two minutes
     static constexpr uint64_t strained_picture_ms = 3000, strain_ms = 10 * 60 * 1000;
 
@@ -918,7 +917,7 @@ struct Manager::Impl
         uint64_t write_start = NowMs();
         bool written = screen.Write(cmd.data(), static_cast<int>(cmd.size()), 2000 + static_cast<unsigned>(cmd.size() / 500));
         uint64_t write_ms = NowMs() - write_start;
-        // Diagnostics: a panel that takes its data slowly is one about to stall
+        // Diagnostics: how far a failed write got and how long it took
         if (!written)
             hdrlog::Write("Lian Li: LCD diag: command %02X write failed after %llu ms, %d of %zu bytes went out (%s)", command,
                           static_cast<unsigned long long>(write_ms), screen.last_transferred, cmd.size(), screen.error.c_str());
@@ -1004,14 +1003,6 @@ struct Manager::Impl
                     hdrlog::Write("Lian Li: LCD diag: picture reply bytes 12-%zu:%s", last_picture_reply.size() - 1, rest.c_str());
                     last_reply_rest = rest;
                 }
-            }
-            // Write times doubled from the panel's normal (6-10 ms for a 145 KB picture): the
-            // warning sign seen five minutes before both lockups. Ease off.
-            if (diag_pictures >= 30 && now >= strain_until) {
-                if (write_baseline_ms && avg >= 12 && avg >= 2 * write_baseline_ms)
-                    Strained(now, "takes its pictures at half its usual speed");
-                else if (!write_baseline_ms || avg < write_baseline_ms)
-                    write_baseline_ms = std::max<uint64_t>(avg, 4);
             }
             diag_last_summary = now;
             diag_pictures = diag_no_reply = diag_replies = 0;
@@ -1107,11 +1098,11 @@ struct Manager::Impl
         }
     }
 
-    /// Ease off a panel that shows strain: one picture every few seconds for a while
-    void Strained(uint64_t now, const char* why)
+    /// Ease off a panel that has just failed: one picture every few seconds for a while
+    void Strained(uint64_t now)
     {
         if (now >= strain_until)
-            hdrlog::Write("Lian Li: the LCD %s; one picture every %llu s for the next %llu minutes", why,
+            hdrlog::Write("Lian Li: the LCD failed; one picture every %llu s for the next %llu minutes",
                           static_cast<unsigned long long>(strained_picture_ms / 1000),
                           static_cast<unsigned long long>(strain_ms / 60000));
         strain_until = now + strain_ms;
@@ -1129,7 +1120,7 @@ struct Manager::Impl
             hdrlog::Write("Lian Li: the LCD keeps failing; trying once a minute now (a replug of its USB cable is the "
                           "sure fix)");
         screen.Close();
-        Strained(now, "failed");
+        Strained(now);
         std::erase_if(recent_lcd_failures, [&](uint64_t t) { return now - t > 120000; });
         recent_lcd_failures.push_back(now);
         // Once the recovery has run out of steps (it needs a replug), once a minute: reopening
