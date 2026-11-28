@@ -45,7 +45,8 @@ Version 0.9.0 is a beta. It is free and open source under the GPL (version 3 or 
 - **Lights out when nobody is looking.** When the PC is locked, the displays switch off, the
   PC goes to sleep or no display is on any more (the monitors switched off with their own
   buttons, or only a streaming program's virtual display left), everything that is switched
-  on goes dark, and it comes back when you return. You can switch this off in the menu.
+  on goes dark, and it comes back when you return. Signing out and shutting down leave the
+  lights dark too. You can switch this off in the menu.
 - **Hotkeys** for lighting on or off, HDR on or off, the next and the previous scene, and
   lighting brighter or dimmer. They work in every program.
 - **Lian Li Universal Screen.** Show a picture, a GIF or a live stats page (clock, CPU, graphics
@@ -219,7 +220,12 @@ for administrator rights for that.
   Lightswitch remembers which do) has stopped answering. The lights come back as soon as a
   monitor answers again or a new display appears. A monitor never seen answering DDC/CI cannot be told apart
   from one that is on, so while one of those is connected the lights stay on. The master
-  switch and your stored settings are not changed.
+  switch and your stored settings are not changed. When you sign out or shut down, the lights
+  go dark as Windows asks the programs to close, and they are left dark instead of being handed
+  back to their own software: they stay so for as long as each device and its software keep
+  them (OpenRGB's devices, the Lian Li devices and the Universal Screen's LCD, a LampArray
+  device, an Alienware monitor). Razer devices go back to Synapse once Lightswitch has ended.
+  At the next start Lightswitch takes the devices over as usual.
 - **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next
   scene, previous scene, lighting brighter, lighting dimmer (in steps of 10). None is set at
   first. A shortcut needs Ctrl or Alt; F13 to F24 also work alone. A shortcut that another

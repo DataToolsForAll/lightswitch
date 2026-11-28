@@ -97,12 +97,15 @@ private:
     // ... or no display is on: the monitors switched off with their own buttons, or Windows
     // drives none but virtual ones (the brightness service judges it, see brightness::Presence)
     bool monitors_off = false;
+    // ... or the session is ending: Windows asks whether it may, and the lights go out already
+    bool session_ending = false;
     HPOWERNOTIFY display_state_notify = nullptr;
     std::wstring hdr_item_label; ///< the menu's HDR item as the resource has it
 
     // Start and stop
     void BuildFlyout();
-    void Stop();
+    void Stop(bool leave_dark = false);
+    void SessionEnds(LPARAM how);
 
     // HDR
     /// `by_user` false: HDR for programs asks for it
@@ -164,6 +167,11 @@ Controller::Controller(HWND window_)
     // Told when the session is locked and when the displays go off, for "lights out"
     WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
     display_state_notify = RegisterPowerSettingNotification(window, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+    /* At sign-out and shut-down, told before the other programs of the session: Windows goes
+     * from the highest level down, 0x280 being every program's own, and 0x300-0x3FF is the
+     * range for programs that go first. The OpenRGB server and Razer Synapse, when they run in
+     * the session, are then still there to pass on the lights' last, dark frame. */
+    SetProcessShutdownParameters(0x3FF, 0);
 
     // A first start opens the short guide, once the message loop runs
     if (!settings::GetGuideShown())
@@ -182,14 +190,14 @@ Controller::~Controller()
 void Controller::AwayChanged()
 {
     bool auto_dark = settings::GetAutoDark();
-    bool away = session_locked || suspending || displays_off;
+    bool away = session_locked || suspending || displays_off || session_ending;
     /* The monitors are only asked while that can change something: not with the setting off,
      * nor while the lights are out for another reason. Then a "no display is on" ends, and is
      * judged afresh once they are asked again (until then every display counts as on). */
     if (monitors_off && (!auto_dark || away)) {
         monitors_off = false;
         hdrlog::Write("Lights out for no display on: ended, as %s; the monitors are asked again afterwards",
-                      auto_dark ? "the session is locked, the PC sleeps or Windows has the displays off" : "the setting is off");
+                      auto_dark ? "the session is locked or ending, the PC sleeps or Windows has the displays off" : "the setting is off");
     }
     if (brightness)
         brightness->SetWatch(!auto_dark || away ? brightness::Watch::Off
@@ -202,7 +210,7 @@ void Controller::AwayChanged()
 /// The brightness service has looked at the displays: whether any of them is on has changed
 void Controller::MonitorsChecked()
 {
-    if (!brightness || session_locked || suspending || displays_off || !settings::GetAutoDark())
+    if (!brightness || session_locked || suspending || displays_off || session_ending || !settings::GetAutoDark())
         return;
     brightness::Presence presence = brightness->GetPresence();
     if (presence.none_on == monitors_off)
@@ -241,15 +249,43 @@ void Controller::BuildFlyout()
     flyout->SetLinked(settings::GetLinkDisplays());
 }
 
-/// Gives the devices back and ends the worker threads, in the order they depend on each other
-void Controller::Stop()
+/// Gives the devices back and ends the worker threads, in the order they depend on each other.
+/// `leave_dark`: the session ends with the lights out (SessionEnds); the lighting engine and
+/// the brightness service are left running as they are until Windows ends the process, since
+/// destroying the engine would hand the devices back, and either may take seconds to end its
+/// threads (a hung monitor or device), longer than Windows waits.
+void Controller::Stop(bool leave_dark)
 {
     stopped = true;
     lighting_setup::Close();
     flyout.reset();
+    if (leave_dark) {
+        (void)lighting.release();
+        (void)brightness.release();
+    }
     lighting.reset();
     brightness.reset();
     tray.Hide();
+}
+
+/* Signing out or shutting down: Windows ends the process soon after this returns. With "Lights
+ * out when locked or asleep" on, the lights go dark and stay so: their last state is the dark,
+ * nothing is handed back, and this waits at most 2.5 s for the dark to reach the devices (it
+ * went out already when Windows asked, see WM_QUERYENDSESSION). Otherwise, and when an installer
+ * closes the program, the devices are handed back as on quitting. */
+void Controller::SessionEnds(LPARAM how)
+{
+    if ((how & ENDSESSION_CLOSEAPP) || !lighting || !settings::GetAutoDark()) {
+        hdrlog::Write("Session ending: shutting down");
+        Stop();
+        return;
+    }
+    constexpr DWORD kLimitMs = 2500;
+    ULONGLONG start = GetTickCount64();
+    std::string left = lighting->EndSession(kLimitMs);
+    hdrlog::Write("Session ending (%s): %s, after %llu ms", (how & ENDSESSION_LOGOFF) ? "signing out" : "shutting down",
+                  left.c_str(), GetTickCount64() - start);
+    Stop(true);
 }
 
 //---------------------------------------------------------------------------------------------
@@ -924,12 +960,27 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         }
         return 0;
 
+    case WM_QUERYENDSESSION:
+        /* Windows asks whether the session may end (not: an installer asking the program to
+         * close). With "Lights out when locked or asleep" the lights go dark already, as for a
+         * lock, while the other programs are asked: the session's end then has little left to
+         * wait for. The answer is yes, at once. */
+        if (!(lparam & ENDSESSION_CLOSEAPP) && !session_ending && settings::GetAutoDark()) {
+            session_ending = true;
+            hdrlog::Write("Session ending (%s): Windows asks; lights out already",
+                          (lparam & ENDSESSION_LOGOFF) ? "signing out" : "shutting down");
+            AwayChanged();
+        }
+        return TRUE;
+
     case WM_ENDSESSION:
-        // Signing out or shutting down: Windows ends the process soon after this returns, so
-        // the devices are handed back now
         if (wparam) {
-            hdrlog::Write("Session ending: shutting down");
-            Stop();
+            SessionEnds(lparam);
+        } else if (session_ending) {
+            // Called off (a program refused, or the user went back): the lights as before
+            session_ending = false;
+            hdrlog::Write("Session ending: called off; the lights as before");
+            AwayChanged();
         }
         return 0;
 

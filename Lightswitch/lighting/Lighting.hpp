@@ -197,7 +197,8 @@ struct Status
  * (OpenRGB, Razer, LampArray, Lian Li, Alienware) on worker threads. Nothing is written to a
  * device that was never switched on. Off means dark: the master switch off drives everything
  * that is switched on black, and a device or zone switched off by itself is made dark (see
- * Lighting.cpp). Quitting hands every device back to its own software.
+ * Lighting.cpp). Quitting hands every device back to its own software (not the end of the
+ * Windows session with the lights out: see EndSession).
  */
 class Engine
 {
@@ -297,6 +298,16 @@ public:
     /// is switched on goes dark, as with the master switch, until this is taken back. The
     /// master switch itself and what is stored are not touched.
     void SetAway(bool away);
+    /**
+     * The Windows session ends (signing out, shutting down) with the lights out: everything
+     * that is switched on is driven dark, as with SetAway, and that stays its last state.
+     * From now on nothing is handed back to its own software, not even when the engine is
+     * destroyed; the caller leaves the engine running until Windows ends the process instead
+     * (destroying it waits for its threads). Waits `ms` at most for the dark frame to reach
+     * the devices. Returns what was left dark and what goes back to its own software anyway,
+     * for the log.
+     */
+    std::string EndSession(DWORD ms);
     /// The Rescan button: look for every device again, reconnect, check for vendor programs
     void RescanDevices();
     /// Opens Windows' Dynamic Lighting settings (Settings > Personalization > Dynamic Lighting)

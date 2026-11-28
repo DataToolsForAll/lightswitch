@@ -100,6 +100,9 @@ public:
     void Darken(const std::string& id);
     /// Universal Screen LCD backlight, 0-100
     void SetScreenBrightness(int percent);
+    /// The backlight the LCD last took (0-100); -1 while none was taken since it was opened, or
+    /// what it shows is in doubt
+    int ShownScreenBrightness() const;
     /**
      * Picture for the Universal Screen LCD: a baseline JPEG, 480 wide by 1920 tall (the panel's
      * own orientation), at most 512000 bytes. Sent once, and again whenever the panel is

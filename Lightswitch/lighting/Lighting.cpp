@@ -815,6 +815,14 @@ struct Engine::Impl
     /// nothing is handed back, until it is on again. False where the master was never on.
     std::atomic<bool> lights_out { false };
     std::atomic<bool> away { false };       // nobody is looking: dark for the time being (SetAway)
+    uint64_t dark_since = 0;                // when `away` last came on (mutex)
+    /* The Windows session ends with the lights out (EndSession; mutex): nothing is handed back
+     * from then on. Each of the two threads makes one pass with the dark and says so (the
+     * lighting thread once its device threads have had time to send it, and the LCD has taken
+     * its backlight 0), until leave_until at most. */
+    bool leaving = false, left_native = false, left_orgb = false;
+    bool lcd_left_dark = false;             // ... the LCD took backlight 0 (or isn't driven)
+    uint64_t leave_until = 0;
     /* Heat: the graphics card's temperature, read every two seconds while a look uses the
      * effect, in a few steps between cool and hot so that the lights change now and then and
      * not with every degree (some devices take an upload per change). */
@@ -2020,6 +2028,7 @@ struct Engine::Impl
         while (!quit) {
             bool was_dirty = std::exchange(dirty_orgb, false);
             bool reassert = std::exchange(orgb_reassert, false);
+            bool leave = leaving && !left_orgb;
             lock.unlock();
             uint64_t now = GetTickCount64();
             constexpr uint64_t min_frame_ms = 40;
@@ -2088,11 +2097,23 @@ struct Engine::Impl
                 orgb_count = 0;
             }
             lock.lock();
+            // The session ends: the dark has gone to the server once nothing is held back by
+            // the slow devices' pace any more (the passes go on meanwhile, 33 ms apart)
+            if (leave && (orgb_owed.empty() || !openrgb.IsConnected())) {
+                left_orgb = true;
+                cond.notify_all();
+            }
             if (quit)
                 break;
             cond.wait_for(lock, std::chrono::milliseconds(animating ? 33 : 1000), [this] { return quit || dirty_orgb; });
         }
+        bool leave = leaving;
         lock.unlock();
+        /* The session ends with the lights out: no mode is put back, and the connection is not
+         * closed either (a closed socket can lose what the server hasn't read yet). An OpenRGB
+         * that Lightswitch started is left running too: Windows ends it after this program. */
+        if (leave)
+            return;
         // Quitting: the devices go back to the modes they had
         for (uint32_t ci = 0; ci < controller_keys.size(); ci++)
             HandBack(ci, controller_keys[ci], false);
@@ -2995,6 +3016,30 @@ struct Engine::Impl
             PostMessageW(notify_wnd, notify_msg, 0, 0);
     }
 
+    /* The session ends and this thread's dark pass has been handed to the drivers (lighting
+     * thread). Their threads send it at once, each to its own devices, in well under a second;
+     * the LCD's backlight is the one thing they say they have done. So: until the dark has been
+     * on for a moment and the LCD (if it is driven) has taken backlight 0, or until leave_until.
+     * Returns whether the LCD has. */
+    bool SettleDark(const Snapshot& s)
+    {
+        constexpr uint64_t settle_ms = 800;
+        bool lcd = drive_outputs && s.Driven("lianli|screen", "lianli|screen|lcd");
+        uint64_t settled_at, until;
+        {
+            std::lock_guard lock(mutex);
+            settled_at = dark_since + settle_ms;
+            until = leave_until;
+        }
+        for (;;) {
+            bool lcd_dark = !lcd || lianli->ShownScreenBrightness() == 0;
+            uint64_t now = GetTickCount64();
+            if ((lcd_dark && now >= settled_at) || now >= until)
+                return lcd_dark;
+            Sleep(20);
+        }
+    }
+
     //------------------------------------------------------------------
 
     void Run()
@@ -3018,6 +3063,7 @@ struct Engine::Impl
             bool changed = std::exchange(devices_changed, false);
             bool reopen_lianli = std::exchange(lianli_reconnect, false);
             bool switches = std::exchange(switches_changed, false);
+            bool leave = leaving && !left_native;
             lock.unlock();
             uint64_t now = GetTickCount64();
             if (changed) {
@@ -3076,6 +3122,13 @@ struct Engine::Impl
                     lianli->SetScreenBrightness(screen);
                 last_screen = screen;
             }
+            if (leave) {
+                bool lcd_dark = SettleDark(s);
+                std::lock_guard l(mutex);
+                left_native = true;
+                lcd_left_dark = lcd_dark;
+                cond.notify_all();
+            }
 
             UpdateHeat(now);
             if (now >= next_status) {
@@ -3088,7 +3141,22 @@ struct Engine::Impl
                 break;
             cond.wait_for(lock, std::chrono::milliseconds(animating ? 33 : 1000), [this] { return quit || dirty; });
         }
+        bool leave = leaving;
         lock.unlock();
+
+        /* The session ends with the lights out: the drivers are left as they are, their threads
+         * holding the dark, until the process ends. Closed, each would hand its devices back
+         * (a LampArray to its own effects, the Razer devices to Synapse, the AW2725QF's bridge
+         * let go). */
+        if (leave) {
+            (void)razer.release();
+            (void)panel.release();
+            (void)lianli.release();
+            (void)monitors.release();
+            (void)razer_direct_devs.release();
+            (void)lamp_devs.release();
+            return;
+        }
 
         // Leave devices in a sane state: each driver hands its devices back as it closes. The
         // SDK thread is told first so its shutdown runs while the others wind down.
@@ -3715,14 +3783,103 @@ void Engine::SetAway(bool away)
 {
     {
         std::lock_guard lock(impl->mutex);
-        if (impl->away == away)
+        if (impl->away == away || impl->leaving)
             return;
         impl->away = away;
-        hdrlog::Write("Lighting: %s", away ? "nobody is looking (locked, asleep, displays off or no display on): dark for now"
+        if (away)
+            impl->dark_since = GetTickCount64();
+        hdrlog::Write("Lighting: %s", away ? "nobody is looking (locked, asleep, displays off, no display on, or the session ending): dark for now"
                                             : "somebody is back: the lights as they were");
         impl->Changed(false);
     }
     impl->cond.notify_all();
+}
+
+std::string Engine::EndSession(DWORD ms)
+{
+    uint64_t start = GetTickCount64();
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    std::unique_lock lock(impl->mutex);
+    if (!impl->away)
+        impl->dark_since = start;
+    impl->away = true;
+    impl->leaving = true;
+    // (the threads stop waiting a little sooner, so that their word arrives in time)
+    impl->leave_until = start + (ms > 300 ? ms - 150 : ms);
+    impl->Changed(false);
+    impl->cond.notify_all();
+    impl->cond.wait_until(lock, deadline, [this] { return impl->left_native && impl->left_orgb; });
+
+    // What was driven, so what has gone dark (the lists as the threads made them last)
+    int orgb = 0, orgb_modes = 0, razer = 0, lamps = 0, alienware = 0;
+    bool sdk = false, wireless = false, ring = false, lcd = false;
+    auto driven = [&](const DeviceView& d) {
+        return d.supported && std::any_of(d.zones.begin(), d.zones.end(), [&](const ZoneView& z) { return impl->DrivenLocked(d.key, z.key); });
+    };
+    for (const auto& d : impl->orgb_devices)
+        if (driven(d))
+            (d.direct ? orgb : orgb_modes)++;
+    bool dl_on = impl->dynamic_lighting == environment::DynamicLighting::On;
+    for (const auto& d : impl->native_devices) {
+        if (!driven(d))
+            continue;
+        switch (d.backend) {
+        case Backend::Razer:
+            razer++;
+            break;
+        case Backend::RazerSdk:
+            sdk = true;
+            break;
+        case Backend::LampArray:
+            lamps += dl_on ? 0 : 1; // (with Dynamic Lighting on, Windows has them)
+            break;
+        case Backend::Alienware:
+            alienware++;
+            break;
+        case Backend::LianLi:
+            if (d.key == "lianli|dongle")
+                wireless = true;
+            for (const auto& z : d.zones) {
+                ring |= z.key == d.key + "|ring" && impl->DrivenLocked(d.key, z.key);
+                lcd |= z.key == d.key + "|lcd" && impl->DrivenLocked(d.key, z.key);
+            }
+            break;
+        default:
+            break;
+        }
+    }
+    std::string dark, back;
+    auto add = [](std::string& list, const std::string& item) { list += (list.empty() ? "" : ", ") + item; };
+    auto count = [](int n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); };
+    if (orgb)
+        add(dark, "OpenRGB " + count(orgb, "controller", "controllers"));
+    if (orgb_modes) // (a built-in mode goes dark only where it has a brightness to set to 0)
+        add(dark, "OpenRGB " + count(orgb_modes, "controller in its", "controllers in their") + " own mode at brightness 0");
+    if (lamps)
+        add(dark, "LampArray " + count(lamps, "device", "devices"));
+    if (alienware)
+        add(dark, "Alienware " + count(alienware, "monitor", "monitors"));
+    if (wireless)
+        add(dark, "Lian Li wireless");
+    if (ring)
+        add(dark, "Lian Li ring");
+    if (lcd)
+        add(dark, impl->lcd_left_dark ? "LCD backlight 0" : "LCD backlight 0 asked for (not confirmed)");
+    // Synapse takes its devices back once the Chroma SDK session ends with this process (the
+    // devices driven over USB keep the black until Synapse paints them again)
+    if (razer || sdk)
+        add(back, "Razer goes back to Synapse when this program has ended");
+    std::string text = dark.empty() && back.empty() ? "lights out, nothing was lit by Lightswitch"
+                                                    : "lights out (" + (dark.empty() ? "nothing else lit" : dark) + (back.empty() ? "" : "; " + back) + ")";
+    if (!impl->left_native || !impl->left_orgb) {
+        char late[160];
+        snprintf(late, sizeof(late), "; stopped waiting after %.1f s for %s", ms / 1000.0,
+                 !impl->left_native && !impl->left_orgb ? "the OpenRGB thread and the other devices' thread"
+                     : !impl->left_orgb                 ? "the OpenRGB thread"
+                                                        : "the other devices' thread");
+        text += late;
+    }
+    return text;
 }
 
 bool Engine::ReconnectScreen()

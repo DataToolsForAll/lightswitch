@@ -812,6 +812,7 @@ struct Manager::Impl
     UsbDevice screen;
     uint64_t next_screen_open = 0;
     std::optional<int> screen_sent;
+    std::atomic<int> screen_shown { -1 }; // screen_sent for other threads (-1: none, or in doubt)
     uint32_t screen_timestamp = 0;
     uint64_t screen_session_start = NowMs();
     std::shared_ptr<const std::vector<uint8_t>> picture_sent;
@@ -1137,6 +1138,7 @@ struct Manager::Impl
         // is open (and keep trying to open it even when nothing new is wanted)
         picture_sent.reset();
         screen_sent.reset();
+        screen_shown = -1;
     }
 
     /// What L-Connect sends after opening the panel: leave video playback, 30 frames a second,
@@ -1683,6 +1685,7 @@ struct Manager::Impl
     {
         screen.Close();
         screen_sent.reset();
+        screen_shown = -1;
         picture_sent.reset();
         screen_initialized = false;
     }
@@ -1750,6 +1753,7 @@ struct Manager::Impl
                     if (ok) {
                         hdrlog::Write("Lian Li: LCD brightness %d sent (panel value %d)", *brightness, value);
                         screen_sent = brightness;
+                        screen_shown = *brightness;
                         lcd_failures = 0;
                         lcd_last_ok = now;
                     } else {
@@ -1950,6 +1954,11 @@ unsigned Manager::ScreenPicturesSent() const
 {
     std::lock_guard lock(impl->mutex);
     return impl->pictures_sent;
+}
+
+int Manager::ShownScreenBrightness() const
+{
+    return impl->screen_shown;
 }
 
 void Manager::SetEnabled(bool enabled)
