@@ -1931,13 +1931,6 @@ struct Panel::Impl
             swprintf(b, 32, L"%.1f GHz", v / 1000.0);
             return b;
         };
-        auto gbps = [](int v) -> std::wstring {
-            if (v < 0)
-                return L"--";
-            wchar_t b[32];
-            swprintf(b, 32, L"%.1f Gbps", v / 1000.0);
-            return b;
-        };
         auto mts = [](int v) -> std::wstring {
             if (v < 0)
                 return L"--";
@@ -1952,7 +1945,7 @@ struct Panel::Impl
             { L"CPU", cpu_name, {}, cpu_row2, cpu.percent, cpu_usage, D2D1::ColorF(1.0f, 0.62f, 0.3f), false, thread_bars,
               cpu.percent, cpu_temp, 68.f, 75.f, 90.f, cpu_fan, &cpu_hist },
             { L"GPU", gpu_name, {},
-              { { ghz(gpu.core_mhz), L"Core" }, { gpu.memory_is_data_rate ? gbps(gpu.memory_mhz) : mhz(gpu.memory_mhz), L"Memory" } }, vram_pct, vram_usage,
+              { { mhz(gpu.core_mhz), L"Core" }, { ghz(gpu.memory_mhz), L"Memory" } }, vram_pct, vram_usage,
               D2D1::ColorF(0.45f, 0.88f, 0.52f), false, {}, gpu.utilization, gpu.temperature, 65.f, 72.f, 86.f, gpu.fan_rpm, &gpu_hist },
             { L"RAM", ram_name, {}, { { mts(ram_clock), L"Speed" } }, ram_pct, ram_usage, D2D1::ColorF(0.33f, 0.64f, 1.0f), false, {},
               ram_pct, ram_temp, 45.f, 52.f, 62.f, -1, &ram_hist },
@@ -2452,6 +2445,9 @@ struct Panel::Impl
                 w.text = it.text.substr(0, std::min<size_t>(2, it.text.size())) + L"88";
                 if (!it.qualifier.empty())
                     w.qualifier = L" Mb/s";
+                break;
+            case KindClock: // the card's core clock in MHz has three digits at rest and four at work
+                w.text = it.qualifier.find(L"MHz") != std::wstring::npos ? std::wstring(L"8888") : eights(it.text);
                 break;
             default:
                 w.text = eights(it.text);
