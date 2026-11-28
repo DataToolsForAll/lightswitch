@@ -606,6 +606,51 @@ struct AfterburnerReader
     }
 };
 
+/// How much memory holds cached data that Windows gives away the moment a program asks for it
+/// (the standby list: what Task Manager counts in "Cached" and in "Available"), from Windows'
+/// own performance counters, which need no rights
+struct StandbyMeter
+{
+    HQUERY query = nullptr;
+    HCOUNTER counters[3] = {};
+
+    StandbyMeter()
+    {
+        static const wchar_t* const names[3] = { L"\\Memory\\Standby Cache Normal Priority Bytes", L"\\Memory\\Standby Cache Reserve Bytes",
+                                                 L"\\Memory\\Standby Cache Core Bytes" };
+        if (PdhOpenQueryW(nullptr, 0, &query) != ERROR_SUCCESS) {
+            query = nullptr;
+            return;
+        }
+        for (int i = 0; i < 3; i++)
+            if (PdhAddEnglishCounterW(query, names[i], 0, &counters[i]) != ERROR_SUCCESS)
+                counters[i] = nullptr;
+    }
+
+    ~StandbyMeter()
+    {
+        if (query)
+            PdhCloseQuery(query);
+    }
+
+    /// Bytes, or below zero when Windows gives no reading
+    double Bytes()
+    {
+        if (!query || PdhCollectQueryData(query) != ERROR_SUCCESS)
+            return -1;
+        double sum = 0;
+        bool any = false;
+        for (HCOUNTER c : counters) {
+            PDH_FMT_COUNTERVALUE v {};
+            if (c && PdhGetFormattedCounterValue(c, PDH_FMT_LARGE, nullptr, &v) == ERROR_SUCCESS) {
+                sum += double(v.largeValue);
+                any = true;
+            }
+        }
+        return any ? sum : -1;
+    }
+};
+
 /* CPU clocks without Afterburner and without administrator rights: the base clock times the
  * "% Processor Performance" counter, for all processors (the average) and for each logical
  * processor (the fastest is "Max"). Windows works that counter out from the processor's own
@@ -1750,6 +1795,7 @@ struct Panel::Impl
     CpuMeter cpu;
     AfterburnerReader afterburner;
     CpuClockMeter cpu_clock;
+    StandbyMeter standby;           // the memory tile's cached part
     CpuTemperatureSource cpu_temp_source;
     std::shared_ptr<RamInfo> ram = std::make_shared<RamInfo>();
     /* The memory modules' name and speed (one WMI query, on a thread of its own) and their
@@ -2181,6 +2227,11 @@ struct Panel::Impl
         double ram_used_gb = double(mem.ullTotalPhys - mem.ullAvailPhys) / (1024.0 * 1024 * 1024);
         double ram_total_gb = double(mem.ullTotalPhys) / (1024.0 * 1024 * 1024);
         int ram_pct = int(std::lround(100.0 * ram_used_gb / std::max(ram_total_gb, 0.1)));
+        // Of what is not in use, the part that holds cached data (shown paler after the bar's fill)
+        double standby_bytes = standby.Bytes();
+        int ram_cached_pct = standby_bytes < 0 || !mem.ullTotalPhys
+            ? -1
+            : std::clamp(int(std::lround(100.0 * standby_bytes / double(mem.ullTotalPhys))), 0, 100 - std::clamp(ram_pct, 0, 100));
         nvddc::GpuStats gpu;
         if (!nvddc::GetGpuStats(gpu)) {
             generic_gpu.Read(gpu);     // any vendor: name, memory, load
@@ -2355,6 +2406,7 @@ struct Panel::Impl
             const std::vector<float>* history = nullptr; // the last minute of load
             int fan_pct = -1, pump_pct = -1; // the fans' and the pump's share of full speed, -1 none
             std::vector<int> modules;       // the memory modules' temperatures in °C
+            int cached = -1;                // percent of the bar, after its fill and paler (memory that only holds a cache)
         };
         std::vector<int> thread_bars;
         for (const auto& pr : cpu.procs)
@@ -2393,6 +2445,7 @@ struct Panel::Impl
         tiles[0].fan_pct = cpu_fan_pct, tiles[0].pump_pct = cpu_pump_pct;
         tiles[1].fan_pct = gpu_fan_pct;
         tiles[2].modules = ram_modules;
+        tiles[2].cached = ram_cached_pct;
         // One accent colour for every tile, if chosen. A very dark one is lifted so the numbers
         // stay readable on the dark cards.
         D2D1_COLOR_F down_color = D2D1::ColorF(0.62f, 0.86f, 0.98f); // download, on the network tile (upload is the tile's colour)
@@ -2450,12 +2503,12 @@ struct Panel::Impl
             { 30.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, text_face },   // label
             { 30.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, text_face },     // name (the label's size)
             { 78.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // the numbers in the gauges
-            { 64.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // clocks (number; unit and word stacked after it)
+            { 46.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // clocks (number; unit and word stacked after it)
             { 29.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, text_face },      // the lines under the bars: the label
             { 24.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // the rings' openings: words, fans, units
             { 29.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, text_face },     // the lines under the bars: the reading
         };
-        const float kStack = 0.36f; // a clock's unit and word, stacked after it, in parts of its size
+        const float kStack = 0.40f; // a clock's unit and word, stacked after it, in parts of its size
         D2D1_COLOR_F col_white = D2D1::ColorF(0.96f, 0.96f, 0.96f);
         D2D1_COLOR_F col_dim = on_picture ? D2D1::ColorF(0.76f, 0.76f, 0.76f) : D2D1::ColorF(0.57f, 0.57f, 0.57f);
         // The same grey a step darker for the grey words drawn larger than the usage lines (the
@@ -2475,10 +2528,10 @@ struct Panel::Impl
             // A value's unit over its word ("GHz" over "Avg"), small, after the number; the
             // qualifier then only keeps the place for the wider of the two
             std::wstring stack_top, stack_bottom;
-            // Drawn marks in place of characters of `text` (a fan, a drop, a memory module), at
-            // those positions
+            // A drawn mark (a fan, a drop, a memory module) that stands before `text`, outside
+            // the box the text is centred in
             enum Mark { MarkFan, MarkDrop, MarkModule };
-            std::vector<std::pair<UINT32, Mark>> marks;
+            std::optional<Mark> lead;
         };
         std::vector<Item> items;
         auto add = [&](Kind k, const std::wstring& text, D2D1_RECT_F r, D2D1_COLOR_F c, const std::wstring& qualifier = L"",
@@ -2578,6 +2631,7 @@ struct Panel::Impl
          * height, the tiles in rows beneath and above it (four tiles side by side make a 2 x 2
          * grid). With all five parts in the usual order this is the page as it always was. */
         bool horizontal = cw > ch;
+        const float kClockShare = 0.22f; // the clock's column, in parts of the page's width
         float W = float(cw), H = float(ch), m = 22.f, gap = 16.f;
         std::vector<StatsTile> order;
         for (StatsTile p : options.tiles)
@@ -2592,7 +2646,7 @@ struct Panel::Impl
         std::vector<Placed> placed;
         float th = 0;
         if (horizontal) {
-            float clock_w = !has_clock ? 0.f : tile_count ? W * 0.26f - m : W - 2 * m;
+            float clock_w = !has_clock ? 0.f : tile_count ? W * kClockShare - m : W - 2 * m;
             float tw = tile_count ? (W - 2 * m - (has_clock ? clock_w + gap : 0.f) - gap * (tile_count - 1)) / tile_count : 0.f;
             th = H - 2 * m;
             // A tile no wider than 1.6 times its height; what is left over goes to the sides
@@ -2671,6 +2725,7 @@ struct Panel::Impl
         // The network's bar: the gap between its download and upload parts (0: they meet in a
         // straight line and the bar is filled whole)
         const float kNetSplitGap = 2.f;
+        const float kPairOut = 0.66f;   // two values in a ring's opening: how far from its middle each stands, in radii
         const float kGraphTop = 0.895f; // where the load graph's strip begins, in parts of the tile's height
         // The rows between the rings and that strip, in parts of the tile's height. Set by
         // measuring the page: the values row's digits stand midway between the openings' text
@@ -2785,9 +2840,11 @@ struct Panel::Impl
                 // are large enough for a three-digit number ("100%", "540") to stand clear of the
                 // ring, with a gap between them; on a wide card they stand over the two columns
                 // of the row below
-                const float reach = 8.f, between = 16.f;
+                const float reach = 8.f, least = 16.f;
                 float top = y0 + th * 0.132f, bottom = y0 + th * 0.467f, colw = (rx - lx) / 2;
-                float d = std::min((rx - lx + 2 * reach - between) / 2, bottom - top), R = d / 2, stroke = d * 0.075f, r = R - stroke / 2;
+                float d = std::min((rx - lx + 2 * reach - least) / 2, bottom - top), R = d / 2, stroke = d * 0.075f, r = R - stroke / 2;
+                // (a card wider than its rings need: the pair spreads into it, up to a third of a ring apart)
+                float between = std::clamp(rx - lx + 2 * reach - 2 * d, least, d * 0.34f);
                 float apart = std::max(d + between, colw), cy = (top + bottom) / 2;
                 for (int g = 0; g < 2; g++) {
                     bool temperature = g == 1;
@@ -2843,34 +2900,33 @@ struct Panel::Impl
                      * mark says what it is); for the memory, its modules' temperatures, two of them
                      * side by side, three or more as the coolest to the hottest (one would only
                      * repeat the ring). */
-                    std::wstring line;
-                    std::vector<std::pair<UINT32, Item::Mark>> marks;
-                    auto after_mark = [&](Item::Mark mark, const std::wstring& value) {
-                        if (!line.empty())
-                            line += L"\u2002"; // an en space sets two pairs apart
-                        marks.push_back({ UINT32(line.size()), mark });
-                        // The mark's place: an em space, which the layout narrows to exactly the
-                        // mark's width and its gap, so the line is centred as it is seen
-                        line += L"\u2003";
-                        line += value;
-                    };
+                    struct Cooling { Item::Mark mark; bool marked; std::wstring value; };
+                    std::vector<Cooling> values;
                     if (temperature) {
                         if (t.fan_pct >= 0 || t.fan >= 0)
-                            after_mark(Item::MarkFan, t.fan_pct >= 0 ? std::to_wstring(t.fan_pct) + L"%" : std::to_wstring(t.fan));
+                            values.push_back({ Item::MarkFan, true, t.fan_pct >= 0 ? std::to_wstring(t.fan_pct) + L"%" : std::to_wstring(t.fan) });
                         if (t.pump_pct >= 0)
-                            after_mark(Item::MarkDrop, std::to_wstring(t.pump_pct) + L"%");
+                            values.push_back({ Item::MarkDrop, true, std::to_wstring(t.pump_pct) + L"%" });
                         if (t.modules.size() == 2) {
-                            after_mark(Item::MarkModule, deg(t.modules[0]) + L" " + deg(t.modules[1]));
+                            // (one mark for the two: they stand together under the ring's middle)
+                            values.push_back({ Item::MarkModule, true, deg(t.modules[0]) + L" " + deg(t.modules[1]) });
                         } else if (t.modules.size() > 2) {
                             auto [lo, hi] = std::minmax_element(t.modules.begin(), t.modules.end());
                             std::wstring low = deg(*lo);
-                            after_mark(Item::MarkModule, low.substr(0, low.size() - 1) + L"–" + deg(*hi));
+                            values.push_back({ Item::MarkModule, true, low.substr(0, low.size() - 1) + L"–" + deg(*hi) });
                         }
                     }
-                    if (!line.empty()) {
-                        // (it sits below the ring's ends, so it may be a little wider than the ring)
-                        if (auto* it = add(KindFan, line, D2D1::RectF(cx - d * 0.54f, wy - wh / 2, cx + d * 0.54f, wy + wh / 2), t.color, L"", col_dim_large))
-                            it->marks = marks;
+                    if (!values.empty()) {
+                        /* Placed by the coloured text, not by the marks: one value stands under
+                         * the ring's middle; the fans and the pump, two values with a mark each,
+                         * stand under the ring's two ends, the same distance from the middle.
+                         * A value's grey mark stands before it. */
+                        for (size_t k = 0; k < values.size() && k < 2; k++) {
+                            float vx = values.size() == 1 ? cx : cx + (k ? 1.f : -1.f) * R * kPairOut, half = R * (values.size() == 1 ? 0.95f : 0.6f);
+                            if (auto* it = add(KindFan, values[k].value, D2D1::RectF(vx - half, wy - wh / 2, vx + half, wy + wh / 2), t.color, L"", col_dim_large);
+                                it && values[k].marked)
+                                it->lead = values[k].mark;
+                        }
                     } else {
                         // (in the openings' one size, as the fans and the network's units are)
                         add(KindFan, temperature ? L"Temp" : L"Load", D2D1::RectF(cx - d * 0.31f, wy - wh / 2, cx + d * 0.31f, wy + wh / 2), col_dim_large);
@@ -2931,6 +2987,17 @@ struct Panel::Impl
                     }
                 } else if (t.percent >= 0) {
                     float fill = lx + (rx - lx) * std::clamp(t.percent, 0, 100) / 100.f;
+                    if (t.cached > 0) {
+                        // What only holds a cache, paler, after what is in use: free at once when asked for
+                        D2D1_COLOR_F pale = t.color;
+                        pale.a = 0.36f;
+                        accent->SetColor(pale);
+                        rt->PushAxisAlignedClip(D2D1::RectF(fill, bar_y, std::min(rx, fill + (rx - lx) * float(t.cached) / 100.f), bar_y + bar_h),
+                                                D2D1_ANTIALIAS_MODE_ALIASED);
+                        rt->FillRoundedRectangle(bg, accent.p);
+                        rt->PopAxisAlignedClip();
+                        accent->SetColor(t.color);
+                    }
                     D2D1_ROUNDED_RECT fg = { D2D1::RectF(lx, bar_y, std::max(fill, lx + 2 * radius), bar_y + bar_h), radius, radius };
                     rt->FillRoundedRectangle(fg, accent.p);
                 }
@@ -2975,14 +3042,13 @@ struct Panel::Impl
         for (int k = 0; k < KindCount; k++)
             sizes[k] = styles[k].size;
         // A qualifier ("avg", "core") follows its value on the same line, small and dim
-        /* A drawn mark beside text of size `em`: its radius, how wide its ink is (a fan is round,
-         * a drop narrower, a module wider) and the room kept for it, which is the ink and one
-         * gap that is the same for every mark. */
-        struct MarkBox { float rad, ink, room; };
+        /* A drawn mark before text of size `em`: its radius, how wide its ink is (a fan is round,
+         * a drop narrower, a module wider) and the gap to the text, the same for every mark. */
+        struct MarkBox { float rad, ink, gap; };
         auto mark_box = [](Item::Mark mark, float em) -> MarkBox {
             float rad = em * (mark == Item::MarkModule ? 0.36f : 0.40f);
             float ink = rad * (mark == Item::MarkFan ? 2.0f : mark == Item::MarkDrop ? 1.24f : 2.2f);
-            return { rad, ink, ink + em * 0.2f };
+            return { rad, ink, em * 0.2f };
         };
         auto layout_for = [&](const Item& it, float size, float maxw, float maxh, Com<IDWriteTextLayout>& layout) -> bool {
             Com<IDWriteTextFormat> f;
@@ -3005,9 +3071,6 @@ struct Panel::Impl
                 layout->SetFontFamilyName(text_face, range);
                 layout->SetFontStretch(DWRITE_FONT_STRETCH_NORMAL, range);
             }
-            // (an em space is as wide as its font size: each mark's place gets its room's width)
-            for (const auto& [pos, mark] : it.marks)
-                layout->SetFontSize(mark_box(mark, size).room, { pos, 1 });
             return true;
         };
         auto measure = [&](const Item& it, float size, float& w, float& h) -> bool {
@@ -3141,22 +3204,19 @@ struct Panel::Impl
             if (squeeze < 1.f)
                 rt->SetTransform(D2D1::Matrix3x2F::Scale(squeeze, 1.f, D2D1::Point2F(it.rect.left, 0)) * before);
             rt->DrawTextLayout(at, layout.p, brush.p, D2D1_DRAW_TEXT_OPTIONS_CLIP);
-            if (stacked || !it.marks.empty()) {
+            if (stacked || it.lead) {
                 DWRITE_TEXT_METRICS tm {};
                 DWRITE_LINE_METRICS lm {};
                 UINT32 lines = 0;
                 layout->GetMetrics(&tm);
                 layout->GetLineMetrics(&lm, 1, &lines);
                 float baseline = at.y + tm.top + lm.baseline;
-                // The marks, in the place kept for them, on the middle of the digits' height
-                for (const auto& [pos, mark] : it.marks) {
-                    DWRITE_HIT_TEST_METRICS hm {};
-                    FLOAT sx = 0, sy = 0;
-                    layout->HitTestTextPosition(pos, FALSE, &sx, &sy, &hm);
+                // The mark before the text's ink, on the middle of the digits' height
+                if (it.lead) {
                     float em = sizes[it.kind];
-                    MarkBox box = mark_box(mark, em);
+                    MarkBox box = mark_box(*it.lead, em);
                     brush->SetColor(it.qualifier_color);
-                    draw_mark(mark, D2D1::Point2F(at.x + sx + box.ink / 2, baseline - em * sign_cap / 2), box.rad, brush.p);
+                    draw_mark(*it.lead, D2D1::Point2F(at.x + tm.left - box.gap - box.ink / 2, baseline - em * sign_cap / 2), box.rad, brush.p);
                 }
                 if (stacked) {
                     // The unit over the word, the pair centred on the digits' height

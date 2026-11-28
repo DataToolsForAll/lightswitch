@@ -168,7 +168,9 @@ graph shows its load over the last minute (for memory, the share in use). Under 
 percentage of full speed with a small fan mark where its control value can be read (on the CPU
 tile also the pump, marked with a drop), else in RPM, else the word "Temp". On the memory
 tile the ring shows the hottest module and the line under it the modules one by one (the
-coolest and the hottest when there are more than two). The row beneath the
+coolest and the hottest when there are more than two). Under each bar stands what the bar
+shows and its reading; the memory bar also shows, paler, the memory that only holds a cache
+and is free the moment a program asks for it. The row beneath the
 rings shows each value with its unit and label beside it. The graphics card's fan comes from its
 driver; the CPU's fan and pump sit on the mainboard, which Windows does not read. On a board with
 an ITE sensor chip the sensor helper reads them when **Memory temperatures and CPU fan** is on
