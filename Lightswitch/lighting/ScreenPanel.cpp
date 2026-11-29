@@ -2655,6 +2655,7 @@ struct Panel::Impl
             bool fit_only = false;          // only sets its kind's size; drawn elsewhere
             bool ring_up = false;           // the ring's direction: upload
             float ring_cx = 0, ring_cy = 0, ring_inner = 0, ring_wy = 0; // its centre, its inner edge's radius, its opening's line
+            float bar_edge = 0, strip_edge = 0; // the line under a bar: the bar's bottom edge and the strip's top edge
         };
         std::vector<Item> items;
         auto add = [&](Kind k, const std::wstring& text, D2D1_RECT_F r, D2D1_COLOR_F c, const std::wstring& qualifier = L"",
@@ -2912,7 +2913,8 @@ struct Panel::Impl
         // The rows between the rings and that strip, in parts of the tile's height. Set by
         // measuring the page: the values row (its unit-over-word stacks, which are taller than
         // its digits) stands about evenly between the openings' text and the bar; the bar takes
-        // the rest, down to the usage line, which sits close above the strip.
+        // the rest, down to the usage line's room (the room sets its size; the line itself stands
+        // in the middle of the space between the bar and the strip).
         const float kRowTop = 0.4718f, kRowBottom = 0.6568f, kBarTop = 0.6674f, kBarHeight = 0.1284f, kUsageTop = 0.7923f, kUsageBottom = 0.8823f;
         for (const Placed& pl : placed) {
             const Tile& t = *pl.tile;
@@ -3199,13 +3201,18 @@ struct Panel::Impl
             /* Right under the bar, above the graph's strip, level across the tiles: what the bar
              * shows at the left and its reading at the right, as the tile's label and name stand
              * at the top (the network's totals with their arrows in their directions' colours).
-             * A reading too wide for the room the label leaves is drawn narrower. */
+             * A reading too wide for the room the label leaves is drawn narrower. Its capitals and
+             * digits stand in the middle of the space between the bar and the strip (see the
+             * drawing below). */
             if (size_t tab = t.usage.find(L'\t'); tab != std::wstring::npos) {
                 std::wstring label = t.usage.substr(0, tab), value = t.usage.substr(tab + 1);
                 float top = y0 + th * kUsageTop, bottom = y0 + th * kUsageBottom, room = usage_width(label) * 1.05f + 12.f;
-                add(KindUsage, label, D2D1::RectF(lx, top, lx + room, bottom), col_dim);
-                if (auto* it = add(KindUsageValue, value, D2D1::RectF(lx + room, top, rx, bottom), col_dim); it && t.graph) {
-                    for (UINT32 i = 0; i < it->text.size(); i++)
+                const float bar_edge = bar_y + bar_h, strip_edge = y0 + th * kGraphTop;
+                if (auto* it = add(KindUsage, label, D2D1::RectF(lx, top, lx + room, bottom), col_dim))
+                    it->bar_edge = bar_edge, it->strip_edge = strip_edge;
+                if (auto* it = add(KindUsageValue, value, D2D1::RectF(lx + room, top, rx, bottom), col_dim)) {
+                    it->bar_edge = bar_edge, it->strip_edge = strip_edge;
+                    for (UINT32 i = 0; t.graph && i < it->text.size(); i++)
                         if (it->text[i] == L'↑' || it->text[i] == L'↓')
                             it->spans.push_back({ i, 1, it->text[i] == L'↓' ? down_color : t.color });
                 }
@@ -3627,6 +3634,24 @@ struct Panel::Impl
             Com<IDWriteTextLayout> layout;
             if (!layout_for(it, sizes[it.kind], place_w / squeeze, place.bottom - place.top, layout))
                 continue;
+            if (it.strip_edge > it.bar_edge) {
+                /* The line under a bar, by the band its capitals and digits fill, from the capitals'
+                 * top to the baseline (not by its descenders): as many clear rows from the bar's
+                 * last row to the capitals as from the baseline to the strip's first row, the odd
+                 * row above. A row counts as the bar's or the strip's when they cover any of it.
+                 * The text is hinted, so its capitals fill whole rows: their height in rows is the
+                 * size's cap height rounded, and the baseline stands on a row's edge. */
+                DWRITE_TEXT_METRICS m {};
+                DWRITE_LINE_METRICS l {};
+                UINT32 n = 0;
+                layout->GetMetrics(&m);
+                layout->GetLineMetrics(&l, 1, &n);
+                const float first_clear = std::ceil(it.bar_edge - 1.f / 64), strip_row = std::floor(it.strip_edge + 1.f / 64);
+                const float caps = std::round(sizes[it.kind] * sign_cap);
+                const float base = strip_row - std::floor((strip_row - first_clear - caps) / 2);
+                const float shift = base - (place.top + m.top + l.baseline);
+                place.top += shift, place.bottom += shift;
+            }
             auto colour_range = [&](UINT32 start, UINT32 length, D2D1_COLOR_F c) {
                 ID2D1SolidColorBrush* b = nullptr;
                 if (SUCCEEDED(rt->CreateSolidColorBrush(c, &b))) {
