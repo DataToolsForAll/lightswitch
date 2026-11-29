@@ -3509,7 +3509,8 @@ struct Panel::Impl
             };
             /* The group's place, by its ink as drawn: the same clear space to the ring's inner edge
              * on its left (at the digits' rows) and on its right (at the fraction's), row by row.
-             * The group is drawn once more, alone, into a small bitmap, and its ink read back
+             * The group is drawn once more, alone, into a small bitmap, in its own colour (how much
+             * of a text's edge pixels Direct2D covers depends on the colour), and its ink read back
              * (a pixel counts as ink from 3/8 covered, about where it shows against the card). On
              * a smaller page the digits are drawn narrower rather than nearer the ring than 4.5 px
              * on the usual page. */
@@ -3526,7 +3527,7 @@ struct Panel::Impl
                     D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
                 if (FAILED(gfx.wic->CreateBitmap(UINT(cols), UINT(rows), GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bm))
                     || FAILED(gfx.d2d->CreateWicBitmapRenderTarget(bm.p, &props, &mt))
-                    || FAILED(mt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &ink_brush)))
+                    || FAILED(mt->CreateSolidColorBrush(it.color, &ink_brush)))
                     return c;
                 mt->BeginDraw();
                 mt->Clear(D2D1::ColorF(0, 0, 0, 0));
