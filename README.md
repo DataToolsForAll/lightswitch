@@ -171,8 +171,8 @@ percentage of full speed with a small fan mark where the control value can be re
 else the word "Temp": on the CPU tile the fans and the pump (marked with a drop), on the graphics
 card tile each of the card's fans. The memory tile's ring shows the hottest module; under it
 stand the case fans, after the word "Case". Under each bar stands what the bar shows and its
-reading; the memory bar also shows, paler, the memory that only holds a cache and is free the
-moment a program asks for it. The row beneath the rings shows each value with its unit over
+reading; the memory bar also shows, paler and fading towards free memory, the memory that only
+holds a cache and is free the moment a program asks for it. The row beneath the rings shows each value with its unit over
 its label beside it. The graphics card's fans come from its driver; the CPU's fan and pump and
 the case fans sit on the mainboard, which Windows does not read. On a board with an ITE sensor
 chip the sensor helper reads them when **Memory temperatures and CPU fan** is on (see

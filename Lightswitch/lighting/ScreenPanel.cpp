@@ -2632,7 +2632,8 @@ struct Panel::Impl
          * - Triple: three values, the middle one centred as one value is, the outer two as far
          *   out as their marks need; a mark centred in each space between.
          * A value wider than the usual two digits ("100%") is drawn narrower to their width, as
-         * the rings' numbers are, so the line keeps its place. */
+         * the rings' numbers are, so the line keeps its place; every mark has the same space
+         * beside it. */
         struct Piece
         {
             std::wstring text;              // empty: a mark
@@ -3053,16 +3054,16 @@ struct Panel::Impl
                 }
             } else {
                 /* One rounded track; what fills it is drawn inside the track's own rounded shape,
-                 * so its ends are the track's ends and two parts meet in one straight line, with
-                 * nothing of the track showing between them. The memory: the part in use, then,
-                 * paler, the part that only holds a cache (free at once when asked for). The
-                 * network: today's download and upload shares, in the order of the rings (a share
-                 * too small to see keeps a sliver). Where two parts meet, the one passes softly
-                 * into the other over a few pixels. */
-                const float radius = 6.f, blend = 14.f;
+                 * so its ends are the track's ends and two parts meet in one clean straight edge
+                 * on a whole pixel, with nothing of the track showing between them. The memory:
+                 * the part in use, then the part that only holds a cache (free at once when asked
+                 * for), paler, starting a little brighter beside the part in use and thinning out
+                 * towards free memory. The network: today's download and upload shares, in the
+                 * order of the rings (a share too small to see keeps a sliver). */
+                const float radius = 6.f;
                 D2D1_ROUNDED_RECT bg = { D2D1::RectF(lx, bar_y, rx, bar_y + bar_h), radius, radius };
                 rt->FillRoundedRectangle(bg, track.p);
-                struct Part { float from, to; D2D1_COLOR_F color; };
+                struct Part { float from, to; D2D1_COLOR_F color, color_end; };
                 std::vector<Part> parts;
                 uint64_t carried = net.today_in + net.today_out;
                 if (t.graph && carried) {
@@ -3072,14 +3073,14 @@ struct Panel::Impl
                         down_w = std::max(down_w, least);
                     if (net.today_out)
                         down_w = std::min(down_w, span - least);
-                    parts = { { lx, lx + down_w, down_color }, { lx + down_w, rx, t.color } };
+                    parts = { { lx, lx + down_w, down_color, down_color }, { lx + down_w, rx, t.color, t.color } };
                 } else if (!t.graph && t.percent >= 0) {
                     float fill = lx + (rx - lx) * std::clamp(t.percent, 0, 100) / 100.f;
-                    parts.push_back({ lx, fill, t.color });
+                    parts.push_back({ lx, fill, t.color, t.color });
                     if (t.cached > 0) {
-                        D2D1_COLOR_F pale = t.color;
-                        pale.a = 0.36f;
-                        parts.push_back({ fill, std::min(rx, fill + (rx - lx) * float(t.cached) / 100.f), pale });
+                        D2D1_COLOR_F pale = t.color, pale_end = t.color;
+                        pale.a = 0.56f, pale_end.a = 0.30f;
+                        parts.push_back({ fill, std::min(rx, fill + (rx - lx) * float(t.cached) / 100.f), pale, pale_end });
                     }
                 }
                 parts.erase(std::remove_if(parts.begin(), parts.end(), [](const Part& p) { return p.to - p.from < 0.5f; }), parts.end());
@@ -3087,26 +3088,21 @@ struct Panel::Impl
                 Com<ID2D1Layer> layer;
                 if (!parts.empty() && SUCCEEDED(gfx.d2d->CreateRoundedRectangleGeometry(bg, &shape)) && SUCCEEDED(rt->CreateLayer(&layer))) {
                     rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), shape.p), layer.p);
-                    float end = parts.back().to, len = std::max(1.f, end - lx);
-                    std::vector<D2D1_GRADIENT_STOP> gs;
-                    auto stop = [&](float x, D2D1_COLOR_F c) { gs.push_back({ std::clamp((x - lx) / len, 0.f, 1.f), c }); };
-                    stop(lx, parts[0].color);
-                    for (size_t k = 0; k + 1 < parts.size(); k++) {
-                        float at = parts[k].to, half = std::min({ blend / 2, (at - parts[k].from) / 2, (parts[k + 1].to - at) / 2 });
-                        stop(at - half, parts[k].color);
-                        stop(at + half, parts[k + 1].color);
-                    }
-                    stop(end, parts.back().color);
-                    Com<ID2D1GradientStopCollection> stops;
-                    Com<ID2D1LinearGradientBrush> fill;
-                    if (SUCCEEDED(rt->CreateGradientStopCollection(gs.data(), UINT32(gs.size()), &stops))
-                        && SUCCEEDED(rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(lx, 0), D2D1::Point2F(end, 0)),
-                                                                   stops.p, &fill))) {
-                        rt->FillRectangle(D2D1::RectF(lx, bar_y, end, bar_y + bar_h), fill.p);
-                    } else {
-                        for (const Part& p : parts) {
+                    for (size_t k = 0; k < parts.size(); k++) {
+                        const Part& p = parts[k];
+                        // the meeting edges on whole pixels; the bar's own end where it falls
+                        float from = k ? std::round(p.from) : p.from, to = k + 1 < parts.size() ? std::round(p.to) : p.to;
+                        D2D1_RECT_F r = D2D1::RectF(from, bar_y, to, bar_y + bar_h);
+                        D2D1_GRADIENT_STOP gs[2] = { { 0.f, p.color }, { 1.f, p.color_end } };
+                        Com<ID2D1GradientStopCollection> stops;
+                        Com<ID2D1LinearGradientBrush> fade;
+                        if (memcmp(&p.color, &p.color_end, sizeof p.color) && SUCCEEDED(rt->CreateGradientStopCollection(gs, 2, &stops))
+                            && SUCCEEDED(rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(from, 0), D2D1::Point2F(to, 0)),
+                                                                       stops.p, &fade))) {
+                            rt->FillRectangle(r, fade.p);
+                        } else {
                             accent->SetColor(p.color);
-                            rt->FillRectangle(D2D1::RectF(std::round(p.from), bar_y, std::round(p.to), bar_y + bar_h), accent.p);
+                            rt->FillRectangle(r, accent.p);
                         }
                     }
                     rt->PopLayer();
@@ -3319,13 +3315,21 @@ struct Panel::Impl
         Com<IDWriteTextFormat> small_format;
         gfx.dwrite->CreateTextFormat(text_face, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, small_px,
                                      L"en-us", &small_format);
-        auto ink = [&](const std::wstring& s) {
+        // The network rings' unit line under the number: smaller still, as the "%" belongs to its
+        // number, so it reads as part of the number and not as a line of its own
+        const float unit_px = std::round(small_px * 0.8f);
+        Com<IDWriteTextFormat> unit_format;
+        gfx.dwrite->CreateTextFormat(text_face, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, unit_px,
+                                     L"en-us", &unit_format);
+        auto ink = [&](const std::wstring& s, IDWriteTextFormat* format = nullptr) {
             Ink out;
             DWRITE_TEXT_METRICS mt {};
             DWRITE_OVERHANG_METRICS om {};
             DWRITE_LINE_METRICS lm {};
             UINT32 n = 0;
-            if (!small_format || s.empty() || FAILED(gfx.dwrite->CreateTextLayout(s.c_str(), UINT32(s.size()), small_format.p, 1e4f, 1e4f, &out.layout)))
+            if (!format)
+                format = small_format.p;
+            if (!format || s.empty() || FAILED(gfx.dwrite->CreateTextLayout(s.c_str(), UINT32(s.size()), format, 1e4f, 1e4f, &out.layout)))
                 return out;
             out.layout->GetMetrics(&mt);
             float w = std::max(mt.width, 1.f);
@@ -3356,7 +3360,7 @@ struct Panel::Impl
             // A network ring's number: its arrow and unit as a small line centred under it
             Ink ring_line;
             if (!it.ring_unit.empty())
-                ring_line = ink(it.ring_arrow + L"\u2009" + it.ring_unit);
+                ring_line = ink(it.ring_arrow + L"\u2009" + it.ring_unit, unit_format.p);
             if (steady(it.kind) && measure(it, sizes[it.kind], need_w, need_h) && need_w > place_w)
                 squeeze = place_w / need_w;
             Com<IDWriteTextLayout> layout;
@@ -3423,9 +3427,9 @@ struct Panel::Impl
             }
             if (squeeze < 1.f)
                 rt->SetTransform(before);
-            // (a small gap below the digits, centred under the number)
+            // (close under the digits, centred under the number)
             if (ring_line.layout)
-                draw_ink(ring_line, (place.left + place.right) / 2 - ring_line.width() / 2, baseline + small_px * (0.3f + sign_cap), it.color);
+                draw_ink(ring_line, (place.left + place.right) / 2 - ring_line.width() / 2, baseline + unit_px * (0.2f + sign_cap), it.color);
             if (squeeze < 1.f)
                 rt->SetTransform(D2D1::Matrix3x2F::Scale(squeeze, 1.f, D2D1::Point2F(place.left, 0)) * before);
             if (raised_sign) {
@@ -3454,9 +3458,10 @@ struct Panel::Impl
             if (squeeze < 1.f)
                 rt->SetTransform(before);
         }
-        // The openings' lines (see Opening), their digits and marks centred on the line's height
+        // The openings' lines (see Opening), their digits and marks centred on the line's height,
+        // the same space beside every mark in every line (about 8 px on the usual page)
         for (const Opening& o : openings) {
-            const float s = small_px, gap = s * 0.2f, base = o.wy + s * sign_cap / 2;
+            const float s = small_px, gap = s * 0.35f, base = o.wy + s * sign_cap / 2;
             struct Laid
             {
                 Ink text;
@@ -3477,8 +3482,9 @@ struct Panel::Impl
                 l.digits_mid = l.w / 2;
                 if (!p.value)
                     continue;
-                // A value: its slot is as wide as two digits with what follows them ("88%"); a
-                // wider one is drawn narrower to that width. Where its digits' ink is.
+                // A value: one wider than two digits with what follows them ("88%") is drawn
+                // narrower to that width; a narrower one ("0", "--") keeps its own width, so the
+                // space beside its mark is the same as beside any other. Where its digits' ink is.
                 size_t last = p.text.find_last_of(L"0123456789-");
                 std::wstring after = last == std::wstring::npos ? L"" : p.text.substr(last + 1);
                 if (!after.empty()) {
@@ -3488,7 +3494,7 @@ struct Panel::Impl
                 float usual = ink(L"88" + after).width();
                 if (l.w > usual + 0.5f)
                     l.squeeze = usual / l.w, l.digits_mid *= l.squeeze, l.w = usual;
-                l.slot = std::max(usual, l.w);
+                l.slot = l.w;
             }
             auto place_after = [&](size_t from, float x) { // pieces from `from` on, left to right from x
                 for (size_t k = from; k < laid.size(); k++)
