@@ -55,7 +55,7 @@ body:
     id: route
     attributes:
       label: Which route does Lightswitch show for it?
-      description: In Devices and troubleshooting, the "Connection and type" column. Choose "Not listed" if the device does not appear.
+      description: In Lighting setup, the "Connection and type" column. Choose "Not listed" if the device does not appear.
       options:
         - OpenRGB
         - Windows Dynamic Lighting device

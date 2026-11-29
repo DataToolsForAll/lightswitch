@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Lightswitch contributors
 //
 // The program's presence in the notification area: one icon, its tooltip and balloons, the
-// menu it pops up, and keeping all of that in step with Explorer and the taskbar's look.
+// menu it pops up (and the flyout's settings menu made from it), and keeping all of that in
+// step with Explorer and the taskbar's look.
 
 #ifndef TRAY_HPP_
 #define TRAY_HPP_
@@ -93,5 +94,22 @@ private:
     bool Send(DWORD message, NOTIFYICONDATAW& data) const;
     NOTIFYICONDATAW Base() const;
 };
+
+/* The two menus share their items: the icon's right-click menu (quick actions, then the
+ * Settings and Help submenus, then Quit) and the flyout's settings button, which shows the
+ * same Settings and Help items as one list, so that every settings window and switch is one
+ * click after the button. */
+namespace tray_menu {
+/// The settings button's menu, made from the icon's menu (Tray::Menu or the MENU_TRAY
+/// resource's first popup): the Settings items, the Help items, Quit. The caller destroys it.
+HMENU BuildSettings(HMENU tray_menu);
+/// The settings items' ticks and texts as the stored settings have them, in either menu.
+/// `helper_busy`: the sensor helper is being installed or removed.
+void FillSettings(HMENU menu, bool helper_busy);
+/// "Stats page…" (the Universal Screen's stats page options) before "HDR for programs…", in
+/// either menu; RemoveStatsPage takes it out again (the icon's menu is kept between uses)
+void AddStatsPage(HMENU menu);
+void RemoveStatsPage(HMENU menu);
+} // namespace tray_menu
 
 #endif // TRAY_HPP_

@@ -122,7 +122,9 @@ private:
 
     // Menus and commands
     void FillMenu(HMENU menu);
+    bool HasScreen() const;
     void TrayMenu(HWND owner, POINT at, Tray::Anchor anchor);
+    void SettingsMenu(HWND owner, POINT at);
     void PresetsMenu(HWND owner, POINT at);
     void Command(UINT id);
     void Quit();
@@ -227,7 +229,7 @@ void Controller::BuildFlyout()
 {
     Flyout::Callbacks on;
     on.toggle_hdr = [this] { ToggleHdr(); };
-    on.show_menu = [this](HWND owner, POINT at) { TrayMenu(owner, at, Tray::Anchor::AbovePoint); };
+    on.show_menu = [this](HWND owner, POINT at) { SettingsMenu(owner, at); };
     on.show_presets = [this](HWND owner, POINT at) { PresetsMenu(owner, at); };
     // The flyout may be destroyed by what these do, so they arrive as commands, later
     on.open_lighting_setup = [this] { PostMessageW(window, WM_COMMAND, CMD_LIGHTING_SETUP, 0); };
@@ -343,7 +345,7 @@ std::wstring Controller::Tooltip() const
         hdr_line = TXT_TIP_HDR_OFF;
     std::wstring text = ui_text::Get(hdr_line) + L"\n";
 
-    // (a greyed control, one that doesn't apply in this HDR state, isn't named)
+    // (a control that doesn't apply in this HDR state, and so isn't in the flyout, isn't named)
     auto known_value = [](const brightness::Control& c) { return c.method != brightness::Method::None && c.applies && c.percent; };
     std::vector<brightness::DisplayState> known;
     if (brightness) {
@@ -434,11 +436,10 @@ void Controller::IconClicked(POINT at)
 
 void Controller::FillMenu(HMENU menu)
 {
-    auto tick = [menu](UINT id, bool on) { CheckMenuItem(menu, id, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED)); };
-    tick(CMD_SIGN_IN_START, settings::StartsAtSignIn());
-    tick(CMD_BACKLIGHT_IN_HDR, settings::GetBacklightInHdr());
-    tick(CMD_AUTO_DARK, settings::GetAutoDark());
-
+    tray_menu::FillSettings(menu, sensor_helper_busy);
+    // The settings button's menu has no HDR item (the flyout has the switch)
+    if (GetMenuState(menu, CMD_HDR, MF_BYCOMMAND) == UINT(-1))
+        return;
     // A menu item's text and state in one call (SetMenuItemInfoW copies the text)
     auto set_item = [menu](UINT id, std::wstring text, UINT state) {
         MENUITEMINFOW item {};
@@ -448,22 +449,6 @@ void Controller::FillMenu(HMENU menu)
         item.dwTypeData = text.data();
         SetMenuItemInfoW(menu, id, FALSE, &item);
     };
-
-    // Memory temperatures and the CPU fan come from the helper installed beside this program;
-    // where there is none, or it can't be trusted, the item is greyed and says why
-    switch (settings::SensorHelperAvailability()) {
-    case settings::SensorHelper::Available:
-        set_item(CMD_MEMORY_TEMPS, L"Memory &temperatures and CPU fan (asks for administrator rights)",
-                 (settings::MemorySensorsInstalled() ? MFS_CHECKED : MFS_UNCHECKED) | (sensor_helper_busy ? MFS_DISABLED : 0u));
-        break;
-    case settings::SensorHelper::Missing:
-        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures and CPU fan: not in the portable version (use the installer)", MFS_DISABLED);
-        break;
-    case settings::SensorHelper::Untrusted:
-        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures and CPU fan: off, the program folder can be changed by non-administrators",
-                 MFS_DISABLED);
-        break;
-    }
 
     // The HDR item: ticked when on, greyed while switching; with no HDR display it says so
     if (hdr_item_label.empty()) {
@@ -478,12 +463,21 @@ void Controller::FillMenu(HMENU menu)
                  (hdr.Current() == hdrctl::State::On ? MFS_CHECKED : MFS_UNCHECKED) | (hdr.Switching() ? MFS_DISABLED : MFS_ENABLED));
 }
 
+/// Whether there is a Universal Screen (the flyout's Screen tab is there just as long)
+bool Controller::HasScreen() const
+{
+    return lighting && (lighting->GetStatus().screen_lcd || lighting->GetScreen().mode != screen::Mode::Off);
+}
+
 void Controller::TrayMenu(HWND owner, POINT at, Tray::Anchor anchor)
 {
     HMENU menu = tray.Menu();
     if (!menu)
         return;
     FillMenu(menu);
+    bool stats_page = HasScreen();
+    if (stats_page)
+        tray_menu::AddStatsPage(menu);
 
     // "Scenes" (the saved lighting set-ups) goes right after "Lighting…", made fresh each time and
     // taken out after
@@ -508,7 +502,31 @@ void Controller::TrayMenu(HWND owner, POINT at, Tray::Anchor anchor)
         RemoveMenu(menu, presets_at, MF_BYPOSITION);
         DestroyMenu(presets);
     }
+    if (stats_page)
+        tray_menu::RemoveStatsPage(menu);
     // Carried out later: the owner may be the flyout, which some commands destroy
+    if (chosen)
+        PostMessageW(window, WM_COMMAND, chosen, 0);
+}
+
+/* The flyout's settings button: every settings window and switch, and help, in one list, each
+ * a click away. Nothing in it is a way back to what the flyout shows already (HDR, the Lighting
+ * page, scenes); those stay in the icon's right-click menu, whose Settings and Help submenus
+ * hold the same items. */
+void Controller::SettingsMenu(HWND owner, POINT at)
+{
+    HMENU menu = tray_menu::BuildSettings(tray.Menu());
+    if (!menu)
+        return;
+    FillMenu(menu);
+    if (HasScreen())
+        tray_menu::AddStatsPage(menu);
+    UINT chosen = 0;
+    {
+        modal::Scope menu_loop;
+        chosen = Tray::Track(menu, owner, at, Tray::Anchor::AbovePoint);
+    }
+    DestroyMenu(menu);
     if (chosen)
         PostMessageW(window, WM_COMMAND, chosen, 0);
 }

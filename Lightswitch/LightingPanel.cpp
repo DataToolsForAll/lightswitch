@@ -744,7 +744,7 @@ float LightingPanel::Layout(float new_width)
     // Everything that is set once or repairs something is in one window
     Element setup { Kind::Link, D2D1::RectF(pad_x, y, right, y + 24.f) };
     setup.action = Action::Setup;
-    setup.text = L"Devices and troubleshooting…";
+    setup.text = L"Lighting setup…";
     setup.interactive = true;
     elements.push_back(setup);
     y += 30.f;

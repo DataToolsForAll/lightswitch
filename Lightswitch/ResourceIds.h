@@ -74,8 +74,8 @@
 #define TXT_TAG_HDR_ON                337
 #define TXT_TAG_HDR_OFF               338
 #define TXT_TAG_NO_HDR                339
-#define TXT_NOT_USED_HDR_ON           340
-#define TXT_NOT_USED_HDR_OFF          341
+#define TXT_FIXED_HDR_ON              340
+#define TXT_DDC_OFF_ALL               341
 #define TXT_PRIMARY                   342
 #define TXT_SECONDARY                 343
 #define TXT_MIXED                     344

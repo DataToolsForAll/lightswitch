@@ -19,6 +19,9 @@
 #include "Scrub.hpp"
 #include "Settings.hpp"
 #include "Flyout.hpp"
+#include "Presets.hpp"
+#include "ResourceIds.h"
+#include "Tray.hpp"
 #include "DisplayHdr.h"
 #include "Theme.hpp"
 #include "WinBuild.h"
@@ -113,7 +116,7 @@ static void OutText(FILE* f, const std::string& text)
 static void DumpState(FILE* f, const brightness::Service& service)
 {
     auto percent = [](const brightness::Control& c) { return c.percent ? std::to_string(*c.percent) : std::string("unknown"); };
-    // (a control "not used" is there but does nothing in the display's HDR state: greyed in the flyout)
+    // (a control "not used" is there but does nothing in the display's HDR state: left out of the flyout)
     auto used = [](const brightness::Control& c) { return c.method == brightness::Method::None || c.applies ? "" : " (not used now)"; };
     for (const auto& s : service.GetState()) {
         Out(f, "  - %s%s: hdr=%s backlight=%s%s percent=%s sdr=%s%s percent=%s nits=%.0f\n", Narrow(s.name).c_str(),
@@ -353,22 +356,46 @@ static lighting::Status DemoStatus(int which)
     return st;
 }
 
-/// Made-up displays for the design previews: the two monitors the lighting previews show,
-/// each in the HDR state given
+/// A made-up display for the design previews: its HDR state, which controls it has, and whether
+/// the backlight is written with HDR on ("Monitor backlight while HDR is on")
+struct DemoDisplay
+{
+    const wchar_t* name;
+    bool primary;
+    hdrctl::State hdr;
+    bool ddc = true;               ///< the backlight answers (DDC/CI, or Windows' own for a built-in panel)
+    bool sdr = true;               ///< Windows takes the SDR content brightness
+    bool backlight_in_hdr = false;
+    bool internal = false;
+    int backlight = 80, sdr_value = 55;
+};
+
+static std::vector<brightness::DisplayState> DemoDisplays(std::vector<DemoDisplay> displays)
+{
+    std::vector<brightness::DisplayState> state;
+    for (const auto& d : displays) {
+        brightness::DisplayState s;
+        s.key = std::wstring(L"demo-") + d.name;
+        s.name = d.name;
+        s.primary = d.primary;
+        s.internal = d.internal;
+        s.hdr_state = d.hdr;
+        bool hdr_on = d.hdr == hdrctl::State::On;
+        auto backlight = !d.ddc ? brightness::Method::None : d.internal ? brightness::Method::WMI : brightness::Method::DDC;
+        s.backlight = { backlight, d.ddc ? std::optional<int>(d.backlight) : std::nullopt, d.internal || !hdr_on || d.backlight_in_hdr };
+        bool sdr = d.sdr && d.hdr != hdrctl::State::Unavailable && !d.internal;
+        s.sdr = { sdr ? brightness::Method::SdrWhite : brightness::Method::None, sdr ? std::optional<int>(d.sdr_value) : std::nullopt, hdr_on };
+        s.nits = hdrctl::kSdrWhiteMinNits + d.sdr_value * (hdrctl::kSdrWhiteMaxNits - hdrctl::kSdrWhiteMinNits) / 100.f;
+        state.push_back(std::move(s));
+    }
+    return state;
+}
+
+/// The two monitors the lighting previews show, each in the HDR state given
 static std::vector<brightness::DisplayState> DemoDisplays(hdrctl::State first, hdrctl::State second)
 {
-    auto make = [](const wchar_t* key, const wchar_t* name, bool primary, hdrctl::State hdr, int backlight, int sdr) {
-        brightness::DisplayState s;
-        s.key = key;
-        s.name = name;
-        s.primary = primary;
-        s.hdr_state = hdr;
-        s.backlight = { brightness::Method::DDC, backlight, hdr != hdrctl::State::On };
-        s.sdr = { brightness::Method::SdrWhite, sdr, hdr == hdrctl::State::On };
-        s.nits = hdrctl::kSdrWhiteMinNits + sdr * (hdrctl::kSdrWhiteMaxNits - hdrctl::kSdrWhiteMinNits) / 100.f;
-        return s;
-    };
-    return { make(L"demo-1", L"AW3225QF", true, first, 100, 100), make(L"demo-2", L"AW2725QF", false, second, 80, 55) };
+    return DemoDisplays({ { L"AW3225QF", true, first, true, true, false, false, 100, 100 },
+                          { L"AW2725QF", false, second, true, true, false, false, 80, 55 } });
 }
 
 int RenderFlyoutPreviews(const std::wstring& dir)
@@ -384,24 +411,85 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     flyout.OnBrightnessChanged();
     flyout.OnLightingChanged();
     flyout.PreviewScreenSection();
-    // The Display page, on made-up displays: HDR on, then off, then linked with HDR on the primary alone
+    /* The Display page, on made-up displays, in each state it has: a display shows the sliders
+     * that change its brightness in its HDR state, or a line saying why it has none */
     using hdrctl::State;
-    flyout.SetHdrState(State::On, false);
-    flyout.PreviewDisplays(DemoDisplays(State::On, State::On), false);
-    bool ok = flyout.RenderPreview((dir + L"\\flyout-display.png").c_str(), 144, true);
-    ok &= flyout.RenderPreview((dir + L"\\flyout-display-light.png").c_str(), 144, false);
-    ok &= flyout.RenderPreview((dir + L"\\flyout-display-100.png").c_str(), 96, true);
+    auto display_page = [&](const wchar_t* name, std::vector<brightness::DisplayState> displays, State hdr, bool linked,
+                            bool light = false) {
+        flyout.SetHdrState(hdr, false);
+        flyout.PreviewDisplays(std::move(displays), false);
+        flyout.SetLinked(linked);
+        bool done = flyout.RenderPreview((dir + L"\\flyout-display-" + name + L".png").c_str(), 144, true);
+        if (light)
+            done &= flyout.RenderPreview((dir + L"\\flyout-display-" + name + L"-light.png").c_str(), 144, false);
+        return done;
+    };
+    bool ok = display_page(L"hdr-on", DemoDisplays(State::On, State::On), State::On, false, true);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-display-hdr-on-100.png").c_str(), 96, true);
     flyout.PreviewDisplays(DemoDisplays(State::On, State::On), std::nullopt); // (a PC whose Night light can't be read)
     ok &= flyout.RenderPreview((dir + L"\\flyout-display-no-night-light.png").c_str(), 144, true);
-    flyout.SetHdrState(State::Off, false);
-    flyout.PreviewDisplays(DemoDisplays(State::Off, State::Off), true);
-    ok &= flyout.RenderPreview((dir + L"\\flyout-display-hdr-off.png").c_str(), 144, true);
-    ok &= flyout.RenderPreview((dir + L"\\flyout-display-hdr-off-light.png").c_str(), 144, false);
-    flyout.SetHdrState(State::On, false);
-    flyout.PreviewDisplays(DemoDisplays(State::On, State::Off), false);
-    flyout.SetLinked(true);
-    ok &= flyout.RenderPreview((dir + L"\\flyout-display-linked-mixed.png").c_str(), 144, true);
-    ok &= flyout.RenderPreview((dir + L"\\flyout-display-linked-mixed-light.png").c_str(), 144, false);
+    ok &= display_page(L"hdr-off", DemoDisplays(State::Off, State::Off), State::Off, false, true);
+    ok &= display_page(L"mixed", DemoDisplays(State::On, State::Off), State::On, false);
+    // "Monitor backlight while HDR is on" ticked: with HDR on, both
+    ok &= display_page(L"backlight-in-hdr",
+                       DemoDisplays({ { L"AW3225QF", true, State::On, true, true, true, false, 100, 100 },
+                                      { L"AW2725QF", false, State::On, true, true, true, false, 80, 55 } }),
+                       State::On, false);
+    // A monitor with DDC/CI off in its menu, HDR off: nothing to set
+    ok &= display_page(L"no-ddc",
+                       DemoDisplays({ { L"AW3225QF", true, State::Off, true, true, false, false, 100, 100 },
+                                      { L"DELL U2723QE", false, State::Unavailable, false, false, false, false, 80, 55 } }),
+                       State::Off, false);
+    // HDR on where Windows refused the SDR content brightness: nothing to set while HDR is on
+    ok &= display_page(L"hdr-on-no-sdr",
+                       DemoDisplays({ { L"AW3225QF", true, State::On, true, true, false, false, 100, 100 },
+                                      { L"AW2725QF", false, State::On, true, false, false, false, 80, 55 } }),
+                       State::On, false);
+    // A laptop's own panel (Windows' brightness, HDR or not) beside a monitor with HDR on
+    ok &= display_page(L"laptop",
+                       DemoDisplays({ { L"Built-in display", true, State::Off, true, false, false, true, 70, 0 },
+                                      { L"AW3225QF", false, State::On, true, true, false, false, 100, 100 } }),
+                       State::On, false);
+    ok &= display_page(L"linked-hdr-on", DemoDisplays(State::On, State::On), State::On, true);
+    ok &= display_page(L"linked-hdr-off", DemoDisplays(State::Off, State::Off), State::Off, true);
+    ok &= display_page(L"linked-mixed", DemoDisplays(State::On, State::Off), State::On, true, true);
+    ok &= display_page(L"linked-no-ddc",
+                       DemoDisplays({ { L"AW3225QF", true, State::Off, false, true, false, false, 100, 100 },
+                                      { L"AW2725QF", false, State::Off, false, true, false, false, 80, 55 } }),
+                       State::Off, true);
+
+    /* The settings button's menu, open over the Display page, and the icon's right-click menu
+     * with its Settings submenu open (the menus as the stored settings tick them) */
+    {
+        HMENU resource = LoadMenuW(g_module, MAKEINTRESOURCEW(MENU_TRAY));
+        HMENU tray = resource ? GetSubMenu(resource, 0) : nullptr;
+        if (tray) {
+            HMENU gear = tray_menu::BuildSettings(tray);
+            tray_menu::FillSettings(gear, false);
+            tray_menu::AddStatsPage(gear);
+            ok &= flyout.RenderPreview((dir + L"\\flyout-gear-menu.png").c_str(), 144, true, gear);
+            ok &= flyout.RenderPreview((dir + L"\\flyout-gear-menu-light.png").c_str(), 144, false, gear);
+            DestroyMenu(gear);
+
+            tray_menu::FillSettings(tray, false);
+            tray_menu::AddStatsPage(tray);
+            CheckMenuItem(tray, CMD_HDR, MF_BYCOMMAND | MF_CHECKED);
+            int scenes_at = 0, settings_at = -1;
+            for (int i = 0, n = GetMenuItemCount(tray); i < n; i++)
+                if (GetMenuItemID(tray, i) == CMD_LIGHTING_PAGE)
+                    scenes_at = i + 1;
+            HMENU scenes = presets_ui::BuildMenu(lighting_engine);
+            InsertMenuW(tray, UINT(scenes_at), MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(scenes), L"S&cenes");
+            for (int i = 0, n = GetMenuItemCount(tray); i < n; i++)
+                if (HMENU sub = GetSubMenu(tray, i); sub && GetMenuState(sub, CMD_HOTKEYS, MF_BYCOMMAND) != UINT(-1))
+                    settings_at = i;
+            ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-settings.png").c_str(), 144, true, tray, settings_at);
+            ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-settings-light.png").c_str(), 144, false, tray, settings_at);
+            ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-help.png").c_str(), 144, true, tray, settings_at + 1);
+        }
+        if (resource)
+            DestroyMenu(resource); // (the Scenes submenu with it)
+    }
     flyout.SetLinked(false);
     flyout.SetTab(2);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen.png").c_str(), 144, true);

@@ -73,12 +73,13 @@ Brightness has a slider per display:
 - External monitors use DDC/CI, the standard way to set a monitor's own backlight over the
   video cable. DDC/CI must be turned on in the monitor's own menu. Where Windows' DDC/CI route
   fails on an NVIDIA card, Lightswitch tries NVIDIA's own I2C route instead.
-- A monitor that can do HDR has two sliders, whatever its HDR state. "SDR content" sets
-  Windows' brightness for SDR content (80 to 480 nits) and does something only while HDR is
-  on; with HDR off it is greyed, "HDR Off – Not used". "Monitor backlight" is the monitor's own
-  setting. Most monitors ignore it in HDR mode, so while HDR is on it is greyed, "HDR On – Not
-  used", unless "Monitor backlight while HDR is on" is ticked in the menu's Settings; then a
-  monitor that is seen to ignore it is greyed again with the same tag.
+- A display shows only the slider that changes its brightness in its present HDR state.
+  "SDR content" sets Windows' brightness for SDR content (80 to 480 nits) and is shown while
+  HDR is on. "Monitor backlight" is the monitor's own setting and is shown while HDR is off.
+  Most monitors ignore it in HDR mode, so with HDR on it is left out, unless "Monitor
+  backlight while HDR is on" is ticked in Settings; then it is shown under SDR content, until
+  the monitor is seen to ignore it. A display with no slider that works says why ("Not
+  adjustable: turn on DDC/CI in its menu").
 - With HDR off the backlight is the slider that works, and 100 is all the monitor gives in
   its SDR mode. That is often less bright than SDR content at 100 with HDR on (480 nits), so
   the same picture can look darker with HDR off.
@@ -123,7 +124,7 @@ were checked against OpenRGB 0.9 to 1.1.
   <img src="images/lighting-nothing-found-dark.png" width="300" alt="The Lighting page with no devices found and an Install OpenRGB button">
 
 - If OpenRGB stops answering, a **Restart OpenRGB** button appears at the foot of the Lighting
-  page (it stays while the restart runs). Devices and troubleshooting always has the button; it
+  page (it stays while the restart runs). Lighting setup always has the button; it
   reads **Start OpenRGB** when there is no OpenRGB service and no copy that Lightswitch
   started. A restart says how far it has got: closing OpenRGB, closed and starting again,
   starting, back and looking for its devices, "Initializing" with the number found so far,
@@ -139,7 +140,7 @@ dropped. LED counts and layouts are taken from OpenRGB.
 
 **Splitting a header.** A header that chains several fans or strips is one zone to its
 controller. Choose **Split into parts…** from its **…** button on the Lighting page, or select
-it in Devices and troubleshooting and choose **Split…**, to divide its LEDs into parts in
+it in Lighting setup and choose **Split…**, to divide its LEDs into parts in
 chain order, starting at the header: type the LEDs per fan and choose **Split evenly**, or
 add parts one by one with a name, an LED count and a group. Each part becomes a row of its own
 with its own switch and colour, under the group chosen for it; LEDs left over after the last
@@ -171,7 +172,7 @@ better.
   Lightswitch ask the other for its firmware and serial number; lighting commands, including
   the first look at how many LEDs a device has, go only to the device you switched on.
   Brightness is set without saving it to the device. When a device is switched off, Lightswitch
-  stops sending and Synapse takes over again. As an alternative, Devices and troubleshooting can
+  stops sending and Synapse takes over again. As an alternative, Lighting setup can
   switch Razer to Synapse's Chroma SDK, where Synapse decides which devices show the colours.
 - **Lian Li SL V3 wireless receiver** and the Strimer Wireless cables and other wireless devices
   paired to it (one receiver pair per PC). The **Lian Li Universal Screen** 8.8 inch: its LED

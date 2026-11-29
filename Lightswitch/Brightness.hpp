@@ -46,8 +46,8 @@ struct Control
     /// In percent, if known; where the control doesn't apply now, the last value known
     std::optional<int> percent;
     /// False: the display has this control, but it does nothing in the present HDR state (the
-    /// backlight while HDR is on, SDR content while it is off). It is shown greyed, says why,
-    /// and is not written to.
+    /// backlight while HDR is on, SDR content while it is off). The flyout leaves it out, and
+    /// it is not written to.
     bool applies = true;
 };
 
@@ -118,8 +118,8 @@ public:
     void SetBrightness(const std::wstring& key, Kind kind, int percent);
     /// Set one kind of brightness of all displays that have it
     void SetBrightnessAll(Kind kind, int percent);
-    /// Whether an external monitor's backlight is written while HDR is on (off: it is shown
-    /// greyed then, as most monitors ignore it in HDR)
+    /// Whether an external monitor's backlight is written while HDR is on (off: its slider is
+    /// left out then, as most monitors ignore it in HDR)
     void SetBacklightInHdr(bool on);
     /// Start, change or stop asking the monitors whether they are on. Each change starts the
     /// judgement afresh: until it has been made again, every display counts as on.

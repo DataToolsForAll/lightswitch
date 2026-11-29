@@ -1266,7 +1266,7 @@ void Show(lighting::Engine& engine)
     GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dpi, &dummy);
     int w = MulDiv(840, dpi, 96), h = MulDiv(620, dpi, 96);
     int x = (mi.rcWork.left + mi.rcWork.right - w) / 2, y = (mi.rcWork.top + mi.rcWork.bottom - h) / 2;
-    HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Devices and troubleshooting", WS_OVERLAPPEDWINDOW, x, y, w, h,
+    HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Lighting setup", WS_OVERLAPPEDWINDOW, x, y, w, h,
                                 nullptr, nullptr, g_module, nullptr);
     if (!hwnd) {
         delete instance;

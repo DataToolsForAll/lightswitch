@@ -22,26 +22,29 @@ BEGIN
         MENUITEM "Use &HDR",                          CMD_HDR
         MENUITEM "L&ighting…",                        CMD_LIGHTING_PAGE
         MENUITEM SEPARATOR
+        // The flyout's settings button shows these two submenus' items as one list, then Quit
+        // (tray_menu::BuildSettings): mnemonics are unique across both. "Stats page…" goes in
+        // before "HDR for programs…" while there is a Universal Screen.
         POPUP "&Settings"
         BEGIN
-            MENUITEM "&Start when signing in",        CMD_SIGN_IN_START
-            MENUITEM "Memory &temperatures and CPU fan", CMD_MEMORY_TEMPS
-            MENUITEM "Monitor &backlight while HDR is on", CMD_BACKLIGHT_IN_HDR
-            MENUITEM SEPARATOR
-            MENUITEM "Lights out when &locked or asleep", CMD_AUTO_DARK
-            MENUITEM "Hot&keys…",                     CMD_HOTKEYS
+            MENUITEM "&Lighting setup…",              CMD_LIGHTING_SETUP
             MENUITEM "HDR for &programs…",            CMD_HDR_PROGRAMS
             MENUITEM "Scenes by t&ime…",              CMD_SCENE_TIMES
+            MENUITEM "Hot&keys…",                     CMD_HOTKEYS
+            MENUITEM SEPARATOR
+            MENUITEM "&Start when signing in",        CMD_SIGN_IN_START
+            MENUITEM "Lights out &when locked or asleep", CMD_AUTO_DARK
+            MENUITEM "Monitor &backlight while HDR is on", CMD_BACKLIGHT_IN_HDR
+            MENUITEM "Memory &temperatures and CPU fan", CMD_MEMORY_TEMPS
             MENUITEM SEPARATOR
             MENUITEM "&Export settings…",             CMD_EXPORT_SETTINGS
-            MENUITEM "&Import settings…",             CMD_IMPORT_SETTINGS
+            MENUITEM "Imp&ort settings…",             CMD_IMPORT_SETTINGS
         END
         POPUP "Help and &troubleshooting"
         BEGIN
             MENUITEM "Quick &guide…",                 CMD_GUIDE
-            MENUITEM "&Devices and troubleshooting…", CMD_LIGHTING_SETUP
-            MENUITEM "Run the &self-test",            CMD_SELFTEST
-            MENUITEM "Open diagnostics l&og",         CMD_OPEN_LOG
+            MENUITEM "&Run the self-test",            CMD_SELFTEST
+            MENUITEM "Open &diagnostics log",         CMD_OPEN_LOG
         END
         MENUITEM SEPARATOR
         MENUITEM "&Quit Lightswitch",                 CMD_QUIT
@@ -66,7 +69,9 @@ BEGIN
     TXT_MONITOR_BACKLIGHT       "Monitor backlight"
     TXT_SDR_NITS                "%d nits"
     TXT_FIXED                   "Not adjustable"
-    TXT_DDC_OFF                 "Turn on DDC/CI in its menu"
+    TXT_FIXED_HDR_ON            "Not adjustable while HDR is on"
+    TXT_DDC_OFF                 "Not adjustable: turn on DDC/CI in its menu"
+    TXT_DDC_OFF_ALL             "Not adjustable: turn on DDC/CI in the monitors' menus"
     TXT_DETECTING               "Detecting displays…"
     TXT_NO_DISPLAYS             "No adjustable displays found"
     TXT_HDR_LABEL               "HDR"
@@ -78,8 +83,6 @@ BEGIN
     TXT_TAG_HDR_ON              "HDR On"
     TXT_TAG_HDR_OFF             "HDR Off"
     TXT_TAG_NO_HDR              "No HDR"
-    TXT_NOT_USED_HDR_ON         "HDR On – Not used"
-    TXT_NOT_USED_HDR_OFF        "HDR Off – Not used"
     TXT_PRIMARY                 "Primary"
     TXT_SECONDARY               "Secondary"
     TXT_MIXED                   "mixed"

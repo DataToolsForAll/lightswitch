@@ -147,7 +147,7 @@ struct Service::Worker
         clock::time_point ddc_last_command;
         /* Some monitors ignore DDC/CI brightness in HDR mode (eg Alienware QD-OLEDs in
          * "HDR Peak 1000"): writes fail or don't stick. Where the backlight is written in HDR at
-         * all (an opt-in setting), such a monitor's backlight is then greyed while HDR is on,
+         * all (an opt-in setting), such a monitor's backlight slider then goes while HDR is on,
          * until the next detection. */
         int ddc_hdr_failures = 0;
         bool ddc_hdr_locked = false;
@@ -921,7 +921,7 @@ struct Service::Worker
             if (d.key != key)
                 continue;
             if (!Applies(d, kind))
-                return false; // greyed: nothing is written
+                return false; // not shown: nothing is written
             bool ok = false;
             switch (GetMethod(d, kind)) {
             case Method::None:
@@ -939,11 +939,11 @@ struct Service::Worker
                     if (stuck) {
                         hdrlog::Write("Brightness: %ls DDC/CI in HDR: wrote %d%%, %s %d%%", d.info.name.c_str(), percent,
                                       ok ? "read back" : "write failed, last", got);
-                        /* Then its backlight slider is greyed while HDR is on (it stays in
-                         * view, with its last value); the SDR content brightness beside it stays */
+                        /* Then its backlight slider goes while HDR is on; the SDR content
+                         * brightness stays */
                         if (++d.ddc_hdr_failures >= 2) {
                             d.ddc_hdr_locked = true;
-                            hdrlog::Write("Brightness: %ls ignores DDC/CI brightness in HDR mode, backlight greyed in HDR",
+                            hdrlog::Write("Brightness: %ls ignores DDC/CI brightness in HDR mode, backlight slider left out in HDR",
                                           d.info.name.c_str());
                         }
                         ok = false;

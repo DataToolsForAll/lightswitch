@@ -6,7 +6,7 @@ display and your PC's RGB lighting in one place.
 <p>
   <img src="docs/images/lighting-first-start-dark.png" width="300" alt="The Lighting page on first start: devices grouped by type, every switch off">
   <img src="docs/images/lighting-many-devices-light.png" width="300" alt="The Lighting page in light mode with many devices, a notice about Corsair iCUE and one about Windows Dynamic Lighting">
-  <img src="docs/images/display-page-dark.png" width="300" alt="The Display page with HDR on: each monitor with its HDR tag, its role, an SDR content slider and a greyed backlight slider; Link displays and Redetect; the bottom bar with the HDR, Night light and Lighting switches">
+  <img src="docs/images/display-page-dark.png" width="300" alt="The Display page with HDR on: each monitor with its HDR tag, its role and its SDR content slider; Link displays and Redetect; the bottom bar with the HDR, Night light and Lighting switches">
   <img src="docs/images/screen-tab-dark.png" width="300" alt="The Screen tab: Off, Picture or Stats, the picture, background and stats page buttons, rotation, backlight and Reconnect">
 </p>
 
@@ -19,13 +19,16 @@ Version 0.9.0 is a beta. It is free and open source under the GPL (version 3 or 
   **HDR for programs** switches HDR on by itself while a program you list is running (see
   [Settings](#settings)).
 - **Brightness for every display.** Laptop screens use the same control as Windows. External
-  monitors use DDC/CI (the monitor's own backlight setting). A monitor that can do HDR has two
-  sliders: one for the brightness of SDR content and one for the monitor's backlight. The one
-  that does nothing in the present HDR state is greyed and says so ("HDR On – Not used" for the
-  backlight while HDR is on, "HDR Off – Not used" for SDR content while it is off). Each
+  monitors use DDC/CI (the monitor's own backlight setting). Each display shows only the slider
+  that changes its brightness now, named for what it sets: **SDR content** while HDR is on (the
+  brightness Windows gives SDR pictures in HDR), **Monitor backlight** while it is off. When HDR
+  switches, the sliders change with it. A display with no slider that works says why instead
+  ("Not adjustable: turn on DDC/CI in its menu", "Not adjustable while HDR is on"). Each
   display's name has a tag with its HDR state, and with more than one display, whether it is
-  the primary display. **Link displays** at the foot of the Display page gives one pair of
-  sliders for all displays; **Redetect** looks for displays again.
+  the primary display. **Link displays** at the foot of the Display page sets all displays with
+  one slider of each kind; with HDR on for some displays and off for others, SDR content sets
+  those with HDR on and Monitor backlight those with it off. **Redetect** looks for displays
+  again.
 - **Night light switch** in the flyout's bottom bar, for the Night light built into
   Windows. Windows has no documented way to switch it, so Lightswitch reads and writes the
   state Windows keeps in an undocumented registry value (CloudStore
@@ -95,9 +98,9 @@ it is off.
   Link displays and Redetect. The **Lighting** page lists the lighting devices that were found.
   A **Screen** tab is there only when a Lian Li Universal Screen is connected. The bar at the
   bottom has the HDR, Night light and Lighting switches, a button for Windows' display
-  settings and the gear that opens the menu.
+  settings and the gear, which opens the settings menu.
 - **Middle-click** switches HDR on or off.
-- **Right-click** opens the menu (the gear in the flyout opens it too).
+- **Right-click** opens the menu.
 
 **Nothing is controlled until you switch it on.** On first start the master Lighting switch and
 every device switch are off, and each device keeps its own lighting. Switch on the devices you
@@ -123,8 +126,8 @@ button, or the menu key with it in focus, opens the same menu):
 - **Split into parts…**, to divide a header that chains several fans into a row per fan, each
   with its own switch and colour.
 
-The last two open **Devices and troubleshooting** at that zone. The link at the bottom of the
-page opens it too. It lists every device and zone with its switch, LED count, connection and
+The last two open **Lighting setup** at that zone. The link at the bottom of the page opens it
+too, and so does the gear's menu. It lists every device and zone with its switch, LED count, connection and
 notes, and has the buttons to switch a zone on or off, identify it, use the group's colour,
 set its LED count and split it, the Razer option (Lightswitch's own driver or Synapse's Chroma
 SDK), and **Rescan**, **Restart OpenRGB**, **Open the log** and **Run the self-test**.
@@ -195,23 +198,30 @@ If the screen's picture freezes, or the screen is not found, press **Reconnect**
 the screen's USB connection, like unplugging its cable and plugging it in again. Windows asks
 for administrator rights for that.
 
-### The menu
+### The menus
 
-- **Use HDR**, **Lighting…**, and **Scenes** (when there is lighting): your saved scenes, and
-  saving, updating, renaming and deleting them.
-- **Settings:** Start when signing in, Memory temperatures and CPU fan, Monitor backlight while HDR is on,
-  Lights out when locked or asleep, Hotkeys, HDR for programs, Scenes by time, Export settings,
-  Import settings. See [Settings](#settings).
-- **Help and troubleshooting:** Quick guide, Devices and troubleshooting, Run the self-test,
-  Open diagnostics log.
-- **Quit Lightswitch.**
+The gear in the flyout's bottom bar opens the settings menu: every settings window and switch,
+and help, one click away.
+
+- Lighting setup, Stats page (when there is a Universal Screen), HDR for programs, Scenes by
+  time, Hotkeys.
+- Start when signing in, Lights out when locked or asleep, Monitor backlight while HDR is on,
+  Memory temperatures and CPU fan. See [Settings](#settings).
+- Export settings, Import settings.
+- Quick guide, Run the self-test, Open diagnostics log.
+- Quit Lightswitch.
+
+A right-click on the tray icon opens the icon's menu: **Use HDR**, **Lighting…** (the flyout at
+its Lighting page) and **Scenes** (your saved scenes, and saving, updating, renaming and
+deleting them), then the same items as the gear's menu under **Settings** and **Help and
+troubleshooting**, and **Quit Lightswitch**.
 
 ### Settings
 
 - **Monitor backlight while HDR is on** is off at first. Most monitors ignore their backlight
-  setting in HDR mode, so while HDR is on its slider is greyed. Tick this for a monitor that
-  does act on it: the slider then stays usable in HDR. A monitor that is then seen to ignore
-  it is greyed again, with the same tag.
+  setting in HDR mode, so while HDR is on only the SDR content slider is shown. Tick this for a
+  monitor that does act on it: its Monitor backlight slider is then shown in HDR too, under SDR
+  content. A monitor that is then seen to ignore it loses that slider again.
 - **Lights out when locked or asleep** is on at first. When the session is locked, the
   displays switch off or the PC goes to sleep, everything that is switched on goes dark, as
   with the master switch. It comes back when you unlock, the displays come on or the PC wakes.
@@ -381,8 +391,9 @@ Details, including everything Lightswitch writes and where:
 Please send a self-test report. It only reads: nothing is sent to any device and no setting
 changes.
 
-1. Run the self-test: right-click the tray icon, then **Help and troubleshooting** > **Run the
-   self-test** (or the button in Devices and troubleshooting). It runs a second copy of
+1. Run the self-test: click the gear in the flyout, then **Run the self-test** (or right-click
+   the tray icon, then **Help and troubleshooting** > **Run the self-test**, or the button in
+   Lighting setup). It runs a second copy of
    Lightswitch that only reads. After about half a minute the report, `selftest.txt`, opens.
    It is in `%LOCALAPPDATA%\Lightswitch`, beside the log, with a few `selftest-*.png` preview
    pictures (drawn off screen: they show only Lightswitch's flyout).
