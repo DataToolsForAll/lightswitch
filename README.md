@@ -188,7 +188,7 @@ The network tile is laid out the same way. Its rings show download and upload in
 second (Kb/s, Mb/s, Gb/s) on a logarithmic scale; a ring is full at the fastest speed this PC
 has reached in that direction, rounded up to the usual plan step (100 Mb/s, 300 Mb/s, 1 Gb/s
 and so on), so it learns your connection by itself. Under each ring stands the same rate in
-megabytes a second (MB/s), the unit downloads are usually counted in. Beneath them stand the
+megabytes a second, the unit downloads are usually counted in, with one "MB/s" between the two. Beneath them stand the
 last minute's peaks, then a bar of how today's
 traffic splits between download and upload, with the two totals under it, and at the foot a
 graph of the last minute's traffic in both directions. Today's totals are what Lightswitch could
