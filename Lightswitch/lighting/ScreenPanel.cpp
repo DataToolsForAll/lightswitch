@@ -3428,13 +3428,31 @@ struct Panel::Impl
          * number has two digits at most (see NetMeter::RingRate) and keeps the other rings'
          * digits' shape; the group keeps about 7 px (on the usual page) of the ring's inner edge
          * at every row it occupies. */
+        // (what both rings share, made once a page when the first is drawn)
+        struct RingShared
+        {
+            Com<IDWriteTextFormat> digits;
+            Ink eight, per, opening_eight;
+            float widest_number = 0, widest_stack = 0;
+        };
+        std::optional<RingShared> ring_shared;
         auto ring_rate = [&](const Item& it) {
             const float digits_px = sizes[KindGauge];
-            Com<IDWriteTextFormat> digits_format;
+            if (!ring_shared) {
+                RingShared s;
+                if (FAILED(gfx.dwrite->CreateTextFormat(number_face, nullptr, styles[KindGauge].weight, DWRITE_FONT_STYLE_NORMAL,
+                                                         DWRITE_FONT_STRETCH_SEMI_CONDENSED, digits_px, L"en-us", &s.digits)))
+                    return;
+                s.eight = ink(L"8", s.digits.p), s.per = ink(L"s", unit_format.p), s.opening_eight = ink(L"8");
+                s.widest_number = std::max(ink(L"8.8", s.digits.p).width(), ink(L"88", s.digits.p).width());
+                s.widest_stack = std::ceil(std::max({ ink(L"Kb", unit_format.p).width(), ink(L"Mb", unit_format.p).width(),
+                                                      ink(L"Gb", unit_format.p).width(), s.per.width() }));
+                ring_shared = std::move(s);
+            }
+            const RingShared& shared = *ring_shared;
+            IDWriteTextFormat* digits_format = shared.digits.p;
             Com<IDWriteTextLayout> layout;
-            if (FAILED(gfx.dwrite->CreateTextFormat(number_face, nullptr, styles[KindGauge].weight, DWRITE_FONT_STYLE_NORMAL,
-                                                     DWRITE_FONT_STRETCH_SEMI_CONDENSED, digits_px, L"en-us", &digits_format))
-                || !layout_for(it, digits_px, 1e4f, it.rect.bottom - it.rect.top, layout))
+            if (!layout_for(it, digits_px, 1e4f, it.rect.bottom - it.rect.top, layout))
                 return;
             // (the baseline the other rings' numbers have: the same layout in the same place)
             DWRITE_TEXT_METRICS tm {};
@@ -3443,8 +3461,8 @@ struct Panel::Impl
             layout->GetMetrics(&tm);
             layout->GetLineMetrics(&lm, 1, &lines);
             const float base = it.rect.top + tm.top + lm.baseline;
-            Ink number = ink(it.text, digits_format.p), unit = ink(it.ring_unit, unit_format.p), per = ink(L"s", unit_format.p);
-            Ink eight = ink(L"8", digits_format.p);
+            Ink number = ink(it.text, digits_format), unit = ink(it.ring_unit, unit_format.p);
+            const Ink &per = shared.per, &eight = shared.eight;
             const float digits_top = base + eight.top, digits_bottom = eight.bottom; // (bottom: from the baseline)
             const float stack_w = std::ceil(std::max(unit.width(), per.width()));
             /* The room for the group: its width at the row farthest from the ring's centre, 4.5 px
@@ -3461,10 +3479,7 @@ struct Panel::Impl
             const float clear = small_px * 4.5f / 24.f;
             float reach = std::max(std::abs(digits_top - it.ring_cy), std::abs(base - it.ring_cy));
             float room = 2 * std::sqrt(std::max(0.f, it.ring_inner * it.ring_inner - reach * reach)) - 2 * clear;
-            float widest_number = std::max(ink(L"8.8", digits_format.p).width(), ink(L"88", digits_format.p).width());
-            float widest_stack = std::ceil(std::max({ ink(L"Kb", unit_format.p).width(), ink(L"Mb", unit_format.p).width(),
-                                                      ink(L"Gb", unit_format.p).width(), per.width() }));
-            const float gap = std::clamp(std::floor(room - widest_number - widest_stack), std::round(unit_px * 0.36f), std::round(unit_px * 0.72f));
+            const float gap = std::clamp(std::floor(room - shared.widest_number - shared.widest_stack), std::round(unit_px * 0.36f), std::round(unit_px * 0.72f));
             float squeeze = std::clamp((room - gap - stack_w) / std::max(number.width(), 1.f), 0.5f, 1.f);
             float number_w = number.width() * squeeze, total = number_w + gap + stack_w;
             float x = it.ring_cx - total / 2;
@@ -3482,7 +3497,7 @@ struct Panel::Impl
             // on a pixel's middle for an odd one (1 px on a small page), the head's width matching
             float h = std::round(small_px * sign_cap * 1.2f), shaft = bar, head_h = std::round(h * 0.48f);
             float head_w = std::round((h * 0.72f - shaft) / 2) * 2 + shaft;
-            float opening_top = it.ring_wy + small_px * sign_cap / 2 + ink(L"8").top; // the opening's line's digits' ink top (see Opening)
+            float opening_top = it.ring_wy + small_px * sign_cap / 2 + shared.opening_eight.top; // the opening's line's digits' ink top (see Opening)
             float top = std::round((base + digits_bottom + opening_top) / 2 - h / 2), bottom = top + h;
             float ax = int(shaft) % 2 ? std::floor(it.ring_cx) + 0.5f : std::round(it.ring_cx);
             float tip = it.ring_up ? top : bottom, neck = it.ring_up ? top + head_h : bottom - head_h;
