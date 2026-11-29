@@ -3417,6 +3417,20 @@ struct Panel::Impl
             rt->DrawTextLayout(D2D1::Point2F(x - t.left, base - t.base), t.layout.p, brush.p);
             rt->SetTransform(was);
         };
+        /* The network tile's arrows, the two in the line under the Today bar and the one under each
+         * ring's number: the line's glyph in its face and size, each drawn on its own so that all
+         * four have the same crisp shaft. Its ink is centred on `centre` taken to the nearest place
+         * where the shaft (as thick as the text's strokes) falls on whole pixels: a pixel's edge
+         * when even, a pixel's middle when odd; its baseline on a whole row. */
+        Com<IDWriteTextFormat> arrow_format;
+        gfx.dwrite->CreateTextFormat(text_face, nullptr, styles[KindUsageValue].weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+                                     sizes[KindUsageValue], L"en-us", &arrow_format);
+        auto arrow_ink = [&](wchar_t glyph) { return arrow_format ? ink(std::wstring(1, glyph), arrow_format.p) : Ink {}; };
+        auto draw_arrow = [&](const Ink& arrow, float centre, float base, D2D1_COLOR_F c) {
+            float shaft = std::max(1.f, std::round(sizes[KindUsageValue] / 12.f));
+            float ax = int(shaft) % 2 ? std::floor(centre) + 0.5f : std::round(centre);
+            draw_ink(arrow, ax - arrow.width() / 2, std::round(base), c);
+        };
         /* A network ring's number, on the line of the other rings' numbers and in their size, with
          * its unit beside it written as a fraction: the unit ("Kb", "Mb", "Gb") over a thin bar
          * over "s", in the unit's size, set as the values row's unit-over-word stacks are: the two
@@ -3437,7 +3451,7 @@ struct Panel::Impl
         // (what both rings share, made once a page when the first is drawn)
         struct RingShared
         {
-            Com<IDWriteTextFormat> digits, arrow;
+            Com<IDWriteTextFormat> digits;
             Ink eight, per, opening_eight;
         };
         std::optional<RingShared> ring_shared;
@@ -3446,9 +3460,7 @@ struct Panel::Impl
             if (!ring_shared) {
                 RingShared s;
                 if (FAILED(gfx.dwrite->CreateTextFormat(number_face, nullptr, styles[KindGauge].weight, DWRITE_FONT_STYLE_NORMAL,
-                                                         DWRITE_FONT_STRETCH_SEMI_CONDENSED, digits_px, L"en-us", &s.digits))
-                    || FAILED(gfx.dwrite->CreateTextFormat(text_face, nullptr, styles[KindUsageValue].weight, DWRITE_FONT_STYLE_NORMAL,
-                                                            DWRITE_FONT_STRETCH_NORMAL, sizes[KindUsageValue], L"en-us", &s.arrow)))
+                                                         DWRITE_FONT_STRETCH_SEMI_CONDENSED, digits_px, L"en-us", &s.digits)))
                     return;
                 s.eight = ink(L"8", s.digits.p), s.per = ink(L"s", unit_format.p), s.opening_eight = ink(L"8");
                 ring_shared = std::move(s);
@@ -3560,17 +3572,11 @@ struct Panel::Impl
             float sx = std::round(even);
             brush->SetColor(it.color);
             draw_group(rt.p, brush.p, sx, squeeze);
-            // The arrow: its ink centred on the centre line with its shaft on whole pixels (as
-            // thick as the text's strokes: on a pixel's edge when even, on a pixel's middle when
-            // odd), its baseline on a whole row, in the middle of the space between the digits'
-            // ink and the opening line's
-            const std::wstring glyph = it.ring_up ? L"\u2191" : L"\u2193";
-            Ink arrow = ink(glyph, shared.arrow.p);
-            float shaft = std::max(1.f, std::round(sizes[KindUsageValue] / 12.f));
-            float ax = int(shaft) % 2 ? std::floor(it.ring_cx) + 0.5f : std::round(it.ring_cx);
+            // The arrow (see draw_arrow): on the centre line, in the middle of the space between
+            // the digits' ink and the opening line's
+            Ink arrow = arrow_ink(it.ring_up ? L'\u2191' : L'\u2193');
             float opening_top = it.ring_wy + small_px * sign_cap / 2 + shared.opening_eight.top; // the opening's line's digits' ink top (see Opening)
-            float arrow_base = std::round((digits_bottom + opening_top) / 2 - (arrow.top + arrow.bottom) / 2);
-            draw_ink(arrow, ax - arrow.width() / 2, arrow_base, it.color);
+            draw_arrow(arrow, it.ring_cx, std::round((digits_bottom + opening_top) / 2 - (arrow.top + arrow.bottom) / 2), it.color);
         };
         for (const Item& it : items) {
             if (it.fit_only)
@@ -3602,8 +3608,14 @@ struct Panel::Impl
                 layout->SetDrawingEffect(clear.p, { UINT32(it.text.size() + 1), UINT32(it.qualifier.size()) });
             else if (!it.qualifier.empty())
                 colour_range(UINT32(it.text.size() + 1), UINT32(it.qualifier.size()), it.qualifier_color);
+            // (the network's arrows keep their place in the line, drawn apart: see draw_arrow)
+            std::vector<Span> arrows;
             for (const Span& s : it.spans)
-                colour_range(s.start, s.length, s.color);
+                if (s.length == 1 && (it.text[s.start] == L'↑' || it.text[s.start] == L'↓') && arrow_format) {
+                    layout->SetDrawingEffect(clear.p, { s.start, 1 });
+                    arrows.push_back(s);
+                } else
+                    colour_range(s.start, s.length, s.color);
             D2D1_POINT_2F at = D2D1::Point2F(place.left, place.top);
             brush->SetColor(it.color);
             D2D1_MATRIX_3X2_F before;
@@ -3675,6 +3687,15 @@ struct Panel::Impl
             }
             if (squeeze < 1.f)
                 rt->SetTransform(before);
+            for (const Span& s : arrows) {
+                // Where the line put the arrow's ink (in a line drawn narrower, where it put its middle)
+                DWRITE_HIT_TEST_METRICS hm {};
+                FLOAT hx = 0, hy = 0;
+                layout->HitTestTextPosition(s.start, FALSE, &hx, &hy, &hm);
+                Ink arrow = arrow_ink(it.text[s.start]);
+                float centre = at.x + hx + (arrow.left + arrow.right) / 2;
+                draw_arrow(arrow, place.left + (centre - place.left) * squeeze, baseline, s.color);
+            }
         }
         // The openings' lines (see Opening), their digits and marks centred on the line's height,
         // the same space beside every mark in every line (about 8 px on the usual page)
