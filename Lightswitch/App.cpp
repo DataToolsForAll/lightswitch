@@ -467,10 +467,14 @@ void Controller::FillMenu(HMENU menu)
                  (hdr.Current() == hdrctl::State::On ? MFS_CHECKED : MFS_UNCHECKED) | (hdr.Switching() ? MFS_DISABLED : MFS_ENABLED));
 }
 
-/// Whether there is a Universal Screen (the flyout's Screen tab is there just as long)
+/// Whether this PC has a Universal Screen: on USB now, or seen or set up before, switched off or
+/// not (the flyout's Screen tab is there just as long)
 bool Controller::HasScreen() const
 {
-    return lighting && (lighting->GetStatus().screen_lcd || lighting->GetScreen().mode != screen::Mode::Off);
+    if (!lighting)
+        return false;
+    auto st = lighting->GetStatus();
+    return st.screen_known || st.screen_lcd || lighting->GetScreen().mode != screen::Mode::Off;
 }
 
 void Controller::TrayMenu(HWND owner, POINT at, Tray::Anchor anchor)

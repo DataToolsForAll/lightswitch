@@ -184,6 +184,9 @@ struct Status
     std::wstring lianli_status;
     std::wstring screen_status;         ///< What the Universal Screen LCD shows ("Picture: cat.gif (24 frames)")
     bool screen_lcd = false;            ///< a Universal Screen LCD is there
+    /// A Universal Screen belongs to this PC: on USB now, or seen or set up before (remembered
+    /// in the settings). Its Screen tab and "Stats page..." stay while it is off or off USB.
+    bool screen_known = false;
     /// Windows Dynamic Lighting drives LampArray devices in the background (Lightswitch then
     /// leaves them to it)
     bool dynamic_lighting = false;

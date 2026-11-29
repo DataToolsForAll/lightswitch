@@ -73,7 +73,8 @@ public:
     /// Design aid: open every group on the Lighting page
     void PreviewLightingExpanded(bool expanded);
     /// Design aid: show the Screen tab with a sample state, whatever the engine says
-    void PreviewScreenSection();
+    enum class PreviewScreen { On, Off, NotOnUsb, LcdDropped };
+    void PreviewScreenSection(PreviewScreen state = PreviewScreen::On);
     /// Design aid: these displays instead of the brightness service's, and Night light as given
     /// (nothing: not supported on this PC)
     void PreviewDisplays(std::vector<brightness::DisplayState> displays, std::optional<bool> night_light);

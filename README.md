@@ -166,7 +166,8 @@ For the Lian Li Universal Screen: **Off**, **Picture** or **Stats**; **Picture�
 picture or GIF; **Background…** for the picture behind the stats page; **Stats page…** to
 choose what the stats page shows and in what order, °C or °F, the clock and the colours;
 **Rotation**; and **Backlight**. On the Lighting page, the screen's LCD row has only its
-switch.
+switch. The tab stays once the screen has been seen on this PC: switched Off, or not on USB
+(a line under its name says so, and what you set then applies when it is back).
 
 On the stats page, the CPU, graphics card and memory tiles show load and temperature as
 ring gauges. A temperature's ring and number keep the tile's colour while the part is

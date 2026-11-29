@@ -65,6 +65,8 @@ static constexpr float rail_height = 4.f;
 static constexpr float toggle_width = 40.f;
 static constexpr float toggle_height = 20.f;
 static constexpr float tag_height = 18.f;       // the HDR tag beside a display's name
+static constexpr float slider_tag_height = 16.f; // linked, mixed HDR: the displays' tag beside a slider's name
+static constexpr float slider_tag_gap = 4.f;     // ... and the room above the first, clear of the header's descenders
 static constexpr float cell_caption_height = 16.f; // the bottom bar: a switch's name above it
 static constexpr float button_size = 36.f;
 static constexpr float screen_margin = 12.f;
@@ -169,6 +171,9 @@ struct Item
     steady_clock::time_point last_user_change;
     std::wstring tag;  // the first slider: "HDR On", "HDR Off", "No HDR" (linked: all displays')
     std::wstring role; // the first slider: "Primary" / "Secondary" (none with one display, or linked)
+    /// Linked, with mixed HDR states: which displays this slider moves and their state, in a tag
+    /// beside its name ("Primary – HDR On"); the header then says only "All displays"
+    std::wstring displays;
 
     // Animation state
     float thumb_radius = 6.f;
@@ -268,6 +273,9 @@ struct Flyout::Impl
     int screen_rotation = 0;
     int screen_backlight = 0;
     std::wstring screen_status;
+    /// The screen's LCD is on USB. When not, the tab stays (the screen belongs to this PC), its
+    /// controls are stored for when it is back, and a note line under the header says so.
+    bool screen_on_usb = true;
     bool openrgb_installed = false;
     bool openrgb_service = false;
     /// OpenRGB has stopped answering and Lightswitch can restart it (its service, or a copy
@@ -276,6 +284,7 @@ struct Flyout::Impl
     bool openrgb_restartable = false;
     bool openrgb_restarting = false;
     D2D1_RECT_F screen_header {};
+    D2D1_RECT_F screen_note {}; // the line under the header while the screen is not on USB
     D2D1_RECT_F screen_mode_rects[3] {};
     D2D1_RECT_F screen_picture_rect {};
     D2D1_RECT_F screen_background_rect {};
@@ -656,7 +665,7 @@ struct Flyout::Impl
     {
         float h = 0.f;
         if (item.first)
-            h += (after_another ? item_gap : 0.f) + header_height;
+            h += (after_another ? item_gap : 0.f) + header_height + (item.displays.empty() ? 0.f : slider_tag_gap);
         return h + (item.note ? note_height : caption_height + display_row_height);
     }
 
@@ -667,6 +676,55 @@ struct Flyout::Impl
         case hdrctl::State::Off: return ui_text::Get(TXT_TAG_HDR_OFF);
         default: return ui_text::Get(TXT_TAG_NO_HDR);
         }
+    }
+
+    /// Whether the displays with HDR differ in their HDR state (displays without HDR don't count)
+    static bool MixedHdr(const std::vector<brightness::DisplayState>& state)
+    {
+        std::optional<hdrctl::State> shared;
+        for (const auto& s : state) {
+            if (s.hdr_state == hdrctl::State::Unavailable)
+                continue;
+            if (shared && *shared != s.hdr_state)
+                return true;
+            shared = s.hdr_state;
+        }
+        return false;
+    }
+
+    /* The displays a linked slider moves, and their HDR state: "Primary – HDR On", "Secondary –
+     * HDR Off". A display is called by its role, as the header called it; where several are
+     * secondaries (or Windows names none primary) the secondaries go by their own names. Several
+     * in one state are joined with commas ("Primary, AW2725QF – HDR On"); several states, each
+     * with its displays, likewise. The primary first. */
+    static std::wstring LinkedDisplays(const std::vector<brightness::DisplayState>& state, brightness::Kind kind)
+    {
+        bool any_primary = std::any_of(state.begin(), state.end(), [](const brightness::DisplayState& s) { return s.primary; });
+        auto secondaries = std::count_if(state.begin(), state.end(), [](const brightness::DisplayState& s) { return !s.primary; });
+        auto name_of = [&](const brightness::DisplayState& s) {
+            if (any_primary && s.primary)
+                return ui_text::Get(TXT_PRIMARY);
+            if (any_primary && secondaries == 1)
+                return ui_text::Get(TXT_SECONDARY);
+            return s.name;
+        };
+        std::vector<const brightness::DisplayState*> moved;
+        for (const auto& s : state)
+            if (Usable(s.Of(kind)))
+                moved.push_back(&s);
+        std::stable_partition(moved.begin(), moved.end(), [](const brightness::DisplayState* s) { return s->primary; });
+        std::vector<std::pair<hdrctl::State, std::wstring>> groups;
+        for (const auto* s : moved) {
+            auto g = std::find_if(groups.begin(), groups.end(), [&](const auto& p) { return p.first == s->hdr_state; });
+            if (g == groups.end())
+                groups.push_back({ s->hdr_state, name_of(*s) });
+            else
+                g->second += L", " + name_of(*s);
+        }
+        std::wstring text;
+        for (const auto& [hdr, names] : groups)
+            text += (text.empty() ? L"" : L", ") + names + L" – " + HdrTag(hdr);
+        return text;
     }
 
     /* The linked view's tag: the state all displays share, or, when they differ, spelled out:
@@ -723,9 +781,15 @@ struct Flyout::Impl
         if (preview_screen)
             return changed; // (--render-flyout: the Screen tab is staged)
         auto scr = lighting->GetScreen();
-        bool new_show = st.screen_lcd || scr.mode != screen::Mode::Off;
-        changed |= new_show != show_screen;
+        /* The tab is there once this PC has a Universal Screen (on USB now, or seen or set up
+         * before), switched off or not, on USB or not: Off is a state on the tab, and settings
+         * made while it is away are kept for when it is back */
+        bool new_show = st.screen_known || st.screen_lcd || scr.mode != screen::Mode::Off;
+        // (while Reconnect restarts its hub the LCD is away on purpose: no note line for that)
+        bool on_usb = st.screen_lcd || st.screen_reconnecting;
+        changed |= new_show != show_screen || on_usb != screen_on_usb;
         show_screen = new_show;
+        screen_on_usb = on_usb;
         if (!show_screen && tab == 2) {
             // The screen has gone: back to the displays
             tab = 0;
@@ -906,6 +970,13 @@ struct Flyout::Impl
                     item.tag = LinkedTag(state);
                 new_items.push_back(std::move(item));
             }
+            /* Mixed HDR states with a slider for each: each says which displays it moves and
+             * their state, beside its name; the header is just "All displays" */
+            if (new_items.size() > 1 && MixedHdr(state)) {
+                new_items.front().tag.clear();
+                for (auto& item : new_items)
+                    item.displays = LinkedDisplays(state, item.kind);
+            }
             if (new_items.empty()) {
                 Item item;
                 item.all = true;
@@ -941,9 +1012,11 @@ struct Flyout::Impl
                 item.shown_value = static_cast<float>(item.value);
         }
 
-        // (the gaps between displays count too, not only the number of sliders, and a note is shorter than a slider)
-        bool layout_changed = !std::equal(new_items.begin(), new_items.end(), items.begin(), items.end(),
-                                          [](const Item& a, const Item& b) { return a.first == b.first && a.note == b.note; });
+        // (the gaps between displays count too, not only the number of sliders, and a note is shorter than a
+        // slider; the displays' tags beside linked sliders have room above them)
+        bool layout_changed = !std::equal(new_items.begin(), new_items.end(), items.begin(), items.end(), [](const Item& a, const Item& b) {
+            return a.first == b.first && a.note == b.note && a.displays.empty() == b.displays.empty();
+        });
         // A drag follows its display, not its position in the list (displays come and go)
         bool had_drag = dragging >= 0 && dragging < static_cast<int>(items.size());
         std::wstring drag_key = had_drag ? items[dragging].key : std::wstring();
@@ -1023,6 +1096,8 @@ struct Flyout::Impl
                         y += item_gap;
                     item.header = D2D1::RectF(pad_x, y, right, y + header_height);
                     y += header_height;
+                    if (!item.displays.empty())
+                        y += slider_tag_gap;
                 } else {
                     item.header = {};
                 }
@@ -1103,7 +1178,13 @@ struct Flyout::Impl
     {
         constexpr float label_w = 90.f; // where the rotation and the backlight start
         screen_header = D2D1::RectF(pad_x, y, right, y + header_height);
-        y += header_height + 6.f;
+        y += header_height;
+        screen_note = {};
+        if (!screen_on_usb) {
+            screen_note = D2D1::RectF(pad_x, y, right, y + caption_height);
+            y += caption_height;
+        }
+        y += 6.f;
         float seg_w = (right - pad_x) / 3;
         for (int i = 0; i < 3; i++)
             screen_mode_rects[i] = D2D1::RectF(pad_x + i * seg_w, y, pad_x + (i + 1) * seg_w, y + control_height);
@@ -1817,6 +1898,25 @@ struct Flyout::Impl
 
     float TagWidth(const std::wstring& text) { return MeasureText(text, fmt_tag, flyout_width) + 14.f; }
 
+    /// A tag's text, shortened with an ellipsis where the whole would be wider than max_w; the
+    /// names give way, the HDR state at its end stays ("Primary, AW27… – HDR On")
+    std::wstring FitTag(const std::wstring& text, float max_w)
+    {
+        if (TagWidth(text) <= max_w)
+            return text;
+        size_t dash = text.rfind(L" – ");
+        std::wstring suffix = dash == std::wstring::npos ? L"" : text.substr(dash);
+        std::wstring cut = text.substr(0, dash == std::wstring::npos ? text.size() : dash);
+        while (!cut.empty()) {
+            cut.pop_back();
+            while (!cut.empty() && (cut.back() == L' ' || cut.back() == L','))
+                cut.pop_back();
+            if (TagWidth(cut + L"…" + suffix) <= max_w)
+                break;
+        }
+        return cut + L"…" + suffix;
+    }
+
     void DrawItem(size_t index)
     {
         auto& item = items[index];
@@ -1850,10 +1950,21 @@ struct Flyout::Impl
             return;
         }
 
-        // The slider's caption line: what it sets; SDR content's nits
+        /* The slider's caption line: what it sets; linked with mixed HDR states, the displays it
+         * moves in a tag beside it (shortened to the room there is); SDR content's nits */
         float label_w = MeasureText(LabelFor(item), fmt_caption, flyout_width) + 1.f;
         DrawTextIn(LabelFor(item), fmt_caption, D2D1::RectF(cap.left, cap.top, cap.left + label_w, cap.bottom), c.text_secondary);
-        DrawTextIn(NoteFor(item), fmt_caption, D2D1::RectF(cap.left + label_w + 8.f, cap.top, cap.right, cap.bottom), c.text_secondary);
+        float note_left = cap.left + label_w + 8.f;
+        if (!item.displays.empty()) {
+            std::wstring note = NoteFor(item);
+            float note_w = note.empty() ? 0.f : MeasureText(note, fmt_caption, flyout_width) + 1.f + 8.f;
+            std::wstring text = FitTag(item.displays, cap.right - note_w - note_left);
+            float tag_w = TagWidth(text);
+            float cy = (cap.top + cap.bottom) / 2;
+            DrawTag(text, D2D1::RectF(note_left, cy - slider_tag_height / 2, note_left + tag_w, cy + slider_tag_height / 2));
+            note_left += tag_w + 8.f;
+        }
+        DrawTextIn(NoteFor(item), fmt_caption, D2D1::RectF(note_left, cap.top, cap.right, cap.bottom), c.text_secondary);
 
         // Slider row
         auto sun_rect = D2D1::RectF(item.row.left, item.row.top, item.row.left + 20.f, item.row.bottom);
@@ -2042,10 +2153,21 @@ struct Flyout::Impl
         const auto& c = colors;
         auto icon_rect = D2D1::RectF(screen_header.left, screen_header.top, screen_header.left + 20.f, screen_header.bottom);
         DrawTextIn(glyph_monitor, fmt_icon_small, icon_rect, c.text_secondary);
-        float caption_width = MeasureText(screen_status, fmt_caption, flyout_width);
+        /* Off USB: what it is set to show, and the line under the header saying where it is
+         * (with its hub running, the LCD dropped off it, and Reconnect is what brings it back) */
+        static const wchar_t* modes[3] = { L"Off", L"Picture", L"Stats" };
+        std::wstring status = screen_on_usb ? screen_status : modes[std::clamp(screen_mode, 0, 2)];
+        float caption_width = MeasureText(status, fmt_caption, flyout_width);
         auto caption_rect = D2D1::RectF(screen_header.right - caption_width - 1.f, screen_header.top, screen_header.right,
                                         screen_header.bottom);
-        DrawTextIn(screen_status, fmt_caption, caption_rect, c.text_secondary);
+        DrawTextIn(status, fmt_caption, caption_rect, c.text_secondary);
+        if (!screen_on_usb) {
+            std::wstring note = screen_can_reconnect ? L"Not on USB: try Reconnect; changes apply when it is back"
+                                                     : L"Not on USB: changes apply when it is back";
+            float w = std::min(MeasureText(note, fmt_caption, flyout_width) + 1.f, screen_note.right - screen_note.left);
+            DrawTextIn(note, fmt_caption, D2D1::RectF(screen_note.left, screen_note.top, screen_note.left + w, screen_note.bottom),
+                       c.text_secondary);
+        }
         auto name_rect = D2D1::RectF(screen_header.left + 26.f, screen_header.top, caption_rect.left - 10.f, screen_header.bottom);
         DrawTextIn(L"Universal Screen", fmt_name, name_rect, c.text);
 
@@ -2054,7 +2176,6 @@ struct Flyout::Impl
         auto track = D2D1::RectF(screen_mode_rects[0].left, screen_mode_rects[0].top, screen_mode_rects[2].right,
                                  screen_mode_rects[2].bottom);
         ui.FillRound(track, 6.f, c.control_fill);
-        static const wchar_t* modes[3] = { L"Off", L"Picture", L"Stats" };
         for (int i = 0; i < 3; i++) {
             HitResult self { Target::ScreenMode, i };
             auto r = D2D1::RectF(screen_mode_rects[i].left + 2.f, screen_mode_rects[i].top + 2.f, screen_mode_rects[i].right - 2.f,
@@ -3027,14 +3148,17 @@ bool Flyout::RenderPreview(const wchar_t* path, UINT dpi, bool dark, HMENU menu)
     return result;
 }
 
-void Flyout::PreviewScreenSection()
+void Flyout::PreviewScreenSection(PreviewScreen state)
 {
     impl->preview_screen = true;
     impl->show_screen = true;
-    impl->screen_mode = int(screen::Mode::Stats);
+    impl->screen_on_usb = state == PreviewScreen::On || state == PreviewScreen::Off;
+    impl->screen_can_reconnect = state == PreviewScreen::LcdDropped; // (its ring and hub are there, the LCD is not)
+    bool shows = state == PreviewScreen::On || state == PreviewScreen::LcdDropped;
+    impl->screen_mode = int(shows ? screen::Mode::Stats : screen::Mode::Off);
     impl->screen_rotation = int(screen::Rotation::Right);
     impl->screen_backlight = 80;
-    impl->screen_status = L"Stats on a picture";
+    impl->screen_status = shows ? L"Stats on a picture" : L"Off";
     impl->openrgb_installed = true;
     impl->openrgb_service = true;
     impl->Relayout();
