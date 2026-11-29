@@ -1,16 +1,24 @@
 # Lightswitch
 
-Lightswitch is a small Windows tray program that puts an HDR switch, a brightness slider for each
-display and your PC's RGB lighting in one place.
+Lightswitch is a small Windows tray program that puts an HDR switch, a brightness slider for every
+display and your PC's RGB lighting in one place. It can also show a live stats page (clock, CPU,
+graphics card, memory, network) on a Lian Li Universal Screen, the 8.8 inch USB screen.
+
+Version 0.9.0 is a beta. It is free and open source (GPL, version 3 or later), has no account and
+no ads, and makes no internet connection of its own. It needs 64-bit Windows 10 (version 1803 or
+newer) or Windows 11. The HDR switch works with any display that can do HDR, brightness with
+laptop screens and with monitors that have DDC/CI turned on, and lighting with the devices under
+[What it works with](#what-it-works-with). Made by
+[Data Tools for All](https://datatoolsforall.com). [Download it](#download-and-install).
 
 <p>
-  <img src="docs/images/lighting-first-start-dark.png" width="300" alt="The Lighting page on first start: devices grouped by type, every switch off">
-  <img src="docs/images/lighting-many-devices-light.png" width="300" alt="The Lighting page in light mode with many devices, a notice about Corsair iCUE and one about Windows Dynamic Lighting">
   <img src="docs/images/display-page-dark.png" width="300" alt="The Display page with HDR on: each monitor with its HDR tag, its role and its SDR content slider; Link displays and Redetect; the bottom bar with the HDR, Night light and Lighting switches">
+  <img src="docs/images/lighting-first-start-dark.png" width="300" alt="The Lighting page on first start: devices grouped by type, every switch off">
   <img src="docs/images/screen-tab-dark.png" width="300" alt="The Screen tab: Off, Picture or Stats, the picture, background and stats page buttons, rotation, backlight and Reconnect">
+  <img src="docs/images/lighting-many-devices-light.png" width="300" alt="The Lighting page in light mode with many devices, a notice about Corsair iCUE and one about Windows Dynamic Lighting">
 </p>
 
-Version 0.9.0 is a beta. It is free and open source under the GPL (version 3 or later).
+<img src="docs/images/stats-page.jpg" width="900" alt="The stats page on the Lian Li Universal Screen, with made-up readings: clock, CPU, graphics card, memory and network tiles">
 
 ## What it does
 
@@ -49,19 +57,21 @@ Version 0.9.0 is a beta. It is free and open source under the GPL (version 3 or 
   PC goes to sleep or no display is on any more (the monitors switched off with their own
   buttons, or only a streaming program's virtual display left), everything that is switched
   on goes dark, and it comes back when you return. Signing out and shutting down leave the
-  lights dark too. You can switch this off in the menu.
+  lights dark too. It is on at first; switch it off in the Settings menu.
 - **Hotkeys** for lighting on or off, HDR on or off, the next and the previous scene, and
   lighting brighter or dimmer. They work in every program.
 - **Lian Li Universal Screen.** Show a picture, a GIF or a live stats page (clock, CPU, graphics
   card, memory, network) on the 8.8 inch screen, from its own **Screen** tab in the flyout.
 - **Export and import** of all your settings, as one text file, for a reinstall or a second
   PC.
-- **Hands devices back.** When you quit, each device goes back to its own software. A device
-  you switch off goes dark (see [docs/DEVICES.md](docs/DEVICES.md)).
+- **Hands devices back.** When you quit from the menu, each device goes back to its own
+  software (not at sign-out or shut-down: see Lights out above). A device you switch off goes
+  dark (see [docs/DEVICES.md](docs/DEVICES.md)).
 - **`lsw` command-line tool** to switch HDR from scripts: `lsw hdr on`, `lsw hdr off`,
-  `lsw hdr toggle`, `lsw hdr status`.
-
-<img src="docs/images/stats-page.jpg" width="900" alt="The stats page on the Lian Li Universal Screen: clock, CPU, graphics card, memory and network tiles">
+  `lsw hdr toggle`, `lsw hdr status [-m short|long|exitcode]` (`hdr` may be left out). It is in
+  the installation folder (`C:\Program Files\Lightswitch\lsw.exe`, not on the PATH) and in the
+  portable zip. `on` and `off` exit with 1 when a display that can do HDR did not end up in the
+  requested state.
 
 ## Download and install
 
@@ -71,8 +81,9 @@ Get the latest version from the [Releases page](../../releases/latest). There ar
   Files and asks for administrator rights once (a UAC prompt) to do that. It upgrades an
   earlier version in place and adds an uninstaller to Settings > Apps.
 - **`Lightswitch-0.9.0-portable.zip`**. Unzip it anywhere and run `Lightswitch.exe`. Nothing is
-  installed. Everything works except what the sensor helper reads (memory temperatures, and
-  the CPU temperature, fans and pump from the mainboard), which comes only with the installer (see [Administrator rights](#administrator-rights)).
+  installed. Everything works except what the sensor helper (`lsw-sensors.exe`) reads: memory
+  temperatures, and the CPU temperature, fan and pump speeds from the mainboard. The helper comes
+  only with the installer (see [Administrator rights](#administrator-rights)).
 
 You need 64-bit Windows 10 version 1803 or newer, or Windows 11.
 
@@ -82,7 +93,7 @@ go ahead, click **More info**, then **Run anyway**. The warning means only that 
 know who published the file. It does not mean that anything bad was found. If you would rather
 check first:
 
-- Compare the file's checksum with the SHA-256 shown next to it on the release page. In
+- Compare the file's SHA-256 with the one in `SHA256SUMS.txt` on the release page. In
   PowerShell: `Get-FileHash .\Lightswitch-0.9.0-Setup.exe`.
 - Or build it yourself from this source: see [docs/BUILDING.md](docs/BUILDING.md). This
   repository's [GitHub Actions workflow](.github/workflows/build.yml) also builds the installer
@@ -96,8 +107,8 @@ it is off.
 
 - **Click** the icon to open the flyout. The **Display** page has the brightness sliders,
   Link displays and Redetect. The **Lighting** page lists the lighting devices that were found.
-  A **Screen** tab is there only when a Lian Li Universal Screen is connected. The bar at the
-  bottom has the HDR, Night light and Lighting switches, a button for Windows' display
+  A **Screen** tab appears once a Lian Li Universal Screen has been seen on this PC, and stays
+  when the screen is switched off or unplugged. The bar at the bottom has the HDR, Night light and Lighting switches, a button for Windows' display
   settings and the gear, which opens the settings menu.
 - **Middle-click** switches HDR on or off.
 - **Right-click** opens the menu.
@@ -109,6 +120,17 @@ sign in, and that box is not ticked.
 
 Hold the pointer over a control that has only an icon (the colour dot of a group or zone, a
 saved-colour slot, the gear) and a tooltip says what it does.
+
+## Remove it
+
+- **Installed copy:** Settings > Apps > Installed apps > Lightswitch > Uninstall (one UAC
+  prompt). It removes the program, its shortcuts, the sensor helper's scheduled task and the
+  sign-in entry of the account that runs the uninstaller. It leaves your settings and log; to
+  remove them too, delete the registry key `HKEY_CURRENT_USER\Software\Lightswitch` and the
+  folder `%LOCALAPPDATA%\Lightswitch`, for each account that used it.
+- **Portable copy:** quit Lightswitch from its menu and delete the folder. If you ticked
+  **Start when signing in**, untick it first (Settings menu), or the sign-in entry stays. Your
+  settings and log stay as above.
 
 ### The Lighting page
 
@@ -131,8 +153,10 @@ button, or the menu key with it in focus, opens the same menu):
 The last two open **Lighting setup** at that zone. The link at the bottom of the page opens it
 too, and so does the gear's menu. It lists every device and zone with its switch, LED count, connection and
 notes, and has the buttons to switch a zone on or off, identify it, use the group's colour,
-set its LED count and split it, the Razer option (Lightswitch's own driver or Synapse's Chroma
-SDK), and **Rescan**, **Restart OpenRGB**, **Open the log** and **Run the self-test**.
+set its LED count (**Set**) and split it (**Split…**), a tick box **Drive Razer devices directly
+(not through Synapse's Chroma SDK)**, and the buttons **Rescan**, **Restart OpenRGB**
+(**Start OpenRGB** when none is running), **Open the log**, **Run the self-test** and
+**Reconnect the screen**.
 
 If OpenRGB stops answering, a **Restart OpenRGB** button also appears at the foot of the
 Lighting page. A restart says how far it is: closing, starting again, "Initializing" with the
@@ -169,35 +193,36 @@ choose what the stats page shows and in what order, °C or °F, the clock and th
 switch. The tab stays once the screen has been seen on this PC: switched Off, or not on USB
 (a line under its name says so, and what you set then applies when it is back).
 
-On the stats page, the CPU, graphics card and memory tiles show load and temperature as
-ring gauges. A temperature's ring and number keep the tile's colour while the part is
-calm, turn amber when it is warm and red when it is hot. At the foot of each of these tiles a
-graph shows its load over the last minute (for memory, the share in use). Under a temperature stands the speed of the fans that cool the part, as a
-percentage of full speed with a small fan mark where the control value can be read, else in RPM,
-else the word "Temp": on the CPU tile the fans and the pump (marked with a drop), on the graphics
-card tile the highest of the fan controls its driver lists (several fans can share one). The memory tile's ring shows the hottest module; under it stand the case
-fans, marked with a fan in its frame, on boards whose CPU fan and pump headers the sensor helper knows. Under each bar stands what the bar shows and its
-reading; the memory bar also shows, paler and fading towards free memory, the memory that only
-holds a cache and is free the moment a program asks for it. The row beneath the rings shows each value with its unit over
-its label beside it. The graphics card's fans come from its driver; the CPU's fan and pump and
-the case fans sit on the mainboard, which Windows does not read. On a board with an ITE sensor
-chip the sensor helper reads them when **Memory temperatures and CPU fan** is on (see
-[Administrator rights](#administrator-rights)); otherwise the CPU's show only while
-LibreHardwareMonitor or Open Hardware Monitor is running, and the case fans not at all.
+### The stats page
 
-The network tile is laid out the same way. Its rings show download and upload, each marked
-with its arrow under the number (the arrows of the totals line), in bits a second on a
-logarithmic scale. The number in a ring has two digits at most, its unit beside it written
-small as a fraction (Kb, Mb or Gb over s): whole Kb up to 99, then
-tenths of a Mb up to 9.9 and whole Mb up to 99, then Gb the same way. A ring is full at
-the fastest speed this PC has reached in that direction, rounded up to the usual plan step
-(100 Mb/s, 300 Mb/s, 1 Gb/s and so on), so it learns your connection by itself. Under each
-ring stands the same rate in megabytes a second, the unit downloads are usually counted in,
-with one "MB/s" between the two. Beneath them stand the last minute's peaks, then a bar of how
-today's traffic splits between download and upload, with the two totals under it, and at the
-foot a graph of the last minute's traffic in both directions. Today's totals are what Lightswitch could
-count since midnight: traffic it cannot place in today, such as what came before it started in
-a Windows session begun on an earlier day, is left out.
+Five tiles, in the order you choose (**Stats page…** on the Screen tab): clock and date, CPU,
+graphics card, memory and network.
+
+- **Clock and date.** The time, in a 12-hour or 24-hour clock, and the date.
+- **CPU, graphics card, memory.** Two rings: load, and temperature. The temperature stays in the
+  tile's colour while the part is calm, turns amber when warm and red when hot. Under it: the fan
+  speed as a percentage with a fan mark, or in RPM, or the word "Temp" when only the temperature
+  is known. On the CPU tile that is the fans and the pump (a drop mark); on the graphics card
+  tile the fastest fan its driver lists; on the memory tile the case fans (a fan in a square
+  frame). The memory ring shows the hottest module. Below the rings: the CPU's average and
+  fastest core clock; the graphics card's core clock (MHz) and memory clock (GHz); the memory's
+  speed (MT/s). Then a bar: one small bar per CPU thread ("3 of 16 busy"); video memory in use;
+  memory in use, with the part that only holds a cache drawn paler. At the foot, a graph of the
+  last minute's load.
+- **Network.** Two rings for download and upload, each with its arrow, on a logarithmic scale in
+  bits a second (Kb, Mb or Gb a second, two digits at most). A ring is full at the fastest speed
+  this PC has reached in that direction, rounded up to a usual plan step, so it learns your
+  connection. Under each ring: the same rate in MB/s. Then the last minute's peaks, a bar of
+  today's download against upload with both totals (counted since midnight; traffic from before
+  Lightswitch started is left out), and a graph of the last minute.
+
+Where the numbers come from: the graphics card's from its driver and the clocks from Windows.
+The memory temperatures, the CPU temperature, the CPU fan and pump and the case fans come from
+the sensor helper on supported mainboards (see [Administrator rights](#administrator-rights));
+otherwise the CPU temperature comes from MSI Afterburner, and the CPU fan and pump from
+LibreHardwareMonitor or Open Hardware Monitor, when one of them is running.
+
+### If the screen freezes or is not found
 
 If the screen's picture freezes, or the screen is not found, press **Reconnect**: it restarts
 the screen's USB connection, like unplugging its cable and plugging it in again. Windows asks
@@ -230,25 +255,11 @@ troubleshooting**, and **Quit Lightswitch**.
   setting in HDR mode, so while HDR is on only the SDR content slider is shown. Tick this for a
   monitor that does act on it: its Monitor backlight slider is then shown in HDR too, under SDR
   content. A monitor that is then seen to ignore it loses that slider again.
-- **Lights out when locked or asleep** is on at first. When the session is locked, the
-  displays switch off or the PC goes to sleep, everything that is switched on goes dark, as
-  with the master switch. It comes back when you unlock, the displays come on or the PC wakes.
-  The same happens when no display is on any more, seen twice a few seconds apart. A display
-  counts as off when it is virtual (the display a game streaming or remote desktop program
-  adds; a tablet used as a screen through such a program counts too), when Windows still lists
-  it with no monitor behind it (a monitor switched off with its own button often looks like
-  that), or when a monitor that has answered DDC/CI before (in this run or an earlier one, as
-  Lightswitch remembers which do) has stopped answering. The lights come back as soon as a
-  monitor answers again or a new display appears. A monitor never seen answering DDC/CI
-  cannot be told apart from one that is on, so while one of those is connected the lights stay
-  on. The master switch and your stored settings are not changed. When you sign out or shut
-  down, the lights go dark when Windows tells Lightswitch to close, before the other programs,
-  and they are left dark instead of being handed back to their own software: they stay so for
-  as long as each device and its software keep them (OpenRGB's devices, the Lian Li devices
-  and the Universal Screen's LCD, a LampArray device, an Alienware monitor). Razer devices go
-  back to Synapse once Lightswitch has ended. If another program then calls the sign-out or
-  shut-down off, the lights stay dark until Lightswitch is started again. At the next start
-  Lightswitch takes the devices over as usual.
+- **Lights out when locked or asleep** is on at first; what it does is described under
+  [What it does](#what-it-does). A monitor that has never answered DDC/CI cannot be told apart
+  from one that is on, so while one is connected the lights stay on when the displays go off.
+  How a display counts as off, and what happens at sign-out and shut-down, is in
+  [docs/DEVICES.md](docs/DEVICES.md).
 - **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next
   scene, previous scene, lighting brighter, lighting dimmer (in steps of 10). None is set at
   first. A shortcut needs Ctrl or Alt; F13 to F24 also work alone. A shortcut that another
@@ -345,29 +356,23 @@ window. If the device is missing there, or does not change colour from there, re
 [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB/-/work_items). If it works in OpenRGB but
 not in Lightswitch, report it [here](../../issues/new/choose).
 
-## What it does not do yet
+## Known limits
 
-- It is not code-signed (see above).
+- Only the 8.8 inch Lian Li Universal Screen is supported as a display; other Lian Li screens
+  have not been tried.
 - No fan or pump speed control, no per-key lighting editor, no music or screen-reactive effects.
 - No OpenRGB bundled in the installer. You install OpenRGB yourself, or with the button.
 - Lightswitch leaves devices that Windows Dynamic Lighting is using to Windows. Turn Dynamic
   Lighting off for a device if you want Lightswitch to drive it.
 - English only. Screen readers see only the window title, not the controls in the flyout.
-- Memory temperatures on the stats page work only for DDR5 on AMD chipsets, with
-  [PawnIO](https://pawnio.eu) and OpenRGB installed, and only in the installed version.
-- On a PC whose mainboard has one of the ITE sensor chips listed in
-  [HOW-IT-USES-RIGHTS.md](docs/HOW-IT-USES-RIGHTS.md), with PawnIO and OpenRGB installed and the
-  helper on, the stats page needs no other program: the CPU's temperature, the CPU fan's and the
-  pump's speed and percentage come from the helper, the clocks from Windows and the graphics
-  card's values from its driver. The board table the helper uses is LibreHardwareMonitor's: 138 board
-  names (128 Gigabyte boards from the P67/H67 generation to Z790, B650, X870 and X870E, among them
-  the X870E AORUS PRO ICE; 6 ASUS, 2 Biostar, 1 ECS and 1 Shuttle), and none from Gigabyte's
-  B760, B850 or Z890 lines. For those boards the CPU temperature input is known, and the CPU's
-  second header (the pump's) for the 69 of them that have one; other ITE boards get the fan speeds
-  and percentages, with the first header taken as the CPU fan, but no CPU temperature or pump
-  from the helper. On boards with a Nuvoton, Fintek or other chip, the CPU temperature
-  still needs MSI Afterburner, LibreHardwareMonitor or Open Hardware Monitor running, and the CPU
-  fan and pump one of the latter two.
+- Memory temperatures on the stats page work only for DDR5 on AMD chipsets, and need
+  [PawnIO](https://pawnio.eu) (a separate driver for hardware access) and OpenRGB installed, and
+  the installed version of Lightswitch.
+- The CPU temperature, fan and pump on the stats page come from the mainboard's sensor chip on
+  many Gigabyte boards and a few others (ITE chips; the list is in
+  [docs/DEVICES.md](docs/DEVICES.md#reading-a-self-test-report), part 6). On other boards they
+  need MSI Afterburner, LibreHardwareMonitor or Open Hardware Monitor running; the stats page
+  shows "--" otherwise.
 
 ## Administrator rights
 
@@ -442,13 +447,14 @@ are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
 ## Code signing policy
 
-Releases are not signed yet; the project intends to apply for free code signing for open-source
-projects. Releases are built only by this repository's GitHub Actions workflow, from the public
-source, on GitHub-hosted runners. The maintainer, [Data Tools for All](https://datatoolsforall.com), is
-the author, reviewer and approver. This program will not transfer any information to other
-networked systems unless specifically requested by the user or the person installing or
-operating it. The full policy, with what was checked, is in
-[docs/CODE-SIGNING-POLICY.md](docs/CODE-SIGNING-POLICY.md).
+Releases are not signed yet; Data Tools for All intends to apply to SignPath Foundation for free
+code signing of open-source projects once this first public release is out. Releases are built
+only by this repository's GitHub Actions workflow, from the public source, on GitHub-hosted
+runners. Data Tools for All is the author, reviewer and approver. This program will not
+transfer any information to other networked systems unless specifically requested by the user or
+the person installing or operating it. The full policy, with what was checked, is in
+[docs/CODE-SIGNING-POLICY.md](docs/CODE-SIGNING-POLICY.md); what an unsigned download means is in
+[docs/UNSIGNED-BUILDS.md](docs/UNSIGNED-BUILDS.md).
 
 ## Licence
 
@@ -457,3 +463,9 @@ any later version. See [LICENSE](LICENSE).
 
 Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Changes are listed in
 [CHANGELOG.md](CHANGELOG.md).
+
+## Support and contact
+
+Lightswitch is made by [Data Tools for All](https://datatoolsforall.com) and is free.
+Questions and problems: [open an issue](https://github.com/DataToolsForAll/lightswitch/issues) or
+write to support@datatoolsforall.com.
