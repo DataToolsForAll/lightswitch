@@ -144,8 +144,10 @@ have yet; see [UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md).
 
 `.github/workflows/build.yml` builds on GitHub's `windows-latest` runner with the same tools,
 downloaded by pinned version and checked against their SHA-256. Pull requests get the plain
-build (`Lightswitch.exe`, `lsw.exe`, `lsw-sensors.exe`, `libusb-1.0.dll`) as an artifact. Tags `v*` get the
-installer and the portable zip.
+build (`Lightswitch.exe`, `lsw.exe`, `lsw-sensors.exe`, `libusb-1.0.dll`) as an artifact. Tags `v*`
+also run the unit tests and make the installer and the portable zip; a second job then attaches
+them and `SHA256SUMS.txt` to a draft GitHub release, created by the Actions bot, with the
+version's section of `CHANGELOG.md` as its notes. The maintainer publishes the draft.
 
 ## Building on Linux
 
