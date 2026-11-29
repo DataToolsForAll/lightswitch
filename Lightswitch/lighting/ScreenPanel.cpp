@@ -2629,8 +2629,8 @@ struct Panel::Impl
         };
         /* The lines in the rings' openings, laid out once the page's small size is known. Each
          * piece is a text or a drawn mark. How a line stands under its ring:
-         * - Centred: the whole line's ink centred on the ring's centre line (a word, the network's
-         *   arrow, number and unit).
+         * - Centred: the whole line's ink centred on the ring's centre line (a word), or on the
+         *   rings' midpoint (the network's one "MB/s" between its two rates).
          * - Digits: one value; its digits centred on the centre line, its "%" hanging to their
          *   right and its mark (and anything before it) to their left, anything after it to its
          *   right (`anchor`: which piece is the value; the last unless set).
