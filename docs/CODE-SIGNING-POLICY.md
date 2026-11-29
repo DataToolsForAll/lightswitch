@@ -2,13 +2,14 @@
 
 ## Status
 
-Lightswitch releases are **not signed yet**. The project intends to apply for free code signing
-for open-source projects (SignPath Foundation's programme) once its first public release is out.
-Until then, [UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md) explains what an unsigned download means and
-how to check it against the published SHA-256 checksums.
+Lightswitch releases are **not signed yet**. Data Tools for All intends to apply to SignPath
+Foundation for free code signing of this open-source project once this first public release is
+out. Until then, [UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md) explains what an unsigned download means
+and how to check it against the published SHA-256 checksums.
 
 This page is the policy the signed releases will follow. When signing starts, the release notes
-will say from which version on.
+will say from which version on. The policy is linked from the project's README and from every
+release's notes.
 
 <!--
   TO ADD ON APPROVAL (do not publish before SignPath Foundation has approved the project).
@@ -24,9 +25,9 @@ will say from which version on.
 
 | Role | Who | What the role does |
 |---|---|---|
-| Authors | the maintainer, [Data Tools for All](https://datatoolsforall.com) | may change the source in this repository directly |
-| Reviewers | the maintainer, [Data Tools for All](https://datatoolsforall.com) | review every change from anyone else (pull requests) before it is merged |
-| Approvers | the maintainer, [Data Tools for All](https://datatoolsforall.com) | approve each signing request, one per release, by hand |
+| Authors | The owner of the GitHub organization [`DataToolsForAll`](https://github.com/DataToolsForAll), [Data Tools for All](https://datatoolsforall.com) | may change the source in this repository directly |
+| Reviewers | The owner of the GitHub organization [`DataToolsForAll`](https://github.com/DataToolsForAll), [Data Tools for All](https://datatoolsforall.com) | review every change from anyone else (pull requests) before it is merged |
+| Approvers | The owner of the GitHub organization [`DataToolsForAll`](https://github.com/DataToolsForAll), [Data Tools for All](https://datatoolsforall.com) | approve each signing request, one per release, by hand |
 
 Every team member signs in to GitHub and to SignPath with multi-factor authentication.
 
@@ -41,7 +42,8 @@ Every team member signs in to GitHub and to SignPath with multi-factor authentic
 - With signing set up, the workflow sends the executables (`Lightswitch.exe`, `lsw.exe`,
   `lsw-sensors.exe`) to SignPath first, builds the installer and the portable zip from the
   signed files, then sends the installer. Each request waits until an approver has approved it.
-  The release files and their `SHA256SUMS.txt` are the run's artifacts, with a public log.
+  The workflow attaches the release files and their `SHA256SUMS.txt` to the GitHub release,
+  and its log is public.
 - Every executable and the installer carry the same product name ("Lightswitch") and the same
   product and file version, set in one place (`build/Version.cmake` and `build/VersionInfo.rc.in`).
 
@@ -70,7 +72,9 @@ What was checked in the source to say so (version 0.9.0):
 
 ## For maintainers: turning signing on
 
-The workflow's signing steps do nothing until both repository **variables** are set:
+The workflow's signing steps do nothing until the repository **variables**
+`SIGNPATH_ORGANIZATION_ID` and `SIGNPATH_PROJECT_SLUG` are both set (the other three are
+optional):
 
 | Repository variable | Value |
 |---|---|
@@ -102,5 +106,4 @@ files GitHub makes of them. Artifact configurations that match what the workflow
 </artifact-configuration>
 ```
 
-Check these against SignPath's documentation when setting the project up; they are a starting
-point written before the project had access to SignPath.
+Check these against SignPath's documentation when setting the project up.

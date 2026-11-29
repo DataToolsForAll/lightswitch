@@ -18,13 +18,15 @@ not have one yet.
   the project's Releases page, and compare the file's SHA-256 with `SHA256SUMS.txt` there
   (`Get-FileHash .\Lightswitch-0.9.0-Setup.exe` in PowerShell). The release files are built by
   the project's public GitHub Actions workflow from the tagged source, with a public log.
-- Some antivirus programs are more suspicious of unsigned programs that talk to hardware.
+- Some antivirus programs are more suspicious of unsigned programs that talk to hardware. If
+  one blocks the installer, check its SHA-256 as above and, if it matches, restore the file or
+  report a false positive to the vendor.
 
 ## What the project intends
 
-The project intends to apply for free code signing for open-source projects (for example
-through SignPath Foundation), so that releases are signed by a certificate tied to this project
-and built only by its public workflow. When that is in place, the release notes will say so,
-and this page will say how to check a signature. The policy those signed releases follow (who
+Data Tools for All intends to apply to SignPath Foundation for free code signing of this
+open-source project once this first public release is out, so that releases are signed by a
+certificate tied to this project and built only by its public workflow. When that is in place,
+the release notes will say so, and this page will say how to check a signature. The policy those signed releases follow (who
 builds, reviews and approves them, and the privacy statement) is in
 [CODE-SIGNING-POLICY.md](CODE-SIGNING-POLICY.md).
