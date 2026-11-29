@@ -2461,6 +2461,9 @@ struct Panel::Impl
         net_scale = net_peak > net_scale ? net_peak : std::max(net_peak, net_scale * 0.97f);
         std::wstring net_down_total = NetMeter::Bytes(net.today_in), net_up_total = NetMeter::Bytes(net.today_out);
 
+        // The network tile's looks being tried: in the lean ones each direction's arrow stands
+        // once, at the head of its column (the unit line inside its ring)
+        const bool net_arrows = trial.net == StatsLookTrial::NetLook::Asked;
         using Cell = std::pair<std::wstring, std::wstring>; // value, caption
         struct Tile
         {
@@ -2513,7 +2516,7 @@ struct Panel::Impl
             { L"RAM", ram_name, {}, { { mts(ram_clock), L"Speed" } }, ram_pct, ram_usage, D2D1::ColorF(0.33f, 0.64f, 1.0f), false, {},
               ram_pct, ram_temp, 45.f, 52.f, 62.f, -1, &ram_hist },
             { L"NET", net_name, { { NetMeter::Rate(net.down_bps), L"↓" }, { NetMeter::Rate(net.up_bps), L"↑" } },
-              { { NetMeter::Rate(peak_down), L"Peak ↓" }, { NetMeter::Rate(peak_up), L"Peak ↑" } },
+              { { NetMeter::Rate(peak_down), net_arrows ? L"Peak ↓" : L"Peak" }, { NetMeter::Rate(peak_up), net_arrows ? L"Peak ↑" : L"Peak" } },
               -1, L"Today\t↓ " + net_down_total + L"   ↑ " + net_up_total, D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
         };
         tiles[0].fan_pct = cpu_fan_pct, tiles[0].pump_pct = cpu_pump_pct;
@@ -2610,6 +2613,11 @@ struct Panel::Impl
             // A network ring's number carries its direction's arrow and its unit (Kb/s, Mb/s)
             std::wstring ring_arrow, ring_unit;
             bool fit_only = false;          // only sets its kind's size; drawn elsewhere
+            float ink_cx = -1;              // >= 0: its ink centred on this x instead of its place's middle
+            // A grey unit over a grey word ("Mb/s" over "Peak") centred on `mid_x`, its pair
+            // centred on this item's digits' height: the network's peaks as two columns
+            std::wstring mid_top, mid_bottom;
+            float mid_x = 0;
         };
         std::vector<Item> items;
         auto add = [&](Kind k, const std::wstring& text, D2D1_RECT_F r, D2D1_COLOR_F c, const std::wstring& qualifier = L"",
@@ -2956,6 +2964,7 @@ struct Panel::Impl
                     }
                 }
             };
+            float ring_cx[2] = {}; // the rings' centre lines
             // Load and temperature as gauges: a ring open at the bottom, the number inside it and
             // its word in the opening. Where the fan that cools the part is known, its speed
             // stands there in place of "Temp" (the degree sign says what the number is).
@@ -2973,6 +2982,7 @@ struct Panel::Impl
                 for (int g = 0; g < 2; g++) {
                     bool temperature = g == 1;
                     float cx = (lx + rx) / 2 + apart * (float(g) - 0.5f);
+                    ring_cx[g] = cx;
                     float nw = d * 0.625f, nh = d * 0.605f, ny = cy - R * 0.08f;
                     D2D1_RECT_F number = D2D1::RectF(cx - nw / 2, ny - nh / 2, cx + nw / 2, ny + nh / 2);
                     // The openings' line, just under the ring's ends (see Opening). A word there
@@ -3008,8 +3018,17 @@ struct Panel::Impl
                             it->ring_arrow = arrow;
                             it->ring_unit = unit;
                         }
-                        line.pieces.push_back({ arrow + L" " + NetMeter::RateBytes(bps), Item::MarkFan, color, false });
+                        // Its MB/s in the opening, the digits on the ring's centre line (with the
+                        // arrow before them in the asked look); the unit once, between the rings
+                        std::wstring mbs = NetMeter::RateBytes(bps);
+                        mbs = mbs.substr(0, mbs.find(L' '));
+                        line.form = LineForm::Digits;
+                        if (net_arrows)
+                            line.pieces.push_back({ arrow, Item::MarkFan, color, false });
+                        line.pieces.push_back({ mbs, Item::MarkFan, color, false });
                         openings.push_back(line);
+                        if (g == 1)
+                            openings.push_back({ LineForm::Centred, (lx + rx) / 2, wy, R, { { L"MB/s", Item::MarkFan, col_dim_large, false } }, lx, rx });
                         continue;
                     }
                     int reading = temperature ? t.temp : t.load;
@@ -3059,7 +3078,26 @@ struct Panel::Impl
             // Clocks (the network's peaks of the last minute), centred between the rings and the
             // bar
             const D2D1_COLOR_F rate_colors[2] = { down_color, t.color };
-            row(t.row2, kRowTop, kRowBottom, t.graph ? rate_colors : nullptr);
+            if (t.graph && trial.net == StatsLookTrial::NetLook::Columns) {
+                // The peaks as the openings' row is laid out: each number on its ring's centre
+                // line, one grey "Mb/s" over "Peak" between them. Both in the larger peak's unit.
+                std::wstring unit = NetMeter::Rate(std::max(peak_down, peak_up));
+                unit = unit.substr(unit.find(L' ') + 1);
+                double per = unit == L"Gb/s" ? 1e9 : unit == L"Mb/s" ? 1e6 : 1e3;
+                for (int g = 0; g < 2; g++) {
+                    double v = (g ? peak_up : peak_down) / per;
+                    wchar_t b[32];
+                    swprintf(b, 32, per == 1e9 ? L"%.2f" : v >= 9.95 || per == 1e3 ? L"%.0f" : v >= 0.995 ? L"%.1f" : L"%.2f", v);
+                    float half = (rx - lx) / 4;
+                    if (Item* it = add(KindClock, b, D2D1::RectF(ring_cx[g] - half, y0 + th * kRowTop, ring_cx[g] + half, y0 + th * kRowBottom), rate_colors[g])) {
+                        it->ink_cx = ring_cx[g];
+                        if (g == 0)
+                            it->mid_top = unit, it->mid_bottom = L"Peak", it->mid_x = (lx + rx) / 2;
+                    }
+                }
+            } else {
+                row(t.row2, kRowTop, kRowBottom, t.graph ? rate_colors : nullptr);
+            }
             // Usage: one bar per thread for the CPU, otherwise a single bar; text beneath
             // The usage band is the same for every tile: the CPU fills it with one bar per thread,
             // the others with a single bar of the same height
@@ -3380,10 +3418,15 @@ struct Panel::Impl
             // A reading wider than its place at the steady size: the same height, drawn narrower
             float place_w = it.rect.right - it.rect.left, squeeze = 1.f, need_w = 0, need_h = 0;
             D2D1_RECT_F place = it.rect;
-            // A network ring's number: its arrow and unit as a small line centred under it
+            // A network ring's number: its arrow and unit as a small line centred under it, the
+            // two set apart (10 px of air on the usual page), the number as far up as the line
+            // goes down, so the pair keeps its middle
             Ink ring_line;
-            if (!it.ring_unit.empty())
+            const float apart = small_px / 6.f;
+            if (!it.ring_unit.empty()) {
                 ring_line = ink(it.ring_arrow + L"\u2009" + it.ring_unit, unit_format.p);
+                place.top -= apart, place.bottom -= apart;
+            }
             if (steady(it.kind) && measure(it, sizes[it.kind], need_w, need_h) && need_w > place_w)
                 squeeze = place_w / need_w;
             Com<IDWriteTextLayout> layout;
@@ -3407,6 +3450,12 @@ struct Panel::Impl
             for (const Span& s : it.spans)
                 colour_range(s.start, s.length, s.color);
             D2D1_POINT_2F at = D2D1::Point2F(place.left, place.top);
+            if (it.ink_cx >= 0 && squeeze == 1.f) {
+                // (its ink, not its advance, on the given line)
+                DWRITE_OVERHANG_METRICS om {};
+                layout->GetOverhangMetrics(&om);
+                at.x += it.ink_cx - (place.left - om.left + place.right + om.right) / 2;
+            }
             brush->SetColor(it.color);
             D2D1_MATRIX_3X2_F before;
             rt->GetTransform(&before);
@@ -3452,7 +3501,14 @@ struct Panel::Impl
                 rt->SetTransform(before);
             // (close under the digits, centred under the number)
             if (ring_line.layout)
-                draw_ink(ring_line, (place.left + place.right) / 2 - ring_line.width() / 2, baseline + unit_px * (0.2f + sign_cap), it.color);
+                draw_ink(ring_line, (place.left + place.right) / 2 - ring_line.width() / 2, baseline + unit_px * (0.2f + sign_cap) + 2 * apart, it.color);
+            if (!it.mid_top.empty()) {
+                // (as a value's unit-over-word stack, both lines grey, centred by their ink)
+                float small = small_px, gap = small * 0.2f, middle = baseline - sizes[it.kind] * digit_cap / 2;
+                Ink top = ink(it.mid_top), bottom = ink(it.mid_bottom);
+                draw_ink(top, it.mid_x - top.width() / 2, middle - gap / 2, col_dim_large);
+                draw_ink(bottom, it.mid_x - bottom.width() / 2, middle + gap / 2 + small * sign_cap, col_dim_large);
+            }
             if (squeeze < 1.f)
                 rt->SetTransform(D2D1::Matrix3x2F::Scale(squeeze, 1.f, D2D1::Point2F(place.left, 0)) * before);
             if (raised_sign) {
