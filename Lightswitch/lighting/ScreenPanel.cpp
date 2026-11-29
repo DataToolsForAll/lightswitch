@@ -2624,8 +2624,9 @@ struct Panel::Impl
          *   arrow, number and unit).
          * - Digits: one value; its digits centred on the centre line, its "%" hanging to their
          *   right and its mark (and anything before it) to their left.
-         * - Pair: two values, each centred under the ring's end on its side; their marks between
-         *   them, evenly spaced.
+         * - Pair: two values with a small dot between them on the centre line, each side laid
+         *   outward from the dot (a space a little wider than a mark's, the value, the mark), so
+         *   the marks stand on the outside.
          * A value wider than the usual two digits ("100%") is drawn narrower to their width, as
          * the rings' numbers are, so the line keeps its place; every mark has the same space
          * beside it. */
@@ -2637,7 +2638,7 @@ struct Panel::Impl
             bool value = false;             // a reading: kept to the width of two digits
         };
         enum class LineForm { Centred, Digits, Pair };
-        struct Opening { LineForm form; float cx, wy, R; std::vector<Piece> pieces; };
+        struct Opening { LineForm form; float cx, wy, R; std::vector<Piece> pieces; float lo = 0, hi = 0; }; // lo, hi: how far it may reach
         std::vector<Opening> openings;
 
         // How wide a label of the lines under the bars is at their largest size (it keeps that room)
@@ -2811,7 +2812,6 @@ struct Panel::Impl
             add(KindDate, date_text, D2D1::RectF(clock_rect.left, clock_rect.top + h * 0.65f, clock_rect.right, clock_rect.top + h * 0.81f), col_dim);
         }
 
-        const float kPairOut = 0.66f;   // two values in a ring's opening: how far from its middle each stands, in radii
         const D2D1_COLOR_F mark_col = col_dim_large; // the drawn marks: the grey of the openings' words
         const float kGraphTop = 0.895f; // where the load graph's strip begins, in parts of the tile's height
         // The rows between the rings and that strip, in parts of the tile's height. Set by
@@ -2944,7 +2944,9 @@ struct Panel::Impl
                     float wy = cy + R * 0.92f, wh = R * 0.5f;
                     if (Item* fit = add(KindFan, L"Load", D2D1::RectF(cx - d * 0.31f, wy - wh / 2, cx + d * 0.31f, wy + wh / 2), col_dim_large))
                         fit->fit_only = true;
-                    Opening line { LineForm::Centred, cx, wy, R, {} };
+                    // (a line may reach the tile's middle on one side and, on the other, as far
+                    // as the values row does)
+                    Opening line { LineForm::Centred, cx, wy, R, {}, g ? (lx + rx) / 2 + 6.f : lx - 12.f, g ? rx + 12.f : (lx + rx) / 2 - 6.f };
                     auto value_piece = [&](const std::wstring& text, D2D1_COLOR_F c) { return Piece { text, Item::MarkFan, text == L"--" ? col_dim : c, true }; };
                     auto mark_piece = [](Item::Mark m, D2D1_COLOR_F c) { return Piece { L"", m, c, false }; };
                     if (t.graph) {
@@ -3000,8 +3002,8 @@ struct Panel::Impl
                         std::wstring fan = pct(t.fan_pct, t.fan), pump = pct(t.pump_pct, -1);
                         if (!fan.empty() && !pump.empty()) {
                             line.form = LineForm::Pair;
-                            line.pieces = { value_piece(fan, t.color), mark_piece(Item::MarkFan, mark_col), mark_piece(Item::MarkDrop, mark_col),
-                                            value_piece(pump, t.color) };
+                            line.pieces = { mark_piece(Item::MarkFan, mark_col), value_piece(fan, t.color), value_piece(pump, t.color),
+                                            mark_piece(Item::MarkDrop, mark_col) };
                         } else if (!fan.empty() || !pump.empty()) {
                             line.form = LineForm::Digits;
                             line.pieces = { mark_piece(fan.empty() ? Item::MarkDrop : Item::MarkFan, mark_col), value_piece(fan.empty() ? pump : fan, t.color) };
@@ -3444,6 +3446,7 @@ struct Panel::Impl
         // the same space beside every mark in every line (about 8 px on the usual page)
         for (const Opening& o : openings) {
             const float s = small_px, gap = s * 0.35f, base = o.wy + s * sign_cap / 2;
+            const float dot_r = s / 12.f, dot_gap = s * 0.45f; // a pair's dot (4 px across on the usual page) and the space beside it
             struct Laid
             {
                 Ink text;
@@ -3497,26 +3500,25 @@ struct Panel::Impl
                 float x = ink_left - gap;
                 for (size_t k = laid.size() - 1; k-- > 0;)
                     x -= laid[k].slot, laid[k].x = x, x -= gap;
-            } else {
-                // Pair: the outer values as far out as the ring's ends; the marks evenly between
-                Laid &first = laid.front(), &last = laid.back();
-                float inner_marks = 0;
-                size_t marks_from = 1, marks_to = laid.size() - 1;
-                for (size_t k = marks_from; k < marks_to; k++)
-                    inner_marks += laid[k].slot;
-                size_t n = marks_to - marks_from;
-                float out = std::max(o.R * kPairOut, (inner_marks + (n + 1) * gap + first.slot / 2 + last.slot / 2) / 2);
-                first.x = o.cx - out - first.slot / 2;
-                last.x = o.cx + out - last.slot / 2;
-                float from = first.x + first.slot, space = (last.x - from - inner_marks) / float(n + 1);
-                for (size_t k = marks_from; k < marks_to; k++)
-                    from += space, laid[k].x = from, from += laid[k].slot;
+            } else if (laid.size() == 4) {
+                // Pair: the dot on the centre line; each side outward from it: the dot's space (a
+                // little wider than a mark's, so the two values read as two), the value, a
+                // mark's space, the mark. A side that would pass its bounds closes all the spaces
+                // up evenly.
+                float need_l = dot_r + laid[1].slot + laid[0].slot, need_r = dot_r + laid[2].slot + laid[3].slot;
+                float c = std::round(o.cx); // (the dot's centre, see below)
+                float f = std::min({ 1.f, (c - o.lo - need_l) / (dot_gap + gap), (o.hi - c - need_r) / (dot_gap + gap) });
+                f = std::max(f, 0.5f);
+                laid[1].x = c - dot_r - dot_gap * f - laid[1].slot;
+                laid[0].x = laid[1].x - gap * f - laid[0].slot;
+                laid[2].x = c + dot_r + dot_gap * f;
+                laid[3].x = laid[2].x + laid[2].slot + gap * f;
             }
             // A line wider than the ring is drawn narrower about the centre line
             float reach = 0;
             for (const Laid& l : laid)
                 reach = std::max({ reach, o.cx - l.x, l.x + l.slot - o.cx });
-            float narrow = std::min(1.f, (o.R + 2.f) / std::max(reach, 1.f));
+            float narrow = o.form == LineForm::Pair ? 1.f : std::min(1.f, (o.R + 2.f) / std::max(reach, 1.f));
             D2D1_MATRIX_3X2_F was;
             rt->GetTransform(&was);
             if (narrow < 1.f)
@@ -3530,6 +3532,12 @@ struct Panel::Impl
                 } else {
                     draw_ink(l.text, l.x + (l.slot - l.w) / 2, base, p.color, l.squeeze);
                 }
+            }
+            if (o.form == LineForm::Pair && laid.size() == 4) {
+                // (round, in the marks' grey, at the middle of the digits' height; centred on a
+                // pixel corner, so a dot of 4 px fills a crisp 4 x 4 block)
+                brush->SetColor(mark_col);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(std::round(o.cx), std::round(o.wy)), dot_r, dot_r), brush.p);
             }
             rt->SetTransform(was);
         }
