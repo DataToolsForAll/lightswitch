@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* lsw-sensors: the one part of Lightswitch that runs with administrator rights.
  *
- * It reads two things and publishes them in a 128-byte block that the tray program reads (layout:
- * common/MemorySensors.h), and nothing else:
+ * It reads two things and publishes them in a 192-byte block that the tray program reads (layout:
+ * common/MemorySensors.h):
  *   - the DDR5 memory modules' temperature sensors (SPD5118 hubs on the SMBus, through PawnIO with
  *     the SMBus module OpenRGB ships, SmbusPIIX4.bin);
  *   - the mainboard's ITE Super I/O chip at port 0x2E (through PawnIO with the LPC module,
@@ -16,11 +16,18 @@
  * Each holds the bus mutex the other monitoring programs use (SMBus and ISA bus), and either
  * works without the other.
  *
+ * And it does one thing that is not a reading (screen-port.cpp): when this PC's Lian Li Universal
+ * Screen drops off USB, it resets the one USB port the screen sits on, on a capped schedule. It
+ * finds that port itself in Windows' device tree, tied to the screen's own hub; nothing anyone
+ * sends it can name a device, and it never restarts a hub or a controller.
+ *
  * Verbs (the whole command line is one of these words; anything else is refused):
  *   run        the reader; started by the scheduled task, as SYSTEM
  *   install    registers the task "Lightswitch memory sensors" (at every sign-in, as SYSTEM,
  *              highest rights), records it in HKLM\SOFTWARE\Lightswitch, starts it now
  *   uninstall  stops and removes the task and the HKLM value
+ *   look       prints what the screen's port reset would act on now, and why; changes nothing
+ *              and needs no administrator rights
  *
  * What it does not do, by design: read anything from HKEY_CURRENT_USER, from the environment
  * or from a folder a user can write (it reads the mainboard's name from HKLM\HARDWARE, which only
@@ -35,6 +42,7 @@
 
 #include "MemorySensors.h"
 #include "PathTrust.h"
+#include "screen-port.h"
 
 #ifdef _WIN32_WINNT
 #undef _WIN32_WINNT
@@ -75,6 +83,33 @@ enum Exit : int
 
 // ---------------------------------------------------------------------------
 // Small helpers
+
+/// The look's lines: to the standard output when it is a file or a pipe, else to the console
+void Print(const std::wstring& text)
+{
+    std::wstring line = text + L"\r\n";
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD type = out && out != INVALID_HANDLE_VALUE ? GetFileType(out) : FILE_TYPE_UNKNOWN;
+    if (type == FILE_TYPE_DISK || type == FILE_TYPE_PIPE) {
+        int n = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), int(line.size()), nullptr, 0, nullptr, nullptr);
+        if (n > 0) {
+            std::string bytes(size_t(n), '\0');
+            WideCharToMultiByte(CP_UTF8, 0, line.c_str(), int(line.size()), bytes.data(), n, nullptr, nullptr);
+            DWORD written = 0;
+            WriteFile(out, bytes.data(), DWORD(bytes.size()), &written, nullptr);
+        }
+        return;
+    }
+    if (!AttachConsole(ATTACH_PARENT_PROCESS))
+        return;
+    HANDLE con = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+    DWORD written = 0;
+    if (con != INVALID_HANDLE_VALUE) {
+        WriteConsoleW(con, line.c_str(), DWORD(line.size()), &written, nullptr);
+        CloseHandle(con);
+    }
+    FreeConsole();
+}
 
 void Say(const std::wstring& text)
 {
@@ -257,9 +292,9 @@ int Install(const std::wstring& exe)
     IRegistrationInfo* reg = nullptr;
     if (SUCCEEDED(def->get_RegistrationInfo(&reg)) && reg) {
         Com::Str author(com, L"Lightswitch");
-        Com::Str text(com, L"Reads the memory modules' temperatures and the CPU fan's speed for Lightswitch's stats page "
-                           L"(lsw-sensors.exe). Made by Lightswitch's \"Memory temperatures and CPU fan\" setting; switching "
-                           L"that off removes this task.");
+        Com::Str text(com, L"Reads the memory modules' temperatures and the CPU fan's speed for Lightswitch's stats page, "
+                           L"and resets the Lian Li Universal Screen's USB port when the screen drops off USB (lsw-sensors.exe). "
+                           L"Made by Lightswitch's \"Memory temperatures and CPU fan\" setting; switching that off removes this task.");
         reg->put_Author(author);
         reg->put_Description(text);
         Release(reg);
@@ -562,7 +597,7 @@ bool IsMaker(const std::wstring& name, Maker maker)
 class Reader
 {
 public:
-    explicit Reader(memsensors::Section* out) : section(out) { }
+    explicit Reader(memsensors::FullSection* out) : full(out), section(&out->sensors) { }
 
     ~Reader()
     {
@@ -580,6 +615,7 @@ public:
     void Loop()
     {
         fan_tick = GetTickCount64();
+        screen.Tick(GetTickCount64());
         PublishMemory(memsensors::Status::Starting, false);
         for (;;) {
             uint64_t now = GetTickCount64();
@@ -610,6 +646,9 @@ public:
                 ReadFans();
             else if (fan_status != memsensors::FanStatus::BusBusy)
                 PublishFans(fan_status, false); // a state, kept fresh so the tray can tell it from a stopped helper
+            // And the Universal Screen's USB port (screen-port.cpp)
+            screen.Tick(GetTickCount64());
+            Write();
             Sleep(5000);
         }
     }
@@ -619,7 +658,9 @@ private:
     typedef HRESULT(STDAPICALLTYPE* load_t)(HANDLE, const UCHAR*, SIZE_T);
     typedef HRESULT(STDAPICALLTYPE* exec_t)(HANDLE, PCSTR, const ULONG64*, SIZE_T, PULONG64, SIZE_T, PSIZE_T);
 
+    memsensors::FullSection* full;
     memsensors::Section* section;
+    screenport::Watch screen;
     HMODULE lib = nullptr;
     open_t open = nullptr;
     load_t load = nullptr;
@@ -675,6 +716,8 @@ private:
         block->status = uint32_t(mem_status);
         block->fan_layout = memsensors::fan_layout;
         block->fan_size = sizeof(memsensors::FanBlock);
+        block->screen_layout = memsensors::screen_layout;
+        block->screen_size = sizeof(memsensors::PortBlock);
         memset(block->reserved, 0, sizeof(block->reserved));
 
         memsensors::FanBlock* fans = &section->fans;
@@ -706,6 +749,7 @@ private:
         fans->temp_enable = temp_enable;
         fans->temp_ifsel = temp_ifsel;
         memset(fans->reserved, 0, sizeof(fans->reserved));
+        full->port = screen.Block();
         MemoryBarrier();
         InterlockedIncrement(seq); // even
     }
@@ -1236,9 +1280,10 @@ int Run()
         return exit_running;
     }
     SECURITY_ATTRIBUTES section_sa = { sizeof(section_sa), section_sd, FALSE };
-    // The whole section (memory block and fan block); a tray from before the fan block maps only
-    // the first 64 bytes of it, which are laid out as they always were
-    HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, &section_sa, PAGE_READWRITE, 0, sizeof(memsensors::Section),
+    // The whole section (memory block, fan block, screen port block); a tray from before the fan
+    // block maps only the first 64 bytes of it, one from before the port block the first 128, and
+    // those are laid out as they always were
+    HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, &section_sa, PAGE_READWRITE, 0, sizeof(memsensors::FullSection),
                                         memsensors::section_name);
     DWORD err = GetLastError();
     free_sds();
@@ -1248,13 +1293,40 @@ int Run()
         CloseHandle(section);
         return exit_running;
     }
-    auto* view = static_cast<memsensors::Section*>(MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, sizeof(memsensors::Section)));
+    auto* view = static_cast<memsensors::FullSection*>(MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, sizeof(memsensors::FullSection)));
     if (!view)
         return exit_section;
     memset(view, 0, sizeof(*view));
     SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
     Reader reader(view);
     reader.Loop(); // until the task is stopped
+    return exit_ok;
+}
+
+/// look: what the screen's port reset would act on right now, and why. Reads the device tree only.
+int LookAtScreenPort()
+{
+    screenport::Look look = screenport::Find(true);
+    Print(L"Universal Screen USB port reset: a look at Windows' device tree (nothing is changed)");
+    for (const std::wstring& line : look.notes)
+        Print(L"  " + line);
+    if (!look.target) {
+        Print(look.back ? L"Would do: nothing (the screen is on USB)" : L"Would do: nothing (no port of the screen to reset)");
+        return exit_ok;
+    }
+    const wchar_t* kind = look.target.kind == memsensors::PortCase::FailedOnPort ? L"case A, a failed device on the screen's port"
+        : look.target.kind == memsensors::PortCase::FailedHub                    ? L"case A, the screen's hub failed"
+                                                                                 : L"case B, the LCD gone from the screen's running hub";
+    const wchar_t* hub = look.target.hub_kind == memsensors::PortHub::RootHub ? L"root hub"
+        : look.target.hub_kind == memsensors::PortHub::ScreenHub             ? L"the screen's hub"
+                                                                             : L"hub";
+    Print(std::wstring(L"Would reset: port ") + std::to_wstring(look.target.port) + L" of " + hub + L" " + look.target.hub + L" for "
+          + look.target.device + L" (" + kind + L")");
+    Print(std::wstring(L"  Windows re-enumerated that hub or its controller in the last two minutes: ")
+          + (screenport::RecentlyReset(look.target, 2 * 60 * 1000) ? L"yes (it would wait)" : L"no"));
+    Print(look.target.kind == memsensors::PortCase::LcdGone
+              ? L"  When: once the LCD has been gone 60 s; then 1, 5 and 15 min and hourly after the first, at most 27 in 24 h"
+              : L"  When: once it has been failed 15 s; then 1, 5 and 15 min and hourly after the first, at most 27 in 24 h");
     return exit_ok;
 }
 
@@ -1276,10 +1348,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPWSTR command_li
         verb.pop_back();
     while (!verb.empty() && (verb.front() == L' ' || verb.front() == L'\t'))
         verb.erase(0, 1);
-    if (verb != L"run" && verb != L"install" && verb != L"uninstall") {
-        Say(L"usage: lsw-sensors run | install | uninstall");
+    if (verb != L"run" && verb != L"install" && verb != L"uninstall" && verb != L"look") {
+        Say(L"usage: lsw-sensors run | install | uninstall | look");
         return exit_usage;
     }
+    if (verb == L"look")
+        return LookAtScreenPort(); // reads only: no rights needed
     if (!IsElevated()) {
         Say(L"needs administrator rights");
         return exit_not_elevated;

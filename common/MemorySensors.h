@@ -2,7 +2,7 @@
 /* The sensor helper's output: lsw-sensors.exe (running as SYSTEM) writes it, the tray reads it.
  * That is the helper's whole interface; it takes no input from anyone.
  *
- * A named section of 128 bytes, little-endian, no padding. The first 64 bytes are the memory
+ * A named section of 192 bytes, little-endian, no padding. The first 64 bytes are the memory
  * block, laid out exactly as the first helper wrote it (version 1), so a tray from before the fan
  * reading maps those 64 bytes, finds what it always found and never sees the rest:
  *
@@ -20,7 +20,9 @@
  *   48     4    status    a Status value
  *   52     2    fan_layout  1 when the fan block below follows; 0 from a helper without one
  *   54     2    fan_size    64 when it does, else 0
- *   56     8    reserved  zero
+ *   56     2    screen_layout  1 when the screen port block below follows; 0 from a helper without one
+ *   58     2    screen_size    64 when it does, else 0
+ *   60     4    reserved  zero
  *
  * The fan block, at offset 64 (read only when fan_layout is 1 and fan_size 64; the first helper
  * left those bytes zero, so a new tray reads nothing from an old helper):
@@ -54,6 +56,29 @@
  * on apart from the speeds, so it reads its speeds as before; a tray that knows the fields marked
  * * reads them only when `extras` is 1, so beside a helper that left them zero it has none.
  *
+ * The screen port block, at offset 128: what the helper's reset of the Universal Screen's USB
+ * port (lsw-sensors/screen-port.cpp) is doing. Read only when screen_layout is 1 and screen_size
+ * 64. A tray from before it maps 128 bytes (or 64) of the section and never sees it; a new tray
+ * beside an older helper finds the section too small to map 192 bytes, or screen_layout 0.
+ *
+ *  128     4    magic     'L','S','U','P' (0x5055534C)
+ *  132     1    state     a PortState value
+ *  133     1    kind      a PortCase value: what the outage is
+ *  134     1    hub       a PortHub value: what the port that is (or was last) reset belongs to
+ *  135     1    port      that port's number on it, 0 for none
+ *  136     2    cycles    port resets in this outage (or, with state None, in the outage that ended)
+ *  138     1    last      the last reset's result: 0 none yet, 1 ok, 2 refused
+ *  139     1    reserved  zero
+ *  140     4    error     the Win32 error of a refused reset, else 0
+ *  144     8    tick      GetTickCount64() of the block's last update (every 5 s while the helper runs)
+ *  152     8    since     when this outage was first seen, 0 for none
+ *  160     8    last_at   when the last reset was made, 0 for none
+ *  168     8    back_at   when the screen was last seen back after an outage, 0 for never
+ *  176     4    status    the USB status the hub returned for the last reset
+ *  180     2    max       the most resets one outage gets
+ *  182     2    reserved  zero
+ *  184     8    next_at   when the next reset is due, 0 for none
+ *
  * The section lives in a private namespace whose boundary holds the SYSTEM SID. Windows creates
  * a namespace only for a caller whose token holds every SID of its boundary, so no one but SYSTEM
  * can make this one, and no user can plant an object under the section's name or the namespace
@@ -66,6 +91,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 
 namespace memsensors {
 
@@ -153,7 +179,9 @@ struct Block
     uint32_t status;
     uint16_t fan_layout;
     uint16_t fan_size;
-    uint8_t reserved[8];
+    uint16_t screen_layout;
+    uint16_t screen_size;
+    uint8_t reserved[4];
 };
 struct FanBlock
 {
@@ -175,11 +203,37 @@ struct FanBlock
     uint8_t temp_ifsel;
     uint8_t reserved[4];
 };
-/// The whole section: what the helper creates and what a new tray maps
+/// The memory block and the fan block: what a tray from before the screen port block maps
 struct Section
 {
     Block memory;
     FanBlock fans;
+};
+struct PortBlock
+{
+    uint32_t magic;
+    uint8_t state;
+    uint8_t kind;
+    uint8_t hub;
+    uint8_t port;
+    uint16_t cycles;
+    uint8_t last;
+    uint8_t reserved0;
+    uint32_t error;
+    uint64_t tick;
+    uint64_t since;
+    uint64_t last_at;
+    uint64_t back_at;
+    uint32_t status;
+    uint16_t max;
+    uint16_t reserved1;
+    uint64_t next_at;
+};
+/// The whole section: what the helper creates and what a new tray maps
+struct FullSection
+{
+    Section sensors;
+    PortBlock port;
 };
 #pragma pack(pop)
 static_assert(sizeof(Block) == 64, "the block is 64 bytes");
@@ -191,7 +245,102 @@ static_assert(sizeof(FanBlock) == 64 && offsetof(FanBlock, tick) == 8 && offseto
                   && offsetof(FanBlock, percent) == 40 && offsetof(FanBlock, temp) == 48 && offsetof(FanBlock, temps) == 56
                   && offsetof(FanBlock, temp_ifsel) == 59 && offsetof(FanBlock, reserved) == 60,
               "fan layout as documented");
-static_assert(sizeof(Section) == 128 && offsetof(Section, fans) == 64, "the section is 128 bytes");
+static_assert(sizeof(Section) == 128 && offsetof(Section, fans) == 64, "the two sensor blocks are 128 bytes");
+static_assert(offsetof(Block, screen_layout) == 56 && offsetof(Block, reserved) == 60, "screen fields as documented");
+static_assert(sizeof(PortBlock) == 64 && offsetof(PortBlock, cycles) == 8 && offsetof(PortBlock, error) == 12
+                  && offsetof(PortBlock, tick) == 16 && offsetof(PortBlock, back_at) == 40 && offsetof(PortBlock, status) == 48
+                  && offsetof(PortBlock, max) == 52 && offsetof(PortBlock, next_at) == 56,
+              "port layout as documented");
+static_assert(sizeof(FullSection) == 192 && offsetof(FullSection, port) == 128, "the section is 192 bytes");
+
+inline constexpr uint32_t port_magic = 0x5055534C;
+inline constexpr uint16_t screen_layout = 1;
+
+/// What the helper's reset of the Universal Screen's USB port is doing
+enum class PortState : uint8_t
+{
+    None = 0,     ///< the screen is on USB, or no screen was ever seen on this PC
+    Waiting = 1,  ///< an outage, not reset yet (Windows' own retries come first) or nothing to reset now
+    Cycling = 2,  ///< an outage, reset at least once; more resets are to come
+    GaveUp = 3,   ///< every reset of this outage was made; none until the screen's hub runs again or Windows restarts
+};
+/// What kind of outage it is
+enum class PortCase : uint8_t
+{
+    None = 0,
+    FailedOnPort = 1, ///< a device Windows could not set up sits on the port where the screen's hub was
+    FailedHub = 2,    ///< the screen's hub itself is listed with a problem
+    LcdGone = 3,      ///< the screen's hub runs, its LCD is gone from it (or listed with a problem)
+};
+/// What the port that is reset belongs to
+enum class PortHub : uint8_t
+{
+    None = 0,
+    RootHub = 1,     ///< a USB controller's root hub
+    ScreenHub = 2,   ///< the screen's own hub (its LCD's port)
+    OtherHub = 3,    ///< another hub the screen's hub sits behind
+};
+
+/// What the reader makes of the port block
+struct PortReading
+{
+    bool present = false;  ///< the helper publishes it (one from before it does not)
+    bool valid = false;    ///< ...and it is well-formed and fresh
+    PortState state = PortState::None;
+    PortCase kind = PortCase::None;
+    PortHub hub = PortHub::None;
+    uint8_t port = 0;
+    uint16_t cycles = 0, max = 0;
+    uint8_t last = 0;
+    uint32_t error = 0, status = 0;
+    uint64_t since = 0, last_at = 0, back_at = 0, next_at = 0;
+    /// Resets are still to come in this outage
+    bool Resetting() const { return valid && (state == PortState::Waiting || state == PortState::Cycling); }
+};
+
+/**
+ * Judges a copy of the whole section's port block: present only when the memory block's frame is
+ * whole and says it follows; its magic; each enumeration a known value; the port number 0 only
+ * without a port; the cycles at most `max`; the look's tick not in the future and not older than
+ * stale_ms; every other time not in the future.
+ */
+inline PortReading ValidatePort(const FullSection& s, uint64_t now_tick)
+{
+    PortReading r;
+    const Block& b = s.sensors.memory;
+    if (b.magic != magic || b.version != version || b.size != sizeof(Block) || (b.sequence & 1) != 0)
+        return r;
+    if (b.screen_layout != screen_layout || b.screen_size != sizeof(PortBlock))
+        return r;
+    const PortBlock& p = s.port;
+    if (p.magic != port_magic)
+        return r;
+    r.present = true;
+    if (p.state > uint8_t(PortState::GaveUp) || p.kind > uint8_t(PortCase::LcdGone) || p.hub > uint8_t(PortHub::OtherHub) || p.last > 2)
+        return r;
+    if ((p.hub == uint8_t(PortHub::None)) != (p.port == 0) || p.cycles > p.max || p.max > 64)
+        return r;
+    if (p.tick > now_tick || now_tick - p.tick > stale_ms)
+        return r;
+    for (uint64_t t : { p.since, p.last_at, p.back_at })
+        if (t > now_tick)
+            return r;
+    r.valid = true;
+    r.state = PortState(p.state);
+    r.kind = PortCase(p.kind);
+    r.hub = PortHub(p.hub);
+    r.port = p.port;
+    r.cycles = p.cycles;
+    r.max = p.max;
+    r.last = p.last;
+    r.error = p.error;
+    r.status = p.status;
+    r.since = p.since;
+    r.last_at = p.last_at;
+    r.back_at = p.back_at;
+    r.next_at = p.next_at;
+    return r;
+}
 
 /// What the reader makes of a block
 struct Reading
