@@ -3495,6 +3495,8 @@ struct Panel::Impl
             // The group, its stack's left side at `sx` (a whole pixel, so the bar is crisp)
             auto draw_group = [&](ID2D1RenderTarget* to, ID2D1SolidColorBrush* with, float sx, float squeeze) {
                 auto put = [&](const Ink& t, float x, float base, float sq) {
+                    if (!t.layout)
+                        return;
                     D2D1_MATRIX_3X2_F was;
                     to->GetTransform(&was);
                     if (sq < 1.f)
@@ -3566,7 +3568,10 @@ struct Panel::Impl
             if (c.ok && (c.right + c.left) / 2 < least_clear) {
                 squeeze = std::clamp(1.f - (2 * least_clear - c.right - c.left) / std::max(number.width(), 1.f), 0.5f, 1.f);
                 if (Clear n = clearances(squeeze); n.ok)
-                    c = n, even = (c.right - c.left) / 2;
+                    c = n;
+                else // (no second bitmap: the narrower digits' left side, worked out)
+                    c.left += number.width() * (1 - squeeze);
+                even = (c.right - c.left) / 2;
             }
             if (!c.ok) // (no bitmap: the group centred)
                 even = it.ring_cx + (number.width() + gap - stack_w) / 2;
