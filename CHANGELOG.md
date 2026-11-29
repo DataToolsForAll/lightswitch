@@ -24,6 +24,11 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
 - **The gear in the flyout** opens the settings menu: every settings window and switch, export
   and import, help and Quit, each one click away. The tray icon's right-click menu has the same
   items.
+- **The Universal Screen comes back by itself** when it drops off USB: the sensor helper
+  (**Memory temperatures and CPU fan**) resets the one USB port the screen sits on, on a capped
+  schedule (at most 27 times in a day), and resets nothing else. The log and the Screen tab say
+  what it did; `lsw-sensors.exe look` shows, without administrator rights, which port it would
+  reset now and why.
 - **Night light switch** in the flyout's bottom bar, beside the HDR and Lighting switches, for
   Windows' own Night light. It relies on an undocumented Windows registry format and hides
   itself when the format is not the known one.

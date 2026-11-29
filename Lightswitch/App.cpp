@@ -828,7 +828,8 @@ void Controller::MemoryTemperaturesDone(bool wanted, unsigned long exit_code)
     hdrlog::Write("Memory temperatures and CPU fan: the helper's %s ended with %lu; now %s", wanted ? "install" : "uninstall", exit_code,
                   now_on ? "on" : "off");
     if (wanted == now_on) {
-        Balloon(now_on ? L"Memory temperatures and CPU fan are on. They appear on the stats page within a few seconds."
+        Balloon(now_on ? L"Memory temperatures and CPU fan are on. They appear on the stats page within a few seconds. The sensor "
+                         L"helper also resets the Universal Screen's USB port when the screen drops off USB."
                        : L"Memory temperatures and CPU fan are off; the sensor helper and its task are removed.");
         return;
     }

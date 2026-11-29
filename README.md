@@ -226,10 +226,15 @@ LibreHardwareMonitor or Open Hardware Monitor, when one of them is running.
 
 If the screen's picture freezes, or the screen is not found, press **Reconnect**: it restarts
 the screen's USB connection, like unplugging its cable and plugging it in again. Windows asks
-for administrator rights for that. When the USB hub inside the screen does not come up at all
-(Windows lists an unknown USB device where it was), nothing on the PC can reach it: the log
-says so, and the screen's USB cable, or its power, has to be unplugged and plugged in again.
-Restarting Windows does not do it, since the USB ports keep their power.
+for administrator rights for that. When the screen drops off USB by itself (the USB hub inside
+it does not come up, and Windows lists an unknown USB device where it was; or its LCD drops off
+that hub), the sensor helper resets the USB port the screen sits on, without asking, while
+**Memory temperatures and CPU fan** is on: the port goes down and comes back, as if the cable
+were replugged. It does that 15 seconds after the drop (a minute for the LCD), then 1, 5 and 15
+minutes and every hour after the first, at most 27 times in a day; the log and the Screen tab
+say what it did. If that does not bring the screen back, or the setting is off, the screen's
+USB cable, or its power, has to be unplugged and plugged in again; restarting Windows does not
+do it, since the USB ports keep their power: switch the PC's power supply off for a minute.
 
 ### The menus
 
@@ -383,10 +388,15 @@ starts itself again as you. Sign-in start is a plain per-user entry.
   sensor chip the CPU's temperature and the CPU fan's and pump's speed and percentage, on the
   Universal Screen's stats page. Reading the memory sensors and the mainboard's sensor chip
   needs administrator rights, so it is done by a small separate helper, `lsw-sensors.exe`, that
-  reads those and nothing else; it never sets a fan's speed. It is off by default and
+  reads those; it never sets a fan's speed. The helper also resets the Lian Li Universal
+  Screen's USB port when the screen drops off USB (see [The Screen tab](#the-screen-tab)): it finds
+  that one port itself in Windows' device list, next to the screen's own USB hub, and resets
+  nothing else. It is off by default and
   comes only with the installer. Ticking it in the menu shows one UAC prompt, which installs a
   scheduled task that starts the helper at sign-in; unticking it removes the task (one prompt).
-  Lightswitch itself only reads the numbers the helper publishes.
+  Lightswitch itself only reads what the helper publishes and sends it nothing.
+  `lsw-sensors.exe look`, run in a command prompt without administrator rights, prints which
+  port the helper would reset right now and why, and changes nothing.
 - Restarting OpenRGB when OpenRGB runs as a Windows service asks for rights each time you press
   it.
 - Installing and uninstalling need rights (one UAC prompt each). The uninstaller leaves your

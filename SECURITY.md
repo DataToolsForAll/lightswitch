@@ -11,10 +11,19 @@ PawnIO it reads the DDR5 modules' temperature sensors on the SMBus and, from an 
 chip, the fan tachometers, the fan controls' current values and the temperature inputs; it
 writes no fan control, PWM or configuration value to the chip (only the configuration key,
 logical-device select, exit and register numbers that reading takes).
-The helper takes no input (its command line is one of three fixed words; it reads no user
+It does one thing that is not a reading: when the PC's Lian Li Universal Screen drops off USB,
+it resets the one USB port the screen sits on (`IOCTL_USB_HUB_CYCLE_PORT`), at most 27 times in
+24 hours. It finds that port itself in Windows' device tree, which only Windows writes: a
+device Windows could not set up on the port where the screen's own USB hub was, that hub
+itself when it failed, or the screen's LCD port on that hub. The hub counts as the screen's
+only when the screen's LCD or LED ring is or was on it. No user can name a device to it, and it
+never restarts a hub, a root hub or a controller; the worst it can do is reset a port that has
+already failed (`lsw-sensors/screen-port.cpp`).
+The helper takes no input (its command line is one of four fixed words; it reads no user
 registry, environment or user-writable file), writes no files, opens no window and makes no
-network connection; it publishes the readings in a 128-byte block, in a private namespace that only SYSTEM can
-create, which the tray program validates as untrusted input. Before anything runs with
+network connection; it publishes the readings and what the port reset did in a 192-byte block,
+in a private namespace that only SYSTEM can create, which the tray program validates as
+untrusted input. Before anything runs with
 administrator rights, the program's file and every folder above it are checked, from their
 actual permissions, to be changeable by administrators only, and it is started by the path
 that check judged.

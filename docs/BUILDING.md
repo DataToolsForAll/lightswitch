@@ -71,7 +71,8 @@ The result is in `out`:
 - `lsw-sensors.exe`, the sensor helper (memory temperatures and CPU fan): the only part that runs with administrator
   rights (see [HOW-IT-USES-RIGHTS.md](HOW-IT-USES-RIGHTS.md)). It is its own target
   (`lsw-sensors/`) and uses nothing of the tray program: only `common/PathTrust.cpp` (the
-  permission check) and `common/MemorySensors.h` (the layout of what it publishes). Only the
+  permission check) and `common/MemorySensors.h` (the layout of what it publishes).
+  `lsw-sensors/screen-port.cpp` is its reset of the Universal Screen's USB port. Only the
   installer ships it.
 - `libusb-1.0.dll`, needed by `Lightswitch.exe` (keep it in the same folder)
 

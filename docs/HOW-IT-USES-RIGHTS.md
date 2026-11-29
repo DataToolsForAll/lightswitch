@@ -10,10 +10,12 @@ to. To report a security problem, see [SECURITY.md](../SECURITY.md).
   administrator rights**. Their manifests ask for none (`asInvoker`), and if you start
   `Lightswitch.exe` with "Run as administrator", it starts itself again as you and leaves.
 - The only feature that needs administrator rights is **Memory temperatures and CPU fan**. It is
-  not done by the tray program but by a small separate helper, `lsw-sensors.exe`, which only
+  not done by the tray program but by a small separate helper, `lsw-sensors.exe`, which
   reads the memory modules' temperature sensors and, from the mainboard's ITE sensor chip, the fan
   speeds, the fans' control values and the temperature inputs (the CPU's among them), and
-  publishes the numbers. It never sets a fan's speed. It is off by default,
+  publishes the numbers. It never sets a fan's speed. Its one other job: when a Lian Li
+  Universal Screen drops off USB, it resets the one USB port the screen sits on, a port it finds
+  itself and nobody can name to it (see below). It is off by default,
   is only in the installed version, and asks for rights once (one UAC prompt) when you switch it
   on or off.
 - Lightswitch makes no internet connections. It connects only to OpenRGB on this PC
@@ -37,7 +39,8 @@ the kind.
 |---|---|---|
 | `Lightswitch.exe` | Yours, always | HDR, brightness, lighting, the stats page, hotkeys, HDR for programs, lights out and the settings file need no more |
 | `lsw.exe` | Yours | Switching HDR needs no more |
-| `lsw-sensors.exe run` | SYSTEM, started by the scheduled task "Lightswitch memory sensors" | Reading the memory modules' sensors and the mainboard's sensor chip goes through PawnIO, which accepts only administrators |
+| `lsw-sensors.exe run` | SYSTEM, started by the scheduled task "Lightswitch memory sensors" | Reading the memory modules' sensors and the mainboard's sensor chip goes through PawnIO, which accepts only administrators; resetting a USB port needs administrator rights |
+| `lsw-sensors.exe look` | Yours | Prints which port of the Universal Screen the helper would reset now, and why; reads Windows' device list only |
 | `lsw-sensors.exe install` / `uninstall` | Administrator, one UAC prompt, when you tick or untick **Memory temperatures and CPU fan** | Creating or deleting a machine-wide scheduled task needs it |
 | The installer and the uninstaller | Administrator (one UAC prompt) | They write to Program Files and to the machine's list of installed programs |
 | "Restart OpenRGB", when OpenRGB runs as a Windows service | Administrator, one UAC prompt each time you press it | Stopping and starting a service needs it |
@@ -111,7 +114,10 @@ a module missing). Every five seconds it:
   the sensor chip (`Global\Access_ISABUS.HTP.Method`, waiting at most 50 ms and skipping the round
   when another program holds it), reads the chip's fan counters, its fan controls' values and its
   temperature inputs, and lets go;
-- publishes the numbers.
+- publishes the numbers;
+- every 30 seconds, looks at Windows' device list for the Universal Screen (see "The Universal
+  Screen's USB port" below) and, only when it has dropped off USB, resets its port on the
+  schedule there.
 
 An abandoned lock counts as taken; it always releases a lock; it never touches a bus without
 its lock.
@@ -134,14 +140,16 @@ mainboard's maker and model are read from `HKLM\HARDWARE\DESCRIPTION\System\BIOS
 Windows at start-up) to find the board in the table above.
 
 **What the helper does not do.** It reads nothing from any user's registry or environment and no
-file from a folder users can write to. It takes no input: its command line is one of three fixed
-words (`run`, `install`, `uninstall`), and anything else is refused. It writes no files, sets no
-fan speed, opens no window, and makes no network connection. It loads system libraries from System32 only
+file from a folder users can write to. It takes no input: its command line is one of four fixed
+words (`run`, `install`, `uninstall`, `look`), and anything else is refused. It writes no files, sets no
+fan speed, opens no window, and makes no network connection. Apart from the screen's one USB
+port, it changes no device: it never disables, restarts or re-enumerates a device, a hub, a root
+hub or a USB controller. It loads system libraries from System32 only
 (`SetDefaultDllDirectories` before anything else; its imports are Windows' own known libraries).
 COM is used only by `install` and `uninstall`, for the Task Scheduler; `run` loads no COM, no
 shell and nothing from a user profile.
 
-**What it publishes.** A block of 128 bytes in the memory section `Block` inside a private
+**What it publishes.** A block of 192 bytes in the memory section `Block` inside a private
 namespace (`Lightswitch.MemorySensors`) whose boundary holds the SYSTEM account. Windows lets
 only a process running as SYSTEM create that namespace, so no other account can take its names
 first and keep the helper from starting. One copy runs at a time: the helper holds a mutex in
@@ -158,7 +166,11 @@ Lightswitch reads its memory temperatures as before and sees no fan block, and a
 Lightswitch next to an older helper finds no fan block and shows no fan speed from it. The
 control values and temperatures came later than the speeds and are marked as present: a
 Lightswitch that knows only the speeds reads those as before, and a newer one next to a helper
-that wrote only the speeds has no control values or temperatures from it. The
+that wrote only the speeds has no control values or temperatures from it. The last 64 bytes say
+what the screen's port reset is doing (waiting, resetting or given up; which case, which port, how
+many resets this outage, the last one's time and result, when the screen came back); a
+Lightswitch from before it maps only the first 128 bytes, and a newer one next to an older
+helper finds no such block and tells you what you can do yourself. The
 layout is in [`common/MemorySensors.h`](../common/MemorySensors.h). The tray program treats it as
 untrusted: it checks that the section belongs to SYSTEM or Administrators and checks every field
 (version, size, count, value ranges, age) before it shows a number.
@@ -169,13 +181,47 @@ memory. Without `LpcIO.bin`, or on a board without one of the ITE chips above, t
 and control value come from LibreHardwareMonitor or Open Hardware Monitor when one of them runs,
 and the CPU temperature from MSI Afterburner or one of those.
 
-**The Universal Screen's USB recovery.** When the screen's LCD freezes or drops off USB,
-restarting the USB hub inside the screen can bring it back, but that needs administrator rights.
-The helper does not do it (it would have to act on a device chosen at the time, and it takes
-no input), and nothing does it by itself. Lightswitch recognises the problem, writes it to the
-log and says so on the Screen tab. When you press **Reconnect**, it starts Windows' own
-`pnputil.exe` through a UAC prompt to restart that one hub (see the table below); if you say
-no at the prompt, nothing happens.
+**The Universal Screen's USB port.** The screen sometimes drops off USB: the USB hub inside it
+does not come up after a power cut or a crash (Windows then lists an "Unknown USB Device" with a
+problem code where the hub was), or its LCD drops off that hub. Resetting the USB port it sits
+on brings it back: the port goes down and comes back up, and the screen is set up afresh, as
+after a replug. That needs administrator rights, so the helper does it, on its own, while
+Memory temperatures and CPU fan is on. The code is `lsw-sensors/screen-port.cpp`.
+
+- *Which port.* The helper finds it itself in Windows' device tree, which only Windows' Plug
+  and Play manager writes. The screen's hub is a USB hub `1A86:8091` that has or had the
+  screen's LCD (`1CBE:A088`) or LED ring (`0416:8050`) on it; Lian Li's wireless receiver uses a
+  hub with the same ids and never had either, so it never counts. The port is one of: the port
+  where that hub was, when Windows lists a failed device there (`USB\VID_0000&PID_xxxx` with a
+  problem code, on the same parent hub and port number, with the same instance suffix); the
+  hub's own port, when the hub is listed with a problem code; or the LCD's port on that hub,
+  when the hub runs and the LCD is gone from it. The hub whose port it is must be running. Every
+  id is compared whole, ignoring case, as Windows compares them. A PC on which no such hub was
+  ever seen has no port to reset, and the helper does nothing.
+- *What it does to it.* One request, `IOCTL_USB_HUB_CYCLE_PORT`, for that port number, to that
+  hub (opened by the device path Windows gives for it). Never a restart or re-enumeration of a
+  hub, a root hub or a controller, and in the LCD's case never the hub's own port.
+- *When.* It looks every 30 seconds. A failed device must have been failed for 15 seconds, so
+  that Windows' own retries come first; a gone LCD must have been gone for a minute while its
+  hub ran (Reconnect takes it away on purpose for a few seconds). Then one reset, and the next
+  ones 1, 5 and 15 minutes and every hour after the first, at most 27 in the 24 hours from the
+  start of the outage; then none until the screen's hub runs again or the helper starts again.
+  None while Windows has set that hub or its controller up again in the last two minutes (their
+  last arrival time in the device tree). The screen back on USB ends the outage.
+- *What you can tell it.* Nothing: the tray program sends it nothing, and no file, registry
+  value, environment variable or command line names a device to it. `lsw-sensors.exe look`,
+  without administrator rights, prints which port it would reset right now and why, and resets
+  nothing.
+- *Why it is safe to offer.* The port is the screen's own, by its place next to the screen's
+  hub; nothing a user writes can move it. The worst it can do is reset a port whose device has
+  already failed, on a capped schedule; each reset of a failed device can bring up Windows'
+  "USB device not recognized" notice.
+
+Lightswitch logs what the helper did and shows it on the Screen tab. When the helper is not
+running, or gave up, the log and the Screen tab say what you can do: press **Reconnect**, which
+starts Windows' own `pnputil.exe` through a UAC prompt to restart the screen's hub while it runs
+(see the table below; if you say no at the prompt, nothing happens), or unplug and replug the
+screen's USB cable or its power.
 
 ### The permission check
 
