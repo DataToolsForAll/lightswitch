@@ -3454,15 +3454,17 @@ struct Panel::Impl
              * them; the space between number and stack gives way instead: the values row's 17 px
              * in proportion to this stack's smaller text (14 px) at most, and as much as the widest
              * form ("8.8" beside "Mb") leaves, one value for every reading so nothing moves from
-             * one reading to the next. A number wider than those is drawn narrower, at the same
-             * height, as "100%" is in the other rings. */
+             * one reading to the next; never less than half the most (7 px on the usual page), so
+             * on a smaller page (the vertical one) number and fraction don't run together. A
+             * number wider than those is drawn narrower, at the same height, as "100%" is in the
+             * other rings. */
             const float clear = small_px * 4.5f / 24.f;
             float reach = std::max(std::abs(digits_top - it.ring_cy), std::abs(base - it.ring_cy));
             float room = 2 * std::sqrt(std::max(0.f, it.ring_inner * it.ring_inner - reach * reach)) - 2 * clear;
             float widest_number = std::max(ink(L"8.8", digits_format.p).width(), ink(L"88", digits_format.p).width());
             float widest_stack = std::ceil(std::max({ ink(L"Kb", unit_format.p).width(), ink(L"Mb", unit_format.p).width(),
                                                       ink(L"Gb", unit_format.p).width(), per.width() }));
-            const float gap = std::clamp(std::floor(room - widest_number - widest_stack), 1.f, std::round(unit_px * 0.72f));
+            const float gap = std::clamp(std::floor(room - widest_number - widest_stack), std::round(unit_px * 0.36f), std::round(unit_px * 0.72f));
             float squeeze = std::clamp((room - gap - stack_w) / std::max(number.width(), 1.f), 0.5f, 1.f);
             float number_w = number.width() * squeeze, total = number_w + gap + stack_w;
             float x = it.ring_cx - total / 2;
