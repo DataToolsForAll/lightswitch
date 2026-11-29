@@ -174,8 +174,7 @@ calm, turn amber when it is warm and red when it is hot. At the foot of each of 
 graph shows its load over the last minute (for memory, the share in use). Under a temperature stands the speed of the fans that cool the part, as a
 percentage of full speed with a small fan mark where the control value can be read, else in RPM,
 else the word "Temp": on the CPU tile the fans and the pump (marked with a drop), on the graphics
-card tile each fan control its driver lists when it lists two or three (several fans can share
-one), else the highest. The memory tile's ring shows the hottest module; under it stand the case
+card tile the highest of the fan controls its driver lists (several fans can share one). The memory tile's ring shows the hottest module; under it stand the case
 fans, after the word "Case", on boards whose CPU fan and pump headers the sensor helper knows. Under each bar stands what the bar shows and its
 reading; the memory bar also shows, paler and fading towards free memory, the memory that only
 holds a cache and is free the moment a program asks for it. The row beneath the rings shows each value with its unit over

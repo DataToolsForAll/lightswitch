@@ -1887,7 +1887,6 @@ struct Panel::Impl
     std::vector<float> cpu_hist, gpu_hist, ram_hist;
     uint64_t hist_tick = 0;
     bool demo_history = false;      // rendering to a file: a made-up minute that ends at the real reading
-    StatsLookChoice choice;         // the two looks still to be chosen between (a file render may set them)
     bool graphics_logged = false;
     std::wstring dump_path;
     Com<IDWriteTextFormat> fmt_time, fmt_date, fmt_label, fmt_value, fmt_caption, fmt_line, fmt_small, fmt_label_left, fmt_name_right, fmt_tiny_right;
@@ -2328,11 +2327,6 @@ struct Panel::Impl
             cpu_pump_pct = hardware ? memory_sensors.PumpPercent(external.CpuPumpPercent()) : external.CpuPumpPercent(),
             gpu_fan_pct = gpu.fan_percent >= 0 ? gpu.fan_percent
                 : afterburner.GpuFanPercent() >= 0 ? afterburner.GpuFanPercent() : external.GpuFanPercent();
-        // Each of the card's fan controllers, in the card's order, as its driver lists them (those
-        // with a reading); from a source with one value for the card, that one alone
-        std::vector<int> gpu_fan_pcts = gpu.fan_percents;
-        if (gpu_fan_pcts.empty() && gpu_fan_pct >= 0)
-            gpu_fan_pcts.push_back(gpu_fan_pct);
         // The case fans (the mainboard's other headers), from the sensor helper only; -1: none
         int case_fan_pct = hardware ? memory_sensors.CaseFanPercent() : -1;
         int case_fan_rpm = hardware ? memory_sensors.CaseFanRpm() : -1;
@@ -2485,7 +2479,6 @@ struct Panel::Impl
             const std::vector<float>* history = nullptr; // the last minute of load
             int fan_pct = -1, pump_pct = -1; // the fans' and the pump's share of full speed, -1 none
             int cached = -1;                // percent of the bar, after its fill and paler (memory that only holds a cache)
-            std::vector<int> fan_pcts;      // the graphics card: each fan controller's share in the card's order (those with a reading)
             int case_fan_pct = -1, case_fan = -1; // the memory tile: the case fans' share and turns a minute, -1 none
         };
         std::vector<int> thread_bars;
@@ -2523,8 +2516,7 @@ struct Panel::Impl
               -1, L"Today\t↓ " + net_down_total + L"   ↑ " + net_up_total, D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
         };
         tiles[0].fan_pct = cpu_fan_pct, tiles[0].pump_pct = cpu_pump_pct;
-        tiles[1].fan_pct = gpu_fan_pct;
-        tiles[1].fan_pcts = gpu_fan_pcts;
+        tiles[1].fan_pct = gpu_fan_pct; // (the busiest of the card's fan controllers)
         tiles[2].case_fan_pct = case_fan_pct, tiles[2].case_fan = case_fan_rpm;
         tiles[2].cached = ram_cached_pct;
         // One accent colour for every tile, if chosen. A very dark one is lifted so the numbers
@@ -2634,8 +2626,6 @@ struct Panel::Impl
          *   right and its mark (and anything before it) to their left.
          * - Pair: two values, each centred under the ring's end on its side; their marks between
          *   them, evenly spaced.
-         * - Triple: three values, the middle one centred as one value is, the outer two as far
-         *   out as their marks need; a mark centred in each space between.
          * A value wider than the usual two digits ("100%") is drawn narrower to their width, as
          * the rings' numbers are, so the line keeps its place; every mark has the same space
          * beside it. */
@@ -2646,7 +2636,7 @@ struct Panel::Impl
             D2D1_COLOR_F color;
             bool value = false;             // a reading: kept to the width of two digits
         };
-        enum class LineForm { Centred, Digits, Pair, Triple };
+        enum class LineForm { Centred, Digits, Pair };
         struct Opening { LineForm form; float cx, wy, R; std::vector<Piece> pieces; };
         std::vector<Opening> openings;
 
@@ -2822,10 +2812,7 @@ struct Panel::Impl
         }
 
         const float kPairOut = 0.66f;   // two values in a ring's opening: how far from its middle each stands, in radii
-        // The marks: grey, or each kind in a calm colour of its own that no other part of the page
-        // uses: the fan a soft rose, the drop (the pump) the aqua of water
-        const D2D1_COLOR_F fan_col = choice.coloured_marks ? D2D1::ColorF(0.90f, 0.64f, 0.73f) : col_dim_large;
-        const D2D1_COLOR_F drop_col = choice.coloured_marks ? D2D1::ColorF(0.36f, 0.79f, 0.76f) : col_dim_large;
+        const D2D1_COLOR_F mark_col = col_dim_large; // the drawn marks: the grey of the openings' words
         const float kGraphTop = 0.895f; // where the load graph's strip begins, in parts of the tile's height
         // The rows between the rings and that strip, in parts of the tile's height. Set by
         // measuring the page: the values row (its unit-over-word stacks, which are taller than
@@ -3006,31 +2993,21 @@ struct Panel::Impl
                     /* Under the temperature, in the tile's colour, each with its drawn mark: the
                      * fans and the pump that cool the part (their share of full speed, or where
                      * only that is known a fan's turns a minute, the number alone: the mark says
-                     * what it is). The CPU: its fans, then its pump. The graphics card: each of
-                     * its fans, or the fastest. The memory: the case fans. */
+                     * what it is). The CPU: its fans, then its pump. The graphics card: its
+                     * busiest fan. The memory: the case fans. */
                     auto pct = [](int share, int rpm) { return share >= 0 ? std::to_wstring(share) + L"%" : rpm >= 0 ? std::to_wstring(rpm) : L""; };
                     if (temperature) {
                         std::wstring fan = pct(t.fan_pct, t.fan), pump = pct(t.pump_pct, -1);
-                        if (&t == &tiles[1] && choice.each_gpu_fan && t.fan_pcts.size() >= 2 && t.fan_pcts.size() <= 3) {
-                            // Each fan, in the card's order, a fan's mark between each two
-                            line.form = t.fan_pcts.size() == 3 ? LineForm::Triple : LineForm::Pair;
-                            for (size_t k = 0; k < t.fan_pcts.size(); k++) {
-                                if (k)
-                                    line.pieces.push_back(mark_piece(Item::MarkFan, fan_col));
-                                std::wstring v = t.fan_pcts[k] < 0 ? L"--" : std::to_wstring(t.fan_pcts[k]);
-                                line.pieces.push_back(value_piece(v, t.color));
-                            }
-                        } else if (!fan.empty() && !pump.empty()) {
+                        if (!fan.empty() && !pump.empty()) {
                             line.form = LineForm::Pair;
-                            line.pieces = { value_piece(fan, t.color), mark_piece(Item::MarkFan, fan_col), mark_piece(Item::MarkDrop, drop_col),
+                            line.pieces = { value_piece(fan, t.color), mark_piece(Item::MarkFan, mark_col), mark_piece(Item::MarkDrop, mark_col),
                                             value_piece(pump, t.color) };
                         } else if (!fan.empty() || !pump.empty()) {
                             line.form = LineForm::Digits;
-                            line.pieces = { mark_piece(fan.empty() ? Item::MarkDrop : Item::MarkFan, fan.empty() ? drop_col : fan_col),
-                                            value_piece(fan.empty() ? pump : fan, t.color) };
+                            line.pieces = { mark_piece(fan.empty() ? Item::MarkDrop : Item::MarkFan, mark_col), value_piece(fan.empty() ? pump : fan, t.color) };
                         } else if (std::wstring cases = pct(t.case_fan_pct, t.case_fan); !cases.empty()) {
                             // The case fans: the grey word "Case", a fan, the value, centred as one
-                            line.pieces = { { L"Case", Item::MarkFan, col_dim_large, false }, mark_piece(Item::MarkFan, fan_col),
+                            line.pieces = { { L"Case", Item::MarkFan, col_dim_large, false }, mark_piece(Item::MarkFan, mark_col),
                                             value_piece(cases, t.color) };
                         }
                     }
@@ -3521,32 +3498,19 @@ struct Panel::Impl
                 for (size_t k = laid.size() - 1; k-- > 0;)
                     x -= laid[k].slot, laid[k].x = x, x -= gap;
             } else {
-                // Pair and Triple: the outer values as far out as the ring's ends (a pair) or as
-                // their marks need; the marks evenly between
-                bool triple = o.form == LineForm::Triple && laid.size() == 5;
+                // Pair: the outer values as far out as the ring's ends; the marks evenly between
                 Laid &first = laid.front(), &last = laid.back();
                 float inner_marks = 0;
                 size_t marks_from = 1, marks_to = laid.size() - 1;
-                if (triple) {
-                    Laid& mid = laid[2];
-                    mid.x = o.cx - mid.slot / 2;
-                    float out = mid.slot / 2 + std::max(laid[1].slot, laid[3].slot) + 2 * gap;
-                    first.x = o.cx - out - first.slot;
-                    last.x = o.cx + out;
-                    // each mark centred in its space
-                    laid[1].x = (first.x + first.slot + mid.x) / 2 - laid[1].slot / 2;
-                    laid[3].x = (mid.x + mid.slot + last.x) / 2 - laid[3].slot / 2;
-                } else {
-                    for (size_t k = marks_from; k < marks_to; k++)
-                        inner_marks += laid[k].slot;
-                    size_t n = marks_to - marks_from;
-                    float out = std::max(o.R * kPairOut, (inner_marks + (n + 1) * gap + first.slot / 2 + last.slot / 2) / 2);
-                    first.x = o.cx - out - first.slot / 2;
-                    last.x = o.cx + out - last.slot / 2;
-                    float from = first.x + first.slot, space = (last.x - from - inner_marks) / float(n + 1);
-                    for (size_t k = marks_from; k < marks_to; k++)
-                        from += space, laid[k].x = from, from += laid[k].slot;
-                }
+                for (size_t k = marks_from; k < marks_to; k++)
+                    inner_marks += laid[k].slot;
+                size_t n = marks_to - marks_from;
+                float out = std::max(o.R * kPairOut, (inner_marks + (n + 1) * gap + first.slot / 2 + last.slot / 2) / 2);
+                first.x = o.cx - out - first.slot / 2;
+                last.x = o.cx + out - last.slot / 2;
+                float from = first.x + first.slot, space = (last.x - from - inner_marks) / float(n + 1);
+                for (size_t k = marks_from; k < marks_to; k++)
+                    from += space, laid[k].x = from, from += laid[k].slot;
             }
             // A line wider than the ring is drawn narrower about the centre line
             float reach = 0;
@@ -3588,11 +3552,10 @@ struct Panel::Impl
 
 Panel::Panel(lianli::Manager& lcd) : impl(std::make_unique<Impl>(&lcd)) { }
 
-bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options, StatsLookChoice look)
+bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options)
 {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Impl impl(nullptr, false);
-    impl.choice = look;
     if (!impl.gfx.Init())
         return false;
     impl.ram->Query(); // (no memory temperatures in a file render)

@@ -78,13 +78,6 @@ struct StatsOptions
     static std::vector<StatsTile> DecodeTiles(const std::wstring& text);
 };
 
-/// Two looks of the stats page still to be chosen between. Once chosen, the other path goes.
-struct StatsLookChoice
-{
-    bool coloured_marks = false; ///< the fan and drop marks in colours of their own, not grey
-    bool each_gpu_fan = true;    ///< one value per graphics card fan, not only the fastest
-};
-
 struct Settings
 {
     Mode mode = Mode::Off;
@@ -110,7 +103,7 @@ public:
 
     /// Renders one stats page (as sent to the panel) to a JPEG file: for looking at the design
     /// without a panel. Network history is made up, so the graph has something to show.
-    static bool RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options = {}, StatsLookChoice look = {});
+    static bool RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options = {});
 
 private:
     struct Impl;
