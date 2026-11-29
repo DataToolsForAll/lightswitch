@@ -2673,23 +2673,24 @@ struct Panel::Impl
         // A fan (three blades about a hub), a drop (a point at the top, round below) or a case fan
         // (the fan in its frame) about `c`, `rad` from its middle to its ends. Drawn, not taken
         // from a font, so they look the same on every PC.
-        auto rotor = [&](D2D1_POINT_2F c, float rad, ID2D1Brush* with) {
+        // (`blades` blades evenly round the hub, the first turned `turn` degrees from upright)
+        auto rotor = [&](D2D1_POINT_2F c, float rad, ID2D1Brush* with, int blades = 3, float turn = 15.f) {
             D2D1_MATRIX_3X2_F was;
             rt->GetTransform(&was);
-            for (int b = 0; b < 3; b++) {
-                rt->SetTransform(D2D1::Matrix3x2F::Rotation(15.f + 120.f * b, c) * was);
+            for (int b = 0; b < blades; b++) {
+                rt->SetTransform(D2D1::Matrix3x2F::Rotation(turn + 360.f / blades * b, c) * was);
                 rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(c.x + rad * 0.12f, c.y - rad * 0.52f), rad * 0.3f, rad * 0.5f), with);
             }
             rt->SetTransform(was);
             rt->FillEllipse(D2D1::Ellipse(c, rad * 0.2f, rad * 0.2f), with);
         };
-        // Where the rotor's ink reaches from its centre, for a radius of 1 (the blades lean, so it
-        // is off centre): the three blades' outlines as `rotor` sets them
+        // Where a rotor's ink reaches from its centre, for a radius of 1: the blades' outlines as
+        // `rotor` sets them (three leaning blades put it off centre; four are even about the hub)
         struct Extent { float left, right, top, bottom; };
-        const Extent rotor_ink = [] {
+        auto rotor_extent = [](int blades, float turn) {
             Extent e { 0, 0, 0, 0 };
-            for (int b = 0; b < 3; b++) {
-                float a = (15.f + 120.f * b) * 3.14159265f / 180.f;
+            for (int b = 0; b < blades; b++) {
+                float a = (turn + 360.f / blades * b) * 3.14159265f / 180.f;
                 for (int k = 0; k < 72; k++) {
                     float u = k * 3.14159265f / 36.f, x = 0.12f + 0.3f * std::cos(u), y = -0.52f + 0.5f * std::sin(u);
                     float rx = x * std::cos(a) - y * std::sin(a), ry = x * std::sin(a) + y * std::cos(a);
@@ -2697,18 +2698,26 @@ struct Panel::Impl
                 }
             }
             return e;
-        }();
-        /* The case fans' mark, beside the bare rotor of the CPU and graphics card tiles: the same
-         * rotor in a square frame with gently rounded corners, as a case fan looks face-on. The
-         * frame 20 px on the usual page (of the marks' radius, so it scales with the small size),
-         * its outline 2 px on whole pixels; the rotor as large as fits with about 1.5 px clear of
-         * the outline, its ink centred in the frame. (Screw holes in the frame's corners were
-         * tried: at this size they merge into them.) */
+        };
+        const Extent rotor_ink = rotor_extent(3, 15.f);
+        /* The case fans' mark, beside the bare rotor of the CPU and graphics card tiles: a rotor
+         * of four blades (the CPU's blade shape, 90 degrees apart) in a square frame with gently
+         * rounded corners, as a case fan looks face-on. Four blades are even about their hub, so
+         * the hub sits on the frame's centre and the ink is the same on every side (three are
+         * not: centring their ink put the hub off the middle). The frame 20 px on the usual page
+         * (of the marks' radius, so it scales with the small size), its outline 2 px on whole
+         * pixels; the rotor as large as fits with about 1.5 px clear of the outline. (Screw holes
+         * in the frame's corners were tried: at this size they merge into them.) */
+        const int kCaseBlades = 4;
+        const float kCaseTurn = 15.f; // (the blades lean like the CPU's: pointing to the sides it reads as a plus, to the corners as a cross)
+        const Extent case_rotor_ink = rotor_extent(kCaseBlades, kCaseTurn);
         struct CaseMarkShape { float w, line, corner, rotor; };
         auto case_mark_shape = [&](float rad) -> CaseMarkShape {
             float w = std::round(rad * 2.08f), line = std::max(1.f, std::round(rad * 0.2f));
             float room = w - 2 * line - 2 * rad * 0.156f;
-            return { w, line, w * 0.175f, room / std::max(rotor_ink.right - rotor_ink.left, rotor_ink.bottom - rotor_ink.top) };
+            // (the hub on the frame's centre: as large as its farthest reach from the hub allows)
+            const Extent& e = case_rotor_ink;
+            return { w, line, w * 0.175f, room / 2 / std::max({ -e.left, e.right, -e.top, e.bottom }) };
         };
         auto draw_mark = [&](Item::Mark mark, D2D1_POINT_2F c, float rad, ID2D1Brush* with) {
             if (mark == Item::MarkFan) {
@@ -2722,7 +2731,7 @@ struct Panel::Impl
                 float in = k.line / 2;
                 D2D1_ROUNDED_RECT box = { D2D1::RectF(c.x - k.w / 2 + in, c.y - k.w / 2 + in, c.x + k.w / 2 - in, c.y + k.w / 2 - in), k.corner, k.corner };
                 rt->DrawRoundedRectangle(box, with, k.line);
-                rotor(D2D1::Point2F(c.x - k.rotor * (rotor_ink.left + rotor_ink.right) / 2, c.y - k.rotor * (rotor_ink.top + rotor_ink.bottom) / 2), k.rotor, with);
+                rotor(c, k.rotor, with, kCaseBlades, kCaseTurn);
                 return;
             }
             Com<ID2D1PathGeometry> drop;
