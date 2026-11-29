@@ -192,7 +192,10 @@ a Windows session begun on an earlier day, is left out.
 
 If the screen's picture freezes, or the screen is not found, press **Reconnect**: it restarts
 the screen's USB connection, like unplugging its cable and plugging it in again. Windows asks
-for administrator rights for that.
+for administrator rights for that. When the USB hub inside the screen does not come up at all
+(Windows lists an unknown USB device where it was), nothing on the PC can reach it: the log
+says so, and the screen's USB cable, or its power, has to be unplugged and plugged in again.
+Restarting Windows does not do it, since the USB ports keep their power.
 
 ### The menu
 

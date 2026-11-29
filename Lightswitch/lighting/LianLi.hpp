@@ -72,6 +72,11 @@ Presence Detect();
 /// Only reads Windows' device list.
 std::wstring ScreenHubInstanceId();
 
+/// The Universal Screen is not on USB (neither its LCD nor its ring), though Windows has seen
+/// it on this PC: what Windows shows where it was, in a sentence for the log. Empty when Windows
+/// has never seen one. Only reads Windows' device list.
+std::string DescribeMissingScreen();
+
 class Manager
 {
 public:

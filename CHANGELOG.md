@@ -120,6 +120,7 @@ The first public release.
   of today's download and upload with their totals; and the last minute's traffic at the foot.
   **Reconnect** restarts the screen's USB connection when
   its picture has frozen, as unplugging its cable does (Windows asks for administrator rights).
+  When the whole screen is off USB, the log says once what Windows shows where it was.
 - **Hotkeys** for lighting on or off, HDR on or off, next and previous scene, and lighting
   brighter or dimmer. None is set at first; each needs Ctrl or Alt (F13 to F24 also work
   alone).

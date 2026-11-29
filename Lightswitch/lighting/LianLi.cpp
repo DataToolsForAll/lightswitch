@@ -2072,6 +2072,90 @@ std::wstring ScreenHubInstanceId()
     return found;
 }
 
+std::string DescribeMissingScreen()
+{
+    HDEVINFO set = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_ALLCLASSES);
+    if (set == INVALID_HANDLE_VALUE)
+        return {};
+    struct Entry
+    {
+        std::wstring id, parent, location;
+        bool present = false, started = false, failed = false;
+        ULONG problem = 0;
+    };
+    std::vector<Entry> entries;
+    SP_DEVINFO_DATA info = { sizeof(info) };
+    for (DWORD i = 0; SetupDiEnumDeviceInfo(set, i, &info); i++) {
+        wchar_t id[512] = {};
+        if (!SetupDiGetDeviceInstanceIdW(set, &info, id, 512, nullptr))
+            continue;
+        Entry e;
+        e.id = UpperW(id);
+        ULONG status = 0;
+        CONFIGRET cr = CM_Get_DevNode_Status(&status, &e.problem, info.DevInst, 0);
+        e.present = cr == CR_SUCCESS && (status & (DN_DRIVER_LOADED | DN_STARTED | DN_HAS_PROBLEM));
+        e.started = e.present && (status & DN_STARTED);
+        e.failed = e.present && (status & DN_HAS_PROBLEM);
+        bool screen_part = e.id.find(screen_hardware_ids[1]) != std::wstring::npos || e.id.find(screen_hardware_ids[2]) != std::wstring::npos;
+        if (screen_part)
+            e.parent = UsbParentId(set, info);
+        wchar_t where[256] = {};
+        if (SetupDiGetDeviceRegistryPropertyW(set, &info, SPDRP_LOCATION_INFORMATION, nullptr, reinterpret_cast<BYTE*>(where),
+                                              sizeof(where) - sizeof(wchar_t), nullptr))
+            e.location = where;
+        entries.push_back(std::move(e));
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    auto find = [&](const std::wstring& id) -> const Entry* {
+        for (const auto& e : entries)
+            if (e.id == id)
+                return &e;
+        return nullptr;
+    };
+    // "Port_#0008.Hub_#0002" -> "port 8 of USB hub 2"
+    auto port_text = [](const std::wstring& location) {
+        unsigned port = 0, hub = 0;
+        if (swscanf(location.c_str(), L"Port_#%u.Hub_#%u", &port, &hub) != 2)
+            return std::string("its USB port");
+        return "port " + std::to_string(port) + " of USB hub " + std::to_string(hub);
+    };
+    // The hubs its LCD and ring were last on: one that is up first, else the first one
+    const Entry* hub = nullptr;
+    bool seen = false;
+    for (const auto& e : entries) {
+        if (e.parent.empty())
+            continue;
+        seen = true;
+        const Entry* h = find(e.parent);
+        if (h && (!hub || (h->started && !hub->started)))
+            hub = h;
+    }
+    if (!seen)
+        return {};
+    static const char* const replug = "it needs its USB cable, or its power, unplugged and plugged in again (a restart of Windows "
+                                      "keeps the power on)";
+    if (!hub)
+        return std::string("Windows no longer knows the hub it was on; ") + replug;
+    if (hub->started)
+        return "its USB hub is up on " + port_text(hub->location)
+            + ", but neither its LCD nor its LED ring came up on it: the screen itself did not start; " + replug;
+    // The hub is gone: is something failed on the port it was on?
+    std::wstring port = UsbPortSuffix(hub->id);
+    for (const auto& e : entries) {
+        if (!e.failed || port.empty() || UsbPortSuffix(e.id) != port || e.id == hub->id)
+            continue;
+        const char* what = e.id.find(L"VID_0000&PID_0001") != std::wstring::npos ? "port reset failed"
+            : e.id.find(L"VID_0000&PID_0002") != std::wstring::npos             ? "device descriptor request failed"
+            : e.id.find(L"VID_0000&PID_0003") != std::wstring::npos             ? "configuration descriptor request failed"
+            : e.id.find(L"VID_0000&PID_0004") != std::wstring::npos             ? "set address failed"
+                                                                                 : "it failed";
+        return "on " + port_text(e.location.empty() ? hub->location : e.location)
+            + ", where its USB hub was, Windows lists an unknown USB device with problem code " + std::to_string(e.problem) + " ("
+            + what + "): the screen's hub does not answer; " + replug;
+    }
+    return "nothing is on " + port_text(hub->location) + ", where its USB hub was: unplugged, or without power";
+}
+
 void Manager::Reconnect()
 {
     hdrlog::Write("Lian Li: closing the USB devices to open them again");

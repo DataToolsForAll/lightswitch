@@ -926,6 +926,8 @@ struct Engine::Impl
     std::atomic<uint64_t> screen_reconnect_until { 0 }; // its hub is being restarted: the ring and LCD are let go meanwhile
     uint64_t lcd_dropped_since = 0;        // the Universal Screen's LCD is off USB while its ring is on (lighting thread)
     bool lcd_dropped_said = false;         // ... for half a minute: logged, and the screen's status says so
+    std::string screen_missing_said;       // the whole screen is off USB: what was logged about it (lighting thread)
+    uint64_t next_screen_missing_look = 0; // ... and when to look again without a USB change (lighting thread)
     std::map<std::string, lianli::DeviceInfo> lianli_seen; // wireless devices seen this session
     std::set<std::string> was_driven;      // native zones driven on the last pass (to hand back once)
     unsigned lamp_hand_backs = 0;
@@ -2396,6 +2398,27 @@ struct Engine::Impl
                 std::wstring hub = lianli::ScreenHubInstanceId();
                 std::lock_guard lock(mutex);
                 screen_hub = std::move(hub);
+            }
+            /* The whole screen gone from USB (no LCD, no ring) while it is switched on: it is not
+             * listed then, so nothing else would say a word about it. Said once for each thing
+             * Windows shows where it was, and once when it is back. Looked at when USB changes
+             * and once a minute. */
+            if (lianli_presence.ring || lianli_presence.lcd) {
+                if (!screen_missing_said.empty())
+                    hdrlog::Write("Lian Li: the Universal Screen is on USB again");
+                screen_missing_said.clear();
+            } else if (force || now >= next_screen_missing_look) {
+                next_screen_missing_look = now + 60000;
+                bool wanted = false;
+                {
+                    std::lock_guard lock(mutex);
+                    auto it = device_on.find("lianli|screen");
+                    wanted = it != device_on.end() && it->second;
+                }
+                std::string why = wanted ? lianli::DescribeMissingScreen() : std::string();
+                if (!why.empty() && why != screen_missing_said)
+                    hdrlog::Write("Lian Li: the Universal Screen is switched on but not on USB: %s", why.c_str());
+                screen_missing_said = why;
             }
             /* The screen's LCD gone from USB while its ring is there: it shows its last picture
              * and nothing new reaches it. No program can bring it back (that takes a replug),
