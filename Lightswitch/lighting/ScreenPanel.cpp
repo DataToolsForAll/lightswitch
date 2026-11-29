@@ -3476,10 +3476,13 @@ struct Panel::Impl
             brush->SetColor(it.color);
             rt->FillRectangle(D2D1::RectF(sx, bar_y, sx + stack_w, bar_y + bar), brush.p);
             // The arrow: a shaft as thick as the bar on whole pixels and a filled head, a little
-            // taller than the small text's capitals
-            float h = std::round(small_px * sign_cap * 1.2f), shaft = bar, head_w = std::round(h * 0.72f / 2) * 2, head_h = std::round(h * 0.48f);
+            // taller than the small text's capitals. Its axis on a pixel's edge for an even shaft and
+            // on a pixel's middle for an odd one (1 px on a small page), the head's width matching
+            float h = std::round(small_px * sign_cap * 1.2f), shaft = bar, head_h = std::round(h * 0.48f);
+            float head_w = std::round((h * 0.72f - shaft) / 2) * 2 + shaft;
             float opening_top = it.ring_wy + small_px * sign_cap / 2 + ink(L"8").top; // the opening's line's digits' ink top (see Opening)
-            float top = std::round((base + digits_bottom + opening_top) / 2 - h / 2), bottom = top + h, ax = std::round(it.ring_cx);
+            float top = std::round((base + digits_bottom + opening_top) / 2 - h / 2), bottom = top + h;
+            float ax = int(shaft) % 2 ? std::floor(it.ring_cx) + 0.5f : std::round(it.ring_cx);
             float tip = it.ring_up ? top : bottom, neck = it.ring_up ? top + head_h : bottom - head_h;
             if (it.ring_up)
                 rt->FillRectangle(D2D1::RectF(ax - shaft / 2, neck - 0.5f, ax + shaft / 2, bottom), brush.p);
