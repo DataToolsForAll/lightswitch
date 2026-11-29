@@ -593,8 +593,16 @@ struct Service::Worker
             candidates = std::move(same_id);
         }
         for (const auto& disp : candidates) {
+            /* A monitor busy with something else (the mode change of an HDR switch, which starts
+             * a detection) can answer with something that is not a brightness reply: the I2C
+             * transfer succeeds (status 0) and the reply is refused. Asked up to three times, as
+             * Windows' route is; a quiet look (a monitor that may be switched off) asks once. */
             int status = 0;
             auto value = NvReadVCP(disp, status);
+            for (int attempt = 1; attempt < 3 && !value && !quiet; attempt++) {
+                std::this_thread::sleep_for(ddc_command_interval);
+                value = NvReadVCP(disp, status);
+            }
             if (status_out)
                 *status_out = status;
             result = value ? NvSaid::Answers : NvSaid::NoAnswer;
