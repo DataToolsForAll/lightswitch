@@ -962,6 +962,8 @@ struct Engine::Impl
             razer_via_openrgb = via != 0;
 
         for (const auto& v : reg::ReadAll(registry_path)) {
+            if (v.name == "ScreenKnown" || v.name == "ScreenMode" || v.name == "ScreenBacklight")
+                screen_known = true; // (the screen's settings are written only from its own controls)
             if (v.name == "Look")
                 DecodeLook(v.data, global);
             else if (v.name == "OutputsEnabled")
@@ -970,8 +972,6 @@ struct Engine::Impl
                 lights_out = reg::AsDword(v) == 1;
             else if (v.name == "ScreenBacklight")
                 screen_backlight = int(std::min<DWORD>(reg::AsDword(v, 80), 100));
-            if (v.name == "ScreenKnown" || v.name == "ScreenMode" || v.name == "ScreenBacklight")
-                screen_known = true; // (the screen's settings are written only from its own controls)
             else if (v.name == "ColorPalette")
                 color_palette = int(std::min<DWORD>(reg::AsDword(v), 64));
             else if (v.name == "CustomColors" && v.data.size() == custom_color_count * sizeof(DWORD)) {
