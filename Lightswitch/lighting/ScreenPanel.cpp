@@ -1323,14 +1323,17 @@ struct MemorySensorReader
      * hub on one header; the busiest is what is heard); headers without a known control value
      * count only when none has one. Its control value in percent, -1 when no such header has
      * one; its turns a minute (0 never: a stopped header is not taken), -1 when none turns.
-     * -1 both when the helper has no fresh reading: no other program is asked. */
+     * -1 both when the helper has no fresh reading: no other program is asked. Only on a board
+     * whose CPU fan and pump headers are both known: elsewhere an unnamed header may be the pump
+     * (at a steady 100 %, the fastest RPM) or a second cooler fan, not a case fan. */
+    static bool CaseFansKnown(const memsensors::FanReading& f) { return f.valid && f.extras && f.cpu < f.count && f.pump < f.count; }
     static int CaseFanIndex(const memsensors::FanReading& f)
     {
-        if (!f.valid)
+        if (!CaseFansKnown(f))
             return -1;
         int best = -1, best_pct = -2;
         for (uint32_t i = 0; i < f.count && i < memsensors::max_fans; i++) {
-            if (i == f.cpu || (f.extras && i == f.pump) || f.rpm[i] == memsensors::no_rpm || f.rpm[i] == 0)
+            if (i == f.cpu || i == f.pump || f.rpm[i] == memsensors::no_rpm || f.rpm[i] == 0)
                 continue;
             int p = f.Percent(uint8_t(i));
             if (p > best_pct || (p == best_pct && best >= 0 && f.rpm[i] > f.rpm[best])) {
@@ -1421,6 +1424,8 @@ struct MemorySensorReader
                 line += buf;
                 if (int c = CaseFanIndex(f); c >= 0)
                     snprintf(buf, sizeof(buf), ", the case fans #%d", c + 1);
+                else if (!CaseFansKnown(f))
+                    snprintf(buf, sizeof(buf), ", no case fans shown (the CPU fan or pump header not known)");
                 else
                     snprintf(buf, sizeof(buf), ", no case fan header turns");
                 line += buf;
@@ -2323,8 +2328,8 @@ struct Panel::Impl
             cpu_pump_pct = hardware ? memory_sensors.PumpPercent(external.CpuPumpPercent()) : external.CpuPumpPercent(),
             gpu_fan_pct = gpu.fan_percent >= 0 ? gpu.fan_percent
                 : afterburner.GpuFanPercent() >= 0 ? afterburner.GpuFanPercent() : external.GpuFanPercent();
-        // Each of the card's fan controllers, in the card's order, as its driver lists them (-1
-        // where one has no reading); from a source with one value for the card, that one alone
+        // Each of the card's fan controllers, in the card's order, as its driver lists them (those
+        // with a reading); from a source with one value for the card, that one alone
         std::vector<int> gpu_fan_pcts = gpu.fan_percents;
         if (gpu_fan_pcts.empty() && gpu_fan_pct >= 0)
             gpu_fan_pcts.push_back(gpu_fan_pct);
@@ -2480,7 +2485,7 @@ struct Panel::Impl
             const std::vector<float>* history = nullptr; // the last minute of load
             int fan_pct = -1, pump_pct = -1; // the fans' and the pump's share of full speed, -1 none
             int cached = -1;                // percent of the bar, after its fill and paler (memory that only holds a cache)
-            std::vector<int> fan_pcts;      // the graphics card: each fan controller's share in the card's order (-1: that one not known)
+            std::vector<int> fan_pcts;      // the graphics card: each fan controller's share in the card's order (those with a reading)
             int case_fan_pct = -1, case_fan = -1; // the memory tile: the case fans' share and turns a minute, -1 none
         };
         std::vector<int> thread_bars;
@@ -3484,14 +3489,16 @@ struct Panel::Impl
                     continue;
                 // A value: one wider than two digits with what follows them ("88%") is drawn
                 // narrower to that width; a narrower one ("0", "--") keeps its own width, so the
-                // space beside its mark is the same as beside any other. Where its digits' ink is.
+                // space beside its mark is the same as beside any other. A speed in turns a
+                // minute ("1450") is held to four digits instead. Where its digits' ink is.
                 size_t last = p.text.find_last_of(L"0123456789-");
                 std::wstring after = last == std::wstring::npos ? L"" : p.text.substr(last + 1);
                 if (!after.empty()) {
                     Ink d = ink(p.text.substr(0, last + 1));
                     l.digits_mid = (d.left + d.right) / 2 - l.text.left;
                 }
-                float usual = ink(L"88" + after).width();
+                bool rpm = last != std::wstring::npos && last >= 3;
+                float usual = ink((rpm ? L"8888" : L"88") + after).width();
                 if (l.w > usual + 0.5f)
                     l.squeeze = usual / l.w, l.digits_mid *= l.squeeze, l.w = usual;
                 l.slot = l.w;

@@ -50,8 +50,8 @@ struct GpuStats
     int fan_rpm = -1;         ///< the fastest of the card's fans, turns a minute (0: standing still)
     int fan_percent = -1;     ///< the highest of the card's fan control values, percent of full speed
     /// Each fan controller the driver lists, in the card's order (NVIDIA: by cooler id, 1 first):
-    /// its control value in percent and its turns a minute, -1 where that one's reading is not
-    /// believable. Empty when the driver lists none (AMD's library has one value for the card:
+    /// its control value in percent and its turns a minute (-1: that speed not believable); one
+    /// whose control value is not believable is left out. Empty when the driver lists none (AMD's library has one value for the card:
     /// then fan_percent alone). Several fans may share one controller: a card has as many
     /// entries as its driver lists, which can be fewer than its fans.
     std::vector<int> fan_percents, fan_rpms;

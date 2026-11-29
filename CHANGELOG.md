@@ -102,8 +102,9 @@ The first public release.
   runs along the foot of each of these tiles; under a temperature stands the speed of the fans
   that cool the part, as a percentage of full speed with a small fan mark where the control
   value can be read, else in RPM, else the word "Temp" (on the CPU tile the fans and the pump,
-  marked with a drop; on the graphics card tile each of the card's fans; on the memory tile the
-  case fans, after the word "Case"); and the row beneath the rings shows each value with its
+  marked with a drop; on the graphics card tile each fan control its driver lists, when it lists
+  two or three, else the highest; on the memory tile the case fans, after the word "Case", where
+  the board's CPU fan and pump headers are known); and the row beneath the rings shows each value with its
   unit over its label beside it.
   The CPU's temperature, its fan's and its pump's speed and percentage come from the sensor
   helper on boards with an ITE sensor chip when Memory temperatures and CPU fan is on (the

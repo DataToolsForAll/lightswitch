@@ -366,8 +366,10 @@ bool GetGpuStats(GpuStats& out)
                 // Its current level in percent, what LibreHardwareMonitor shows as the card's fan
                 // control (NvidiaGpu.cs, CurrentLevel)
                 int level = item.level <= 100 ? int(item.level) : -1;
-                out.fan_rpms.push_back(rpm);
-                out.fan_percents.push_back(level);
+                if (level >= 0) { // (one without a believable level is left out, as from the highest)
+                    out.fan_rpms.push_back(rpm);
+                    out.fan_percents.push_back(level);
+                }
                 out.fan_rpm = std::max(out.fan_rpm, rpm);
                 out.fan_percent = std::max(out.fan_percent, level);
             }
