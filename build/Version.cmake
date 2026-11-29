@@ -55,8 +55,8 @@ message(STATUS "Lightswitch version ${LIGHTSWITCH_VERSION}")
 
 # What every version resource (and the installer) says besides the numbers
 set(LIGHTSWITCH_PRODUCT "Lightswitch")
-set(LIGHTSWITCH_COMPANY "Lightswitch contributors")
-set(LIGHTSWITCH_COPYRIGHT "Copyright (C) 2026 Lightswitch contributors. GPL-3.0-or-later.")
+set(LIGHTSWITCH_COMPANY "Data Tools for All")
+set(LIGHTSWITCH_COPYRIGHT "Copyright (C) 2026 Data Tools for All and Lightswitch contributors. GPL-3.0-or-later.")
 # The four-part number Windows shows as "File version"
 set(LIGHTSWITCH_FILE_VERSION
     "${LIGHTSWITCH_VERSION_MAJOR}.${LIGHTSWITCH_VERSION_MINOR}.${LIGHTSWITCH_VERSION_PATCH}.${LIGHTSWITCH_VERSION_COMMITS}")

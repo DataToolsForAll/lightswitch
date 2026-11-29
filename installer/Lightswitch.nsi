@@ -59,8 +59,8 @@ VIAddVersionKey "ProductName" "${NAME}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "${NAME} installer"
 VIAddVersionKey "FileVersion" "${VERSION4}"
-VIAddVersionKey "CompanyName" "Lightswitch contributors"
-VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 Lightswitch contributors. GPL-3.0-or-later."
+VIAddVersionKey "CompanyName" "Data Tools for All"
+VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 Data Tools for All and Lightswitch contributors. GPL-3.0-or-later."
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -74,11 +74,11 @@ ${UnStrStr}
 !define MUI_UNICON "${SRC}\Lightswitch\icons\app.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Welcome to ${NAME} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "${NAME} puts HDR, monitor brightness and your PC's lighting in the notification area.$\r$\n$\r$\nNothing on your PC changes until you choose it: lighting is left alone until you switch a device on, and the program never runs with administrator rights.$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "${NAME} puts HDR, monitor brightness and your PC's lighting in the notification area.$\r$\n$\r$\nNothing about your lighting changes until you switch a device on, and the program never runs with administrator rights.$\r$\n$\r$\nClick Next to continue."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchAsDesktopUser
 !define MUI_FINISHPAGE_RUN_TEXT "Start ${NAME} now"
-!define MUI_FINISHPAGE_TEXT "${NAME} has been installed.$\r$\n$\r$\nIt lives in the notification area: click its icon for the flyout (HDR, brightness, lighting), middle-click to switch HDR, right-click for the menu. ${CLI}, the command-line tool, is in the installation folder."
+!define MUI_FINISHPAGE_TEXT "${NAME} has been installed.$\r$\n$\r$\nIt lives in the notification area: click its icon for the flyout (HDR, brightness, lighting), middle-click to switch HDR, right-click for the menu. ${CLI}, the command-line tool, is in the installation folder. A Lian Li Universal Screen gets its own Screen tab."
 
 !define MUI_COMPONENTSPAGE_NODESC
 
@@ -375,7 +375,7 @@ Section "${NAME} (required)" SEC_MAIN
 
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${NAME}"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "${NAME} contributors"
+  WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "Data Tools for All"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${EXE}"
   WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
