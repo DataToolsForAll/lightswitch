@@ -19,7 +19,9 @@ Home page: https://libusb.info   Source: https://github.com/libusb/libusb
 libusb is licensed under the GNU Lesser General Public License, version 2.1 or later.
 It is shipped as a separate file, libusb-1.0.dll, next to Lightswitch.exe so that it can be
 replaced with any other build of the library, as the licence provides. The complete
-source code of libusb is available from the address above.
+source code of libusb is available from the address above. The exact source this DLL is built
+from, with its build configuration, is the folder ext/libusb in Lightswitch's source
+repository (https://github.com/DataToolsForAll/lightswitch).
 
                   GNU LESSER GENERAL PUBLIC LICENSE
                        Version 2.1, February 1999
@@ -1078,6 +1080,10 @@ Protocol information from:
     https://github.com/torvalds/linux/blob/master/drivers/hwmon/it87.c
   - PawnIO.Modules by namazso (LGPL-2.1-or-later),
     https://github.com/namazso/PawnIO.Modules (the SMBus and LPC module ioctls)
+
+The programs are built with llvm-mingw and linked statically with its C++ runtime (LLVM
+libc++ and libunwind, Apache-2.0 with LLVM exceptions) and the mingw-w64 runtime (permissive
+licences).
 
 Optional components used at run time if installed (not distributed with
 Lightswitch): NVIDIA NVAPI, AMD ADL, Razer Chroma SDK, PawnIO and OpenRGB's PawnIO

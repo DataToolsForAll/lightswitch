@@ -8,6 +8,7 @@
     (Running from an elevated PowerShell gives a few more details, but isn't required.)
 
     Output: rgb-audit.txt next to this script.
+    Read rgb-audit.txt before sharing it: it can contain your PC and account names.
 #>
 
 $ErrorActionPreference = 'SilentlyContinue'
