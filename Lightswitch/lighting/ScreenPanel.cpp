@@ -1911,6 +1911,20 @@ struct Panel::Impl
     sensors::External external;     // LibreHardwareMonitor / OHM, for temperatures nothing else gives
     bool stats_logged = false;
     bool stats_failed_logged = false;
+    // Where each network ring's number and fraction were last placed by their ink (download,
+    // upload; see `ring_rate`): the same reading in the same ring keeps that place
+    struct RingPlace
+    {
+        std::wstring text, unit;
+        float color[3] = {}, cx = 0, cy = 0, inner = 0, base = 0, digits_px = 0, small_px = 0;
+        float sx = 0, squeeze = 1; // the place
+        bool operator==(const RingPlace& o) const
+        {
+            return text == o.text && unit == o.unit && std::equal(color, color + 3, o.color) && cx == o.cx && cy == o.cy && inner == o.inner
+                && base == o.base && digits_px == o.digits_px && small_px == o.small_px;
+        }
+    };
+    std::optional<RingPlace> ring_places[2];
     float net_scale = 1e5f; // the traffic graph's full scale: follows the peak up at once, down slowly
     // Load of the last minute in percent, one sample a second, newest last (the graph at the
     // foot of the CPU, GPU and RAM tiles; the memory's is how much of it is in use)
@@ -3561,21 +3575,33 @@ struct Panel::Impl
                 c.ok = c.left < 1e5f;
                 return c;
             };
-            const float least_clear = small_px * 4.5f / 24.f;
-            float squeeze = 1.f;
-            Clear c = clearances(1.f);
-            float even = (c.right - c.left) / 2; // where the stack's left side makes both sides the same
-            if (c.ok && (c.right + c.left) / 2 < least_clear) {
-                squeeze = std::clamp(1.f - (2 * least_clear - c.right - c.left) / std::max(number.width(), 1.f), 0.5f, 1.f);
-                if (Clear n = clearances(squeeze); n.ok)
-                    c = n;
-                else // (no second bitmap: the narrower digits' left side, worked out)
-                    c.left += number.width() * (1 - squeeze);
-                even = (c.right - c.left) / 2;
+            // (a reading whose text, ring and sizes are those of the last page keeps its place: the
+            // read-back is about 0.25 ms a ring)
+            RingPlace key { it.text, it.ring_unit, { it.color.r, it.color.g, it.color.b }, it.ring_cx, it.ring_cy, it.ring_inner, base, digits_px, small_px };
+            std::optional<RingPlace>& kept = ring_places[it.ring_up ? 1 : 0];
+            float sx = 0, squeeze = 1.f;
+            if (kept && *kept == key)
+                sx = kept->sx, squeeze = kept->squeeze;
+            else {
+                const float least_clear = small_px * 4.5f / 24.f;
+                Clear c = clearances(1.f);
+                float even = (c.right - c.left) / 2; // where the stack's left side makes both sides the same
+                if (c.ok && (c.right + c.left) / 2 < least_clear) {
+                    squeeze = std::clamp(1.f - (2 * least_clear - c.right - c.left) / std::max(number.width(), 1.f), 0.5f, 1.f);
+                    if (Clear n = clearances(squeeze); n.ok)
+                        c = n;
+                    else // (no second bitmap: the narrower digits' left side, worked out)
+                        c.left += number.width() * (1 - squeeze);
+                    even = (c.right - c.left) / 2;
+                }
+                if (!c.ok) // (no bitmap: the group centred)
+                    even = it.ring_cx + (number.width() + gap - stack_w) / 2;
+                sx = std::round(even);
+                if (c.ok)
+                    key.sx = sx, key.squeeze = squeeze, kept = std::move(key);
+                else
+                    kept.reset();
             }
-            if (!c.ok) // (no bitmap: the group centred)
-                even = it.ring_cx + (number.width() + gap - stack_w) / 2;
-            float sx = std::round(even);
             brush->SetColor(it.color);
             draw_group(rt.p, brush.p, sx, squeeze);
             // The arrow (see draw_arrow): on the centre line, in the middle of the space between
