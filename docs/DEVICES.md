@@ -178,9 +178,9 @@ better.
   paired to it (one receiver pair per PC). The **Lian Li Universal Screen** 8.8 inch: its LED
   ring and its LCD, over USB. Lian Li L-Connect must not be running. The LCD can drop off USB
   while the ring stays: it then goes on showing its last picture. Lightswitch says so on the
-  Screen tab ("Not on USB: try Reconnect"). **Reconnect**, on the Screen tab and in Devices
-  and troubleshooting, restarts the USB hub inside the screen: its LCD and ring go off the
-  bus and come back, as when the cable is unplugged and plugged in again. Windows asks for
+  Screen tab ("Not on USB: try Reconnect"). **Reconnect**, on the Screen tab (and **Reconnect
+  the screen** in Lighting setup), restarts the USB hub inside the screen: its LCD and ring go
+  off the bus and come back, as when the cable is unplugged and plugged in again. Windows asks for
   administrator rights for it. Whether the screen also loses power for a moment depends on
   its hub; if Reconnect does not bring the picture back, unplug the screen's USB cable, or
   the PC's power, and plug it in again. The screen's own hub can also fail to come up after a
@@ -209,12 +209,28 @@ better.
   is switched on goes dark, as with the master switch, and comes back when you unlock, the
   displays come on or the PC wakes. The master switch and the stored settings are not
   changed. "Lights out when locked or asleep" in the Settings menu switches this off.
+- The same happens when no display is on any more, seen on two looks a few seconds apart. A
+  display counts as off when it is virtual (the display a game streaming or remote desktop
+  program adds, also where it reports HDMI; a tablet used as a screen through such a program
+  counts too), when Windows still lists it with no monitor behind it (a monitor switched off
+  with its own button often looks like that), or when a monitor that has answered DDC/CI before
+  (in this run or an earlier one: Lightswitch remembers which do) has stopped answering. The
+  lights come back as soon as a monitor answers again or a new display appears. A monitor never
+  seen answering DDC/CI cannot be told apart from one that is on, so while one of those is
+  connected the lights stay on.
+- Signing out or shutting down: the lights go dark when Windows tells Lightswitch to close,
+  before the other programs, and are left dark instead of being handed back to their own
+  software. They stay so for as long as each device and its software keep them (OpenRGB's
+  devices, the Lian Li devices and the Universal Screen's LCD, a LampArray device, an Alienware
+  monitor). Razer devices go back to Synapse once Lightswitch has ended. If another program then
+  calls the sign-out or shut-down off, the lights stay dark until Lightswitch is started again.
+  At the next start Lightswitch takes the devices over as usual.
 - A switch, or brightness 0, makes something dark; there is no "off" effect.
 - A device that was never switched on is never written to.
-- Quitting Lightswitch hands every device back to its own software. Devices without any
-  (Lian Li, an OpenRGB device in its direct mode) then keep showing what they showed last.
-  Signing out or shutting down with "Lights out when locked or asleep" on is the exception:
-  everything that is switched on is left dark and nothing is handed back (see the README).
+- Quitting Lightswitch from its menu hands every device back to its own software. Devices
+  without any (Lian Li, an OpenRGB device in its direct mode) then keep showing what they
+  showed last. Signing out or shutting down with "Lights out when locked or asleep" on is the
+  exception, as described above.
 
 If a device is reachable both through OpenRGB and through Lightswitch's own driver, both are
 listed, with a note. Switch on only one of the two.
