@@ -113,7 +113,7 @@ The first public release.
   that cool the part, as a percentage of full speed with a small fan mark where the control
   value can be read, else in RPM, else the word "Temp" (on the CPU tile the fans and the pump,
   marked with a drop; on the graphics card tile the highest of the fan controls its driver
-  lists; on the memory tile the case fans, after the word "Case", where
+  lists; on the memory tile the case fans, marked with a fan in its frame, where
   the board's CPU fan and pump headers are known); and the row beneath the rings shows each value with its
   unit over its label beside it.
   The CPU's temperature, its fan's and its pump's speed and percentage come from the sensor

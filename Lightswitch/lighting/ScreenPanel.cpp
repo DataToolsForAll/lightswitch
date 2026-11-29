@@ -1887,6 +1887,7 @@ struct Panel::Impl
     std::vector<float> cpu_hist, gpu_hist, ram_hist;
     uint64_t hist_tick = 0;
     bool demo_history = false;      // rendering to a file: a made-up minute that ends at the real reading
+    StatsLookTrial trial;           // looks still being tried (a file render may set them)
     bool graphics_logged = false;
     std::wstring dump_path;
     Com<IDWriteTextFormat> fmt_time, fmt_date, fmt_label, fmt_value, fmt_caption, fmt_line, fmt_small, fmt_label_left, fmt_name_right, fmt_tiny_right;
@@ -2604,8 +2605,8 @@ struct Panel::Impl
             // A value's unit over its word ("GHz" over "Avg"), small, after the number; the
             // qualifier then only keeps the place for the wider of the two
             std::wstring stack_top, stack_bottom;
-            // A drawn mark: a fan or a drop (the pump)
-            enum Mark { MarkFan, MarkDrop };
+            // A drawn mark: a fan, a drop (the pump) or a case fan
+            enum Mark { MarkFan, MarkDrop, MarkCase };
             // A network ring's number carries its direction's arrow and its unit (Kb/s, Mb/s)
             std::wstring ring_arrow, ring_unit;
             bool fit_only = false;          // only sets its kind's size; drawn elsewhere
@@ -2670,19 +2671,54 @@ struct Panel::Impl
             sink->Close();
             rt->DrawGeometry(path.p, with, width, round_ends.p);
         };
-        // A fan (three blades about a hub) or a drop (a point at the top, round below) about `c`,
-        // `rad` from its middle to its ends. Drawn, not taken from a font, so they look the same
-        // on every PC.
+        /* The case fan's mark, beside the bare rotor of the CPU and graphics card tiles: the rotor
+         * in a rounded square frame, as a case fan looks face-on (the frame's screw holes were
+         * tried: at this size they merge into its corners), or, while it is tried, a tower case
+         * with a fan in its front. Of the rotor's optical size, the outline on whole pixels. */
+        struct CaseMarkShape { float w, h, line, corner; };
+        auto case_mark_shape = [this](float rad) -> CaseMarkShape {
+            if (trial.case_mark == StatsLookTrial::CaseMark::Tower)
+                return { std::round(rad * 1.5f), std::round(rad * 2.0f), std::max(1.f, std::round(rad * 0.16f)), rad * 0.22f };
+            float w = std::round(rad * 1.85f);
+            return { w, w, std::max(1.f, std::round(rad * 0.16f)), w * 0.2f };
+        };
+        // A fan (three blades about a hub), a drop (a point at the top, round below) or a case fan
+        // (above) about `c`, `rad` from its middle to its ends. Drawn, not taken from a font, so
+        // they look the same on every PC.
+        auto rotor = [&](D2D1_POINT_2F c, float rad, ID2D1Brush* with) {
+            D2D1_MATRIX_3X2_F was;
+            rt->GetTransform(&was);
+            for (int b = 0; b < 3; b++) {
+                rt->SetTransform(D2D1::Matrix3x2F::Rotation(15.f + 120.f * b, c) * was);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(c.x + rad * 0.12f, c.y - rad * 0.52f), rad * 0.3f, rad * 0.5f), with);
+            }
+            rt->SetTransform(was);
+            rt->FillEllipse(D2D1::Ellipse(c, rad * 0.2f, rad * 0.2f), with);
+        };
         auto draw_mark = [&](Item::Mark mark, D2D1_POINT_2F c, float rad, ID2D1Brush* with) {
             if (mark == Item::MarkFan) {
-                D2D1_MATRIX_3X2_F was;
-                rt->GetTransform(&was);
-                for (int b = 0; b < 3; b++) {
-                    rt->SetTransform(D2D1::Matrix3x2F::Rotation(15.f + 120.f * b, c) * was);
-                    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(c.x + rad * 0.12f, c.y - rad * 0.52f), rad * 0.3f, rad * 0.5f), with);
+                rotor(c, rad, with);
+                return;
+            }
+            if (mark == Item::MarkCase) {
+                CaseMarkShape k = case_mark_shape(rad);
+                // (the outline on whole pixels, so the frame's sides are crisp)
+                c = D2D1::Point2F(std::round(c.x - k.w / 2) + k.w / 2, std::round(c.y - k.h / 2) + k.h / 2);
+                float in = k.line / 2;
+                D2D1_ROUNDED_RECT box = { D2D1::RectF(c.x - k.w / 2 + in, c.y - k.h / 2 + in, c.x + k.w / 2 - in, c.y + k.h / 2 - in), k.corner, k.corner };
+                rt->DrawRoundedRectangle(box, with, k.line);
+                if (trial.case_mark == StatsLookTrial::CaseMark::Tower) {
+                    // a tower: the fan low in its front, a drive bay's line above it
+                    D2D1_POINT_2F f = D2D1::Point2F(c.x, c.y + k.h * 0.14f);
+                    float fr = k.w * 0.30f;
+                    rt->DrawEllipse(D2D1::Ellipse(f, fr, fr), with, k.line * 0.8f);
+                    rotor(f, fr * 0.78f, with);
+                    float bay = c.y - k.h * 0.27f;
+                    rt->DrawLine(D2D1::Point2F(c.x - k.w * 0.22f, bay), D2D1::Point2F(c.x + k.w * 0.22f, bay), with, k.line * 0.8f);
+                } else {
+                    // a case fan face-on: the rotor in its square frame, clear of it
+                    rotor(c, k.w * 0.33f, with);
                 }
-                rt->SetTransform(was);
-                rt->FillEllipse(D2D1::Ellipse(c, rad * 0.2f, rad * 0.2f), with);
                 return;
             }
             Com<ID2D1PathGeometry> drop;
@@ -3008,9 +3044,10 @@ struct Panel::Impl
                             line.form = LineForm::Digits;
                             line.pieces = { mark_piece(fan.empty() ? Item::MarkDrop : Item::MarkFan, mark_col), value_piece(fan.empty() ? pump : fan, t.color) };
                         } else if (std::wstring cases = pct(t.case_fan_pct, t.case_fan); !cases.empty()) {
-                            // The case fans: the grey word "Case", a fan, the value, centred as one
-                            line.pieces = { { L"Case", Item::MarkFan, col_dim_large, false }, mark_piece(Item::MarkFan, mark_col),
-                                            value_piece(cases, t.color) };
+                            // The case fans: their own mark (a fan in its frame), the value's digits
+                            // on the centre line
+                            line.form = LineForm::Digits;
+                            line.pieces = { mark_piece(Item::MarkCase, mark_col), value_piece(cases, t.color) };
                         }
                     }
                     if (line.pieces.empty())
@@ -3136,7 +3173,7 @@ struct Panel::Impl
         /* A drawn mark in text of size `em`: its radius, how wide its ink is and how far the ink's
          * middle is right of the mark's centre (the fan's blades lean, so its ink is off centre) */
         struct MarkBox { float rad, ink, off; };
-        auto mark_box = [](Item::Mark mark, float em) -> MarkBox {
+        auto mark_box = [&](Item::Mark mark, float em) -> MarkBox {
             float rad = em * 0.40f;
             if (mark == Item::MarkFan) {
                 // the three blades' outlines, as draw_mark sets them, for a radius of 1
@@ -3151,6 +3188,8 @@ struct Panel::Impl
                 }
                 return { rad, rad * (hi - lo), rad * (hi + lo) / 2 };
             }
+            if (mark == Item::MarkCase)
+                return { rad, case_mark_shape(rad).w, 0.f };
             return { rad, rad * 1.24f, 0.f }; // the drop: round below
         };
         auto layout_for = [&](const Item& it, float size, float maxw, float maxh, Com<IDWriteTextLayout>& layout) -> bool {
@@ -3560,10 +3599,11 @@ struct Panel::Impl
 
 Panel::Panel(lianli::Manager& lcd) : impl(std::make_unique<Impl>(&lcd)) { }
 
-bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options)
+bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options, StatsLookTrial trial)
 {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Impl impl(nullptr, false);
+    impl.trial = trial;
     if (!impl.gfx.Init())
         return false;
     impl.ram->Query(); // (no memory temperatures in a file render)

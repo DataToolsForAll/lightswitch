@@ -78,6 +78,14 @@ struct StatsOptions
     static std::vector<StatsTile> DecodeTiles(const std::wstring& text);
 };
 
+/// Looks of the stats page still being tried, reachable only from --render-stats (--net-look,
+/// --case-mark). Once the owner has chosen, the others go with this.
+struct StatsLookTrial
+{
+    enum class NetLook { Asked, Lean, Columns } net = NetLook::Asked;
+    enum class CaseMark { Frame, Tower } case_mark = CaseMark::Frame;
+};
+
 struct Settings
 {
     Mode mode = Mode::Off;
@@ -103,7 +111,7 @@ public:
 
     /// Renders one stats page (as sent to the panel) to a JPEG file: for looking at the design
     /// without a panel. Network history is made up, so the graph has something to show.
-    static bool RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options = {});
+    static bool RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options = {}, StatsLookTrial trial = {});
 
 private:
     struct Impl;
