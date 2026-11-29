@@ -2632,7 +2632,8 @@ struct Panel::Impl
          * - Centred: the whole line's ink centred on the ring's centre line (a word, the network's
          *   arrow, number and unit).
          * - Digits: one value; its digits centred on the centre line, its "%" hanging to their
-         *   right and its mark (and anything before it) to their left.
+         *   right and its mark (and anything before it) to their left, anything after it to its
+         *   right (`anchor`: which piece is the value; the last unless set).
          * - Pair: two values with a small dot between them on the centre line, each side laid
          *   outward from the dot (a space a little wider than a mark's, the value, the mark), so
          *   the marks stand on the outside.
@@ -2647,7 +2648,7 @@ struct Panel::Impl
             bool value = false;             // a reading: kept to the width of two digits
         };
         enum class LineForm { Centred, Digits, Pair };
-        struct Opening { LineForm form; float cx, wy, R; std::vector<Piece> pieces; float lo = 0, hi = 0; }; // lo, hi: how far it may reach
+        struct Opening { LineForm form; float cx, wy, R; std::vector<Piece> pieces; float lo = 0, hi = 0; int anchor = -1; }; // lo, hi: how far it may reach
         std::vector<Opening> openings;
 
         // How wide a label of the lines under the bars is at their largest size (it keeps that room)
@@ -3018,14 +3019,16 @@ struct Panel::Impl
                             it->ring_arrow = arrow;
                             it->ring_unit = unit;
                         }
-                        // Its MB/s in the opening, the digits on the ring's centre line (with the
-                        // arrow before them in the asked look); the unit once, between the rings
+                        // Its MB/s in the opening, the digits on the ring's centre line; the unit
+                        // once, between the rings. In the asked look each arrow stands on the
+                        // outside, as the CPU's marks do: "[down] 0.05  MB/s  0.47 [up]".
                         std::wstring mbs = NetMeter::RateBytes(bps);
                         mbs = mbs.substr(0, mbs.find(L' '));
                         line.form = LineForm::Digits;
-                        if (net_arrows)
-                            line.pieces.push_back({ arrow, Item::MarkFan, color, false });
                         line.pieces.push_back({ mbs, Item::MarkFan, color, false });
+                        if (net_arrows)
+                            line.pieces.insert(g ? line.pieces.end() : line.pieces.begin(), { arrow, Item::MarkFan, color, false });
+                        line.anchor = g && net_arrows ? 0 : -1;
                         openings.push_back(line);
                         if (g == 1)
                             openings.push_back({ LineForm::Centred, (lx + rx) / 2, wy, R, { { L"MB/s", Item::MarkFan, col_dim_large, false } }, lx, rx });
@@ -3586,13 +3589,16 @@ struct Panel::Impl
                     total += l.slot + gap;
                 place_after(0, o.cx - total / 2);
             } else if (o.form == LineForm::Digits) {
-                // The value's digits on the centre line; what is before it to its left
-                Laid& v = laid.back();
+                // The value's digits on the centre line; what is before it to its left, what is
+                // after it to its right
+                size_t a = o.anchor < 0 ? laid.size() - 1 : std::min(size_t(o.anchor), laid.size() - 1);
+                Laid& v = laid[a];
                 float ink_left = o.cx - v.digits_mid;
                 v.x = ink_left - (v.slot - v.w) / 2;
                 float x = ink_left - gap;
-                for (size_t k = laid.size() - 1; k-- > 0;)
+                for (size_t k = a; k-- > 0;)
                     x -= laid[k].slot, laid[k].x = x, x -= gap;
+                place_after(a + 1, v.x + v.slot + gap);
             } else if (laid.size() == 4) {
                 // Pair: the dot on the centre line; each side outward from it: the dot's space (a
                 // little wider than a mark's, so the two values read as two), the value, a
