@@ -565,7 +565,7 @@ struct Flyout::Impl
                 return L"Linked: there are more displays than fit on the screen";
             if (display_count < 2)
                 return L"There is only one display";
-            return L"One pair of sliders for all displays";
+            return L"One slider of each kind for all displays";
         case Target::Redetect:
             return L"Look for displays again";
         case Target::ScreenReconnect:
@@ -2665,7 +2665,8 @@ struct Flyout::Impl
             const auto& item = items[i];
             bool next_follows = i + 1 < items.size() && !items[i + 1].first;
             float top = item.first ? item.header.top - item_gap / 2 : item.caption.top;
-            float bottom = item.row.bottom + (next_follows ? 0.f : item_gap / 2);
+            // (a note has no row: its line ends the item, so the wheel over it moves nothing)
+            float bottom = (item.note ? item.caption.top + note_height : item.row.bottom) + (next_follows ? 0.f : item_gap / 2);
             if (pt.y / scale >= top && pt.y / scale < bottom) {
                 index = static_cast<int>(i);
                 break;

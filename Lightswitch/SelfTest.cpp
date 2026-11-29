@@ -116,7 +116,7 @@ static void OutText(FILE* f, const std::string& text)
 static void DumpState(FILE* f, const brightness::Service& service)
 {
     auto percent = [](const brightness::Control& c) { return c.percent ? std::to_string(*c.percent) : std::string("unknown"); };
-    // (a control "not used" is there but does nothing in the display's HDR state: greyed in the flyout)
+    // (a control "not used" is there but does nothing in the display's HDR state: left out of the flyout)
     auto used = [](const brightness::Control& c) { return c.method == brightness::Method::None || c.applies ? "" : " (not used now)"; };
     for (const auto& s : service.GetState()) {
         Out(f, "  - %s%s: hdr=%s backlight=%s%s percent=%s sdr=%s%s percent=%s nits=%.0f\n", Narrow(s.name).c_str(),
@@ -491,7 +491,6 @@ int RenderFlyoutPreviews(const std::wstring& dir)
             DestroyMenu(resource); // (the Scenes submenu with it)
     }
     flyout.SetLinked(false);
-    flyout.SetTab(2);    flyout.SetLinked(false);
     flyout.SetTab(2);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen.png").c_str(), 144, true);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen-light.png").c_str(), 144, false);
