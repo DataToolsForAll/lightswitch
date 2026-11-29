@@ -10,17 +10,18 @@
  * registry or the environment names a device. The port is found here, from Windows' device tree
  * (written only by Windows' Plug and Play manager), and only where it is tied by position to the
  * screen's own hub (USB\VID_1A86&PID_8091), a hub that has or had the screen's LCD
- * (USB\VID_1CBE&PID_A088) or LED ring (USB\VID_0416&PID_8050) on it. A PC on which no such hub was
- * ever seen has nothing to reset. The worst it can do: reset a port that has already failed, at
+ * (USB\VID_1CBE&PID_A088) or LED ring (USB\VID_0416&PID_8050) on it and has nothing else on it now
+ * (so the Lian Li wireless receiver's hub, same ids, never counts, even where it took the screen's
+ * old place and id). A PC on which no such hub was ever seen has nothing to reset. The worst it can do: reset a port that has already failed, at
  * most 27 times in 24 hours.
  *
  * The three cases (Find):
  *   A1  a device Windows could not set up (USB\VID_0000&PID_xxxx, with a problem code) on the very
  *       port where the screen's hub was: same parent hub, same port number, same instance suffix;
  *   A2  the screen's hub itself listed with a problem code: its port on its parent hub;
- *   B   the screen's hub runs, but its LCD is gone from it or listed with a problem: the LCD's port
- *       on the screen's hub (never the hub's own upstream port: in November 2026 resetting that
- *       looped and left the hub failed).
+ *   B   the screen's hub runs, but its LCD is gone from it or listed with a problem, and nothing
+ *       else is on the LCD's port: that port on the screen's hub (never the hub's own upstream
+ *       port: in November 2026 resetting that looped and left the hub failed).
  * In A1 and A2 the parent hub must be running; every id is compared whole, ignoring case, as
  * Windows compares instance ids.
  *
@@ -154,6 +155,56 @@ bool ReadNode(const std::wstring& id, Node& n)
     return true;
 }
 
+/// A device present on one of a hub's ports (a direct child of it in the device tree)
+struct Child
+{
+    std::wstring id;
+    uint32_t address = 0;
+    bool running = false, failed = false;
+    ULONG problem = 0;
+};
+
+/// What is on a present hub's ports now. False when that cannot be read in full (then nothing is
+/// done for that hub); at most 64 children, each id under MAX_DEVICE_ID_LEN.
+bool Children(DEVINST hub, std::vector<Child>& out)
+{
+    out.clear();
+    DEVINST c = 0;
+    CONFIGRET cr = CM_Get_Child(&c, hub, 0);
+    if (cr == CR_NO_SUCH_DEVNODE)
+        return true; // nothing on it
+    if (cr != CR_SUCCESS)
+        return false;
+    for (int i = 0; i < 64; i++) {
+        Child ch;
+        wchar_t id[max_id + 1] = {};
+        if (CM_Get_Device_IDW(c, id, ULONG(max_id), 0) != CR_SUCCESS)
+            return false;
+        ch.id.assign(id, wcsnlen(id, max_id));
+        ULONG status = 0, problem = 0;
+        if (CM_Get_DevNode_Status(&status, &problem, c, 0) == CR_SUCCESS) {
+            ch.failed = status & DN_HAS_PROBLEM;
+            ch.running = (status & DN_STARTED) && !ch.failed;
+            ch.problem = ch.failed ? problem : 0;
+        }
+        UINT32 address = 0;
+        if (Property(c, key_address, DEVPROP_TYPE_UINT32, &address, sizeof(address)))
+            ch.address = address;
+        out.push_back(std::move(ch));
+        cr = CM_Get_Sibling(&c, c, 0);
+        if (cr == CR_NO_SUCH_DEVNODE)
+            return true;
+        if (cr != CR_SUCCESS)
+            return false;
+    }
+    return false; // more than a hub has ports
+}
+
+bool IsScreenPart(const std::wstring& id)
+{
+    return StartsWith(id, screen_lcd_prefix) || StartsWith(id, screen_ring_prefix);
+}
+
 /// Every USB device instance id Windows knows, present or gone
 std::vector<std::wstring> UsbIds()
 {
@@ -259,10 +310,17 @@ Look Find(bool explain)
         return std::wstring(n.running ? L"running" : n.failed ? L"failed (problem " + std::to_wstring(n.problem) + L")" : n.present ? L"present, not started" : L"gone");
     };
 
-    // The screen's hubs: an 1A86:8091 hub that has or had the LCD or the ring on it. The Lian Li
-    // wireless receiver uses a hub with the same ids and has neither: it is never one of these.
+    // The screen's hubs: an 1A86:8091 hub that has or had the LCD or the ring on it, and on which
+    // nothing else is now. The Lian Li wireless receiver uses a hub with the same ids; it never had
+    // either, and its own devices are on it. A hub without a serial number is named by its place,
+    // so a receiver plugged in where the screen once was takes the screen's old hub id: what is on
+    // it now tells the two apart.
     std::vector<const Node*> screen_hubs;
-    for (const Node& h : hubs) {
+    std::vector<std::vector<Child>> on_hub(hubs.size());
+    std::vector<const std::vector<Child>*> hub_children; // what is on each of screen_hubs now
+    bool had_parts = false;
+    for (size_t i = 0; i < hubs.size(); i++) {
+        const Node& h = hubs[i];
         bool lcd = false, ring = false;
         for (const Node& p : parts)
             if (Same(p.parent, h.id))
@@ -271,13 +329,31 @@ Look Find(bool explain)
             note(L"not the screen's hub: " + h.id + L" (" + state_word(h) + L"): no LCD or ring of the Universal Screen was ever on it");
             continue;
         }
+        had_parts = true;
+        if (h.present) {
+            if (!Children(h.inst, on_hub[i])) {
+                note(L"not the screen's hub now: " + h.id + L" (" + state_word(h) + L"): what is on its ports could not be read");
+                continue;
+            }
+            const Child* other = nullptr;
+            for (const Child& c : on_hub[i])
+                if (!IsScreenPart(c.id) && !IsUnknownDevice(c.id))
+                    other = &c;
+            if (other) {
+                note(L"not the screen's hub now: " + h.id + L" (" + state_word(h) + L"): " + other->id + L" is on its port "
+                     + std::to_wstring(other->address) + L", which is not a part of the Universal Screen");
+                continue;
+            }
+        }
         note(L"the screen's hub: " + h.id + L" (" + state_word(h) + L", port " + std::to_wstring(h.address) + L" of " + h.parent
              + L"; " + (lcd && ring ? L"its LCD and ring" : lcd ? L"its LCD" : L"its ring") + L" were on it)");
         screen_hubs.push_back(&h);
+        hub_children.push_back(&on_hub[i]);
         look.screen_seen = true;
     }
     if (screen_hubs.empty()) {
-        note(L"no hub of a Universal Screen was ever on this PC: nothing to reset");
+        note(had_parts ? L"no hub of the Universal Screen can be told apart now: nothing to reset"
+                       : L"no hub of a Universal Screen was ever on this PC: nothing to reset");
         return look;
     }
 
@@ -342,7 +418,8 @@ Look Find(bool explain)
     }
 
     // B: the screen's hub runs, its LCD is gone from it (or failed): the LCD's port on that hub
-    for (const Node* h : screen_hubs) {
+    for (size_t i = 0; i < screen_hubs.size(); i++) {
+        const Node* h = screen_hubs[i];
         if (!h->running)
             continue;
         const Node* lcd = nullptr;
@@ -352,6 +429,18 @@ Look Find(bool explain)
                 lcd = &p; // the one that was there last
         if (!lcd) {
             note(L"the screen's hub " + h->id + L" runs; no LCD is known on it");
+            continue;
+        }
+        /* What is on the LCD's port now: nothing, or a device Windows could not set up, is a
+         * dropped LCD. Anything else (the LCD being set up, or in a firmware updater under other
+         * ids) is left alone. */
+        const Child* on_port = nullptr;
+        for (const Child& c : *hub_children[i])
+            if (c.address == lcd->address)
+                on_port = &c;
+        if (on_port && !on_port->failed) {
+            note(L"case B: the screen's LCD is not running, but " + on_port->id + L" is on its port " + std::to_wstring(lcd->address)
+                 + L" of " + h->id + L": left alone");
             continue;
         }
         if (HubInterface(h->id).empty()) {
