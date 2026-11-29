@@ -78,11 +78,11 @@ struct StatsOptions
     static std::vector<StatsTile> DecodeTiles(const std::wstring& text);
 };
 
-/// Two looks of the stats page still to be chosen between. Once chosen, the other path goes.
-struct StatsLookChoice
+/// Looks of the stats page still being tried, reachable only from --render-stats (--net-look).
+/// Once the owner has chosen, the others go with this.
+struct StatsLookTrial
 {
-    bool coloured_marks = false; ///< the fan and drop marks in colours of their own, not grey
-    bool each_gpu_fan = true;    ///< one value per graphics card fan, not only the fastest
+    enum class NetLook { Asked, Lean, Columns } net = NetLook::Asked;
 };
 
 struct Settings
@@ -110,7 +110,7 @@ public:
 
     /// Renders one stats page (as sent to the panel) to a JPEG file: for looking at the design
     /// without a panel. Network history is made up, so the graph has something to show.
-    static bool RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options = {}, StatsLookChoice look = {});
+    static bool RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options = {}, StatsLookTrial trial = {});
 
 private:
     struct Impl;

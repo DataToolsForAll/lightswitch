@@ -1887,7 +1887,7 @@ struct Panel::Impl
     std::vector<float> cpu_hist, gpu_hist, ram_hist;
     uint64_t hist_tick = 0;
     bool demo_history = false;      // rendering to a file: a made-up minute that ends at the real reading
-    StatsLookChoice choice;         // the two looks still to be chosen between (a file render may set them)
+    StatsLookTrial trial;           // looks still being tried (a file render may set them)
     bool graphics_logged = false;
     std::wstring dump_path;
     Com<IDWriteTextFormat> fmt_time, fmt_date, fmt_label, fmt_value, fmt_caption, fmt_line, fmt_small, fmt_label_left, fmt_name_right, fmt_tiny_right;
@@ -2328,11 +2328,6 @@ struct Panel::Impl
             cpu_pump_pct = hardware ? memory_sensors.PumpPercent(external.CpuPumpPercent()) : external.CpuPumpPercent(),
             gpu_fan_pct = gpu.fan_percent >= 0 ? gpu.fan_percent
                 : afterburner.GpuFanPercent() >= 0 ? afterburner.GpuFanPercent() : external.GpuFanPercent();
-        // Each of the card's fan controllers, in the card's order, as its driver lists them (those
-        // with a reading); from a source with one value for the card, that one alone
-        std::vector<int> gpu_fan_pcts = gpu.fan_percents;
-        if (gpu_fan_pcts.empty() && gpu_fan_pct >= 0)
-            gpu_fan_pcts.push_back(gpu_fan_pct);
         // The case fans (the mainboard's other headers), from the sensor helper only; -1: none
         int case_fan_pct = hardware ? memory_sensors.CaseFanPercent() : -1;
         int case_fan_rpm = hardware ? memory_sensors.CaseFanRpm() : -1;
@@ -2466,6 +2461,9 @@ struct Panel::Impl
         net_scale = net_peak > net_scale ? net_peak : std::max(net_peak, net_scale * 0.97f);
         std::wstring net_down_total = NetMeter::Bytes(net.today_in), net_up_total = NetMeter::Bytes(net.today_out);
 
+        // The network tile's looks being tried: in the lean ones each direction's arrow stands
+        // once, at the head of its column (the unit line inside its ring)
+        const bool net_arrows = trial.net == StatsLookTrial::NetLook::Asked;
         using Cell = std::pair<std::wstring, std::wstring>; // value, caption
         struct Tile
         {
@@ -2485,7 +2483,6 @@ struct Panel::Impl
             const std::vector<float>* history = nullptr; // the last minute of load
             int fan_pct = -1, pump_pct = -1; // the fans' and the pump's share of full speed, -1 none
             int cached = -1;                // percent of the bar, after its fill and paler (memory that only holds a cache)
-            std::vector<int> fan_pcts;      // the graphics card: each fan controller's share in the card's order (those with a reading)
             int case_fan_pct = -1, case_fan = -1; // the memory tile: the case fans' share and turns a minute, -1 none
         };
         std::vector<int> thread_bars;
@@ -2519,12 +2516,11 @@ struct Panel::Impl
             { L"RAM", ram_name, {}, { { mts(ram_clock), L"Speed" } }, ram_pct, ram_usage, D2D1::ColorF(0.33f, 0.64f, 1.0f), false, {},
               ram_pct, ram_temp, 45.f, 52.f, 62.f, -1, &ram_hist },
             { L"NET", net_name, { { NetMeter::Rate(net.down_bps), L"↓" }, { NetMeter::Rate(net.up_bps), L"↑" } },
-              { { NetMeter::Rate(peak_down), L"Peak ↓" }, { NetMeter::Rate(peak_up), L"Peak ↑" } },
+              { { NetMeter::Rate(peak_down), net_arrows ? L"Peak ↓" : L"Peak" }, { NetMeter::Rate(peak_up), net_arrows ? L"Peak ↑" : L"Peak" } },
               -1, L"Today\t↓ " + net_down_total + L"   ↑ " + net_up_total, D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
         };
         tiles[0].fan_pct = cpu_fan_pct, tiles[0].pump_pct = cpu_pump_pct;
-        tiles[1].fan_pct = gpu_fan_pct;
-        tiles[1].fan_pcts = gpu_fan_pcts;
+        tiles[1].fan_pct = gpu_fan_pct; // (the busiest of the card's fan controllers)
         tiles[2].case_fan_pct = case_fan_pct, tiles[2].case_fan = case_fan_rpm;
         tiles[2].cached = ram_cached_pct;
         // One accent colour for every tile, if chosen. A very dark one is lifted so the numbers
@@ -2612,11 +2608,16 @@ struct Panel::Impl
             // A value's unit over its word ("GHz" over "Avg"), small, after the number; the
             // qualifier then only keeps the place for the wider of the two
             std::wstring stack_top, stack_bottom;
-            // A drawn mark: a fan or a drop (the pump)
-            enum Mark { MarkFan, MarkDrop };
+            // A drawn mark: a fan, a drop (the pump) or a case fan
+            enum Mark { MarkFan, MarkDrop, MarkCase };
             // A network ring's number carries its direction's arrow and its unit (Kb/s, Mb/s)
             std::wstring ring_arrow, ring_unit;
             bool fit_only = false;          // only sets its kind's size; drawn elsewhere
+            float ink_cx = -1;              // >= 0: its ink centred on this x instead of its place's middle
+            // A grey unit over a grey word ("Mb/s" over "Peak") centred on `mid_x`, its pair
+            // centred on this item's digits' height: the network's peaks as two columns
+            std::wstring mid_top, mid_bottom;
+            float mid_x = 0;
         };
         std::vector<Item> items;
         auto add = [&](Kind k, const std::wstring& text, D2D1_RECT_F r, D2D1_COLOR_F c, const std::wstring& qualifier = L"",
@@ -2628,14 +2629,14 @@ struct Panel::Impl
         };
         /* The lines in the rings' openings, laid out once the page's small size is known. Each
          * piece is a text or a drawn mark. How a line stands under its ring:
-         * - Centred: the whole line's ink centred on the ring's centre line (a word, the network's
-         *   arrow, number and unit).
+         * - Centred: the whole line's ink centred on the ring's centre line (a word), or on the
+         *   rings' midpoint (the network's one "MB/s" between its two rates).
          * - Digits: one value; its digits centred on the centre line, its "%" hanging to their
-         *   right and its mark (and anything before it) to their left.
-         * - Pair: two values, each centred under the ring's end on its side; their marks between
-         *   them, evenly spaced.
-         * - Triple: three values, the middle one centred as one value is, the outer two as far
-         *   out as their marks need; a mark centred in each space between.
+         *   right and its mark (and anything before it) to their left, anything after it to its
+         *   right (`anchor`: which piece is the value; the last unless set).
+         * - Pair: two values with a small dot between them on the centre line, each side laid
+         *   outward from the dot (a space a little wider than a mark's, the value, the mark), so
+         *   the marks stand on the outside.
          * A value wider than the usual two digits ("100%") is drawn narrower to their width, as
          * the rings' numbers are, so the line keeps its place; every mark has the same space
          * beside it. */
@@ -2646,8 +2647,8 @@ struct Panel::Impl
             D2D1_COLOR_F color;
             bool value = false;             // a reading: kept to the width of two digits
         };
-        enum class LineForm { Centred, Digits, Pair, Triple };
-        struct Opening { LineForm form; float cx, wy, R; std::vector<Piece> pieces; };
+        enum class LineForm { Centred, Digits, Pair };
+        struct Opening { LineForm form; float cx, wy, R; std::vector<Piece> pieces; float lo = 0, hi = 0; int anchor = -1; }; // lo, hi: how far it may reach
         std::vector<Opening> openings;
 
         // How wide a label of the lines under the bars is at their largest size (it keeps that room)
@@ -2679,19 +2680,59 @@ struct Panel::Impl
             sink->Close();
             rt->DrawGeometry(path.p, with, width, round_ends.p);
         };
-        // A fan (three blades about a hub) or a drop (a point at the top, round below) about `c`,
-        // `rad` from its middle to its ends. Drawn, not taken from a font, so they look the same
-        // on every PC.
+        // A fan (three blades about a hub), a drop (a point at the top, round below) or a case fan
+        // (the fan in its frame) about `c`, `rad` from its middle to its ends. Drawn, not taken
+        // from a font, so they look the same on every PC.
+        auto rotor = [&](D2D1_POINT_2F c, float rad, ID2D1Brush* with) {
+            D2D1_MATRIX_3X2_F was;
+            rt->GetTransform(&was);
+            for (int b = 0; b < 3; b++) {
+                rt->SetTransform(D2D1::Matrix3x2F::Rotation(15.f + 120.f * b, c) * was);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(c.x + rad * 0.12f, c.y - rad * 0.52f), rad * 0.3f, rad * 0.5f), with);
+            }
+            rt->SetTransform(was);
+            rt->FillEllipse(D2D1::Ellipse(c, rad * 0.2f, rad * 0.2f), with);
+        };
+        // Where the rotor's ink reaches from its centre, for a radius of 1 (the blades lean, so it
+        // is off centre): the three blades' outlines as `rotor` sets them
+        struct Extent { float left, right, top, bottom; };
+        const Extent rotor_ink = [] {
+            Extent e { 0, 0, 0, 0 };
+            for (int b = 0; b < 3; b++) {
+                float a = (15.f + 120.f * b) * 3.14159265f / 180.f;
+                for (int k = 0; k < 72; k++) {
+                    float u = k * 3.14159265f / 36.f, x = 0.12f + 0.3f * std::cos(u), y = -0.52f + 0.5f * std::sin(u);
+                    float rx = x * std::cos(a) - y * std::sin(a), ry = x * std::sin(a) + y * std::cos(a);
+                    e.left = std::min(e.left, rx), e.right = std::max(e.right, rx), e.top = std::min(e.top, ry), e.bottom = std::max(e.bottom, ry);
+                }
+            }
+            return e;
+        }();
+        /* The case fans' mark, beside the bare rotor of the CPU and graphics card tiles: the same
+         * rotor in a square frame with gently rounded corners, as a case fan looks face-on. The
+         * frame 20 px on the usual page (of the marks' radius, so it scales with the small size),
+         * its outline 2 px on whole pixels; the rotor as large as fits with about 1.5 px clear of
+         * the outline, its ink centred in the frame. (Screw holes in the frame's corners were
+         * tried: at this size they merge into them.) */
+        struct CaseMarkShape { float w, line, corner, rotor; };
+        auto case_mark_shape = [&](float rad) -> CaseMarkShape {
+            float w = std::round(rad * 2.08f), line = std::max(1.f, std::round(rad * 0.2f));
+            float room = w - 2 * line - 2 * rad * 0.156f;
+            return { w, line, w * 0.175f, room / std::max(rotor_ink.right - rotor_ink.left, rotor_ink.bottom - rotor_ink.top) };
+        };
         auto draw_mark = [&](Item::Mark mark, D2D1_POINT_2F c, float rad, ID2D1Brush* with) {
             if (mark == Item::MarkFan) {
-                D2D1_MATRIX_3X2_F was;
-                rt->GetTransform(&was);
-                for (int b = 0; b < 3; b++) {
-                    rt->SetTransform(D2D1::Matrix3x2F::Rotation(15.f + 120.f * b, c) * was);
-                    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(c.x + rad * 0.12f, c.y - rad * 0.52f), rad * 0.3f, rad * 0.5f), with);
-                }
-                rt->SetTransform(was);
-                rt->FillEllipse(D2D1::Ellipse(c, rad * 0.2f, rad * 0.2f), with);
+                rotor(c, rad, with);
+                return;
+            }
+            if (mark == Item::MarkCase) {
+                CaseMarkShape k = case_mark_shape(rad);
+                // (the outline on whole pixels, so the frame's sides are crisp)
+                c = D2D1::Point2F(std::round(c.x - k.w / 2) + k.w / 2, std::round(c.y - k.w / 2) + k.w / 2);
+                float in = k.line / 2;
+                D2D1_ROUNDED_RECT box = { D2D1::RectF(c.x - k.w / 2 + in, c.y - k.w / 2 + in, c.x + k.w / 2 - in, c.y + k.w / 2 - in), k.corner, k.corner };
+                rt->DrawRoundedRectangle(box, with, k.line);
+                rotor(D2D1::Point2F(c.x - k.rotor * (rotor_ink.left + rotor_ink.right) / 2, c.y - k.rotor * (rotor_ink.top + rotor_ink.bottom) / 2), k.rotor, with);
                 return;
             }
             Com<ID2D1PathGeometry> drop;
@@ -2821,11 +2862,7 @@ struct Panel::Impl
             add(KindDate, date_text, D2D1::RectF(clock_rect.left, clock_rect.top + h * 0.65f, clock_rect.right, clock_rect.top + h * 0.81f), col_dim);
         }
 
-        const float kPairOut = 0.66f;   // two values in a ring's opening: how far from its middle each stands, in radii
-        // The marks: grey, or each kind in a calm colour of its own that no other part of the page
-        // uses: the fan a soft rose, the drop (the pump) the aqua of water
-        const D2D1_COLOR_F fan_col = choice.coloured_marks ? D2D1::ColorF(0.90f, 0.64f, 0.73f) : col_dim_large;
-        const D2D1_COLOR_F drop_col = choice.coloured_marks ? D2D1::ColorF(0.36f, 0.79f, 0.76f) : col_dim_large;
+        const D2D1_COLOR_F mark_col = col_dim_large; // the drawn marks: the grey of the openings' words
         const float kGraphTop = 0.895f; // where the load graph's strip begins, in parts of the tile's height
         // The rows between the rings and that strip, in parts of the tile's height. Set by
         // measuring the page: the values row (its unit-over-word stacks, which are taller than
@@ -2933,6 +2970,7 @@ struct Panel::Impl
                     }
                 }
             };
+            float ring_cx[2] = {}; // the rings' centre lines
             // Load and temperature as gauges: a ring open at the bottom, the number inside it and
             // its word in the opening. Where the fan that cools the part is known, its speed
             // stands there in place of "Temp" (the degree sign says what the number is).
@@ -2950,6 +2988,7 @@ struct Panel::Impl
                 for (int g = 0; g < 2; g++) {
                     bool temperature = g == 1;
                     float cx = (lx + rx) / 2 + apart * (float(g) - 0.5f);
+                    ring_cx[g] = cx;
                     float nw = d * 0.625f, nh = d * 0.605f, ny = cy - R * 0.08f;
                     D2D1_RECT_F number = D2D1::RectF(cx - nw / 2, ny - nh / 2, cx + nw / 2, ny + nh / 2);
                     // The openings' line, just under the ring's ends (see Opening). A word there
@@ -2957,7 +2996,9 @@ struct Panel::Impl
                     float wy = cy + R * 0.92f, wh = R * 0.5f;
                     if (Item* fit = add(KindFan, L"Load", D2D1::RectF(cx - d * 0.31f, wy - wh / 2, cx + d * 0.31f, wy + wh / 2), col_dim_large))
                         fit->fit_only = true;
-                    Opening line { LineForm::Centred, cx, wy, R, {} };
+                    // (a line may reach the tile's middle on one side and, on the other, as far
+                    // as the values row does)
+                    Opening line { LineForm::Centred, cx, wy, R, {}, g ? (lx + rx) / 2 + 6.f : lx - 12.f, g ? rx + 12.f : (lx + rx) / 2 - 6.f };
                     auto value_piece = [&](const std::wstring& text, D2D1_COLOR_F c) { return Piece { text, Item::MarkFan, text == L"--" ? col_dim : c, true }; };
                     auto mark_piece = [](Item::Mark m, D2D1_COLOR_F c) { return Piece { L"", m, c, false }; };
                     if (t.graph) {
@@ -2983,8 +3024,19 @@ struct Panel::Impl
                             it->ring_arrow = arrow;
                             it->ring_unit = unit;
                         }
-                        line.pieces.push_back({ arrow + L" " + NetMeter::RateBytes(bps), Item::MarkFan, color, false });
+                        // Its MB/s in the opening, the digits on the ring's centre line; the unit
+                        // once, between the rings. In the asked look each arrow stands on the
+                        // outside, as the CPU's marks do: "[down] 0.05  MB/s  0.47 [up]".
+                        std::wstring mbs = NetMeter::RateBytes(bps);
+                        mbs = mbs.substr(0, mbs.find(L' '));
+                        line.form = LineForm::Digits;
+                        line.pieces.push_back({ mbs, Item::MarkFan, color, false });
+                        if (net_arrows)
+                            line.pieces.insert(g ? line.pieces.end() : line.pieces.begin(), { arrow, Item::MarkFan, color, false });
+                        line.anchor = g && net_arrows ? 0 : -1;
                         openings.push_back(line);
+                        if (g == 1)
+                            openings.push_back({ LineForm::Centred, (lx + rx) / 2, wy, R, { { L"MB/s", Item::MarkFan, col_dim_large, false } }, lx, rx });
                         continue;
                     }
                     int reading = temperature ? t.temp : t.load;
@@ -3006,32 +3058,23 @@ struct Panel::Impl
                     /* Under the temperature, in the tile's colour, each with its drawn mark: the
                      * fans and the pump that cool the part (their share of full speed, or where
                      * only that is known a fan's turns a minute, the number alone: the mark says
-                     * what it is). The CPU: its fans, then its pump. The graphics card: each of
-                     * its fans, or the fastest. The memory: the case fans. */
+                     * what it is). The CPU: its fans, then its pump. The graphics card: its
+                     * busiest fan. The memory: the case fans. */
                     auto pct = [](int share, int rpm) { return share >= 0 ? std::to_wstring(share) + L"%" : rpm >= 0 ? std::to_wstring(rpm) : L""; };
                     if (temperature) {
                         std::wstring fan = pct(t.fan_pct, t.fan), pump = pct(t.pump_pct, -1);
-                        if (&t == &tiles[1] && choice.each_gpu_fan && t.fan_pcts.size() >= 2 && t.fan_pcts.size() <= 3) {
-                            // Each fan, in the card's order, a fan's mark between each two
-                            line.form = t.fan_pcts.size() == 3 ? LineForm::Triple : LineForm::Pair;
-                            for (size_t k = 0; k < t.fan_pcts.size(); k++) {
-                                if (k)
-                                    line.pieces.push_back(mark_piece(Item::MarkFan, fan_col));
-                                std::wstring v = t.fan_pcts[k] < 0 ? L"--" : std::to_wstring(t.fan_pcts[k]);
-                                line.pieces.push_back(value_piece(v, t.color));
-                            }
-                        } else if (!fan.empty() && !pump.empty()) {
+                        if (!fan.empty() && !pump.empty()) {
                             line.form = LineForm::Pair;
-                            line.pieces = { value_piece(fan, t.color), mark_piece(Item::MarkFan, fan_col), mark_piece(Item::MarkDrop, drop_col),
-                                            value_piece(pump, t.color) };
+                            line.pieces = { mark_piece(Item::MarkFan, mark_col), value_piece(fan, t.color), value_piece(pump, t.color),
+                                            mark_piece(Item::MarkDrop, mark_col) };
                         } else if (!fan.empty() || !pump.empty()) {
                             line.form = LineForm::Digits;
-                            line.pieces = { mark_piece(fan.empty() ? Item::MarkDrop : Item::MarkFan, fan.empty() ? drop_col : fan_col),
-                                            value_piece(fan.empty() ? pump : fan, t.color) };
+                            line.pieces = { mark_piece(fan.empty() ? Item::MarkDrop : Item::MarkFan, mark_col), value_piece(fan.empty() ? pump : fan, t.color) };
                         } else if (std::wstring cases = pct(t.case_fan_pct, t.case_fan); !cases.empty()) {
-                            // The case fans: the grey word "Case", a fan, the value, centred as one
-                            line.pieces = { { L"Case", Item::MarkFan, col_dim_large, false }, mark_piece(Item::MarkFan, fan_col),
-                                            value_piece(cases, t.color) };
+                            // The case fans: their own mark (a fan in its frame), the value's digits
+                            // on the centre line
+                            line.form = LineForm::Digits;
+                            line.pieces = { mark_piece(Item::MarkCase, mark_col), value_piece(cases, t.color) };
                         }
                     }
                     if (line.pieces.empty())
@@ -3043,7 +3086,26 @@ struct Panel::Impl
             // Clocks (the network's peaks of the last minute), centred between the rings and the
             // bar
             const D2D1_COLOR_F rate_colors[2] = { down_color, t.color };
-            row(t.row2, kRowTop, kRowBottom, t.graph ? rate_colors : nullptr);
+            if (t.graph && trial.net == StatsLookTrial::NetLook::Columns) {
+                // The peaks as the openings' row is laid out: each number on its ring's centre
+                // line, one grey "Mb/s" over "Peak" between them. Both in the larger peak's unit.
+                std::wstring unit = NetMeter::Rate(std::max(peak_down, peak_up));
+                unit = unit.substr(unit.find(L' ') + 1);
+                double per = unit == L"Gb/s" ? 1e9 : unit == L"Mb/s" ? 1e6 : 1e3;
+                for (int g = 0; g < 2; g++) {
+                    double v = (g ? peak_up : peak_down) / per;
+                    wchar_t b[32];
+                    swprintf(b, 32, per == 1e9 ? L"%.2f" : v >= 9.95 || per == 1e3 ? L"%.0f" : v >= 0.995 ? L"%.1f" : L"%.2f", v);
+                    float half = (rx - lx) / 4;
+                    if (Item* it = add(KindClock, b, D2D1::RectF(ring_cx[g] - half, y0 + th * kRowTop, ring_cx[g] + half, y0 + th * kRowBottom), rate_colors[g])) {
+                        it->ink_cx = ring_cx[g];
+                        if (g == 0)
+                            it->mid_top = unit, it->mid_bottom = L"Peak", it->mid_x = (lx + rx) / 2;
+                    }
+                }
+            } else {
+                row(t.row2, kRowTop, kRowBottom, t.graph ? rate_colors : nullptr);
+            }
             // Usage: one bar per thread for the CPU, otherwise a single bar; text beneath
             // The usage band is the same for every tile: the CPU fills it with one bar per thread,
             // the others with a single bar of the same height
@@ -3157,21 +3219,12 @@ struct Panel::Impl
         /* A drawn mark in text of size `em`: its radius, how wide its ink is and how far the ink's
          * middle is right of the mark's centre (the fan's blades lean, so its ink is off centre) */
         struct MarkBox { float rad, ink, off; };
-        auto mark_box = [](Item::Mark mark, float em) -> MarkBox {
+        auto mark_box = [&](Item::Mark mark, float em) -> MarkBox {
             float rad = em * 0.40f;
-            if (mark == Item::MarkFan) {
-                // the three blades' outlines, as draw_mark sets them, for a radius of 1
-                float lo = 0, hi = 0;
-                for (int b = 0; b < 3; b++) {
-                    float a = (15.f + 120.f * b) * 3.14159265f / 180.f;
-                    for (int k = 0; k < 72; k++) {
-                        float u = k * 3.14159265f / 36.f, x = 0.12f + 0.3f * std::cos(u), y = -0.52f + 0.5f * std::sin(u);
-                        float rx = x * std::cos(a) - y * std::sin(a);
-                        lo = std::min(lo, rx), hi = std::max(hi, rx);
-                    }
-                }
-                return { rad, rad * (hi - lo), rad * (hi + lo) / 2 };
-            }
+            if (mark == Item::MarkFan)
+                return { rad, rad * (rotor_ink.right - rotor_ink.left), rad * (rotor_ink.left + rotor_ink.right) / 2 };
+            if (mark == Item::MarkCase)
+                return { rad, case_mark_shape(rad).w, 0.f };
             return { rad, rad * 1.24f, 0.f }; // the drop: round below
         };
         auto layout_for = [&](const Item& it, float size, float maxw, float maxh, Com<IDWriteTextLayout>& layout) -> bool {
@@ -3314,7 +3367,7 @@ struct Panel::Impl
         struct Ink
         {
             Com<IDWriteTextLayout> layout;
-            float left = 0, right = 0, base = 0;
+            float left = 0, right = 0, base = 0, top = 0; // top: where its ink begins, from the baseline (up is -)
             float width() const { return right - left; }
         };
         Com<IDWriteTextFormat> small_format;
@@ -3341,7 +3394,7 @@ struct Panel::Impl
             out.layout->SetMaxWidth(w);
             out.layout->GetOverhangMetrics(&om);
             out.layout->GetLineMetrics(&lm, 1, &n);
-            out.left = -om.left, out.right = w + om.right, out.base = lm.baseline;
+            out.left = -om.left, out.right = w + om.right, out.base = lm.baseline, out.top = -om.top - lm.baseline;
             return out;
         };
         // Draws `t` with its ink starting at `x`, on the baseline `base`, `squeeze` times as wide
@@ -3362,7 +3415,9 @@ struct Panel::Impl
             // A reading wider than its place at the steady size: the same height, drawn narrower
             float place_w = it.rect.right - it.rect.left, squeeze = 1.f, need_w = 0, need_h = 0;
             D2D1_RECT_F place = it.rect;
-            // A network ring's number: its arrow and unit as a small line centred under it
+            // A network ring's number: on the line of the other rings' numbers, its arrow and
+            // unit as a small line centred under it, 10 px of air between their ink on the usual
+            // page
             Ink ring_line;
             if (!it.ring_unit.empty())
                 ring_line = ink(it.ring_arrow + L"\u2009" + it.ring_unit, unit_format.p);
@@ -3389,6 +3444,12 @@ struct Panel::Impl
             for (const Span& s : it.spans)
                 colour_range(s.start, s.length, s.color);
             D2D1_POINT_2F at = D2D1::Point2F(place.left, place.top);
+            if (it.ink_cx >= 0 && squeeze == 1.f) {
+                // (its ink, not its advance, on the given line)
+                DWRITE_OVERHANG_METRICS om {};
+                layout->GetOverhangMetrics(&om);
+                at.x += it.ink_cx - (place.left - om.left + place.right + om.right) / 2;
+            }
             brush->SetColor(it.color);
             D2D1_MATRIX_3X2_F before;
             rt->GetTransform(&before);
@@ -3432,9 +3493,17 @@ struct Panel::Impl
             }
             if (squeeze < 1.f)
                 rt->SetTransform(before);
-            // (close under the digits, centred under the number)
+            // (centred under the number; from the baseline, where the digits' ink ends, 11/24 of the
+            // small size to the unit's ink: 10 clear rows on the usual page, the soft edges taken)
             if (ring_line.layout)
-                draw_ink(ring_line, (place.left + place.right) / 2 - ring_line.width() / 2, baseline + unit_px * (0.2f + sign_cap), it.color);
+                draw_ink(ring_line, (place.left + place.right) / 2 - ring_line.width() / 2, baseline + small_px * 11.f / 24.f - ring_line.top, it.color);
+            if (!it.mid_top.empty()) {
+                // (as a value's unit-over-word stack, both lines grey, centred by their ink)
+                float small = small_px, gap = small * 0.2f, middle = baseline - sizes[it.kind] * digit_cap / 2;
+                Ink top = ink(it.mid_top), bottom = ink(it.mid_bottom);
+                draw_ink(top, it.mid_x - top.width() / 2, middle - gap / 2, col_dim_large);
+                draw_ink(bottom, it.mid_x - bottom.width() / 2, middle + gap / 2 + small * sign_cap, col_dim_large);
+            }
             if (squeeze < 1.f)
                 rt->SetTransform(D2D1::Matrix3x2F::Scale(squeeze, 1.f, D2D1::Point2F(place.left, 0)) * before);
             if (raised_sign) {
@@ -3467,6 +3536,7 @@ struct Panel::Impl
         // the same space beside every mark in every line (about 8 px on the usual page)
         for (const Opening& o : openings) {
             const float s = small_px, gap = s * 0.35f, base = o.wy + s * sign_cap / 2;
+            const float dot_r = s / 12.f, dot_gap = s * 0.45f; // a pair's dot (4 px across on the usual page) and the space beside it
             struct Laid
             {
                 Ink text;
@@ -3513,46 +3583,35 @@ struct Panel::Impl
                     total += l.slot + gap;
                 place_after(0, o.cx - total / 2);
             } else if (o.form == LineForm::Digits) {
-                // The value's digits on the centre line; what is before it to its left
-                Laid& v = laid.back();
+                // The value's digits on the centre line; what is before it to its left, what is
+                // after it to its right
+                size_t a = o.anchor < 0 ? laid.size() - 1 : std::min(size_t(o.anchor), laid.size() - 1);
+                Laid& v = laid[a];
                 float ink_left = o.cx - v.digits_mid;
                 v.x = ink_left - (v.slot - v.w) / 2;
                 float x = ink_left - gap;
-                for (size_t k = laid.size() - 1; k-- > 0;)
+                for (size_t k = a; k-- > 0;)
                     x -= laid[k].slot, laid[k].x = x, x -= gap;
-            } else {
-                // Pair and Triple: the outer values as far out as the ring's ends (a pair) or as
-                // their marks need; the marks evenly between
-                bool triple = o.form == LineForm::Triple && laid.size() == 5;
-                Laid &first = laid.front(), &last = laid.back();
-                float inner_marks = 0;
-                size_t marks_from = 1, marks_to = laid.size() - 1;
-                if (triple) {
-                    Laid& mid = laid[2];
-                    mid.x = o.cx - mid.slot / 2;
-                    float out = mid.slot / 2 + std::max(laid[1].slot, laid[3].slot) + 2 * gap;
-                    first.x = o.cx - out - first.slot;
-                    last.x = o.cx + out;
-                    // each mark centred in its space
-                    laid[1].x = (first.x + first.slot + mid.x) / 2 - laid[1].slot / 2;
-                    laid[3].x = (mid.x + mid.slot + last.x) / 2 - laid[3].slot / 2;
-                } else {
-                    for (size_t k = marks_from; k < marks_to; k++)
-                        inner_marks += laid[k].slot;
-                    size_t n = marks_to - marks_from;
-                    float out = std::max(o.R * kPairOut, (inner_marks + (n + 1) * gap + first.slot / 2 + last.slot / 2) / 2);
-                    first.x = o.cx - out - first.slot / 2;
-                    last.x = o.cx + out - last.slot / 2;
-                    float from = first.x + first.slot, space = (last.x - from - inner_marks) / float(n + 1);
-                    for (size_t k = marks_from; k < marks_to; k++)
-                        from += space, laid[k].x = from, from += laid[k].slot;
-                }
+                place_after(a + 1, v.x + v.slot + gap);
+            } else if (laid.size() == 4) {
+                // Pair: the dot on the centre line; each side outward from it: the dot's space (a
+                // little wider than a mark's, so the two values read as two), the value, a
+                // mark's space, the mark. A side that would pass its bounds closes all the spaces
+                // up evenly.
+                float need_l = dot_r + laid[1].slot + laid[0].slot, need_r = dot_r + laid[2].slot + laid[3].slot;
+                float c = std::round(o.cx); // (the dot's centre, see below)
+                float f = std::min({ 1.f, (c - o.lo - need_l) / (dot_gap + gap), (o.hi - c - need_r) / (dot_gap + gap) });
+                f = std::max(f, 0.5f);
+                laid[1].x = c - dot_r - dot_gap * f - laid[1].slot;
+                laid[0].x = laid[1].x - gap * f - laid[0].slot;
+                laid[2].x = c + dot_r + dot_gap * f;
+                laid[3].x = laid[2].x + laid[2].slot + gap * f;
             }
             // A line wider than the ring is drawn narrower about the centre line
             float reach = 0;
             for (const Laid& l : laid)
                 reach = std::max({ reach, o.cx - l.x, l.x + l.slot - o.cx });
-            float narrow = std::min(1.f, (o.R + 2.f) / std::max(reach, 1.f));
+            float narrow = o.form == LineForm::Pair ? 1.f : std::min(1.f, (o.R + 2.f) / std::max(reach, 1.f));
             D2D1_MATRIX_3X2_F was;
             rt->GetTransform(&was);
             if (narrow < 1.f)
@@ -3566,6 +3625,12 @@ struct Panel::Impl
                 } else {
                     draw_ink(l.text, l.x + (l.slot - l.w) / 2, base, p.color, l.squeeze);
                 }
+            }
+            if (o.form == LineForm::Pair && laid.size() == 4) {
+                // (round, in the marks' grey, at the middle of the digits' height; centred on a
+                // pixel corner, so a dot of 4 px fills a crisp 4 x 4 block)
+                brush->SetColor(mark_col);
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(std::round(o.cx), std::round(o.wy)), dot_r, dot_r), brush.p);
             }
             rt->SetTransform(was);
         }
@@ -3588,11 +3653,11 @@ struct Panel::Impl
 
 Panel::Panel(lianli::Manager& lcd) : impl(std::make_unique<Impl>(&lcd)) { }
 
-bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options, StatsLookChoice look)
+bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options, StatsLookTrial trial)
 {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Impl impl(nullptr, false);
-    impl.choice = look;
+    impl.trial = trial;
     if (!impl.gfx.Init())
         return false;
     impl.ram->Query(); // (no memory temperatures in a file render)

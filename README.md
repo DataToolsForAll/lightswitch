@@ -175,9 +175,8 @@ calm, turn amber when it is warm and red when it is hot. At the foot of each of 
 graph shows its load over the last minute (for memory, the share in use). Under a temperature stands the speed of the fans that cool the part, as a
 percentage of full speed with a small fan mark where the control value can be read, else in RPM,
 else the word "Temp": on the CPU tile the fans and the pump (marked with a drop), on the graphics
-card tile each fan control its driver lists when it lists two or three (several fans can share
-one), else the highest. The memory tile's ring shows the hottest module; under it stand the case
-fans, after the word "Case", on boards whose CPU fan and pump headers the sensor helper knows. Under each bar stands what the bar shows and its
+card tile the highest of the fan controls its driver lists (several fans can share one). The memory tile's ring shows the hottest module; under it stand the case
+fans, marked with a fan in its frame, on boards whose CPU fan and pump headers the sensor helper knows. Under each bar stands what the bar shows and its
 reading; the memory bar also shows, paler and fading towards free memory, the memory that only
 holds a cache and is free the moment a program asks for it. The row beneath the rings shows each value with its unit over
 its label beside it. The graphics card's fans come from its driver; the CPU's fan and pump and
@@ -190,7 +189,7 @@ The network tile is laid out the same way. Its rings show download and upload in
 second (Kb/s, Mb/s, Gb/s) on a logarithmic scale; a ring is full at the fastest speed this PC
 has reached in that direction, rounded up to the usual plan step (100 Mb/s, 300 Mb/s, 1 Gb/s
 and so on), so it learns your connection by itself. Under each ring stands the same rate in
-megabytes a second (MB/s), the unit downloads are usually counted in. Beneath them stand the
+megabytes a second, the unit downloads are usually counted in, with one "MB/s" between the two. Beneath them stand the
 last minute's peaks, then a bar of how today's
 traffic splits between download and upload, with the two totals under it, and at the foot a
 graph of the last minute's traffic in both directions. Today's totals are what Lightswitch could
