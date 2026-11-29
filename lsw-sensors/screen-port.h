@@ -54,6 +54,8 @@ CycleResult Cycle(const Target& target);
 class Watch
 {
 public:
+    /// The most resets in one outage, and in any 24 hours
+    static constexpr uint16_t max_resets = 27;
     /// Called every few seconds from the helper's loop
     void Tick(uint64_t now);
     const memsensors::PortBlock& Block() const { return block; }
@@ -65,6 +67,10 @@ private:
     uint64_t seen_since = 0;       ///< when the present kind of outage was first seen
     uint64_t first_cycle_at = 0;
     uint64_t nothing_since = 0;    ///< an outage with resets made, but nothing to reset since then
+    /// When the last 27 resets were made, whatever outage they were in (0: none): with the oldest
+    /// of them less than 24 hours ago, no reset is made. Only a new start of the helper clears it.
+    uint64_t made[max_resets] = {};
+    unsigned made_next = 0;        ///< the oldest of `made`, written over by the next reset
     bool gave_up = false;
     bool hub_was_running = false;
 

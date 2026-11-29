@@ -12,26 +12,31 @@
  * screen's own hub (USB\VID_1A86&PID_8091), a hub that has or had the screen's LCD
  * (USB\VID_1CBE&PID_A088) or LED ring (USB\VID_0416&PID_8050) on it and has nothing else on it now
  * (so the Lian Li wireless receiver's hub, same ids, never counts, even where it took the screen's
- * old place and id). A PC on which no such hub was ever seen has nothing to reset. The worst it can do: reset a port that has already failed, at
- * most 27 times in 24 hours.
+ * old place and id). A PC on which no such hub was ever seen has nothing to reset. The worst it
+ * can do: reset the port where the screen's hub or LCD was while nothing working is on it, at most
+ * 27 times in any 24 hours.
  *
  * The three cases (Find):
- *   A1  a device Windows could not set up (USB\VID_0000&PID_xxxx, with a problem code) on the very
+ *   A1  a device Windows could not set up (USB\VID_0000&PID_xxxx, code 10 or 43) on the very
  *       port where the screen's hub was: same parent hub, same port number, same instance suffix;
- *   A2  the screen's hub itself listed with a problem code: its port on its parent hub;
- *   B   the screen's hub runs, but its LCD is gone from it or listed with a problem, and nothing
+ *   A2  the screen's hub itself listed with problem code 10 or 43: its port on its parent hub;
+ *   B   the screen's hub runs, but its LCD is gone from it or listed with code 10 or 43, and nothing
  *       else is on the LCD's port: that port on the screen's hub (never the hub's own upstream
  *       port: in November 2026 resetting that looped and left the hub failed).
  * In A1 and A2 the parent hub must be running; every id is compared whole, ignoring case, as
- * Windows compares instance ids.
+ * Windows compares instance ids. A device disabled, without a driver or with any other problem
+ * code is left alone. With a Universal Screen on USB nothing is done (one screen is looked after),
+ * and only the LCD's drop counts in case B (a ring that fails while the LCD runs is not reset).
  *
  * When (Watch::Tick): a look every 30 s. A case A device must have been failed for 15 s
  * (Windows' own retries come first); case B's LCD gone for 60 s while its hub ran (the tray's
  * Reconnect takes it away for some seconds on purpose). Then a reset, and the next ones 1, 5 and
  * 15 minutes and 1, 2 ... 23 hours after the first, at most 24 hours from the outage's start;
- * then none until the screen's hub runs again or the helper starts again. None while Windows
- * re-enumerated the hub or its controller less than two minutes ago. The screen back on USB (its
- * hub running with its LCD) ends the outage. What it does goes into the block the tray reads
+ * then none until the screen's hub runs again or the helper starts again. Never more than 27 in
+ * any 24 hours, over all outages, while the helper runs. None while Windows re-enumerated the hub
+ * or its controller less than two minutes ago. The screen back on USB (its hub running with its
+ * LCD) ends the outage; a port with nothing on it for 15 minutes after a reset only quiets it, and
+ * if it fails again within the outage's 24 hours the schedule goes on. What it does goes into the block the tray reads
  * (MemorySensors.h); it writes no file and no log. */
 
 #include "screen-port.h"
@@ -547,7 +552,7 @@ constexpr uint64_t outage_limit = 24 * hour;
 constexpr uint64_t controller_quiet = 2 * minute;
 constexpr uint64_t nothing_limit = 15 * minute;
 /// When each reset is due, after the first: 1, 5 and 15 minutes, then every hour to 23 hours
-constexpr uint16_t max_cycles = 27;
+constexpr uint16_t max_cycles = Watch::max_resets;
 uint64_t DueAfterFirst(uint16_t index)
 {
     static const uint64_t first[4] = { 0, minute, 5 * minute, 15 * minute };
@@ -596,19 +601,29 @@ void Watch::Tick(uint64_t now)
     if (!look.target) {
         seen_kind = PortCase::None;
         seen_since = 0;
-        // Nothing on the screen's port. Right after a reset that is the port being set up again;
-        // an outage without resets, or with nothing to reset for a quarter of an hour, ends here.
-        if (block.since && block.cycles && block.state != uint8_t(PortState::None)) {
-            if (!nothing_since)
-                nothing_since = now;
-            if (now - nothing_since < nothing_limit)
-                return;
-        }
-        if (block.since)
+        if (block.state == uint8_t(PortState::None))
+            return; // no outage, or one that went quiet (below)
+        // An outage without resets ends here
+        if (!block.cycles) {
             EndOutage();
+            return;
+        }
+        /* Nothing on the screen's port after a reset: at first that is the port being set up
+         * again. After a quarter of an hour the tray hears no more of it, but the outage is kept
+         * with its count and schedule: if the port fails again within 24 hours of the outage's
+         * start, it goes on from there (only the screen back on USB starts the count afresh). */
+        if (!nothing_since)
+            nothing_since = now;
+        if (now - nothing_since >= nothing_limit) {
+            block.state = uint8_t(PortState::None);
+            block.next_at = 0;
+            nothing_since = 0;
+        }
         return;
     }
     nothing_since = 0;
+    if (block.since && now - block.since >= outage_limit && block.state == uint8_t(PortState::None))
+        EndOutage(); // one that went quiet more than a day ago: this is a new one
     if (!block.since) {
         block.since = now;
         block.cycles = 0;
@@ -616,6 +631,8 @@ void Watch::Tick(uint64_t now)
         block.error = block.status = 0;
         block.last_at = 0;
         block.state = uint8_t(PortState::Waiting);
+    } else if (block.state == uint8_t(PortState::None)) {
+        block.state = uint8_t(block.cycles ? PortState::Cycling : PortState::Waiting); // it went quiet; it goes on
     }
     if (look.target.kind != seen_kind) {
         seen_kind = look.target.kind;
@@ -646,11 +663,18 @@ void Watch::Tick(uint64_t now)
         next_look = std::min(next_look, due);
         return;
     }
+    // At most 27 resets in any 24 hours, whatever outage they belong to
+    if (made[made_next] && now - made[made_next] < outage_limit) {
+        block.next_at = made[made_next] + outage_limit;
+        return;
+    }
     if (RecentlyReset(look.target, controller_quiet)) {
         next_look = now + look_every; // Windows is setting that hub up again: not now
         return;
     }
     CycleResult r = Cycle(look.target);
+    made[made_next] = now;
+    made_next = (made_next + 1) % max_cycles;
     if (!block.cycles)
         first_cycle_at = now;
     block.cycles++;
