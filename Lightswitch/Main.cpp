@@ -176,8 +176,7 @@ std::optional<int> RenderFlyoutIfAsked(const CommandLine& args)
 /**
  * Design aid: --render-stats <file.jpg> draws one stats page (nothing is driven, no sensors).
  * Options after the file: --vertical, --tiles clock,cpu,gpu,ram,net, --fahrenheit,
- * --clock 12|24, --accent RRGGBB, and while they are tried --net-look asked|lean|columns. The
- * stored settings are not read.
+ * --clock 12|24, --accent RRGGBB. The stored settings are not read.
  */
 std::optional<int> RenderStatsIfAsked(const CommandLine& args)
 {
@@ -212,12 +211,7 @@ std::optional<int> RenderStatsIfAsked(const CommandLine& args)
     if (std::wstring accent = option(L"--accent"); accent.size() == 6)
         look.accent = uint32_t(wcstoul(accent.c_str(), nullptr, 16));
     auto turn = rest.find(L"--vertical") != std::wstring::npos ? screen::Rotation::Upright : screen::Rotation::Right;
-    // Looks still being tried: --net-look asked|lean|columns
-    using Trial = screen::StatsLookTrial;
-    Trial trial;
-    std::wstring net = option(L"--net-look");
-    trial.net = net == L"lean" ? Trial::NetLook::Lean : net == L"columns" ? Trial::NetLook::Columns : Trial::NetLook::Asked;
-    return screen::Panel::RenderToFile(file, turn, look, trial) ? 0 : 1;
+    return screen::Panel::RenderToFile(file, turn, look) ? 0 : 1;
 }
 
 /// Into the log: who started this process and with what token, and what the registry looks

@@ -128,10 +128,10 @@ The first public release.
   LibreHardwareMonitor / Open Hardware Monitor; the clocks, average and fastest core, from
   Windows' own counters; the graphics card's fan percentages from its driver; the case fans
   from the sensor helper only. The network tile has the same layout: rings for download and
-  upload in Kb/s, Mb/s or Gb/s on a logarithmic scale whose full mark is the fastest speed this
-  PC has reached, rounded up to the usual plan step, with the same rates in MB/s under them; the
-  last minute's peaks; a bar of today's download and upload with their totals; and the last
-  minute's traffic at the foot.
+  upload, each marked with its arrow, in Kb/s, Mb/s or Gb/s on a logarithmic scale whose full
+  mark is the fastest speed this PC has reached, rounded up to the usual plan step, with the
+  same rates in MB/s under them and one "MB/s" between them; the last minute's peaks; a bar of
+  today's download and upload with their totals; and the last minute's traffic at the foot.
   **Reconnect** restarts the screen's USB connection when
   its picture has frozen, as unplugging its cable does (Windows asks for administrator rights).
   When the whole screen is off USB, the log says once what Windows shows where it was.
