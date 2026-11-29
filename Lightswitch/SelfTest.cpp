@@ -453,6 +453,18 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     ok &= display_page(L"linked-hdr-on", DemoDisplays(State::On, State::On), State::On, true);
     ok &= display_page(L"linked-hdr-off", DemoDisplays(State::Off, State::Off), State::Off, true);
     ok &= display_page(L"linked-mixed", DemoDisplays(State::On, State::Off), State::On, true, true);
+    // Three displays linked, two of them sharing a state (the secondaries go by their names)
+    ok &= display_page(L"linked-mixed-three",
+                       DemoDisplays({ { L"AW3225QF", true, State::On, true, true, false, false, 100, 100 },
+                                      { L"AW2725QF", false, State::On, true, true, false, false, 80, 55 },
+                                      { L"DELL U2723QE", false, State::Off, true, false, false, false, 70, 0 } }),
+                       State::On, true, true);
+    // ... and three whose names make the tag longer than its row: shortened
+    ok &= display_page(L"linked-mixed-long",
+                       DemoDisplays({ { L"AW3225QF", true, State::Off, true, true, false, false, 100, 100 },
+                                      { L"ASUS ROG Swift PG32UCDM", false, State::On, true, true, false, false, 80, 55 },
+                                      { L"LG ULTRAGEAR 27GR95QE", false, State::On, true, true, false, false, 70, 40 } }),
+                       State::On, true);
     ok &= display_page(L"linked-no-ddc",
                        DemoDisplays({ { L"AW3225QF", true, State::Off, false, true, false, false, 100, 100 },
                                       { L"AW2725QF", false, State::Off, false, true, false, false, 80, 55 } }),
@@ -494,6 +506,13 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     flyout.SetTab(2);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen.png").c_str(), 144, true);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen-light.png").c_str(), 144, false);
+    // Switched off, and not on USB (switched off too): the tab stays
+    flyout.PreviewScreenSection(Flyout::PreviewScreen::Off);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-screen-off.png").c_str(), 144, true);
+    flyout.PreviewScreenSection(Flyout::PreviewScreen::NotOnUsb);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-screen-not-on-usb.png").c_str(), 144, true);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-screen-not-on-usb-light.png").c_str(), 144, false);
+    flyout.PreviewScreenSection();
     flyout.SetTab(1);
     // This PC, as found (read only)
     ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-dark.png").c_str(), 144, true);

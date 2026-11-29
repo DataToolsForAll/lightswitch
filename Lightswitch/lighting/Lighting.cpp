@@ -931,6 +931,9 @@ struct Engine::Impl
     std::string screen_missing_said;       // the whole screen is off USB: what was logged about it (lighting thread)
     uint64_t screen_missing_since = 0;     // ... since when (0: it is on USB)
     uint64_t next_screen_missing_look = 0; // ... and when to look again (lighting thread)
+    /// A Universal Screen belongs to this PC: on USB now, or seen or set up before (stored as
+    /// ScreenKnown, or its settings are there). Its Screen tab stays while it is off or off USB.
+    std::atomic<bool> screen_known { false };
     std::map<std::string, lianli::DeviceInfo> lianli_seen; // wireless devices seen this session
     std::set<std::string> was_driven;      // native zones driven on the last pass (to hand back once)
     unsigned lamp_hand_backs = 0;
@@ -967,6 +970,8 @@ struct Engine::Impl
                 lights_out = reg::AsDword(v) == 1;
             else if (v.name == "ScreenBacklight")
                 screen_backlight = int(std::min<DWORD>(reg::AsDword(v, 80), 100));
+            if (v.name == "ScreenKnown" || v.name == "ScreenMode" || v.name == "ScreenBacklight")
+                screen_known = true; // (the screen's settings are written only from its own controls)
             else if (v.name == "ColorPalette")
                 color_palette = int(std::min<DWORD>(reg::AsDword(v), 64));
             else if (v.name == "CustomColors" && v.data.size() == custom_color_count * sizeof(DWORD)) {
@@ -2413,6 +2418,8 @@ struct Engine::Impl
              * first time half a minute after it went: it is off USB for a while during Reconnect,
              * and after wake or at sign-in it can arrive later than the first look. */
             if (lianli_presence.ring || lianli_presence.lcd) {
+                if (!screen_known.exchange(true) && persist)
+                    reg::WriteDword(registry_path, "ScreenKnown", 1);
                 if (!screen_missing_said.empty())
                     hdrlog::Write("Lian Li: the Universal Screen is on USB again");
                 screen_missing_said.clear();
@@ -3089,6 +3096,7 @@ struct Engine::Impl
             st.razer_status = L"Razer devices are locked by another program";
         st.lianli_status = Widen(lianli->GetStatus());
         st.screen_status = panel ? panel->Status() : L"";
+        st.screen_known = screen_known;
         if (lcd_dropped_said)
             st.screen_status = L"Not on USB: try Reconnect";
         st.screen_reconnecting = GetTickCount64() < screen_reconnect_until;
@@ -3666,6 +3674,7 @@ void Engine::SetScreen(const screen::Settings& settings)
     {
         std::lock_guard lock(impl->mutex);
         impl->screen_settings = settings;
+        impl->screen_known = true;
         impl->dirty = true;
         if (impl->persist) {
             HKEY key;

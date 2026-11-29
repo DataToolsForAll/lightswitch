@@ -19,7 +19,9 @@ The first public release.
   backlight** while it is off ("Monitor backlight while HDR is on" in Settings adds the
   backlight in HDR for monitors that follow it), and the sliders change when HDR switches. A
   display with none that works says why. Each display shows its HDR state and whether it is
-  the primary display. **Link displays** gives one slider of each kind for all displays, and
+  the primary display. **Link displays** gives one slider of each kind for all displays (with
+  HDR on for some and off for others, each slider names the displays it moves and their
+  state, "Primary – HDR On"), and
   when there are more displays than fit on screen they are linked anyway; **Redetect** looks
   for displays again. The tray icon is a yellow sun while HDR is on
   and a grey one while it is off.
@@ -104,7 +106,9 @@ The first public release.
   Lighting page offers to install it with winget. When OpenRGB stops answering, a Restart
   OpenRGB button appears in the flyout, and the restart says how far it has got.
 - **Lian Li Universal Screen**, on its own Screen tab in the flyout: a picture, a GIF or a live
-  stats page on its LCD, its rotation and its backlight. The stats page can show any of clock,
+  stats page on its LCD, its rotation and its backlight. The tab stays once the screen has been
+  seen on the PC, switched off or not on USB; changes made while it is away apply when it is
+  back. The stats page can show any of clock,
   CPU, graphics card, memory and network, in your order, in °C or °F, with a 12- or 24-hour
   clock and an optional accent colour; each tile is named after the PC's own part (processor,
   graphics card, memory, network adapter). Load and temperature are ring gauges; a
