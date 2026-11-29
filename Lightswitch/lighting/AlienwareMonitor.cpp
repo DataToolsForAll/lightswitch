@@ -487,13 +487,16 @@ struct Monitors::Impl
         /* The monitors open now stay as they are: opened again, each would be let go and logged
          * in afresh, and a scan comes with every USB change anywhere on the PC (one link that
          * drops every few seconds made that a login every 3 s). One that failed three times
-         * in a row (a stale handle) is opened again. */
-        std::set<std::string> open_now, kept;
+         * in a row (a stale handle) is opened again, and so is one whose handle no longer
+         * answers: it went off USB and came back under the same path between two scans, and
+         * a handle of the device that left reaches nothing (only this thread closes them). */
+        std::map<std::string, HANDLE> open_now;
+        std::set<std::string> kept;
         {
             std::lock_guard lock(mutex);
             for (const auto& [id, d] : devices)
                 if (d.handle != INVALID_HANDLE_VALUE && d.failed_flushes < 3)
-                    open_now.insert(id);
+                    open_now.emplace(id, d.handle);
         }
         SP_DEVICE_INTERFACE_DATA iface = { sizeof(iface) };
         for (DWORD i = 0; SetupDiEnumDeviceInterfaces(set, nullptr, &hid_guid, i, &iface); i++) {
@@ -539,9 +542,12 @@ struct Monitors::Impl
                     continue;
                 }
             }
-            if (std::string id(path.begin(), path.end()); open_now.count(id)) {
-                kept.insert(id);
-                continue;
+            if (auto open = open_now.find(std::string(path.begin(), path.end())); open != open_now.end()) {
+                HIDD_ATTRIBUTES attr = { sizeof(attr) };
+                if (HidD_GetAttributes(open->second, &attr)) {
+                    kept.insert(open->first);
+                    continue;
+                }
             }
             HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                    nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);

@@ -88,6 +88,7 @@ private:
     std::unique_ptr<brightness::Service> brightness;
     std::unique_ptr<lighting::Engine> lighting;
     std::wstring monitor_list; ///< the monitors Windows listed at the last detection (brightness::MonitorList)
+    uint64_t devices_asked_monitors = 0; ///< when a USB change last asked the monitors again (GetTickCount64)
     std::unique_ptr<Flyout> flyout;
 
     bool sensor_helper_busy = false;
@@ -1029,8 +1030,18 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             break;
         case kTimerDevices: {
             KillTimer(window, kTimerDevices);
-            if (auto now = brightness::MonitorList(); now != monitor_list) {
+            /* A monitor without a brightness control may have been switched on at its button
+             * while Windows kept it listed: its USB hub coming up is the only sign of it. That
+             * asks the monitors again too, at most every 30 s, so a link that keeps dropping
+             * does not have them asked every few seconds. */
+            bool no_control = false;
+            for (const auto& d : brightness->GetState())
+                if (!d.internal && d.backlight.method == brightness::Method::None)
+                    no_control = true;
+            uint64_t tick = GetTickCount64();
+            if (auto now = brightness::MonitorList(); now != monitor_list || (no_control && tick - devices_asked_monitors >= 30000)) {
                 monitor_list = std::move(now);
+                devices_asked_monitors = tick;
                 brightness->Refresh(true);
             }
             if (lighting)

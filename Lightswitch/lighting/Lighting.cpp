@@ -787,6 +787,8 @@ static bool ProcessRunning(const wchar_t* exe_name)
 
 } // namespace
 
+static void MoveKeyInPresets(const std::string& from, const std::string& to);
+
 //---------------------------------------------------------------------------
 
 struct Engine::Impl
@@ -927,7 +929,8 @@ struct Engine::Impl
     uint64_t lcd_dropped_since = 0;        // the Universal Screen's LCD is off USB while its ring is on (lighting thread)
     bool lcd_dropped_said = false;         // ... for half a minute: logged, and the screen's status says so
     std::string screen_missing_said;       // the whole screen is off USB: what was logged about it (lighting thread)
-    uint64_t next_screen_missing_look = 0; // ... and when to look again without a USB change (lighting thread)
+    uint64_t screen_missing_since = 0;     // ... since when (0: it is on USB)
+    uint64_t next_screen_missing_look = 0; // ... and when to look again (lighting thread)
     std::map<std::string, lianli::DeviceInfo> lianli_seen; // wireless devices seen this session
     std::set<std::string> was_driven;      // native zones driven on the last pass (to hand back once)
     unsigned lamp_hand_backs = 0;
@@ -1316,7 +1319,8 @@ struct Engine::Impl
      * key of the same device (PortFreeKey), one that is not a device listed now? Then they are
      * moved to this key, with its zones' switches and looks, so a device that was on stays on
      * after Windows numbered it anew. When it was stored under several older keys (numbered anew
-     * more than once), one that was on wins: it was on when the user last switched it. Those
+     * more than once), one that was on wins: nothing stored says which was switched last, and a
+     * device left dark that was on is what this is here to prevent. Those
      * older keys are dropped when this is the only device of its kind listed; with two of the
      * same kind each takes one. (mutex held) */
     bool CarryOverSwitches(const DeviceView& d)
@@ -1345,6 +1349,8 @@ struct Engine::Impl
             for (const auto& k : older)
                 if (k != from) {
                     MoveStoredKey(k, {});
+                    if (persist)
+                        MoveKeyInPresets(k, d.key);
                     dropped++;
                 }
         hdrlog::Write("Lighting: %ls (%s) is on USB under a new number; its switches carried over (%s)%s", d.name.c_str(),
@@ -1352,8 +1358,8 @@ struct Engine::Impl
         return true;
     }
 
-    /// Moves a stored device key, its zones' switches and looks to another key, or forgets them
-    /// when `to` is empty (mutex held)
+    /// Moves a stored device key, its zones' switches and looks to another key, in the presets
+    /// too, or forgets them when `to` is empty (mutex held)
     void MoveStoredKey(const std::string& from, const std::string& to)
     {
         auto move_switch = [&](bool device, const std::string& old_key, const std::string& new_key) {
@@ -1394,6 +1400,8 @@ struct Engine::Impl
             }
         }
         move_switch(true, from, to);
+        if (persist && !to.empty())
+            MoveKeyInPresets(from, to);
     }
 
     /// The device's and the zone's own switches are both on
@@ -2401,13 +2409,18 @@ struct Engine::Impl
             }
             /* The whole screen gone from USB (no LCD, no ring) while it is switched on: it is not
              * listed then, so nothing else would say a word about it. Said once for each thing
-             * Windows shows where it was, and once when it is back. Looked at when USB changes
-             * and once a minute. */
+             * Windows shows where it was, and once when it is back. Looked at once a minute, the
+             * first time half a minute after it went: it is off USB for a while during Reconnect,
+             * and after wake or at sign-in it can arrive later than the first look. */
             if (lianli_presence.ring || lianli_presence.lcd) {
                 if (!screen_missing_said.empty())
                     hdrlog::Write("Lian Li: the Universal Screen is on USB again");
                 screen_missing_said.clear();
-            } else if (force || now >= next_screen_missing_look) {
+                screen_missing_since = 0;
+            } else if (!screen_missing_since || now < screen_reconnect_until) {
+                screen_missing_since = now;
+                next_screen_missing_look = now + 30000;
+            } else if (now >= next_screen_missing_look) {
                 next_screen_missing_look = now + 60000;
                 bool wanted = false;
                 {
@@ -4272,6 +4285,42 @@ struct PresetData
         return header;
     }
 };
+
+/* A device's key, with its zones' switches and looks, renamed in every stored preset (see
+ * CarryOverSwitches): a preset saved before Windows numbered the device anew would otherwise
+ * switch it off under its new key and its old key on again. A preset that already names the
+ * new key keeps what it says about it. */
+static void MoveKeyInPresets(const std::string& from, const std::string& to)
+{
+    std::string prefix = from + "|";
+    auto renamed = [&](const std::string& k) {
+        return k == from ? to : k.rfind(prefix, 0) == 0 ? to + k.substr(from.size()) : std::string();
+    };
+    auto move = [&](auto& map) {
+        bool changed = false;
+        for (auto it = map.begin(); it != map.end();) {
+            std::string nk = renamed(it->first);
+            if (nk.empty()) {
+                ++it;
+                continue;
+            }
+            map.emplace(nk, it->second); // (no change where the new key is there already)
+            it = map.erase(it);
+            changed = true;
+        }
+        return changed;
+    };
+    for (const auto& v : reg::ReadAll(SubPath(key_presets))) {
+        PresetData p;
+        if (v.type != REG_SZ || !p.Decode(reg::AsString(v)))
+            continue;
+        bool changed = move(p.device_on);
+        changed |= move(p.zone_on);
+        changed |= move(p.zone_look);
+        if (changed)
+            reg::WriteString(SubPath(key_presets), v.name, p.Encode());
+    }
+}
 
 std::wstring Engine::CleanPresetName(const std::wstring& name)
 {
