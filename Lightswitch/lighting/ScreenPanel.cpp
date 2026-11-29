@@ -2680,20 +2680,9 @@ struct Panel::Impl
             sink->Close();
             rt->DrawGeometry(path.p, with, width, round_ends.p);
         };
-        /* The case fan's mark, beside the bare rotor of the CPU and graphics card tiles: the rotor
-         * in a rounded square frame, as a case fan looks face-on (the frame's screw holes were
-         * tried: at this size they merge into its corners), or, while it is tried, a tower case
-         * with a fan in its front. Of the rotor's optical size, the outline on whole pixels. */
-        struct CaseMarkShape { float w, h, line, corner; };
-        auto case_mark_shape = [this](float rad) -> CaseMarkShape {
-            if (trial.case_mark == StatsLookTrial::CaseMark::Tower)
-                return { std::round(rad * 1.5f), std::round(rad * 2.0f), std::max(1.f, std::round(rad * 0.16f)), rad * 0.22f };
-            float w = std::round(rad * 1.85f);
-            return { w, w, std::max(1.f, std::round(rad * 0.16f)), w * 0.2f };
-        };
         // A fan (three blades about a hub), a drop (a point at the top, round below) or a case fan
-        // (above) about `c`, `rad` from its middle to its ends. Drawn, not taken from a font, so
-        // they look the same on every PC.
+        // (the fan in its frame) about `c`, `rad` from its middle to its ends. Drawn, not taken
+        // from a font, so they look the same on every PC.
         auto rotor = [&](D2D1_POINT_2F c, float rad, ID2D1Brush* with) {
             D2D1_MATRIX_3X2_F was;
             rt->GetTransform(&was);
@@ -2704,6 +2693,33 @@ struct Panel::Impl
             rt->SetTransform(was);
             rt->FillEllipse(D2D1::Ellipse(c, rad * 0.2f, rad * 0.2f), with);
         };
+        // Where the rotor's ink reaches from its centre, for a radius of 1 (the blades lean, so it
+        // is off centre): the three blades' outlines as `rotor` sets them
+        struct Extent { float left, right, top, bottom; };
+        const Extent rotor_ink = [] {
+            Extent e { 0, 0, 0, 0 };
+            for (int b = 0; b < 3; b++) {
+                float a = (15.f + 120.f * b) * 3.14159265f / 180.f;
+                for (int k = 0; k < 72; k++) {
+                    float u = k * 3.14159265f / 36.f, x = 0.12f + 0.3f * std::cos(u), y = -0.52f + 0.5f * std::sin(u);
+                    float rx = x * std::cos(a) - y * std::sin(a), ry = x * std::sin(a) + y * std::cos(a);
+                    e.left = std::min(e.left, rx), e.right = std::max(e.right, rx), e.top = std::min(e.top, ry), e.bottom = std::max(e.bottom, ry);
+                }
+            }
+            return e;
+        }();
+        /* The case fans' mark, beside the bare rotor of the CPU and graphics card tiles: the same
+         * rotor in a square frame with gently rounded corners, as a case fan looks face-on. The
+         * frame 20 px on the usual page (of the marks' radius, so it scales with the small size),
+         * its outline 2 px on whole pixels; the rotor as large as fits with about 1.5 px clear of
+         * the outline, its ink centred in the frame. (Screw holes in the frame's corners were
+         * tried: at this size they merge into them.) */
+        struct CaseMarkShape { float w, line, corner, rotor; };
+        auto case_mark_shape = [&](float rad) -> CaseMarkShape {
+            float w = std::round(rad * 2.08f), line = std::max(1.f, std::round(rad * 0.2f));
+            float room = w - 2 * line - 2 * rad * 0.156f;
+            return { w, line, w * 0.175f, room / std::max(rotor_ink.right - rotor_ink.left, rotor_ink.bottom - rotor_ink.top) };
+        };
         auto draw_mark = [&](Item::Mark mark, D2D1_POINT_2F c, float rad, ID2D1Brush* with) {
             if (mark == Item::MarkFan) {
                 rotor(c, rad, with);
@@ -2712,22 +2728,11 @@ struct Panel::Impl
             if (mark == Item::MarkCase) {
                 CaseMarkShape k = case_mark_shape(rad);
                 // (the outline on whole pixels, so the frame's sides are crisp)
-                c = D2D1::Point2F(std::round(c.x - k.w / 2) + k.w / 2, std::round(c.y - k.h / 2) + k.h / 2);
+                c = D2D1::Point2F(std::round(c.x - k.w / 2) + k.w / 2, std::round(c.y - k.w / 2) + k.w / 2);
                 float in = k.line / 2;
-                D2D1_ROUNDED_RECT box = { D2D1::RectF(c.x - k.w / 2 + in, c.y - k.h / 2 + in, c.x + k.w / 2 - in, c.y + k.h / 2 - in), k.corner, k.corner };
+                D2D1_ROUNDED_RECT box = { D2D1::RectF(c.x - k.w / 2 + in, c.y - k.w / 2 + in, c.x + k.w / 2 - in, c.y + k.w / 2 - in), k.corner, k.corner };
                 rt->DrawRoundedRectangle(box, with, k.line);
-                if (trial.case_mark == StatsLookTrial::CaseMark::Tower) {
-                    // a tower: the fan low in its front, a drive bay's line above it
-                    D2D1_POINT_2F f = D2D1::Point2F(c.x, c.y + k.h * 0.14f);
-                    float fr = k.w * 0.30f;
-                    rt->DrawEllipse(D2D1::Ellipse(f, fr, fr), with, k.line * 0.8f);
-                    rotor(f, fr * 0.78f, with);
-                    float bay = c.y - k.h * 0.27f;
-                    rt->DrawLine(D2D1::Point2F(c.x - k.w * 0.22f, bay), D2D1::Point2F(c.x + k.w * 0.22f, bay), with, k.line * 0.8f);
-                } else {
-                    // a case fan face-on: the rotor in its square frame, clear of it
-                    rotor(c, k.w * 0.33f, with);
-                }
+                rotor(D2D1::Point2F(c.x - k.rotor * (rotor_ink.left + rotor_ink.right) / 2, c.y - k.rotor * (rotor_ink.top + rotor_ink.bottom) / 2), k.rotor, with);
                 return;
             }
             Com<ID2D1PathGeometry> drop;
@@ -3216,19 +3221,8 @@ struct Panel::Impl
         struct MarkBox { float rad, ink, off; };
         auto mark_box = [&](Item::Mark mark, float em) -> MarkBox {
             float rad = em * 0.40f;
-            if (mark == Item::MarkFan) {
-                // the three blades' outlines, as draw_mark sets them, for a radius of 1
-                float lo = 0, hi = 0;
-                for (int b = 0; b < 3; b++) {
-                    float a = (15.f + 120.f * b) * 3.14159265f / 180.f;
-                    for (int k = 0; k < 72; k++) {
-                        float u = k * 3.14159265f / 36.f, x = 0.12f + 0.3f * std::cos(u), y = -0.52f + 0.5f * std::sin(u);
-                        float rx = x * std::cos(a) - y * std::sin(a);
-                        lo = std::min(lo, rx), hi = std::max(hi, rx);
-                    }
-                }
-                return { rad, rad * (hi - lo), rad * (hi + lo) / 2 };
-            }
+            if (mark == Item::MarkFan)
+                return { rad, rad * (rotor_ink.right - rotor_ink.left), rad * (rotor_ink.left + rotor_ink.right) / 2 };
             if (mark == Item::MarkCase)
                 return { rad, case_mark_shape(rad).w, 0.f };
             return { rad, rad * 1.24f, 0.f }; // the drop: round below

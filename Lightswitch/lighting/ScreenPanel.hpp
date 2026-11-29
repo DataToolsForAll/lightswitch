@@ -78,12 +78,11 @@ struct StatsOptions
     static std::vector<StatsTile> DecodeTiles(const std::wstring& text);
 };
 
-/// Looks of the stats page still being tried, reachable only from --render-stats (--net-look,
-/// --case-mark). Once the owner has chosen, the others go with this.
+/// Looks of the stats page still being tried, reachable only from --render-stats (--net-look).
+/// Once the owner has chosen, the others go with this.
 struct StatsLookTrial
 {
     enum class NetLook { Asked, Lean, Columns } net = NetLook::Asked;
-    enum class CaseMark { Frame, Tower } case_mark = CaseMark::Frame;
 };
 
 struct Settings
