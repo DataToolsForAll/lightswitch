@@ -30,8 +30,8 @@
  *
  * When (Watch::Tick): a look every 30 s. A case A device must have been failed for 15 s
  * (Windows' own retries come first); case B's LCD gone for 60 s while its hub ran (the tray's
- * Reconnect takes it away for some seconds on purpose). Then a reset, and the next ones 1, 5 and
- * 15 minutes and 1, 2 ... 23 hours after the first, at most 24 hours from the outage's start;
+ * Reconnect takes it away for some seconds on purpose), counting from a wake from sleep afresh.
+ * Then a reset, and the next ones 1, 5 and 15 minutes and 1, 2 ... 23 hours after the first, at most 24 hours from the outage's start;
  * then none until the screen's hub runs again or the helper starts again. Never more than 27 in
  * any 24 hours, over all outages, while the helper runs. None while Windows re-enumerated the hub
  * or its controller less than two minutes ago. The screen back on USB (its hub running with its
@@ -551,6 +551,7 @@ constexpr uint64_t lcd_wait = 60 * second;    // case B: the LCD gets a minute t
 constexpr uint64_t outage_limit = 24 * hour;
 constexpr uint64_t controller_quiet = 2 * minute;
 constexpr uint64_t nothing_limit = 15 * minute;
+constexpr uint64_t wake_gap = minute; // the loop calls every 5 s: a longer gap is the PC asleep
 /// When each reset is due, after the first: 1, 5 and 15 minutes, then every hour to 23 hours
 constexpr uint16_t max_cycles = Watch::max_resets;
 uint64_t DueAfterFirst(uint16_t index)
@@ -576,6 +577,18 @@ void Watch::Tick(uint64_t now)
     block.magic = memsensors::port_magic;
     block.max = max_cycles;
     block.tick = now;
+    /* GetTickCount64 counts on while the PC sleeps. After it wakes, USB is still being resumed:
+     * the 15 s or 60 s hold applies again, and the next reset moves on by the time asleep. */
+    if (last_tick && now - last_tick > wake_gap) {
+        uint64_t asleep = now - last_tick;
+        if (seen_since)
+            seen_since = now;
+        if (first_cycle_at)
+            first_cycle_at += asleep;
+        if (nothing_since)
+            nothing_since += asleep;
+    }
+    last_tick = now;
     if (now < next_look)
         return;
     next_look = now + (block.last_at && now - block.last_at < watch_after_reset ? look_after_reset : look_every);

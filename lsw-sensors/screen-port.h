@@ -63,6 +63,7 @@ public:
 private:
     memsensors::PortBlock block = {};
     uint64_t next_look = 0;
+    uint64_t last_tick = 0;        ///< the previous call: a long gap is the PC asleep
     memsensors::PortCase seen_kind = memsensors::PortCase::None;
     uint64_t seen_since = 0;       ///< when the present kind of outage was first seen
     uint64_t first_cycle_at = 0;
