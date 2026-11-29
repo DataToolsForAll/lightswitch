@@ -3504,6 +3504,8 @@ struct Panel::Impl
             const float least = std::max(1.f, std::round(small_px / 12.f)); // (at least 2 px clear on each side of the bar)
             if (above < least)
                 lines_apart += least - above, above = least;
+            if (float below = lines_apart + per.top - bar - above; below < least)
+                lines_apart += std::ceil(least - below);
             float unit_base = bar_y - above, per_base = unit_base + lines_apart;
             const float gap = std::round(unit_px * 17.f / 24.f); // (the values row: 17 px before a 24 px stack)
             // The group, its stack's left side at `sx` (a whole pixel, so the bar is crisp)
