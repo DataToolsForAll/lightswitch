@@ -32,6 +32,8 @@ The first public release.
     case, keyboard, mouse, mouse mat, headset, monitor, screen, other), built from what is
     found on your PC. Anything that cannot be classified is listed under Other, never dropped.
   - Every device and zone has its own switch. Nothing is controlled until you switch it on.
+    A device Windows numbers anew (another USB port, a hub or a filter driver above it
+    changed) keeps its switches: they are carried over to its new name.
   - Six effects that look the same on every device: Static, Breathe, Cycle, Rainbow, Gradient
     and Heat. Gradient runs from the first colour to the second along each zone. Heat shows
     the first colour while the graphics card is at 40 °C or cooler and the second from 85 °C,

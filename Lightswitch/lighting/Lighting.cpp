@@ -68,6 +68,30 @@ static constexpr size_t max_switches = 4096;
 /// Values an earlier run left in a switch key are read only this far (once: see LoadSwitches)
 static constexpr DWORD max_switch_scan = 65536;
 
+/* A device key with the part Windows makes up from the USB port path left out ("*" in its
+ * place), or "" when the key has no such part. Windows names a USB device it has no serial
+ * number for after where it sits: the "9&10364d03&0&3" in "usb\vid_1532&pid_02c4\9&10364d03&0&3"
+ * and in a HID path. That part changes when the device goes into another port, and for every
+ * device behind a hub when the hub comes up on another port or a filter driver above it is added
+ * or removed; the rest of the key stays. Only the devices Lightswitch lists itself (Razer,
+ * Alienware, LampArray) are looked at: OpenRGB's names are its own. */
+static std::string PortFreeKey(const std::string& key)
+{
+    if (key.rfind("razer|", 0) != 0 && key.rfind("aw|", 0) != 0 && key.rfind("lamp|", 0) != 0)
+        return {};
+    for (size_t i = key.find('|') + 1; i <= key.size();) {
+        size_t end = key.find_first_of("\\#/", i);
+        if (end == std::string::npos)
+            end = key.size();
+        bool made_up = end > i && key.find('&', i) < end
+            && std::all_of(key.begin() + i, key.begin() + end, [](char c) { return isxdigit(uint8_t(c)) || c == '&'; });
+        if (made_up)
+            return key.substr(0, i) + "*" + key.substr(end);
+        i = end + 1;
+    }
+    return {};
+}
+
 /* Razer devices driven by Lightswitch's own driver (stored as RazerViaOpenRGB). On unless
  * switched off in Lighting setup: Synapse 4 accepts Chroma SDK effects and then shows nothing of
  * them, so the SDK alone leaves the devices on whatever Synapse had. */
@@ -806,6 +830,7 @@ struct Engine::Impl
     // The keys of device_on and zone_on that are stored (the others are defaults of devices as
     // they were found, and are forgotten when the device goes)
     std::set<std::string> saved_device_switches, saved_zone_switches;
+    std::set<std::string> listed_native; // the keys of the devices Lightswitch lists itself, as last found
     bool switch_cap_logged = false;
     std::map<std::string, std::wstring> device_mode; // device -> built-in mode name
     std::map<std::string, unsigned> led_counts;
@@ -1266,6 +1291,8 @@ struct Engine::Impl
     void Resolve(DeviceView& d)
     {
         auto dev = device_on.find(d.key);
+        if (dev == device_on.end() && CarryOverSwitches(d))
+            dev = device_on.find(d.key);
         if (dev == device_on.end()) {
             dev = device_on.emplace(d.key, false).first;
             hdrlog::Write("Lighting: new device %ls (%ls, %s): off until switched on", d.name.c_str(), BackendName(d.backend),
@@ -1281,6 +1308,90 @@ struct Engine::Impl
             z.look = lk != zone_look.end() ? std::optional<Look>(lk->second) : std::nullopt;
             z.driven = Outputs() && d.on && z.on;
         }
+    }
+
+    /* A device found under a key nothing is stored for: are its switches stored under an older
+     * key of the same device (PortFreeKey), one that is not a device listed now? Then they are
+     * moved to this key, with its zones' switches and looks, so a device that was on stays on
+     * after Windows numbered it anew. When it was stored under several older keys (numbered anew
+     * more than once), one that was on wins: it was on when the user last switched it. Those
+     * older keys are dropped when this is the only device of its kind listed; with two of the
+     * same kind each takes one. (mutex held) */
+    bool CarryOverSwitches(const DeviceView& d)
+    {
+        std::string kind = PortFreeKey(d.key);
+        if (kind.empty())
+            return false;
+        std::vector<std::string> older;
+        for (const auto& k : saved_device_switches)
+            if (k != d.key && !listed_native.count(k) && PortFreeKey(k) == kind)
+                older.push_back(k);
+        if (older.empty())
+            return false;
+        std::string from = older.front();
+        for (const auto& k : older)
+            if (auto it = device_on.find(k); it != device_on.end() && it->second) {
+                from = k;
+                break;
+            }
+        bool on = device_on.count(from) && device_on.at(from);
+        MoveStoredKey(from, d.key);
+        size_t listed_alike = std::count_if(listed_native.begin(), listed_native.end(),
+                                            [&](const std::string& k) { return PortFreeKey(k) == kind; });
+        size_t dropped = 0;
+        if (listed_alike <= 1)
+            for (const auto& k : older)
+                if (k != from) {
+                    MoveStoredKey(k, {});
+                    dropped++;
+                }
+        hdrlog::Write("Lighting: %ls (%s) is on USB under a new number; its switches carried over (%s)%s", d.name.c_str(),
+                      d.id_hash.c_str(), on ? "on" : "off", dropped ? ", older numbers of it forgotten" : "");
+        return true;
+    }
+
+    /// Moves a stored device key, its zones' switches and looks to another key, or forgets them
+    /// when `to` is empty (mutex held)
+    void MoveStoredKey(const std::string& from, const std::string& to)
+    {
+        auto move_switch = [&](bool device, const std::string& old_key, const std::string& new_key) {
+            auto& now = device ? device_on : zone_on;
+            auto& saved = device ? saved_device_switches : saved_zone_switches;
+            const wchar_t* sub = device ? key_device_switches : key_zone_switches;
+            auto it = now.find(old_key);
+            bool on = it != now.end() && it->second;
+            if (it != now.end())
+                now.erase(it);
+            saved.erase(old_key);
+            if (persist)
+                reg::Delete(SubPath(sub), old_key);
+            if (!new_key.empty()) {
+                now[new_key] = on;
+                SaveSwitch(device, new_key, on);
+            }
+        };
+        std::string zone_prefix = from + "|";
+        std::vector<std::string> zones;
+        for (const auto& k : saved_zone_switches)
+            if (k.rfind(zone_prefix, 0) == 0)
+                zones.push_back(k);
+        for (const auto& k : zones)
+            move_switch(false, k, to.empty() ? std::string() : to + k.substr(from.size()));
+        std::vector<std::string> looks;
+        for (const auto& [k, look] : zone_look)
+            if (k.rfind(zone_prefix, 0) == 0)
+                looks.push_back(k);
+        for (const auto& k : looks) {
+            Look l = zone_look[k];
+            zone_look.erase(k);
+            SaveZoneLook(k);
+            if (!to.empty()) {
+                std::string nk = to + k.substr(from.size());
+                zone_look[nk] = l;
+                SaveZoneLook(nk);
+            }
+        }
+        move_switch(true, from, to);
     }
 
     /// The device's and the zone's own switches are both on
@@ -2403,6 +2514,15 @@ struct Engine::Impl
         std::string lianli_status = lianli->GetStatus();
 
         std::lock_guard lock(mutex);
+        // What is listed now, so no stored switch of a device that is here is carried over to another
+        listed_native.clear();
+        for (const auto& d : razer_list)
+            listed_native.insert(d.key);
+        for (const auto& l : lamps)
+            if (!l.claimed)
+                listed_native.insert("lamp|" + l.id);
+        for (const auto& m : mons)
+            listed_native.insert("aw|" + m.id);
         for (auto& d : razer_list) {
             Resolve(d);
             list.push_back(std::move(d));

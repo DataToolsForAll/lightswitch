@@ -112,7 +112,9 @@ saved-colour slot, the gear) and a tooltip says what it does.
 The Lighting card at the top has the master switch, and **Scenes…** next to it to save the
 lighting as a scene or bring one back. Below it, devices are grouped by type. Each group,
 device and zone has its own switch. A group's or a zone's colour dot opens a colour editor for
-it alone; a small dot on it means it has a colour of its own.
+it alone; a small dot on it means it has a colour of its own. The switches stay as you set them
+when Windows numbers a USB device anew (after it goes into another port, or a hub or driver
+above it changes).
 
 A zone row has a **…** button when there is something to do with it (a right-click on the
 button, or the menu key with it in focus, opens the same menu):
