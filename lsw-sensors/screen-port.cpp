@@ -200,6 +200,20 @@ bool Children(DEVINST hub, std::vector<Child>& out)
     return false; // more than a hub has ports
 }
 
+/** A problem code that means the device did not work on the bus, which a port reset can mend:
+ * Windows could not start it (10), or it stopped answering (43; also what Windows gives a device
+ * it could not set up, USB\VID_0000). Disabled (22, 29), without a driver (28), waiting for a
+ * restart (14) and the rest are someone's choice or another fault: those are left alone. */
+bool Resettable(ULONG problem)
+{
+    return problem == CM_PROB_FAILED_START || problem == CM_PROB_FAILED_POST_START;
+}
+
+std::wstring ProblemWord(ULONG problem)
+{
+    return L"problem code " + std::to_wstring(problem) + (problem == CM_PROB_DISABLED ? L", disabled" : L"");
+}
+
 bool IsScreenPart(const std::wstring& id)
 {
     return StartsWith(id, screen_lcd_prefix) || StartsWith(id, screen_ring_prefix);
@@ -374,11 +388,16 @@ Look Find(bool explain)
     // A1: a failed unknown device on the port where a screen's hub was
     for (const Node& u : unknown) {
         for (const Node* h : screen_hubs) {
-            if (h->running || h->failed)
+            if (h->present)
                 continue;
             if (!Same(Suffix(u.id), Suffix(h->id)) || !Same(u.parent, h->parent) || u.address != h->address || u.address < 1
                 || u.address > 255)
                 continue;
+            if (!Resettable(u.problem)) {
+                note(L"case A: " + u.id + L" is where the screen's hub was, with " + ProblemWord(u.problem)
+                     + L", which a port reset does not mend: left alone");
+                continue;
+            }
             Node parent;
             if (!running_parent(u, parent)) {
                 note(L"case A: " + u.id + L" is failed where the screen's hub was, but its parent " + u.parent + L" is not a running hub");
@@ -401,6 +420,11 @@ Look Find(bool explain)
     for (const Node* h : screen_hubs) {
         if (!h->failed || h->address < 1 || h->address > 255)
             continue;
+        if (!Resettable(h->problem)) {
+            note(L"case A: the screen's hub " + h->id + L" is listed with " + ProblemWord(h->problem)
+                 + L", which a port reset does not mend: left alone");
+            continue;
+        }
         Node parent;
         if (!running_parent(*h, parent)) {
             note(L"case A: the screen's hub " + h->id + L" is failed, but its parent " + h->parent + L" is not a running hub");
@@ -443,6 +467,11 @@ Look Find(bool explain)
                  + L" of " + h->id + L": left alone");
             continue;
         }
+        if (on_port && !Resettable(on_port->problem)) {
+            note(L"case B: " + on_port->id + L" is on the LCD's port " + std::to_wstring(lcd->address) + L" of " + h->id + L" with "
+                 + ProblemWord(on_port->problem) + L", which a port reset does not mend: left alone");
+            continue;
+        }
         if (HubInterface(h->id).empty()) {
             note(L"case B: the screen's hub " + h->id + L" runs but offers no hub interface");
             continue;
@@ -451,7 +480,7 @@ Look Find(bool explain)
         look.target.hub_kind = PortHub::ScreenHub;
         look.target.port = uint8_t(lcd->address);
         look.target.hub = h->id;
-        look.target.device = lcd->id;
+        look.target.device = on_port ? on_port->id : lcd->id;
         look.target.screen_hub = h->id;
         note(L"case B: the screen's LCD " + lcd->id + L" is " + state_word(*lcd) + L"; its port is port " + std::to_wstring(lcd->address)
              + L" of the screen's hub " + h->id);
