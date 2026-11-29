@@ -14,14 +14,19 @@ The first public release.
   (`hdr` may be left out). `on` and `off` exit with 1 when a display that can do HDR did not end
   up in the requested state.
 - **Brightness slider for every display**: built-in screens through Windows, external
-  monitors through DDC/CI (with NVIDIA's I2C route as a fallback). A monitor that can do HDR
-  has a slider for the brightness of SDR content and one for the backlight; the one that does
-  nothing in the present HDR state is greyed with a tag that says so ("Monitor backlight while
-  HDR is on" in the menu's Settings keeps the backlight usable in HDR). Each display shows its
-  HDR state and whether it is the primary display. **Link displays** gives one pair of sliders
-  for all displays, and when there are more displays than fit on screen they are linked
-  anyway; **Redetect** looks for displays again. The tray icon is a yellow sun while HDR is on
+  monitors through DDC/CI (with NVIDIA's I2C route as a fallback). Each display shows only the
+  slider that changes its brightness now: **SDR content** while HDR is on, **Monitor
+  backlight** while it is off ("Monitor backlight while HDR is on" in Settings adds the
+  backlight in HDR for monitors that follow it), and the sliders change when HDR switches. A
+  display with none that works says why. Each display shows its HDR state and whether it is
+  the primary display. **Link displays** gives one slider of each kind for all displays, and
+  when there are more displays than fit on screen they are linked anyway; **Redetect** looks
+  for displays again. The tray icon is a yellow sun while HDR is on
   and a grey one while it is off.
+- **The gear in the flyout** opens the settings menu: Lighting setup, the stats page's
+  options, HDR for programs, Scenes by time, Hotkeys, the settings switches, export and import,
+  help and Quit, each one click away. The tray icon's right-click menu has the same items
+  under Settings and Help and troubleshooting.
 - **Night light switch** in the flyout's bottom bar, beside the HDR and Lighting switches, for
   Windows' own Night light. It relies on an undocumented Windows registry format and hides
   itself when the format is not the known one.
@@ -80,7 +85,7 @@ The first public release.
   - A zone's **…** button (or a right-click) identifies it (it flashes for ten seconds), sets
     its number of LEDs, or splits a header that chains several fans into a row per fan, each
     with its own switch and colour.
-  - **Devices and troubleshooting** lists every device and zone, with its switch, LED count,
+  - **Lighting setup** lists every device and zone, with its switch, LED count,
     how it is connected, and notes, and has Rescan, Restart OpenRGB, the log and the self-test.
   - Tooltips explain the controls in the flyout that have only an icon.
   - **One controller, one path**: a motherboard controller that both OpenRGB and Windows

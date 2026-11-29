@@ -24,7 +24,7 @@ bool GetLinkDisplays();
 void SetLinkDisplays(bool link);
 
 /// Write an external monitor's backlight while HDR is on (off at first: most monitors ignore
-/// it in HDR, so its slider is greyed then)
+/// it in HDR, so its slider is left out then)
 bool GetBacklightInHdr();
 void SetBacklightInHdr(bool on);
 

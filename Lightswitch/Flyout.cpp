@@ -53,7 +53,8 @@ static constexpr float pad_x = 16.f;
 static constexpr float pad_top = 14.f;
 static constexpr float pad_bottom = 14.f;
 static constexpr float header_height = 22.f;    // a display's name, its HDR tag and its role
-static constexpr float caption_height = 18.f;   // above each slider: what it sets, its value or why it is greyed
+static constexpr float caption_height = 18.f;   // above each slider: what it sets (SDR content: its nits)
+static constexpr float note_height = 22.f;      // a display none of whose sliders works now: why, on a caption line, in place of them
 static constexpr float slider_row_height = 36.f;  // the Screen tab's backlight
 static constexpr float display_row_height = 32.f; // a display's slider, under its caption line
 static constexpr float item_gap = 10.f;
@@ -64,7 +65,6 @@ static constexpr float rail_height = 4.f;
 static constexpr float toggle_width = 40.f;
 static constexpr float toggle_height = 20.f;
 static constexpr float tag_height = 18.f;       // the HDR tag beside a display's name
-static constexpr float note_tag_height = 16.f;  // "HDR On – Not used" in a caption line
 static constexpr float cell_caption_height = 16.f; // the bottom bar: a switch's name above it
 static constexpr float button_size = 36.f;
 static constexpr float screen_margin = 12.f;
@@ -152,15 +152,18 @@ struct Item
     std::wstring name;
     bool internal = false;
     bool all = false;
-    /* A display that can do HDR has two sliders, SDR content and its backlight, whatever the HDR
-     * state: the first of them carries the display's header line (name, HDR tag, role), and
-     * each has its own caption line above it */
+    /* A display has the sliders that change its brightness in its present HDR state: SDR
+     * content with HDR on, the backlight with HDR off (with HDR on too where the user asked for
+     * it and the monitor follows it). The first carries the display's header line (name, HDR
+     * tag, role), and each has its own caption line above it. A display with none of them has
+     * a note instead, a line saying why. */
     brightness::Kind kind = brightness::Kind::Backlight;
     bool first = true;   // the display's first (or only) slider
+    bool note = false;   // no slider: the line in `note_text`, under the header
+    std::wstring note_text;
     brightness::Method method = brightness::Method::None;
     hdrctl::State hdr_state = hdrctl::State::Unavailable;
-    bool available = false; // the display has this control at all
-    bool enabled = false;   // ... and it does something now: it can be dragged (else greyed)
+    bool enabled = false;   // a slider (not a note): it can be dragged
     bool has_value = false;
     int value = 0;
     steady_clock::time_point last_user_change;
@@ -202,6 +205,8 @@ struct Flyout::Impl
     IDWriteTextFormat* fmt_message = nullptr;
     IDWriteTextFormat* fmt_small = nullptr;
     IDWriteTextFormat* fmt_tag = nullptr; ///< 11px, centred: the HDR tags
+    IDWriteTextFormat* fmt_menu = nullptr; ///< 12px, leading: design previews of the menus
+    IDWriteTextFormat* fmt_menu_icon = nullptr; ///< ... their ticks and submenu arrows
     IDWriteInlineObject* ellipsis = nullptr;
 
     // Lighting page
@@ -347,6 +352,8 @@ struct Flyout::Impl
         SafeRelease(fmt_message);
         SafeRelease(fmt_small);
         SafeRelease(fmt_tag);
+        SafeRelease(fmt_menu);
+        SafeRelease(fmt_menu_icon);
         SafeRelease(dwrite_factory);
         SafeRelease(d2d_factory);
     }
@@ -404,6 +411,8 @@ struct Flyout::Impl
         fmt_message = MakeFormat(text_font, 14.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, true);
         fmt_small = MakeFormat(text_font, 12.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
         fmt_tag = MakeFormat(text_font, 11.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
+        fmt_menu = MakeFormat(L"Segoe UI", 12.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, false);
+        fmt_menu_icon = MakeFormat(icon_font, 10.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
     }
 
     void CreateDeviceResources()
@@ -537,7 +546,7 @@ struct Flyout::Impl
             return panel->TipAt(x, PanelY(y));
         switch (HitTest(x, y).target) {
         case Target::Settings:
-            return L"Menu: settings, help";
+            return L"Settings and help";
         case Target::Toggle:
             // (the bar has no room for the state in words: "Switching…" and "not supported" are said here)
             if (hdr_switching)
@@ -611,27 +620,44 @@ struct Flyout::Impl
         return ui_text::Get(TXT_MONITOR_BACKLIGHT);
     }
 
-    /// The right of it: SDR content's level in nits; why a control is greyed (`tag`: drawn as
-    /// a tag, it is there but not used in this HDR state); or nothing
-    static std::wstring NoteFor(const Item& item, bool& tag)
+    /// The right of it: SDR content's level in nits, or nothing
+    static std::wstring NoteFor(const Item& item)
     {
-        tag = false;
-        if (!item.available) {
-            if (!item.all && !item.internal && item.kind == brightness::Kind::Backlight)
-                return ui_text::Get(TXT_DDC_OFF);
-            return ui_text::Get(TXT_FIXED);
-        }
-        if (!item.enabled) {
-            // (SDR content does nothing with HDR off, a monitor's backlight nothing with it on)
-            tag = true;
-            return ui_text::Get(item.kind == brightness::Kind::SdrContent ? TXT_NOT_USED_HDR_OFF : TXT_NOT_USED_HDR_ON);
-        }
         if (item.kind == brightness::Kind::SdrContent && item.has_value) {
             int nits = static_cast<int>(std::lround(hdrctl::kSdrWhiteMinNits
                                                     + item.value * (hdrctl::kSdrWhiteMaxNits - hdrctl::kSdrWhiteMinNits) / 100.f));
             return ui_text::WithNumber(TXT_SDR_NITS, nits);
         }
         return {};
+    }
+
+    /// Whether a control changes the display's brightness now (in its present HDR state)
+    static bool Usable(const brightness::Control& c) { return c.method != brightness::Method::None && c.applies; }
+
+    /* Why displays have no slider at all: with HDR on, SDR content is all there is (Windows
+     * refused it, or the monitor's backlight is not written in HDR); with it off, a monitor has
+     * its backlight once DDC/CI is on in its own menu; a built-in panel without Windows'
+     * brightness can't be set. `all`: the linked view's line, for every display. */
+    static std::wstring NoControlNote(const std::vector<brightness::DisplayState>& displays, bool all)
+    {
+        bool hdr_on = std::any_of(displays.begin(), displays.end(),
+                                  [](const brightness::DisplayState& s) { return s.hdr_state == hdrctl::State::On && !s.internal; });
+        bool external = std::any_of(displays.begin(), displays.end(), [](const brightness::DisplayState& s) { return !s.internal; });
+        if (hdr_on)
+            return ui_text::Get(TXT_FIXED_HDR_ON);
+        if (external)
+            return ui_text::Get(all ? TXT_DDC_OFF_ALL : TXT_DDC_OFF);
+        return ui_text::Get(TXT_FIXED);
+    }
+
+    /// Height of an item on the Display page: its header line (the display's first), then its
+    /// caption line and slider, or its note
+    static float ItemHeight(const Item& item, bool after_another)
+    {
+        float h = 0.f;
+        if (item.first)
+            h += (after_another ? item_gap : 0.f) + header_height;
+        return h + (item.note ? note_height : caption_height + display_row_height);
     }
 
     static std::wstring HdrTag(hdrctl::State state)
@@ -797,37 +823,47 @@ struct Flyout::Impl
         auto now = steady_clock::now();
         display_count = static_cast<int>(state.size());
 
-        /* A display's sliders: SDR content brightness first, then the backlight. A display that
-         * can do HDR always has both, whatever its HDR state: the one that does nothing in that
-         * state is greyed and says so, rather than going away. Built-in panels and displays
-         * without HDR have the backlight alone. */
+        /* A display's sliders: those that change its brightness now, SDR content brightness
+         * first, then the backlight. With HDR on that is SDR content (and the backlight where
+         * the user has it written in HDR and the monitor follows it), with HDR off the
+         * backlight. One that does nothing in the present state isn't shown; when HDR switches
+         * the page changes with it. A display with none gets a line saying why. */
         constexpr brightness::Kind kinds[] = { brightness::Kind::SdrContent, brightness::Kind::Backlight };
         bool any_primary = std::any_of(state.begin(), state.end(), [](const brightness::DisplayState& s) { return s.primary; });
         std::vector<Item> new_items;
         for (const auto& s : state) {
             size_t from = new_items.size();
-            for (auto kind : kinds) {
-                if (kind == brightness::Kind::SdrContent && (s.hdr_state == hdrctl::State::Unavailable || s.internal))
-                    continue;
-                const auto& c = s.Of(kind);
-                Item item;
+            auto start = [&](Item& item) {
                 item.key = s.key;
                 item.name = s.name;
                 item.internal = s.internal;
-                item.kind = kind;
-                item.first = new_items.size() == from;
-                item.method = c.method;
                 item.hdr_state = s.hdr_state;
-                item.available = c.method != brightness::Method::None;
-                item.enabled = item.available && c.applies;
-                item.has_value = c.percent.has_value();
-                item.value = c.percent.value_or(0);
+                item.first = new_items.size() == from;
                 if (item.first) {
                     item.tag = HdrTag(s.hdr_state);
                     // (one display has no role to name, nor have they when Windows names none primary)
                     if (state.size() > 1 && any_primary)
                         item.role = ui_text::Get(s.primary ? TXT_PRIMARY : TXT_SECONDARY);
                 }
+            };
+            for (auto kind : kinds) {
+                const auto& c = s.Of(kind);
+                if (!Usable(c))
+                    continue;
+                Item item;
+                start(item);
+                item.kind = kind;
+                item.method = c.method;
+                item.enabled = true;
+                item.has_value = c.percent.has_value();
+                item.value = c.percent.value_or(0);
+                new_items.push_back(std::move(item));
+            }
+            if (new_items.size() == from) {
+                Item item;
+                start(item);
+                item.note = true;
+                item.note_text = NoControlNote({ s }, false);
                 new_items.push_back(std::move(item));
             }
         }
@@ -836,13 +872,13 @@ struct Flyout::Impl
          * displays), the page would push the HDR switch and the menu button off screen: then
          * the linked view is shown instead, one "All displays" slider per kind. */
         float needed = pad_top + pad_bottom + (panel ? tab_bar_height : 0.f) + footer_height + item_gap + control_height;
-        for (size_t i = 0; i < new_items.size(); i++) {
-            if (new_items[i].first)
-                needed += (i > 0 ? item_gap : 0.f) + header_height;
-            needed += caption_height + display_row_height;
-        }
+        for (size_t i = 0; i < new_items.size(); i++)
+            needed += ItemHeight(new_items[i], i > 0);
         forced_linked = !linked && state.size() > 1 && needed > max_height;
         if ((linked || forced_linked) && state.size() > 1) {
+            /* One slider per kind that changes some display's brightness now, setting it on
+             * every display where it does (with mixed HDR states: SDR content for those with HDR
+             * on, the backlight for those with it off) */
             new_items.clear();
             for (auto kind : kinds) {
                 Item item;
@@ -850,33 +886,33 @@ struct Flyout::Impl
                 item.name = ui_text::Get(TXT_ALL_DISPLAYS);
                 item.kind = kind;
                 item.first = new_items.empty();
-                bool any = false; // a display with this kind of slider
-                // Its value: the first display's for which it applies, else the first known
-                std::optional<int> applied_value, known_value;
+                // Its method and value: the first display's for which it works now
                 for (const auto& s : state) {
-                    if (kind == brightness::Kind::SdrContent && (s.hdr_state == hdrctl::State::Unavailable || s.internal))
-                        continue;
-                    any = true;
                     const auto& c = s.Of(kind);
-                    if (c.method == brightness::Method::None)
+                    if (!Usable(c))
                         continue;
-                    if (!item.available || (c.applies && !item.enabled))
+                    if (!item.enabled) {
                         item.method = c.method;
-                    item.available = true;
-                    item.enabled |= c.applies;
-                    if (c.percent && c.applies && !applied_value)
-                        applied_value = c.percent;
-                    if (c.percent && !known_value)
-                        known_value = c.percent;
+                        item.enabled = true;
+                    }
+                    if (c.percent && !item.has_value) {
+                        item.has_value = true;
+                        item.value = *c.percent;
+                    }
                 }
-                // (no display can do HDR: the backlight alone, as for each display)
-                if (!any)
+                if (!item.enabled)
                     continue;
-                std::optional<int> value = applied_value ? applied_value : known_value;
-                item.has_value = value.has_value();
-                item.value = value.value_or(0);
                 if (item.first)
                     item.tag = LinkedTag(state);
+                new_items.push_back(std::move(item));
+            }
+            if (new_items.empty()) {
+                Item item;
+                item.all = true;
+                item.name = ui_text::Get(TXT_ALL_DISPLAYS);
+                item.tag = LinkedTag(state);
+                item.note = true;
+                item.note_text = NoControlNote(state, true);
                 new_items.push_back(std::move(item));
             }
         }
@@ -885,7 +921,7 @@ struct Flyout::Impl
         for (auto& item : new_items) {
             for (size_t i = 0; i < items.size(); i++) {
                 const auto& old = items[i];
-                if (old.key != item.key || old.all != item.all || old.kind != item.kind)
+                if (old.key != item.key || old.all != item.all || old.kind != item.kind || old.note != item.note)
                     continue;
                 item.thumb_radius = old.thumb_radius;
                 item.shown_value = old.shown_value;
@@ -905,9 +941,9 @@ struct Flyout::Impl
                 item.shown_value = static_cast<float>(item.value);
         }
 
-        // (the gaps between displays count too, not only the number of sliders)
+        // (the gaps between displays count too, not only the number of sliders, and a note is shorter than a slider)
         bool layout_changed = !std::equal(new_items.begin(), new_items.end(), items.begin(), items.end(),
-                                          [](const Item& a, const Item& b) { return a.first == b.first; });
+                                          [](const Item& a, const Item& b) { return a.first == b.first && a.note == b.note; });
         // A drag follows its display, not its position in the list (displays come and go)
         bool had_drag = dragging >= 0 && dragging < static_cast<int>(items.size());
         std::wstring drag_key = had_drag ? items[dragging].key : std::wstring();
@@ -989,6 +1025,14 @@ struct Flyout::Impl
                     y += header_height;
                 } else {
                     item.header = {};
+                }
+                if (item.note) {
+                    // The line saying why, where the sliders would be; nothing to drag
+                    item.caption = D2D1::RectF(pad_x, y, right, y + caption_height);
+                    item.row = {};
+                    item.rail_x0 = item.rail_x1 = 0.f;
+                    y += note_height;
+                    continue;
                 }
                 item.caption = D2D1::RectF(pad_x, y, right, y + caption_height);
                 y += caption_height;
@@ -1282,7 +1326,7 @@ struct Flyout::Impl
             if (OpenRgbRowShown() && Enabled({ Target::OpenRGB, -1 }))
                 order.push_back({ Target::OpenRGB, -1 });
         }
-        // (a greyed slider, and Link displays where it can't be changed, are skipped)
+        // (a note has nothing to focus, and Link displays where it can't be changed is skipped)
         for (size_t i = 0; tab == 0 && i < items.size(); i++) {
             if (items[i].enabled)
                 order.push_back({ Target::Slider, static_cast<int>(i) });
@@ -1295,7 +1339,7 @@ struct Flyout::Impl
         if (ScreenTabShown()) {
             for (int i = 0; i < 3; i++)
                 order.push_back({ Target::ScreenMode, i });
-            // (a greyed picker is skipped, like a disabled slider)
+            // (a greyed picker is skipped)
             for (Target t : { Target::ScreenPicture, Target::ScreenBackground, Target::ScreenStats })
                 if (Enabled({ t, -1 }))
                     order.push_back({ t, -1 });
@@ -1757,7 +1801,7 @@ struct Flyout::Impl
         return dark ? RGBColor(0xFFFFFF, 0.10f) : RGBColor(0x000000, 0.06f);
     }
 
-    /// A small pill with a few words in it ("HDR On", "HDR On – Not used")
+    /// A small pill with a few words in it ("HDR On")
     void DrawTag(const std::wstring& text, const D2D1_RECT_F& r)
     {
         float radius = (r.bottom - r.top) / 2;
@@ -1798,20 +1842,20 @@ struct Flyout::Impl
             }
         }
 
-        // The slider's caption line: what it sets; its nits, or why it is greyed
+        // A display with no slider that works now: why, in the caption's words and colour
         const auto& cap = item.caption;
-        float label_w = MeasureText(LabelFor(item), fmt_caption, flyout_width) + 1.f;
-        DrawTextIn(LabelFor(item), fmt_caption, D2D1::RectF(cap.left, cap.top, cap.left + label_w, cap.bottom), c.text_secondary);
-        bool note_is_tag = false;
-        auto note = NoteFor(item, note_is_tag);
-        if (note_is_tag) {
-            float w = TagWidth(note), cy = (cap.top + cap.bottom) / 2;
-            DrawTag(note, D2D1::RectF(cap.right - w, cy - note_tag_height / 2, cap.right, cy + note_tag_height / 2));
-        } else {
-            DrawTextIn(note, fmt_caption, D2D1::RectF(cap.left + label_w + 8.f, cap.top, cap.right, cap.bottom), c.text_secondary);
+        if (item.note) {
+            float w = std::min(MeasureText(item.note_text, fmt_caption, flyout_width) + 1.f, cap.right - cap.left);
+            DrawTextIn(item.note_text, fmt_caption, D2D1::RectF(cap.left, cap.top, cap.left + w, cap.bottom), c.text_secondary);
+            return;
         }
 
-        // Slider row (a greyed one: rail, thumb, value and sun in the disabled colours, at its last value)
+        // The slider's caption line: what it sets; SDR content's nits
+        float label_w = MeasureText(LabelFor(item), fmt_caption, flyout_width) + 1.f;
+        DrawTextIn(LabelFor(item), fmt_caption, D2D1::RectF(cap.left, cap.top, cap.left + label_w, cap.bottom), c.text_secondary);
+        DrawTextIn(NoteFor(item), fmt_caption, D2D1::RectF(cap.left + label_w + 8.f, cap.top, cap.right, cap.bottom), c.text_secondary);
+
+        // Slider row
         auto sun_rect = D2D1::RectF(item.row.left, item.row.top, item.row.left + 20.f, item.row.bottom);
         DrawTextIn(glyph_brightness, fmt_icon, sun_rect, item.enabled ? c.text : c.text_disabled);
 
@@ -1849,7 +1893,7 @@ struct Flyout::Impl
             render_target->FillEllipse(&inner, brush);
         }
 
-        // Value (a greyed slider keeps showing its last one)
+        // Value
         auto value_rect = D2D1::RectF(item.row.right - 36.f, item.row.top, item.row.right, item.row.bottom);
         std::wstring value_text = item.has_value ? std::to_wstring(item.value) : L"–";
         DrawTextIn(value_text, fmt_value, value_rect, item.enabled ? c.text : c.text_disabled);
@@ -2111,8 +2155,185 @@ struct Flyout::Impl
             DiscardDeviceResources();
     }
 
-    // Render to an image file (for testing/screenshots)
-    bool RenderToFile(const wchar_t* path, UINT preview_dpi)
+    /// Draws into a new bitmap of w x h pixels at the preview's DPI (testing/screenshots); null
+    /// when it fails
+    IWICBitmap* DrawToBitmap(IWICImagingFactory* wic, UINT w, UINT h, UINT preview_dpi, const std::function<void()>& draw)
+    {
+        IWICBitmap* bitmap = nullptr;
+        if (FAILED(wic->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap)))
+            return nullptr;
+        bool success = false;
+        ID2D1RenderTarget* wic_target = nullptr;
+        ID2D1SolidColorBrush* wic_brush = nullptr;
+        auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                                                  D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                                                  static_cast<float>(preview_dpi), static_cast<float>(preview_dpi));
+        if (SUCCEEDED(d2d_factory->CreateWicBitmapRenderTarget(bitmap, &props, &wic_target))) {
+            wic_target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            D2D1_COLOR_F black = D2D1::ColorF(0, 0, 0, 1);
+            wic_target->CreateSolidColorBrush(&black, nullptr, &wic_brush);
+            auto* saved_target = render_target;
+            auto* saved_brush = brush;
+            render_target = wic_target;
+            brush = wic_brush;
+            wic_target->BeginDraw();
+            draw();
+            success = SUCCEEDED(wic_target->EndDraw());
+            render_target = saved_target;
+            brush = saved_brush;
+        }
+        SafeRelease(wic_brush);
+        SafeRelease(wic_target);
+        if (!success)
+            SafeRelease(bitmap);
+        return bitmap;
+    }
+
+    static bool SavePng(IWICImagingFactory* wic, IWICBitmap* bitmap, const wchar_t* path)
+    {
+        bool success = false;
+        IWICStream* stream = nullptr;
+        IWICBitmapEncoder* encoder = nullptr;
+        IWICBitmapFrameEncode* frame = nullptr;
+        if (SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(path, GENERIC_WRITE))
+            && SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder))
+            && SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache))
+            && SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr))
+            && SUCCEEDED(frame->WriteSource(bitmap, nullptr)) && SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit()))
+            success = true;
+        SafeRelease(frame);
+        SafeRelease(encoder);
+        SafeRelease(stream);
+        return success;
+    }
+
+    /* Design previews of the menus. Windows draws its menus itself and a diagnostic run puts
+     * nothing on screen, so a preview draws the menu's own items (read from the HMENU: text,
+     * ticks, greyed items, separators, submenus) the way Windows 11 lays a menu out. */
+    struct MenuRow
+    {
+        std::wstring text;
+        bool separator = false, checked = false, disabled = false;
+        HMENU sub = nullptr;
+    };
+    static constexpr float menu_pad = 4.f;       // above the first row and below the last
+    static constexpr float menu_row = 30.f;
+    static constexpr float menu_separator = 9.f;
+    static constexpr float menu_text_left = 40.f; // the tick's column before it
+    static constexpr float menu_text_right = 48.f; // room for a submenu's arrow after it
+
+    static std::vector<MenuRow> ReadMenu(HMENU menu)
+    {
+        std::vector<MenuRow> rows;
+        for (int i = 0, n = GetMenuItemCount(menu); i < n; i++) {
+            wchar_t text[256] = {};
+            MENUITEMINFOW info {};
+            info.cbSize = sizeof(info);
+            info.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_STRING | MIIM_SUBMENU;
+            info.dwTypeData = text;
+            info.cch = UINT(std::size(text));
+            if (!GetMenuItemInfoW(menu, UINT(i), TRUE, &info))
+                continue;
+            MenuRow row;
+            row.separator = (info.fType & MFT_SEPARATOR) != 0;
+            row.checked = (info.fState & MFS_CHECKED) != 0;
+            row.disabled = (info.fState & MFS_DISABLED) != 0;
+            row.sub = info.hSubMenu;
+            // The mnemonics' ampersands go (Windows underlines them only for the keyboard)
+            for (const wchar_t* p = text; *p && *p != L'\t'; p++) {
+                if (*p == L'&' && p[1] != L'&')
+                    continue;
+                row.text += *p;
+                if (*p == L'&')
+                    p++;
+            }
+            rows.push_back(std::move(row));
+        }
+        return rows;
+    }
+
+    D2D1_SIZE_F MenuSize(const std::vector<MenuRow>& rows)
+    {
+        float w = 0.f, h = 2 * menu_pad;
+        for (const auto& row : rows) {
+            h += row.separator ? menu_separator : menu_row;
+            if (!row.separator)
+                w = std::max(w, MeasureText(row.text, fmt_menu, 1000.f));
+        }
+        return D2D1::SizeF(std::ceil(menu_text_left + w + menu_text_right), h);
+    }
+
+    /// The top of each row of a menu drawn at y
+    static std::vector<float> MenuRowTops(const std::vector<MenuRow>& rows, float y)
+    {
+        std::vector<float> tops;
+        y += menu_pad;
+        for (const auto& row : rows) {
+            tops.push_back(y);
+            y += row.separator ? menu_separator : menu_row;
+        }
+        return tops;
+    }
+
+    /// A menu as Windows 11 draws it, at x, y; `highlight`: the row under the pointer (-1: none)
+    void DrawMenu(const std::vector<MenuRow>& rows, float x, float y, D2D1_SIZE_F size, int highlight)
+    {
+        D2D1_COLOR_F back = dark ? RGBColor(0x2C2C2C) : RGBColor(0xF9F9F9);
+        D2D1_COLOR_F edge = dark ? RGBColor(0x454545) : RGBColor(0xE0E0E0);
+        D2D1_COLOR_F text = dark ? RGBColor(0xFFFFFF) : RGBColor(0x000000, 0.896f);
+        D2D1_COLOR_F grey = dark ? RGBColor(0xFFFFFF, 0.363f) : RGBColor(0x000000, 0.361f);
+        D2D1_COLOR_F line = dark ? RGBColor(0xFFFFFF, 0.10f) : RGBColor(0x000000, 0.08f);
+        D2D1_COLOR_F hot = dark ? RGBColor(0xFFFFFF, 0.084f) : RGBColor(0x000000, 0.05f);
+        auto box = D2D1::RectF(x, y, x + size.width, y + size.height);
+        // A soft shadow under it
+        for (int i = 1; i <= 6; i++) {
+            float g = float(i) * 1.5f;
+            SetColor(RGBColor(0x000000, dark ? 0.05f : 0.025f));
+            auto rr = D2D1::RoundedRect(D2D1::RectF(box.left - g + 2.f, box.top - g + 4.f, box.right + g - 2.f, box.bottom + g + 4.f),
+                                        8.f + g, 8.f + g);
+            render_target->FillRoundedRectangle(&rr, brush);
+        }
+        auto rr = D2D1::RoundedRect(box, 8.f, 8.f);
+        SetColor(back);
+        render_target->FillRoundedRectangle(&rr, brush);
+        auto border = D2D1::RoundedRect(D2D1::RectF(box.left + 0.5f, box.top + 0.5f, box.right - 0.5f, box.bottom - 0.5f), 7.5f, 7.5f);
+        SetColor(edge);
+        render_target->DrawRoundedRectangle(&border, brush, 1.f, nullptr);
+
+        auto tops = MenuRowTops(rows, y);
+        for (size_t i = 0; i < rows.size(); i++) {
+            const auto& row = rows[i];
+            float top = tops[i];
+            if (row.separator) {
+                float cy = top + menu_separator / 2;
+                SetColor(line);
+                auto r = D2D1::RectF(x + 1.f, cy - 0.5f, x + size.width - 1.f, cy + 0.5f);
+                render_target->FillRectangle(&r, brush);
+                continue;
+            }
+            auto r = D2D1::RectF(x + 4.f, top + 1.f, x + size.width - 4.f, top + menu_row - 1.f);
+            if (int(i) == highlight) {
+                auto hr = D2D1::RoundedRect(r, 4.f, 4.f);
+                SetColor(hot);
+                render_target->FillRoundedRectangle(&hr, brush);
+            }
+            D2D1_COLOR_F ink = row.disabled ? grey : text;
+            if (row.checked)
+                DrawTextIn(L"", fmt_menu_icon, D2D1::RectF(x + 8.f, top, x + menu_text_left - 8.f, top + menu_row), ink);
+            DrawTextIn(row.text, fmt_menu, D2D1::RectF(x + menu_text_left, top, x + size.width - menu_text_right + 8.f, top + menu_row),
+                       ink);
+            if (row.sub)
+                DrawTextIn(L"", fmt_menu_icon, D2D1::RectF(x + size.width - 30.f, top, x + size.width - 10.f, top + menu_row), ink);
+        }
+    }
+
+    /// The colour behind a preview's menu: something like a desktop, darker or lighter than the menu
+    D2D1_COLOR_F PreviewBackdrop() const { return dark ? RGBColor(0x101820) : RGBColor(0xC9D3DD); }
+
+    /// Render to an image file (for testing/screenshots). With `menu`: that menu open from the
+    /// settings button, as Windows places it (its bottom right at the button's top right), the
+    /// button pressed, and the picture grown upwards to hold it.
+    bool RenderToFile(const wchar_t* path, UINT preview_dpi, HMENU menu = nullptr)
     {
         if (!d2d_factory)
             return false;
@@ -2123,51 +2344,81 @@ struct Flyout::Impl
 
         SetDpi(preview_dpi);
         Layout();
-        UINT w = static_cast<UINT>(std::ceil(flyout_width * Scale()));
-        UINT h = static_cast<UINT>(std::ceil(height * Scale()));
-        bool success = false;
-        IWICBitmap* bitmap = nullptr;
-        ID2D1RenderTarget* wic_target = nullptr;
-        ID2D1SolidColorBrush* wic_brush = nullptr;
-        if (SUCCEEDED(wic->CreateBitmap(w, h, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap))) {
-            auto props = D2D1::RenderTargetProperties(
-                D2D1_RENDER_TARGET_TYPE_DEFAULT,
-                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
-                static_cast<float>(preview_dpi), static_cast<float>(preview_dpi));
-            if (SUCCEEDED(d2d_factory->CreateWicBitmapRenderTarget(bitmap, &props, &wic_target))) {
-                wic_target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-                D2D1_COLOR_F black = D2D1::ColorF(0, 0, 0, 1);
-                wic_target->CreateSolidColorBrush(&black, nullptr, &wic_brush);
-                auto* saved_target = render_target;
-                auto* saved_brush = brush;
-                render_target = wic_target;
-                brush = wic_brush;
-                wic_target->BeginDraw();
-                Draw();
-                success = SUCCEEDED(wic_target->EndDraw());
-                render_target = saved_target;
-                brush = saved_brush;
-            }
+        float scale = Scale();
+        UINT w = static_cast<UINT>(std::ceil(flyout_width * scale));
+        UINT h = static_cast<UINT>(std::ceil(height * scale));
+        if (menu)
+            pressed = { Target::Settings, -1 };
+        IWICBitmap* picture = DrawToBitmap(wic, w, h, preview_dpi, [this] { Draw(); });
+        pressed = {};
+        if (menu && picture) {
+            auto rows = ReadMenu(menu);
+            auto size = MenuSize(rows);
+            constexpr float margin = 16.f;
+            float mx = settings_rect.right - size.width, my = settings_rect.top - size.height;
+            // The flyout moves right and down by whole pixels to make room
+            float ox = std::ceil(std::max(0.f, margin - mx) * scale) / scale;
+            float oy = std::ceil(std::max(0.f, margin - my) * scale) / scale;
+            UINT cw = w + UINT(std::lround(ox * scale)), ch = h + UINT(std::lround(oy * scale));
+            IWICBitmap* flyout_picture = picture;
+            picture = DrawToBitmap(wic, cw, ch, preview_dpi, [&] {
+                D2D1_COLOR_F backdrop = PreviewBackdrop();
+                render_target->Clear(&backdrop);
+                ID2D1Bitmap* b = nullptr;
+                auto bp = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                                                 float(preview_dpi), float(preview_dpi));
+                if (SUCCEEDED(render_target->CreateBitmapFromWicBitmap(flyout_picture, &bp, &b))) {
+                    auto dest = D2D1::RectF(ox, oy, ox + w / scale, oy + h / scale);
+                    render_target->DrawBitmap(b, &dest, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, nullptr);
+                    b->Release();
+                }
+                DrawMenu(rows, ox + mx, oy + my, size, -1);
+            });
+            SafeRelease(flyout_picture);
         }
-        if (success) {
-            success = false;
-            IWICStream* stream = nullptr;
-            IWICBitmapEncoder* encoder = nullptr;
-            IWICBitmapFrameEncode* frame = nullptr;
-            if (SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(path, GENERIC_WRITE))
-                && SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder))
-                && SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache))
-                && SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr))
-                && SUCCEEDED(frame->WriteSource(bitmap, nullptr)) && SUCCEEDED(frame->Commit())
-                && SUCCEEDED(encoder->Commit()))
-                success = true;
-            SafeRelease(frame);
-            SafeRelease(encoder);
-            SafeRelease(stream);
+        bool success = picture && SavePng(wic, picture, path);
+        SafeRelease(picture);
+        SafeRelease(wic);
+        return success;
+    }
+
+    /// Render a menu alone to an image file, with its submenu at `open` (-1: none) open beside it
+    bool RenderMenuToFile(const wchar_t* path, UINT preview_dpi, HMENU menu, int open)
+    {
+        if (!d2d_factory || !menu)
+            return false;
+        IWICImagingFactory* wic = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory,
+                                    reinterpret_cast<void**>(&wic))))
+            return false;
+        SetDpi(preview_dpi);
+        float scale = Scale();
+        constexpr float margin = 16.f;
+        auto rows = ReadMenu(menu);
+        auto size = MenuSize(rows);
+        std::vector<MenuRow> sub_rows;
+        D2D1_SIZE_F sub_size {};
+        float sub_x = 0.f, sub_y = margin;
+        bool has_sub = open >= 0 && open < int(rows.size()) && rows[open].sub;
+        if (has_sub) {
+            sub_rows = ReadMenu(rows[open].sub);
+            sub_size = MenuSize(sub_rows);
+            // Beside its item, its first row level with it
+            sub_x = margin + size.width - 2.f;
+            sub_y = MenuRowTops(rows, margin)[open] - menu_pad;
         }
-        SafeRelease(wic_brush);
-        SafeRelease(wic_target);
-        SafeRelease(bitmap);
+        float right = has_sub ? sub_x + sub_size.width : margin + size.width;
+        float bottom = std::max(margin + size.height, has_sub ? sub_y + sub_size.height : 0.f);
+        UINT cw = UINT(std::ceil((right + margin) * scale)), ch = UINT(std::ceil((bottom + margin) * scale));
+        IWICBitmap* picture = DrawToBitmap(wic, cw, ch, preview_dpi, [&] {
+            D2D1_COLOR_F backdrop = PreviewBackdrop();
+            render_target->Clear(&backdrop);
+            DrawMenu(rows, margin, margin, size, has_sub ? open : -1);
+            if (has_sub)
+                DrawMenu(sub_rows, sub_x, sub_y, sub_size, -1);
+        });
+        bool success = picture && SavePng(wic, picture, path);
+        SafeRelease(picture);
         SafeRelease(wic);
         return success;
     }
@@ -2750,7 +3001,15 @@ void Flyout::SetLinked(bool linked)
     impl->UpdateItems();
 }
 
-bool Flyout::RenderPreview(const wchar_t* path, UINT dpi, bool dark)
+bool Flyout::RenderMenuPreview(const wchar_t* path, UINT dpi, bool dark, HMENU menu, int open)
+{
+    impl->UpdateColors(dark);
+    bool result = impl->RenderMenuToFile(path, dpi, menu, open);
+    impl->UpdateColors();
+    return result;
+}
+
+bool Flyout::RenderPreview(const wchar_t* path, UINT dpi, bool dark, HMENU menu)
 {
     impl->UpdateColors(dark);
     impl->UpdateItems();
@@ -2762,7 +3021,7 @@ bool Flyout::RenderPreview(const wchar_t* path, UINT dpi, bool dark)
     impl->ReadLightingSwitch();
     impl->lighting_pos = impl->lighting_on ? 1.f : 0.f;
     impl->link_pos = impl->LinkShownOn() ? 1.f : 0.f;
-    bool result = impl->RenderToFile(path, dpi);
+    bool result = impl->RenderToFile(path, dpi, menu);
     impl->UpdateColors();
     return result;
 }

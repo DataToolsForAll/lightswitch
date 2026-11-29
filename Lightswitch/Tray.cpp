@@ -4,10 +4,12 @@
 #include "Tray.hpp"
 
 #include "ResourceIds.h"
+#include "Settings.hpp"
 #include "Theme.hpp"
 
 #include <algorithm>
 #include <cwchar>
+#include <string>
 
 #include <commctrl.h>
 #include <shellscalingapi.h>
@@ -277,3 +279,111 @@ UINT Tray::Track(HMENU popup, HWND owner, POINT at, Anchor anchor)
     PostMessageW(owner, WM_NULL, 0, 0);
     return command;
 }
+
+namespace tray_menu {
+
+namespace {
+
+/// The submenu of `menu` that holds this command, or none
+HMENU SubmenuWith(HMENU menu, UINT command)
+{
+    for (int i = 0, n = GetMenuItemCount(menu); i < n; i++) {
+        HMENU sub = GetSubMenu(menu, i);
+        if (sub && GetMenuState(sub, command, MF_BYCOMMAND) != UINT(-1))
+            return sub;
+    }
+    return nullptr;
+}
+
+/// Appends a copy of each of `from`'s items (text, command, state; separators) to `to`
+void AppendCopies(HMENU to, HMENU from)
+{
+    for (int i = 0, n = GetMenuItemCount(from); i < n; i++) {
+        wchar_t text[256] = {};
+        MENUITEMINFOW item {};
+        item.cbSize = sizeof(item);
+        item.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_STRING;
+        item.dwTypeData = text;
+        item.cch = UINT(std::size(text));
+        if (!GetMenuItemInfoW(from, UINT(i), TRUE, &item))
+            continue;
+        item.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STATE | ((item.fType & MFT_SEPARATOR) ? 0u : MIIM_STRING);
+        item.dwTypeData = text;
+        InsertMenuItemW(to, UINT(GetMenuItemCount(to)), TRUE, &item);
+    }
+}
+
+void AppendSeparator(HMENU menu)
+{
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+}
+
+} // namespace
+
+HMENU BuildSettings(HMENU tray_menu)
+{
+    if (!tray_menu)
+        return nullptr;
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return nullptr;
+    if (HMENU settings = SubmenuWith(tray_menu, CMD_HOTKEYS)) {
+        AppendCopies(menu, settings);
+        AppendSeparator(menu);
+    }
+    if (HMENU help = SubmenuWith(tray_menu, CMD_GUIDE)) {
+        AppendCopies(menu, help);
+        AppendSeparator(menu);
+    }
+    wchar_t quit[128] = {};
+    GetMenuStringW(tray_menu, CMD_QUIT, quit, int(std::size(quit)), MF_BYCOMMAND);
+    AppendMenuW(menu, MF_STRING, CMD_QUIT, quit);
+    return menu;
+}
+
+void FillSettings(HMENU menu, bool helper_busy)
+{
+    auto tick = [menu](UINT id, bool on) { CheckMenuItem(menu, id, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED)); };
+    tick(CMD_SIGN_IN_START, settings::StartsAtSignIn());
+    tick(CMD_BACKLIGHT_IN_HDR, settings::GetBacklightInHdr());
+    tick(CMD_AUTO_DARK, settings::GetAutoDark());
+
+    // A menu item's text and state in one call (SetMenuItemInfoW copies the text)
+    auto set_item = [menu](UINT id, std::wstring text, UINT state) {
+        MENUITEMINFOW item {};
+        item.cbSize = sizeof(item);
+        item.fMask = MIIM_STRING | MIIM_STATE;
+        item.fState = state;
+        item.dwTypeData = text.data();
+        SetMenuItemInfoW(menu, id, FALSE, &item);
+    };
+
+    // Memory temperatures and the CPU fan come from the helper installed beside this program;
+    // where there is none, or it can't be trusted, the item is greyed and says why
+    switch (settings::SensorHelperAvailability()) {
+    case settings::SensorHelper::Available:
+        set_item(CMD_MEMORY_TEMPS, L"Memory &temperatures and CPU fan (asks for administrator rights)",
+                 (settings::MemorySensorsInstalled() ? MFS_CHECKED : MFS_UNCHECKED) | (helper_busy ? MFS_DISABLED : 0u));
+        break;
+    case settings::SensorHelper::Missing:
+        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures and CPU fan: not in the portable version (use the installer)", MFS_DISABLED);
+        break;
+    case settings::SensorHelper::Untrusted:
+        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures and CPU fan: off, the program folder can be changed by non-administrators",
+                 MFS_DISABLED);
+        break;
+    }
+}
+
+void AddStatsPage(HMENU menu)
+{
+    if (GetMenuState(menu, CMD_SCREEN_STATS, MF_BYCOMMAND) == UINT(-1))
+        InsertMenuW(menu, CMD_HDR_PROGRAMS, MF_BYCOMMAND | MF_STRING, CMD_SCREEN_STATS, L"St&ats page…");
+}
+
+void RemoveStatsPage(HMENU menu)
+{
+    DeleteMenu(menu, CMD_SCREEN_STATS, MF_BYCOMMAND);
+}
+
+} // namespace tray_menu

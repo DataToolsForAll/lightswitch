@@ -3,7 +3,7 @@
 
 #include "lighting/Lighting.hpp"
 
-/// "Devices and troubleshooting": every device and zone found, with its switch, LED count,
+/// "Lighting setup": every device and zone found, with its switch, LED count,
 /// backend and notes; LED counts for addressable headers, Split, Identify, the Razer option;
 /// and what repairs things: Rescan, restarting OpenRGB, the log, the self-test
 namespace lighting_setup {
