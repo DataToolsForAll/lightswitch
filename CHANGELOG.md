@@ -128,8 +128,9 @@ The first public release.
   LibreHardwareMonitor / Open Hardware Monitor; the clocks, average and fastest core, from
   Windows' own counters; the graphics card's fan percentages from its driver; the case fans
   from the sensor helper only. The network tile has the same layout: rings for download and
-  upload, each marked with its arrow, its number in two digits at most with its unit beside it
-  as a fraction (Kb, Mb or Gb over s), on a logarithmic scale whose full
+  upload, each marked with the totals line's arrow under its number, its number in two digits
+  at most with its unit beside it as a small fraction (Kb, Mb or Gb over s), on a logarithmic
+  scale whose full
   mark is the fastest speed this PC has reached, rounded up to the usual plan step, with the
   same rates in MB/s under them and one "MB/s" between them; the last minute's peaks; a bar of
   today's download and upload with their totals; and the last minute's traffic at the foot.

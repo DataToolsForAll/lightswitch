@@ -3380,9 +3380,9 @@ struct Panel::Impl
         Com<IDWriteTextFormat> small_format;
         gfx.dwrite->CreateTextFormat(text_face, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, small_px,
                                      L"en-us", &small_format);
-        // The network rings' unit beside the number: smaller still, as the "%" belongs to its
-        // number, so it reads as part of the number and not as a line of its own
-        const float unit_px = std::round(small_px * 0.8f);
+        // The network rings' unit beside the number: two thirds of the small size (16 px on the
+        // usual page), so it reads as part of the number and not as a line of its own
+        const float unit_px = std::round(small_px * 2.f / 3.f);
         Com<IDWriteTextFormat> unit_format;
         gfx.dwrite->CreateTextFormat(text_face, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, unit_px,
                                      L"en-us", &unit_format);
@@ -3419,21 +3419,26 @@ struct Panel::Impl
         };
         /* A network ring's number, on the line of the other rings' numbers and in their size, with
          * its unit beside it written as a fraction: the unit ("Kb", "Mb", "Gb") over a thin bar
-         * over "s", in the unit's small size. The stack spans the digits' height as the values
-         * row's unit-over-word stacks span theirs (the unit's ink top level with the digits',
-         * the "s" on their baseline, the bar on the middle between the two, 2 px on whole pixels
-         * on the usual page and as wide as the wider text). Number and stack are centred as one
-         * group on the ring's centre line. Its direction's arrow stands alone under the number,
-         * on the centre line, in the middle of the free space down to the opening's line. The
-         * number has two digits at most (see NetMeter::RingRate) and keeps the other rings'
-         * digits' shape; the group keeps about 7 px (on the usual page) of the ring's inner edge
-         * at every row it occupies. */
+         * over "s", in the unit's size, set as the values row's unit-over-word stacks are: the two
+         * lines' baselines as far apart, in proportion to the text, as "GHz" and "Avg" are (the
+         * small size's gap plus a capital's height), the bar in the middle of the space between
+         * the unit's baseline and the top of the "s", 1 px on whole pixels on the usual page (the
+         * weight of the letters' strokes) and as wide as the wider text. The fraction is centred
+         * on the digits' height, its bar on their middle line. Between number and fraction the
+         * values row's space between a number and its stack, in proportion to the text (11 px on
+         * the usual page), one value for every reading. The group stands as far from the ring's
+         * inner edge on its left, at the rows the digits occupy, as on its right, at the rows the
+         * fraction occupies (the ring is wider at the fraction's rows, so the group sits right of
+         * the centre line and the digits keep away from the ring). The number has two digits at
+         * most (see NetMeter::RingRate) and keeps the other rings' digits' shape and line. Its
+         * direction's arrow under it is the arrow of the line under the Today bar, the same glyph
+         * in the same face and size, on the ring's centre line, in the middle of the free space
+         * between the digits and the opening's line. */
         // (what both rings share, made once a page when the first is drawn)
         struct RingShared
         {
-            Com<IDWriteTextFormat> digits;
+            Com<IDWriteTextFormat> digits, arrow;
             Ink eight, per, opening_eight;
-            float widest_number = 0, widest_stack = 0;
         };
         std::optional<RingShared> ring_shared;
         auto ring_rate = [&](const Item& it) {
@@ -3441,16 +3446,14 @@ struct Panel::Impl
             if (!ring_shared) {
                 RingShared s;
                 if (FAILED(gfx.dwrite->CreateTextFormat(number_face, nullptr, styles[KindGauge].weight, DWRITE_FONT_STYLE_NORMAL,
-                                                         DWRITE_FONT_STRETCH_SEMI_CONDENSED, digits_px, L"en-us", &s.digits)))
+                                                         DWRITE_FONT_STRETCH_SEMI_CONDENSED, digits_px, L"en-us", &s.digits))
+                    || FAILED(gfx.dwrite->CreateTextFormat(text_face, nullptr, styles[KindUsageValue].weight, DWRITE_FONT_STYLE_NORMAL,
+                                                            DWRITE_FONT_STRETCH_NORMAL, sizes[KindUsageValue], L"en-us", &s.arrow)))
                     return;
                 s.eight = ink(L"8", s.digits.p), s.per = ink(L"s", unit_format.p), s.opening_eight = ink(L"8");
-                s.widest_number = std::max(ink(L"8.8", s.digits.p).width(), ink(L"88", s.digits.p).width());
-                s.widest_stack = std::ceil(std::max({ ink(L"Kb", unit_format.p).width(), ink(L"Mb", unit_format.p).width(),
-                                                      ink(L"Gb", unit_format.p).width(), s.per.width() }));
                 ring_shared = std::move(s);
             }
             const RingShared& shared = *ring_shared;
-            IDWriteTextFormat* digits_format = shared.digits.p;
             Com<IDWriteTextLayout> layout;
             if (!layout_for(it, digits_px, 1e4f, it.rect.bottom - it.rect.top, layout))
                 return;
@@ -3461,60 +3464,113 @@ struct Panel::Impl
             layout->GetMetrics(&tm);
             layout->GetLineMetrics(&lm, 1, &lines);
             const float base = it.rect.top + tm.top + lm.baseline;
-            Ink number = ink(it.text, digits_format), unit = ink(it.ring_unit, unit_format.p);
+            Ink number = ink(it.text, shared.digits.p), unit = ink(it.ring_unit, unit_format.p);
             const Ink &per = shared.per, &eight = shared.eight;
-            const float digits_top = base + eight.top, digits_bottom = eight.bottom; // (bottom: from the baseline)
+            const float digits_top = base + eight.top, digits_bottom = base + eight.bottom;
             const float stack_w = std::ceil(std::max(unit.width(), per.width()));
-            /* The room for the group: its width at the row farthest from the ring's centre, 4.5 px
-             * clear of the inner edge there on the usual page (the digits' rounded tops and the
-             * unit's ascender leave 2.5 px or more, so the ink keeps 7 px or more at every row). The
-             * digits are drawn at full width, the same shape as the other rings' numbers beside
-             * them; the space between number and stack gives way instead: the values row's 17 px
-             * in proportion to this stack's smaller text (14 px) at most, and as much as the widest
-             * form ("8.8" beside "Mb") leaves, one value for every reading so nothing moves from
-             * one reading to the next; never less than half the most (7 px on the usual page), so
-             * on a smaller page (the vertical one) number and fraction don't run together. A
-             * number wider than those is drawn narrower, at the same height, as "100%" is in the
-             * other rings. */
-            const float clear = small_px * 4.5f / 24.f;
-            float reach = std::max(std::abs(digits_top - it.ring_cy), std::abs(base - it.ring_cy));
-            float room = 2 * std::sqrt(std::max(0.f, it.ring_inner * it.ring_inner - reach * reach)) - 2 * clear;
-            const float gap = std::clamp(std::floor(room - shared.widest_number - shared.widest_stack), std::round(unit_px * 0.36f), std::round(unit_px * 0.72f));
-            float squeeze = std::clamp((room - gap - stack_w) / std::max(number.width(), 1.f), 0.5f, 1.f);
-            float number_w = number.width() * squeeze, total = number_w + gap + stack_w;
-            float x = it.ring_cx - total / 2;
-            draw_ink(number, x, base, it.color, squeeze);
-            float sx = std::round(x + number_w + gap);
-            float unit_base = digits_top - unit.top;
-            draw_ink(unit, sx + (stack_w - unit.width()) / 2, unit_base, it.color);
-            draw_ink(per, sx + (stack_w - per.width()) / 2, base, it.color);
-            float bar = std::max(1.f, std::round(small_px / 12.f));
-            float bar_y = std::round((unit_base + unit.bottom + base + per.top) / 2 - bar / 2);
-            brush->SetColor(it.color);
-            rt->FillRectangle(D2D1::RectF(sx, bar_y, sx + stack_w, bar_y + bar), brush.p);
-            // The arrow: a shaft as thick as the bar on whole pixels and a filled head, a little
-            // taller than the small text's capitals. Its axis on a pixel's edge for an even shaft and
-            // on a pixel's middle for an odd one (1 px on a small page), the head's width matching
-            float h = std::round(small_px * sign_cap * 1.2f), shaft = bar, head_h = std::round(h * 0.48f);
-            float head_w = std::round((h * 0.72f - shaft) / 2) * 2 + shaft;
-            float opening_top = it.ring_wy + small_px * sign_cap / 2 + shared.opening_eight.top; // the opening's line's digits' ink top (see Opening)
-            float top = std::round((base + digits_bottom + opening_top) / 2 - h / 2), bottom = top + h;
-            float ax = int(shaft) % 2 ? std::floor(it.ring_cx) + 0.5f : std::round(it.ring_cx);
-            float tip = it.ring_up ? top : bottom, neck = it.ring_up ? top + head_h : bottom - head_h;
-            if (it.ring_up)
-                rt->FillRectangle(D2D1::RectF(ax - shaft / 2, neck - 0.5f, ax + shaft / 2, bottom), brush.p);
-            else
-                rt->FillRectangle(D2D1::RectF(ax - shaft / 2, top, ax + shaft / 2, neck + 0.5f), brush.p);
-            Com<ID2D1PathGeometry> head;
-            Com<ID2D1GeometrySink> sink;
-            if (SUCCEEDED(gfx.d2d->CreatePathGeometry(&head)) && SUCCEEDED(head->Open(&sink))) {
-                sink->BeginFigure(D2D1::Point2F(ax, tip), D2D1_FIGURE_BEGIN_FILLED);
-                sink->AddLine(D2D1::Point2F(ax + head_w / 2, neck));
-                sink->AddLine(D2D1::Point2F(ax - head_w / 2, neck));
-                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-                sink->Close();
-                rt->FillGeometry(head.p, brush.p);
+            // The fraction's rows: the bar on the digits' middle line, the lines about it
+            float bar = std::max(1.f, std::round(small_px / 24.f));
+            float bar_y = std::round((digits_top + digits_bottom) / 2 - bar / 2);
+            // (the values row's stacks: their baselines 0.2 of the size plus a capital apart, which
+            // lands on whole pixels as drawn: 22 px at 24, so 15 px at 16)
+            float lines_apart = std::round(unit_px * std::round(small_px * (0.2f + sign_cap)) / small_px);
+            float above = std::round((lines_apart + per.top - bar) / 2); // (the space over the bar: half the room to the "s")
+            const float least = std::max(1.f, std::round(small_px / 12.f)); // (at least 2 px clear on each side of the bar)
+            if (above < least)
+                lines_apart += least - above, above = least;
+            float unit_base = bar_y - above, per_base = unit_base + lines_apart;
+            const float gap = std::round(unit_px * 17.f / 24.f); // (the values row: 17 px before a 24 px stack)
+            // The group, its stack's left side at `sx` (a whole pixel, so the bar is crisp)
+            auto draw_group = [&](ID2D1RenderTarget* to, ID2D1SolidColorBrush* with, float sx, float squeeze) {
+                auto put = [&](const Ink& t, float x, float base, float sq) {
+                    D2D1_MATRIX_3X2_F was;
+                    to->GetTransform(&was);
+                    if (sq < 1.f)
+                        to->SetTransform(D2D1::Matrix3x2F::Scale(sq, 1.f, D2D1::Point2F(x, 0)) * was);
+                    to->DrawTextLayout(D2D1::Point2F(x - t.left, base - t.base), t.layout.p, with);
+                    to->SetTransform(was);
+                };
+                put(number, sx - gap - number.width() * squeeze, base, squeeze);
+                put(unit, sx + (stack_w - unit.width()) / 2, unit_base, 1.f);
+                put(per, sx + (stack_w - per.width()) / 2, per_base, 1.f);
+                to->FillRectangle(D2D1::RectF(sx, bar_y, sx + stack_w, bar_y + bar), with);
+            };
+            /* The group's place, by its ink as drawn: the same clear space to the ring's inner edge
+             * on its left (at the digits' rows) and on its right (at the fraction's), row by row.
+             * The group is drawn once more, alone, into a small bitmap, and its ink read back
+             * (a pixel counts as ink from 3/8 covered, about where it shows against the card). On
+             * a smaller page the digits are drawn narrower rather than nearer the ring than 4.5 px
+             * on the usual page. */
+            struct Clear { float left = 0, right = 0; bool ok = false; }; // clear space with the stack's left side at 0
+            const int oy = int(std::floor(std::min(digits_top, unit_base + unit.top))) - 3;
+            const int rows = int(std::ceil(std::max(digits_bottom, per_base + per.bottom))) + 3 - oy;
+            auto clearances = [&](float squeeze) {
+                Clear c;
+                const int ox = int(std::ceil(number.width() + gap)) + 4, cols = ox + int(stack_w) + 8;
+                Com<IWICBitmap> bm;
+                Com<ID2D1RenderTarget> mt;
+                Com<ID2D1SolidColorBrush> ink_brush;
+                D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+                    D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+                if (FAILED(gfx.wic->CreateBitmap(UINT(cols), UINT(rows), GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bm))
+                    || FAILED(gfx.d2d->CreateWicBitmapRenderTarget(bm.p, &props, &mt))
+                    || FAILED(mt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &ink_brush)))
+                    return c;
+                mt->BeginDraw();
+                mt->Clear(D2D1::ColorF(0, 0, 0, 0));
+                mt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                mt->SetTransform(D2D1::Matrix3x2F::Translation(float(ox), float(-oy)));
+                draw_group(mt.p, ink_brush.p, 0.f, squeeze);
+                if (FAILED(mt->EndDraw()))
+                    return c;
+                Com<IWICBitmapLock> lock;
+                WICRect all = { 0, 0, cols, rows };
+                UINT stride = 0, size = 0;
+                BYTE* px = nullptr;
+                if (FAILED(bm->Lock(&all, WICBitmapLockRead, &lock)) || FAILED(lock->GetStride(&stride)) || FAILED(lock->GetDataPointer(&size, &px)))
+                    return c;
+                c.left = c.right = 1e6f;
+                for (int y = 0; y < rows; y++) {
+                    const BYTE* row = px + size_t(y) * stride;
+                    int first = -1, last = -1;
+                    for (int x = 0; x < cols; x++)
+                        if (row[x * 4 + 3] >= 96)
+                            last = x, first = first < 0 ? x : first;
+                    if (first < 0)
+                        continue;
+                    float dy = float(oy + y) + 0.5f - it.ring_cy;
+                    float half = std::sqrt(std::max(0.f, it.ring_inner * it.ring_inner - dy * dy));
+                    c.left = std::min(c.left, float(first - ox) - (it.ring_cx - half)); // (plus where the stack's left side goes)
+                    c.right = std::min(c.right, (it.ring_cx + half) - float(last + 1 - ox)); // (minus it)
+                }
+                c.ok = c.left < 1e5f;
+                return c;
+            };
+            const float least_clear = small_px * 4.5f / 24.f;
+            float squeeze = 1.f;
+            Clear c = clearances(1.f);
+            float even = (c.right - c.left) / 2; // where the stack's left side makes both sides the same
+            if (c.ok && (c.right + c.left) / 2 < least_clear) {
+                squeeze = std::clamp(1.f - (2 * least_clear - c.right - c.left) / std::max(number.width(), 1.f), 0.5f, 1.f);
+                if (Clear n = clearances(squeeze); n.ok)
+                    c = n, even = (c.right - c.left) / 2;
             }
+            if (!c.ok) // (no bitmap: the group centred)
+                even = it.ring_cx + (number.width() + gap - stack_w) / 2;
+            float sx = std::round(even);
+            brush->SetColor(it.color);
+            draw_group(rt.p, brush.p, sx, squeeze);
+            // The arrow: its ink centred on the centre line with its shaft on whole pixels (as
+            // thick as the text's strokes: on a pixel's edge when even, on a pixel's middle when
+            // odd), its baseline on a whole row, in the middle of the space between the digits'
+            // ink and the opening line's
+            const std::wstring glyph = it.ring_up ? L"\u2191" : L"\u2193";
+            Ink arrow = ink(glyph, shared.arrow.p);
+            float shaft = std::max(1.f, std::round(sizes[KindUsageValue] / 12.f));
+            float ax = int(shaft) % 2 ? std::floor(it.ring_cx) + 0.5f : std::round(it.ring_cx);
+            float opening_top = it.ring_wy + small_px * sign_cap / 2 + shared.opening_eight.top; // the opening's line's digits' ink top (see Opening)
+            float arrow_base = std::round((digits_bottom + opening_top) / 2 - (arrow.top + arrow.bottom) / 2);
+            draw_ink(arrow, ax - arrow.width() / 2, arrow_base, it.color);
         };
         for (const Item& it : items) {
             if (it.fit_only)
