@@ -3416,9 +3416,9 @@ struct Panel::Impl
          * on the usual page and as wide as the wider text). Number and stack are centred as one
          * group on the ring's centre line. Its direction's arrow stands alone under the number,
          * on the centre line, in the middle of the free space down to the opening's line. The
-         * number has two digits at most (see NetMeter::RingRate); a group that would come
-         * within 7 px (on the usual page) of the ring's inner edge at any of its rows has its
-         * number drawn narrower. */
+         * number has two digits at most (see NetMeter::RingRate) and keeps the other rings'
+         * digits' shape; the group keeps about 7 px (on the usual page) of the ring's inner edge
+         * at every row it occupies. */
         auto ring_rate = [&](const Item& it) {
             const float digits_px = sizes[KindGauge];
             Com<IDWriteTextFormat> digits_format;
@@ -3437,25 +3437,24 @@ struct Panel::Impl
             Ink number = ink(it.text, digits_format.p), unit = ink(it.ring_unit, unit_format.p), per = ink(L"s", unit_format.p);
             Ink eight = ink(L"8", digits_format.p);
             const float digits_top = base + eight.top, digits_bottom = eight.bottom; // (bottom: from the baseline)
-            // (the values row's space between a number and its stack, 17 px on the usual page, in
-            // proportion to this stack's smaller text: 14 px)
-            const float gap = std::round(unit_px * 0.72f);
             const float stack_w = std::ceil(std::max(unit.width(), per.width()));
-            /* The room for the group: its width at the row farthest from the ring's centre, 5 px
+            /* The room for the group: its width at the row farthest from the ring's centre, 4.5 px
              * clear of the inner edge there on the usual page (the digits' rounded tops and the
-             * unit's ascender leave about 2 px more, so the ink keeps 7 px at every row). The
-             * widest forms ("8.8" beside "Mb") need a little more, so the numbers are drawn
-             * narrower, at the same height, as "100%" is in the other rings: by one amount for
-             * every reading, set by the widest form, so the digits keep their shape from one
-             * reading to the next (a wider number than those would be narrowed further). */
-            const float clear = small_px * 5.f / 24.f;
+             * unit's ascender leave 2.5 px or more, so the ink keeps 7 px or more at every row). The
+             * digits are drawn at full width, the same shape as the other rings' numbers beside
+             * them; the space between number and stack gives way instead: the values row's 17 px
+             * in proportion to this stack's smaller text (14 px) at most, and as much as the widest
+             * form ("8.8" beside "Mb") leaves, one value for every reading so nothing moves from
+             * one reading to the next. A number wider than those is drawn narrower, at the same
+             * height, as "100%" is in the other rings. */
+            const float clear = small_px * 4.5f / 24.f;
             float reach = std::max(std::abs(digits_top - it.ring_cy), std::abs(base - it.ring_cy));
-            float room = 2 * std::sqrt(std::max(0.f, it.ring_inner * it.ring_inner - reach * reach)) - 2 * clear - gap;
+            float room = 2 * std::sqrt(std::max(0.f, it.ring_inner * it.ring_inner - reach * reach)) - 2 * clear;
             float widest_number = std::max(ink(L"8.8", digits_format.p).width(), ink(L"88", digits_format.p).width());
             float widest_stack = std::ceil(std::max({ ink(L"Kb", unit_format.p).width(), ink(L"Mb", unit_format.p).width(),
                                                       ink(L"Gb", unit_format.p).width(), per.width() }));
-            float squeeze = std::min((room - widest_stack) / std::max(widest_number, 1.f), (room - stack_w) / std::max(number.width(), 1.f));
-            squeeze = std::clamp(squeeze, 0.5f, 1.f);
+            const float gap = std::clamp(std::floor(room - widest_number - widest_stack), 1.f, std::round(unit_px * 0.72f));
+            float squeeze = std::clamp((room - gap - stack_w) / std::max(number.width(), 1.f), 0.5f, 1.f);
             float number_w = number.width() * squeeze, total = number_w + gap + stack_w;
             float x = it.ring_cx - total / 2;
             draw_ink(number, x, base, it.color, squeeze);
