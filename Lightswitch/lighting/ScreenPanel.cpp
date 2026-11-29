@@ -1307,6 +1307,40 @@ struct MemorySensorReader
         return p >= 0 ? p : fallback;
     }
 
+    /* The case fans: the mainboard's other fan headers, neither the CPU fan's nor the pump's (the
+     * CPU's second header), that have a reading and turn. Where several turn, the one whose
+     * control value is highest stands for them all (case fans usually share one curve, often one
+     * hub on one header; the busiest is what is heard); headers without a known control value
+     * count only when none has one. Its control value in percent, -1 when no such header has
+     * one; its turns a minute (0 never: a stopped header is not taken), -1 when none turns.
+     * -1 both when the helper has no fresh reading: no other program is asked. */
+    static int CaseFanIndex(const memsensors::FanReading& f)
+    {
+        if (!f.valid)
+            return -1;
+        int best = -1, best_pct = -2;
+        for (uint32_t i = 0; i < f.count && i < memsensors::max_fans; i++) {
+            if (i == f.cpu || (f.extras && i == f.pump) || f.rpm[i] == memsensors::no_rpm || f.rpm[i] == 0)
+                continue;
+            int p = f.Percent(uint8_t(i));
+            if (p > best_pct || (p == best_pct && best >= 0 && f.rpm[i] > f.rpm[best])) {
+                best = int(i);
+                best_pct = p;
+            }
+        }
+        return best;
+    }
+    int CaseFanPercent()
+    {
+        int i = CaseFanIndex(Fans());
+        return i < 0 ? -1 : Fans().Percent(uint8_t(i));
+    }
+    int CaseFanRpm()
+    {
+        int i = CaseFanIndex(Fans());
+        return i < 0 ? -1 : int(Fans().rpm[i]);
+    }
+
     /// The input the board table names the CPU's, in whole degrees, or -1
     int CpuTemperature() { return Fans().CpuTemperature(); }
 
@@ -1374,6 +1408,11 @@ struct MemorySensorReader
                     snprintf(buf, sizeof(buf), ", the pump header #%u", unsigned(f.pump) + 1);
                 else
                     snprintf(buf, sizeof(buf), ", no pump header known for this board");
+                line += buf;
+                if (int c = CaseFanIndex(f); c >= 0)
+                    snprintf(buf, sizeof(buf), ", the case fans #%d", c + 1);
+                else
+                    snprintf(buf, sizeof(buf), ", no case fan header turns");
                 line += buf;
                 line += "; temperatures:";
                 for (uint32_t i = 0; i < f.temps; i++) {
@@ -1502,6 +1541,23 @@ struct NetMeter
             swprintf(buf, 32, L"%.1f Mb/s", bps / 1e6);
         else
             swprintf(buf, 32, L"%.0f kb/s", bps / 1e3);
+        return buf;
+    }
+
+    /// A rate in bits per second as megabytes per second (10^6 bytes, so 8 Mb/s is 1 MB/s):
+    /// "112 MB/s", "12.4 MB/s", "0.87 MB/s", "0 MB/s"
+    static std::wstring RateBytes(double bps)
+    {
+        wchar_t buf[32];
+        double mbs = std::max(bps, 0.0) / 8e6;
+        if (mbs >= 99.95) // (the bounds where the shorter form would round up to the next)
+            swprintf(buf, 32, L"%.0f MB/s", mbs);
+        else if (mbs >= 9.995)
+            swprintf(buf, 32, L"%.1f MB/s", mbs);
+        else if (mbs >= 0.005)
+            swprintf(buf, 32, L"%.2f MB/s", mbs);
+        else
+            swprintf(buf, 32, L"0 MB/s");
         return buf;
     }
 
@@ -2256,6 +2312,14 @@ struct Panel::Impl
             cpu_pump_pct = hardware ? memory_sensors.PumpPercent(external.CpuPumpPercent()) : external.CpuPumpPercent(),
             gpu_fan_pct = gpu.fan_percent >= 0 ? gpu.fan_percent
                 : afterburner.GpuFanPercent() >= 0 ? afterburner.GpuFanPercent() : external.GpuFanPercent();
+        // Each of the card's fan controllers, in the card's order, as its driver lists them (-1
+        // where one has no reading); from a source with one value for the card, that one alone
+        std::vector<int> gpu_fan_pcts = gpu.fan_percents;
+        if (gpu_fan_pcts.empty() && gpu_fan_pct >= 0)
+            gpu_fan_pcts.push_back(gpu_fan_pct);
+        // The case fans (the mainboard's other headers), from the sensor helper only; -1: none
+        int case_fan_pct = hardware ? memory_sensors.CaseFanPercent() : -1;
+        int case_fan_rpm = hardware ? memory_sensors.CaseFanRpm() : -1;
         if (demo_history) {
             auto made_up = [](std::vector<float>& h, int now, float bump, float where, float width) {
                 h.clear();
@@ -2407,6 +2471,8 @@ struct Panel::Impl
             int fan_pct = -1, pump_pct = -1; // the fans' and the pump's share of full speed, -1 none
             std::vector<int> modules;       // the memory modules' temperatures in °C
             int cached = -1;                // percent of the bar, after its fill and paler (memory that only holds a cache)
+            std::vector<int> fan_pcts;      // the graphics card: each fan controller's share in the card's order (-1: that one not known)
+            int case_fan_pct = -1, case_fan = -1; // the memory tile: the case fans' share and turns a minute, -1 none
         };
         std::vector<int> thread_bars;
         for (const auto& pr : cpu.procs)
@@ -2444,6 +2510,8 @@ struct Panel::Impl
         };
         tiles[0].fan_pct = cpu_fan_pct, tiles[0].pump_pct = cpu_pump_pct;
         tiles[1].fan_pct = gpu_fan_pct;
+        tiles[1].fan_pcts = gpu_fan_pcts;
+        tiles[2].case_fan_pct = case_fan_pct, tiles[2].case_fan = case_fan_rpm;
         tiles[2].modules = ram_modules;
         tiles[2].cached = ram_cached_pct;
         // One accent colour for every tile, if chosen. A very dark one is lifted so the numbers

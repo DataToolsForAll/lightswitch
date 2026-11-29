@@ -4,6 +4,7 @@
 #include "WinSdk.h"
 #include "Log.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -351,15 +352,38 @@ bool GetGpuStats(GpuStats& out)
     if (api.fan_status) {
         auto status = std::make_unique<FanCoolersStatus>();
         status->version = Version<FanCoolersStatus>(1);
-        if (api.fan_status(gpu, status.get()) == 0)
-            for (uint32_t i = 0; i < status->count && i < 32; i++) {
-                if (status->item[i].rpm < 20000) // (a fan that is not there can read as garbage)
-                    out.fan_rpm = std::max(out.fan_rpm, int(status->item[i].rpm));
+        if (api.fan_status(gpu, status.get()) == 0) {
+            // Each controller in the card's order: by cooler id (the driver lists them so already;
+            // an RTX 5080 with driver 621.40 answers three, ids 1, 2 and 3)
+            uint32_t n = std::min<uint32_t>(status->count, 32), order[32];
+            for (uint32_t i = 0; i < n; i++)
+                order[i] = i;
+            std::stable_sort(order, order + n, [&](uint32_t a, uint32_t b) { return status->item[a].id < status->item[b].id; });
+            for (uint32_t k = 0; k < n; k++) {
+                const auto& item = status->item[order[k]];
+                // (a fan that is not there can read as garbage)
+                int rpm = item.rpm < 20000 ? int(item.rpm) : -1;
                 // Its current level in percent, what LibreHardwareMonitor shows as the card's fan
                 // control (NvidiaGpu.cs, CurrentLevel)
-                if (status->item[i].level <= 100)
-                    out.fan_percent = std::max(out.fan_percent, int(status->item[i].level));
+                int level = item.level <= 100 ? int(item.level) : -1;
+                out.fan_rpms.push_back(rpm);
+                out.fan_percents.push_back(level);
+                out.fan_rpm = std::max(out.fan_rpm, rpm);
+                out.fan_percent = std::max(out.fan_percent, level);
             }
+            // Once, and again when the list changes: how many controllers the driver lists
+            static std::mutex logged_mutex;
+            static uint32_t logged = UINT32_MAX;
+            std::lock_guard lock(logged_mutex);
+            if (n != logged) {
+                logged = n;
+                std::string ids;
+                for (uint32_t k = 0; k < n; k++)
+                    ids += (k ? ", " : "") + std::to_string(status->item[order[k]].id);
+                hdrlog::Write("Screen: the graphics card's driver lists %u fan controller%s%s%s", n, n == 1 ? "" : "s",
+                              n ? " (cooler ids " : "", n ? (ids + ")").c_str() : "");
+            }
+        }
     }
     if (out.fan_rpm < 0 && api.tach) {
         uint32_t rpm = 0;
