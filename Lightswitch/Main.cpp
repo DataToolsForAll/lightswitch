@@ -176,7 +176,8 @@ std::optional<int> RenderFlyoutIfAsked(const CommandLine& args)
 /**
  * Design aid: --render-stats <file.jpg> draws one stats page (nothing is driven, no sensors).
  * Options after the file: --vertical, --tiles clock,cpu,gpu,ram,net, --fahrenheit,
- * --clock 12|24, --accent RRGGBB. The stored settings are not read.
+ * --clock 12|24, --accent RRGGBB, --marks grey|coloured, --gpu-fans each|one. The stored
+ * settings are not read.
  */
 std::optional<int> RenderStatsIfAsked(const CommandLine& args)
 {
@@ -211,7 +212,13 @@ std::optional<int> RenderStatsIfAsked(const CommandLine& args)
     if (std::wstring accent = option(L"--accent"); accent.size() == 6)
         look.accent = uint32_t(wcstoul(accent.c_str(), nullptr, 16));
     auto turn = rest.find(L"--vertical") != std::wstring::npos ? screen::Rotation::Upright : screen::Rotation::Right;
-    return screen::Panel::RenderToFile(file, turn, look) ? 0 : 1;
+    // The two looks still to be chosen between: --marks grey|coloured, --gpu-fans each|one
+    screen::StatsLookChoice choice;
+    if (std::wstring marks = option(L"--marks"); !marks.empty())
+        choice.coloured_marks = marks == L"coloured";
+    if (std::wstring fans = option(L"--gpu-fans"); !fans.empty())
+        choice.each_gpu_fan = fans != L"one";
+    return screen::Panel::RenderToFile(file, turn, look, choice) ? 0 : 1;
 }
 
 /// Into the log: who started this process and with what token, and what the registry looks

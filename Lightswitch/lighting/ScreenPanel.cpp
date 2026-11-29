@@ -51,6 +51,16 @@ struct Com
     Com() = default;
     Com(const Com&) = delete;
     Com& operator=(const Com&) = delete;
+    Com(Com&& o) noexcept : p(o.p) { o.p = nullptr; }
+    Com& operator=(Com&& o) noexcept
+    {
+        if (this != std::addressof(o)) {
+            Reset();
+            p = o.p;
+            o.p = nullptr;
+        }
+        return *this;
+    }
     ~Com()
     {
         if (p)
@@ -1529,7 +1539,7 @@ struct NetMeter
         link_bps = link;
     }
 
-    /// "12.3 Mb/s", "870 kb/s"
+    /// "12.3 Mb/s", "870 Kb/s" (bits: Kb/s, Mb/s, Gb/s; bytes are MB/s)
     static std::wstring Rate(double bps)
     {
         wchar_t buf[32];
@@ -1540,7 +1550,7 @@ struct NetMeter
         else if (bps >= 1e6)
             swprintf(buf, 32, L"%.1f Mb/s", bps / 1e6);
         else
-            swprintf(buf, 32, L"%.0f kb/s", bps / 1e3);
+            swprintf(buf, 32, L"%.0f Kb/s", bps / 1e3);
         return buf;
     }
 
@@ -1872,6 +1882,7 @@ struct Panel::Impl
     std::vector<float> cpu_hist, gpu_hist, ram_hist;
     uint64_t hist_tick = 0;
     bool demo_history = false;      // rendering to a file: a made-up minute that ends at the real reading
+    StatsLookChoice choice;         // the two looks still to be chosen between (a file render may set them)
     bool graphics_logged = false;
     std::wstring dump_path;
     Com<IDWriteTextFormat> fmt_time, fmt_date, fmt_label, fmt_value, fmt_caption, fmt_line, fmt_small, fmt_label_left, fmt_name_right, fmt_tiny_right;
@@ -2367,7 +2378,6 @@ struct Panel::Impl
         }
         // Their temperatures, when the user installed the sensor helper ("Memory temperatures and CPU fan")
         int ram_temp = hardware ? memory_sensors.HottestDegrees() : -1;
-        std::vector<int> ram_modules = hardware ? memory_sensors.ModuleDegrees() : std::vector<int> {}; // each module's, for the ring's opening
         std::wstring ram_name;
         int ram_clock = -1;
         ram->Get(ram_name, ram_clock);
@@ -2441,7 +2451,7 @@ struct Panel::Impl
         std::wstring net_name = TidyNetName(net.adapter, net.adapter_link_bps, net.wifi);
         // The network's last minute: its peaks, and the graph's one scale for both directions,
         // the larger peak eased downwards so the graph doesn't jump every time a burst leaves
-        // the window (with a 100 kb/s floor so idle noise isn't a mountain)
+        // the window (with a 100 Kb/s floor so idle noise isn't a mountain)
         float peak_down = 0, peak_up = 0;
         for (float v : net.down_hist)
             peak_down = std::max(peak_down, v);
@@ -2469,7 +2479,6 @@ struct Panel::Impl
             int fan = -1;                   // turns a minute, -1 none
             const std::vector<float>* history = nullptr; // the last minute of load
             int fan_pct = -1, pump_pct = -1; // the fans' and the pump's share of full speed, -1 none
-            std::vector<int> modules;       // the memory modules' temperatures in °C
             int cached = -1;                // percent of the bar, after its fill and paler (memory that only holds a cache)
             std::vector<int> fan_pcts;      // the graphics card: each fan controller's share in the card's order (-1: that one not known)
             int case_fan_pct = -1, case_fan = -1; // the memory tile: the case fans' share and turns a minute, -1 none
@@ -2512,7 +2521,6 @@ struct Panel::Impl
         tiles[1].fan_pct = gpu_fan_pct;
         tiles[1].fan_pcts = gpu_fan_pcts;
         tiles[2].case_fan_pct = case_fan_pct, tiles[2].case_fan = case_fan_rpm;
-        tiles[2].modules = ram_modules;
         tiles[2].cached = ram_cached_pct;
         // One accent colour for every tile, if chosen. A very dark one is lifted so the numbers
         // stay readable on the dark cards.
@@ -2572,11 +2580,14 @@ struct Panel::Impl
             { 30.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, text_face },     // name (the label's size)
             { 78.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // the numbers in the gauges
             { 46.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, number_face },  // clocks (number; unit and word stacked after it)
-            { 29.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, text_face },      // the lines under the bars: the label
-            { 24.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // the rings' openings: words, fans, units
-            { 29.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, text_face },     // the lines under the bars: the reading
+            { 24.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING, text_face },      // the lines under the bars: the label
+            { 24.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, text_face },       // the rings' openings: the page's small size
+            { 24.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, text_face },     // the lines under the bars: the reading
         };
-        const float kStack = 0.40f; // a clock's unit and word, stacked after it, in parts of its size
+        // The page has one small size for its grey words and units: the rings' openings', which
+        // the values row's unit-over-word stacks and the lines under the bars share
+        float small_px = styles[KindFan].size;
+        const float kStack = 0.40f; // the clock's AM/PM after the time, in parts of its size
         D2D1_COLOR_F col_white = D2D1::ColorF(0.96f, 0.96f, 0.96f);
         D2D1_COLOR_F col_dim = on_picture ? D2D1::ColorF(0.76f, 0.76f, 0.76f) : D2D1::ColorF(0.57f, 0.57f, 0.57f);
         // The same grey a step darker for the grey words drawn larger than the usage lines (the
@@ -2596,19 +2607,42 @@ struct Panel::Impl
             // A value's unit over its word ("GHz" over "Avg"), small, after the number; the
             // qualifier then only keeps the place for the wider of the two
             std::wstring stack_top, stack_bottom;
-            // A drawn mark (a fan, a drop, a memory module) that stands before `text`, outside
-            // the box the text is centred in
-            enum Mark { MarkFan, MarkDrop, MarkModule };
-            std::optional<Mark> lead;
+            // A drawn mark: a fan or a drop (the pump)
+            enum Mark { MarkFan, MarkDrop };
+            // A network ring's number carries its direction's arrow and its unit (Kb/s, Mb/s)
+            std::wstring ring_arrow, ring_unit;
+            bool fit_only = false;          // only sets its kind's size; drawn elsewhere
         };
         std::vector<Item> items;
         auto add = [&](Kind k, const std::wstring& text, D2D1_RECT_F r, D2D1_COLOR_F c, const std::wstring& qualifier = L"",
                        std::optional<D2D1_COLOR_F> qualifier_color = std::nullopt) -> Item* {
             if (text.empty())
                 return nullptr;
-            items.push_back({ k, text, r, c, qualifier, qualifier_color.value_or(col_dim), {}, {}, {}, {} });
+            items.push_back({ k, text, r, c, qualifier, qualifier_color.value_or(col_dim), {}, {}, {}, {}, {}, false });
             return &items.back();
         };
+        /* The lines in the rings' openings, laid out once the page's small size is known. Each
+         * piece is a text or a drawn mark. How a line stands under its ring:
+         * - Centred: the whole line's ink centred on the ring's centre line (a word, the network's
+         *   arrow, number and unit).
+         * - Digits: one value; its digits centred on the centre line, its "%" hanging to their
+         *   right and its mark (and anything before it) to their left.
+         * - Pair: two values, each centred under the ring's end on its side; their marks between
+         *   them, evenly spaced.
+         * - Triple: three values, the middle one centred as one value is, the outer two as far
+         *   out as their marks need; a mark centred in each space between.
+         * A value wider than the usual two digits ("100%") is drawn narrower to their width, as
+         * the rings' numbers are, so the line keeps its place. */
+        struct Piece
+        {
+            std::wstring text;              // empty: a mark
+            Item::Mark mark = Item::MarkFan;
+            D2D1_COLOR_F color;
+            bool value = false;             // a reading: kept to the width of two digits
+        };
+        enum class LineForm { Centred, Digits, Pair, Triple };
+        struct Opening { LineForm form; float cx, wy, R; std::vector<Piece> pieces; };
+        std::vector<Opening> openings;
 
         // How wide a label of the lines under the bars is at their largest size (it keeps that room)
         Com<IDWriteTextFormat> usage_format;
@@ -2652,15 +2686,6 @@ struct Panel::Impl
                 }
                 rt->SetTransform(was);
                 rt->FillEllipse(D2D1::Ellipse(c, rad * 0.2f, rad * 0.2f), with);
-                return;
-            }
-            if (mark == Item::MarkModule) {
-                // A memory module: a low, wide board with a row of contacts beneath
-                float w = rad * 1.1f, h = rad * 0.62f, top = c.y - rad * 0.7f;
-                rt->FillRoundedRectangle({ D2D1::RectF(c.x - w, top, c.x + w, top + h * 1.6f), rad * 0.12f, rad * 0.12f }, with);
-                float teeth_top = top + h * 1.6f + rad * 0.12f, step = 2 * w / 5;
-                for (int k = 0; k < 5; k++)
-                    rt->FillRectangle(D2D1::RectF(c.x - w + step * k + step * 0.2f, teeth_top, c.x - w + step * (k + 1) - step * 0.2f, teeth_top + rad * 0.32f), with);
                 return;
             }
             Com<ID2D1PathGeometry> drop;
@@ -2790,15 +2815,17 @@ struct Panel::Impl
             add(KindDate, date_text, D2D1::RectF(clock_rect.left, clock_rect.top + h * 0.65f, clock_rect.right, clock_rect.top + h * 0.81f), col_dim);
         }
 
-        // The network's bar: the gap between its download and upload parts (0: they meet in a
-        // straight line and the bar is filled whole)
-        const float kNetSplitGap = 2.f;
         const float kPairOut = 0.66f;   // two values in a ring's opening: how far from its middle each stands, in radii
+        // The marks: grey, or each kind in a calm colour of its own that no other part of the page
+        // uses: the fan a soft rose, the drop (the pump) the aqua of water
+        const D2D1_COLOR_F fan_col = choice.coloured_marks ? D2D1::ColorF(0.90f, 0.64f, 0.73f) : col_dim_large;
+        const D2D1_COLOR_F drop_col = choice.coloured_marks ? D2D1::ColorF(0.36f, 0.79f, 0.76f) : col_dim_large;
         const float kGraphTop = 0.895f; // where the load graph's strip begins, in parts of the tile's height
         // The rows between the rings and that strip, in parts of the tile's height. Set by
-        // measuring the page: the values row's digits stand midway between the openings' text
-        // and the bar, and the usage line under its bar leaves the same room above the strip.
-        const float kRowTop = 0.4787f, kRowBottom = 0.6637f, kBarTop = 0.6743f, kBarHeight = 0.0917f, kUsageTop = 0.767f, kUsageBottom = 0.857f;
+        // measuring the page: the values row (its unit-over-word stacks, which are taller than
+        // its digits) stands about evenly between the openings' text and the bar; the bar takes
+        // the rest, down to the usage line, which sits close above the strip.
+        const float kRowTop = 0.4718f, kRowBottom = 0.6568f, kBarTop = 0.6674f, kBarHeight = 0.1284f, kUsageTop = 0.7923f, kUsageBottom = 0.8823f;
         for (const Placed& pl : placed) {
             const Tile& t = *pl.tile;
             float x0 = pl.x0, y0 = pl.y0;
@@ -2919,15 +2946,20 @@ struct Panel::Impl
                     float cx = (lx + rx) / 2 + apart * (float(g) - 0.5f);
                     float nw = d * 0.625f, nh = d * 0.605f, ny = cy - R * 0.08f;
                     D2D1_RECT_F number = D2D1::RectF(cx - nw / 2, ny - nh / 2, cx + nw / 2, ny + nh / 2);
-                    // The openings' line, just under the ring's ends: the words, the fans' and the
-                    // modules' values with their marks and the network's units share it
+                    // The openings' line, just under the ring's ends (see Opening). A word there
+                    // sets the page's small size: it has to fit the opening's height.
                     float wy = cy + R * 0.92f, wh = R * 0.5f;
+                    if (Item* fit = add(KindFan, L"Load", D2D1::RectF(cx - d * 0.31f, wy - wh / 2, cx + d * 0.31f, wy + wh / 2), col_dim_large))
+                        fit->fit_only = true;
+                    Opening line { LineForm::Centred, cx, wy, R, {} };
+                    auto value_piece = [&](const std::wstring& text, D2D1_COLOR_F c) { return Piece { text, Item::MarkFan, text == L"--" ? col_dim : c, true }; };
+                    auto mark_piece = [](Item::Mark m, D2D1_COLOR_F c) { return Piece { L"", m, c, false }; };
                     if (t.graph) {
-                        // The network: download and upload, the number alone inside, the arrow and
-                        // unit in the opening (as a fan's speed is). The ring fills on a logarithmic
-                        // scale from 1 kb/s to the fastest this PC has gone in that direction
-                        // (rounded up to a plan's speed), so everyday rates move it visibly and
-                        // the scale only ever grows.
+                        // The network: download and upload, the number inside with its arrow and
+                        // unit, the same rate in megabytes a second in the opening. The ring fills
+                        // on a logarithmic scale from 1 Kb/s to the fastest this PC has gone in
+                        // that direction (rounded up to a plan's speed), so everyday rates move it
+                        // visibly and the scale only ever grows.
                         double bps = g ? net.up_bps : net.down_bps;
                         double full = net.Ceiling(g ? net.fastest_up : net.fastest_down);
                         float part = bps < 1e3 ? 0.f : float(std::log10(bps / 1e3) / std::log10(full / 1e3));
@@ -2940,10 +2972,13 @@ struct Panel::Impl
                             unit = value.substr(sp + 1);
                             value = value.substr(0, sp);
                         }
-                        add(KindGauge, value, number, color);
-                        std::wstring arrow = g < int(t.row1.size()) ? t.row1[g].second : L"";
-                        if (auto* it = add(KindFan, arrow + L" " + unit, D2D1::RectF(cx - d * 0.37f, wy - wh / 2, cx + d * 0.37f, wy + wh / 2), col_dim_large))
-                            it->spans.push_back({ 0, UINT32(arrow.size()), color });
+                        std::wstring arrow = g ? L"↑" : L"↓";
+                        if (Item* it = add(KindGauge, value, number, color)) {
+                            it->ring_arrow = arrow;
+                            it->ring_unit = unit;
+                        }
+                        line.pieces.push_back({ arrow + L" " + NetMeter::RateBytes(bps), Item::MarkFan, color, false });
+                        openings.push_back(line);
                         continue;
                     }
                     int reading = temperature ? t.temp : t.load;
@@ -2962,43 +2997,40 @@ struct Panel::Impl
                         add(KindGauge, deg(reading), number, color);
                     else
                         add(KindGauge, std::to_wstring(reading), number, color, L"%", color);
-                    /* Under the temperature, each after its drawn grey mark and in the tile's
-                     * colour: the fans and the pump that cool the part (their share of full speed,
-                     * or where only that is known the fans' turns a minute, the number alone: the
-                     * mark says what it is); for the memory, its modules' temperatures, two of them
-                     * side by side, three or more as the coolest to the hottest (one would only
-                     * repeat the ring). */
-                    struct Cooling { Item::Mark mark; bool marked; std::wstring value; };
-                    std::vector<Cooling> values;
+                    /* Under the temperature, in the tile's colour, each with its drawn mark: the
+                     * fans and the pump that cool the part (their share of full speed, or where
+                     * only that is known a fan's turns a minute, the number alone: the mark says
+                     * what it is). The CPU: its fans, then its pump. The graphics card: each of
+                     * its fans, or the fastest. The memory: the case fans. */
+                    auto pct = [](int share, int rpm) { return share >= 0 ? std::to_wstring(share) + L"%" : rpm >= 0 ? std::to_wstring(rpm) : L""; };
                     if (temperature) {
-                        if (t.fan_pct >= 0 || t.fan >= 0)
-                            values.push_back({ Item::MarkFan, true, t.fan_pct >= 0 ? std::to_wstring(t.fan_pct) + L"%" : std::to_wstring(t.fan) });
-                        if (t.pump_pct >= 0)
-                            values.push_back({ Item::MarkDrop, true, std::to_wstring(t.pump_pct) + L"%" });
-                        if (t.modules.size() == 2) {
-                            // (one mark for the two: they stand together under the ring's middle)
-                            values.push_back({ Item::MarkModule, true, deg(t.modules[0]) + L" " + deg(t.modules[1]) });
-                        } else if (t.modules.size() > 2) {
-                            auto [lo, hi] = std::minmax_element(t.modules.begin(), t.modules.end());
-                            std::wstring low = deg(*lo);
-                            values.push_back({ Item::MarkModule, true, low.substr(0, low.size() - 1) + L"–" + deg(*hi) });
+                        std::wstring fan = pct(t.fan_pct, t.fan), pump = pct(t.pump_pct, -1);
+                        if (&t == &tiles[1] && choice.each_gpu_fan && t.fan_pcts.size() >= 2 && t.fan_pcts.size() <= 3) {
+                            // Each fan, in the card's order, a fan's mark between each two
+                            line.form = t.fan_pcts.size() == 3 ? LineForm::Triple : LineForm::Pair;
+                            for (size_t k = 0; k < t.fan_pcts.size(); k++) {
+                                if (k)
+                                    line.pieces.push_back(mark_piece(Item::MarkFan, fan_col));
+                                std::wstring v = t.fan_pcts[k] < 0 ? L"--" : std::to_wstring(t.fan_pcts[k]);
+                                line.pieces.push_back(value_piece(v, t.color));
+                            }
+                        } else if (!fan.empty() && !pump.empty()) {
+                            line.form = LineForm::Pair;
+                            line.pieces = { value_piece(fan, t.color), mark_piece(Item::MarkFan, fan_col), mark_piece(Item::MarkDrop, drop_col),
+                                            value_piece(pump, t.color) };
+                        } else if (!fan.empty() || !pump.empty()) {
+                            line.form = LineForm::Digits;
+                            line.pieces = { mark_piece(fan.empty() ? Item::MarkDrop : Item::MarkFan, fan.empty() ? drop_col : fan_col),
+                                            value_piece(fan.empty() ? pump : fan, t.color) };
+                        } else if (std::wstring cases = pct(t.case_fan_pct, t.case_fan); !cases.empty()) {
+                            // The case fans: the grey word "Case", a fan, the value, centred as one
+                            line.pieces = { { L"Case", Item::MarkFan, col_dim_large, false }, mark_piece(Item::MarkFan, fan_col),
+                                            value_piece(cases, t.color) };
                         }
                     }
-                    if (!values.empty()) {
-                        /* Placed by the coloured text, not by the marks: one value stands under
-                         * the ring's middle; the fans and the pump, two values with a mark each,
-                         * stand under the ring's two ends, the same distance from the middle.
-                         * A value's grey mark stands before it. */
-                        for (size_t k = 0; k < values.size() && k < 2; k++) {
-                            float vx = values.size() == 1 ? cx : cx + (k ? 1.f : -1.f) * R * kPairOut, half = R * (values.size() == 1 ? 0.95f : 0.6f);
-                            if (auto* it = add(KindFan, values[k].value, D2D1::RectF(vx - half, wy - wh / 2, vx + half, wy + wh / 2), t.color, L"", col_dim_large);
-                                it && values[k].marked)
-                                it->lead = values[k].mark;
-                        }
-                    } else {
-                        // (in the openings' one size, as the fans and the network's units are)
-                        add(KindFan, temperature ? L"Temp" : L"Load", D2D1::RectF(cx - d * 0.31f, wy - wh / 2, cx + d * 0.31f, wy + wh / 2), col_dim_large);
-                    }
+                    if (line.pieces.empty())
+                        line.pieces.push_back({ temperature ? L"Temp" : L"Load", Item::MarkFan, col_dim_large, false });
+                    openings.push_back(line);
                 }
                 accent->SetColor(t.color);
             }
@@ -3020,55 +3052,66 @@ struct Panel::Impl
                     rt->FillRoundedRectangle({ D2D1::RectF(bl, std::min(fill, bottom - 4), bl + w, bottom), 2, 2 }, accent.p);
                 }
             } else {
-                float radius = 6.f;
+                /* One rounded track; what fills it is drawn inside the track's own rounded shape,
+                 * so its ends are the track's ends and two parts meet in one straight line, with
+                 * nothing of the track showing between them. The memory: the part in use, then,
+                 * paler, the part that only holds a cache (free at once when asked for). The
+                 * network: today's download and upload shares, in the order of the rings (a share
+                 * too small to see keeps a sliver). Where two parts meet, the one passes softly
+                 * into the other over a few pixels. */
+                const float radius = 6.f, blend = 14.f;
                 D2D1_ROUNDED_RECT bg = { D2D1::RectF(lx, bar_y, rx, bar_y + bar_h), radius, radius };
                 rt->FillRoundedRectangle(bg, track.p);
+                struct Part { float from, to; D2D1_COLOR_F color; };
+                std::vector<Part> parts;
                 uint64_t carried = net.today_in + net.today_out;
                 if (t.graph && carried) {
-                    // The network: the shares of download and upload in today's traffic, side by
-                    // side in the order of the rings. A share too small to see keeps a sliver.
-                    float span = rx - lx - kNetSplitGap, least = 2 * radius;
+                    float span = rx - lx, least = radius;
                     float down_w = span * float(double(net.today_in) / double(carried));
                     if (net.today_in)
                         down_w = std::max(down_w, least);
                     if (net.today_out)
                         down_w = std::min(down_w, span - least);
-                    if (kNetSplitGap > 0) {
-                        if (down_w > 0) {
-                            accent->SetColor(down_color);
-                            rt->FillRoundedRectangle({ D2D1::RectF(lx, bar_y, lx + down_w, bar_y + bar_h), radius, radius }, accent.p);
-                        }
-                        if (down_w < span) {
-                            accent->SetColor(t.color);
-                            float from = down_w > 0 ? lx + down_w + kNetSplitGap : lx;
-                            rt->FillRoundedRectangle({ D2D1::RectF(from, bar_y, rx, bar_y + bar_h), radius, radius }, accent.p);
-                        }
-                    } else {
-                        // Meeting in a straight line: the whole bar in upload's colour, download's
-                        // part drawn over it clipped at the split
-                        accent->SetColor(t.color);
-                        rt->FillRoundedRectangle(bg, accent.p);
-                        accent->SetColor(down_color);
-                        rt->PushAxisAlignedClip(D2D1::RectF(lx, bar_y, lx + down_w, bar_y + bar_h), D2D1_ANTIALIAS_MODE_ALIASED);
-                        rt->FillRoundedRectangle(bg, accent.p);
-                        rt->PopAxisAlignedClip();
-                    }
-                } else if (t.percent >= 0) {
+                    parts = { { lx, lx + down_w, down_color }, { lx + down_w, rx, t.color } };
+                } else if (!t.graph && t.percent >= 0) {
                     float fill = lx + (rx - lx) * std::clamp(t.percent, 0, 100) / 100.f;
+                    parts.push_back({ lx, fill, t.color });
                     if (t.cached > 0) {
-                        // What only holds a cache, paler, after what is in use: free at once when asked for
                         D2D1_COLOR_F pale = t.color;
                         pale.a = 0.36f;
-                        accent->SetColor(pale);
-                        rt->PushAxisAlignedClip(D2D1::RectF(fill, bar_y, std::min(rx, fill + (rx - lx) * float(t.cached) / 100.f), bar_y + bar_h),
-                                                D2D1_ANTIALIAS_MODE_ALIASED);
-                        rt->FillRoundedRectangle(bg, accent.p);
-                        rt->PopAxisAlignedClip();
-                        accent->SetColor(t.color);
+                        parts.push_back({ fill, std::min(rx, fill + (rx - lx) * float(t.cached) / 100.f), pale });
                     }
-                    D2D1_ROUNDED_RECT fg = { D2D1::RectF(lx, bar_y, std::max(fill, lx + 2 * radius), bar_y + bar_h), radius, radius };
-                    rt->FillRoundedRectangle(fg, accent.p);
                 }
+                parts.erase(std::remove_if(parts.begin(), parts.end(), [](const Part& p) { return p.to - p.from < 0.5f; }), parts.end());
+                Com<ID2D1RoundedRectangleGeometry> shape;
+                Com<ID2D1Layer> layer;
+                if (!parts.empty() && SUCCEEDED(gfx.d2d->CreateRoundedRectangleGeometry(bg, &shape)) && SUCCEEDED(rt->CreateLayer(&layer))) {
+                    rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), shape.p), layer.p);
+                    float end = parts.back().to, len = std::max(1.f, end - lx);
+                    std::vector<D2D1_GRADIENT_STOP> gs;
+                    auto stop = [&](float x, D2D1_COLOR_F c) { gs.push_back({ std::clamp((x - lx) / len, 0.f, 1.f), c }); };
+                    stop(lx, parts[0].color);
+                    for (size_t k = 0; k + 1 < parts.size(); k++) {
+                        float at = parts[k].to, half = std::min({ blend / 2, (at - parts[k].from) / 2, (parts[k + 1].to - at) / 2 });
+                        stop(at - half, parts[k].color);
+                        stop(at + half, parts[k + 1].color);
+                    }
+                    stop(end, parts.back().color);
+                    Com<ID2D1GradientStopCollection> stops;
+                    Com<ID2D1LinearGradientBrush> fill;
+                    if (SUCCEEDED(rt->CreateGradientStopCollection(gs.data(), UINT32(gs.size()), &stops))
+                        && SUCCEEDED(rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(lx, 0), D2D1::Point2F(end, 0)),
+                                                                   stops.p, &fill))) {
+                        rt->FillRectangle(D2D1::RectF(lx, bar_y, end, bar_y + bar_h), fill.p);
+                    } else {
+                        for (const Part& p : parts) {
+                            accent->SetColor(p.color);
+                            rt->FillRectangle(D2D1::RectF(std::round(p.from), bar_y, std::round(p.to), bar_y + bar_h), accent.p);
+                        }
+                    }
+                    rt->PopLayer();
+                }
+                accent->SetColor(t.color);
             }
             /* Right under the bar, above the graph's strip, level across the tiles: what the bar
              * shows at the left and its reading at the right, as the tile's label and name stand
@@ -3110,13 +3153,25 @@ struct Panel::Impl
         for (int k = 0; k < KindCount; k++)
             sizes[k] = styles[k].size;
         // A qualifier ("avg", "core") follows its value on the same line, small and dim
-        /* A drawn mark before text of size `em`: its radius, how wide its ink is (a fan is round,
-         * a drop narrower, a module wider) and the gap to the text, the same for every mark. */
-        struct MarkBox { float rad, ink, gap; };
+        /* A drawn mark in text of size `em`: its radius, how wide its ink is and how far the ink's
+         * middle is right of the mark's centre (the fan's blades lean, so its ink is off centre) */
+        struct MarkBox { float rad, ink, off; };
         auto mark_box = [](Item::Mark mark, float em) -> MarkBox {
-            float rad = em * (mark == Item::MarkModule ? 0.36f : 0.40f);
-            float ink = rad * (mark == Item::MarkFan ? 2.0f : mark == Item::MarkDrop ? 1.24f : 2.2f);
-            return { rad, ink, em * 0.2f };
+            float rad = em * 0.40f;
+            if (mark == Item::MarkFan) {
+                // the three blades' outlines, as draw_mark sets them, for a radius of 1
+                float lo = 0, hi = 0;
+                for (int b = 0; b < 3; b++) {
+                    float a = (15.f + 120.f * b) * 3.14159265f / 180.f;
+                    for (int k = 0; k < 72; k++) {
+                        float u = k * 3.14159265f / 36.f, x = 0.12f + 0.3f * std::cos(u), y = -0.52f + 0.5f * std::sin(u);
+                        float rx = x * std::cos(a) - y * std::sin(a);
+                        lo = std::min(lo, rx), hi = std::max(hi, rx);
+                    }
+                }
+                return { rad, rad * (hi - lo), rad * (hi + lo) / 2 };
+            }
+            return { rad, rad * 1.24f, 0.f }; // the drop: round below
         };
         auto layout_for = [&](const Item& it, float size, float maxw, float maxh, Com<IDWriteTextLayout>& layout) -> bool {
             Com<IDWriteTextFormat> f;
@@ -3127,14 +3182,16 @@ struct Panel::Impl
             f->SetTextAlignment(styles[it.kind].align);
             f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            // (a gauge's "%" sits against its number; a unit follows after a space)
-            bool tight = it.kind == KindGauge;
-            std::wstring text = it.qualifier.empty() ? it.text : it.text + (tight ? L"" : L" ") + it.qualifier;
+            // (a gauge's "%" sits against its number; a unit follows after a space; the clock's
+            // AM/PM after a hair space of its own small size, so it reads as part of the time)
+            bool tight = it.kind == KindGauge, small_space = it.kind == KindTime;
+            std::wstring text = it.qualifier.empty() ? it.text : it.text + (tight ? L"" : small_space ? L"\u200a" : L" ") + it.qualifier;
             if (FAILED(gfx.dwrite->CreateTextLayout(text.c_str(), UINT32(text.size()), f.p, maxw, maxh, &layout)))
                 return false;
             if (!it.qualifier.empty()) {
-                DWRITE_TEXT_RANGE range = { UINT32(it.text.size() + (tight ? 0 : 1)), UINT32(it.qualifier.size()) };
-                layout->SetFontSize(std::max(12.f, std::floor(size * (tight ? 0.5f : kStack))), range);
+                DWRITE_TEXT_RANGE range = { UINT32(it.text.size() + (tight || small_space ? 0 : 1)), UINT32(it.qualifier.size() + (small_space ? 1 : 0)) };
+                float qualifier_size = tight ? size * 0.5f : it.kind == KindClock ? small_px : size * kStack;
+                layout->SetFontSize(std::max(12.f, std::floor(qualifier_size)), range);
                 layout->SetFontWeight(DWRITE_FONT_WEIGHT_NORMAL, range);
                 layout->SetFontFamilyName(text_face, range);
                 layout->SetFontStretch(DWRITE_FONT_STRETCH_NORMAL, range);
@@ -3150,8 +3207,8 @@ struct Panel::Impl
             w = mt.width, h = mt.height;
             return true;
         };
-        /* The sizes must not follow the readings: "100%" is wider than "9%", "174 kb/s" than
-         * "5 kb/s", and a size worked out from what a place shows right now grows and shrinks by
+        /* The sizes must not follow the readings: "100%" is wider than "9%", "174 Kb/s" than
+         * "5 Kb/s", and a size worked out from what a place shows right now grows and shrinks by
          * a point or two from one picture to the next. The loads, temperatures and rates are
          * measured with the usual widest reading instead (two digits), which gives the large
          * size at all times; a reading wider than that ("100%", "174") is drawn narrower
@@ -3201,17 +3258,28 @@ struct Panel::Impl
             }
             return w;
         };
-        for (const Item& it : items) {
-            float w = 0, h = 0;
-            if (!measure(usual(it), styles[it.kind].size, w, h))
-                continue;
-            float scale = std::min((it.rect.right - it.rect.left) * 0.96f / std::max(w, 1.f), (it.rect.bottom - it.rect.top) / std::max(h, 1.f));
-            if (scale < 1.f)
-                sizes[it.kind] = std::min(sizes[it.kind], std::max(11.f, std::floor(styles[it.kind].size * scale)));
+        // (the small size first: the values row's stacks are measured with it)
+        for (int pass = 0; pass < 2; pass++) {
+            for (const Item& it : items) {
+                float w = 0, h = 0;
+                if ((it.kind == KindFan) != (pass == 0) || !measure(usual(it), styles[it.kind].size, w, h))
+                    continue;
+                // (the values row keeps a clear gap between one cell's word and the next number)
+                float room = (it.rect.right - it.rect.left) * (it.kind == KindClock ? 0.9f : 0.96f);
+                float scale = std::min(room / std::max(w, 1.f), (it.rect.bottom - it.rect.top) / std::max(h, 1.f));
+                if (scale < 1.f)
+                    sizes[it.kind] = std::min(sizes[it.kind], std::max(11.f, std::floor(styles[it.kind].size * scale)));
+            }
+            small_px = sizes[KindFan];
         }
-        // The part's name is as large as the tile's title: the two share a size
+        // The part's name is as large as the tile's title: the two share a size. The lines under
+        // the bars are in the page's small size (a reading too wide for its room drawn narrower).
         sizes[KindLabel] = sizes[KindName] = std::min(sizes[KindLabel], sizes[KindName]);
-        sizes[KindUsage] = sizes[KindUsageValue] = std::min(sizes[KindUsage], sizes[KindUsageValue]);
+        sizes[KindUsage] = sizes[KindUsageValue] = small_px;
+        // (a line's reading keeps all the room its label, at that size, leaves)
+        for (size_t k = 0; k + 1 < items.size(); k++)
+            if (items[k].kind == KindUsage && items[k + 1].kind == KindUsageValue)
+                items[k + 1].rect.left = items[k].rect.left + usage_width(items[k].text) * small_px / styles[KindUsage].size * 1.05f + 12.f;
         step("text laid out");
         Com<ID2D1SolidColorBrush> brush, clear;
         rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1), &brush);
@@ -3240,13 +3308,59 @@ struct Panel::Impl
         const float digit_cap = cap_height(number_face, styles[KindGauge].weight, DWRITE_FONT_STRETCH_SEMI_CONDENSED);
         const float sign_cap = cap_height(text_face, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL);
         std::vector<ID2D1SolidColorBrush*> span_brushes; // kept until the layouts are drawn
+        // A text at the page's small size, with where its ink begins and ends (from its origin)
+        // and its baseline: the openings' lines and the network rings' units are placed by ink
+        struct Ink
+        {
+            Com<IDWriteTextLayout> layout;
+            float left = 0, right = 0, base = 0;
+            float width() const { return right - left; }
+        };
+        Com<IDWriteTextFormat> small_format;
+        gfx.dwrite->CreateTextFormat(text_face, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, small_px,
+                                     L"en-us", &small_format);
+        auto ink = [&](const std::wstring& s) {
+            Ink out;
+            DWRITE_TEXT_METRICS mt {};
+            DWRITE_OVERHANG_METRICS om {};
+            DWRITE_LINE_METRICS lm {};
+            UINT32 n = 0;
+            if (!small_format || s.empty() || FAILED(gfx.dwrite->CreateTextLayout(s.c_str(), UINT32(s.size()), small_format.p, 1e4f, 1e4f, &out.layout)))
+                return out;
+            out.layout->GetMetrics(&mt);
+            float w = std::max(mt.width, 1.f);
+            out.layout->SetMaxWidth(w);
+            out.layout->GetOverhangMetrics(&om);
+            out.layout->GetLineMetrics(&lm, 1, &n);
+            out.left = -om.left, out.right = w + om.right, out.base = lm.baseline;
+            return out;
+        };
+        // Draws `t` with its ink starting at `x`, on the baseline `base`, `squeeze` times as wide
+        auto draw_ink = [&](const Ink& t, float x, float base, D2D1_COLOR_F c, float squeeze = 1.f) {
+            if (!t.layout)
+                return;
+            D2D1_MATRIX_3X2_F was;
+            rt->GetTransform(&was);
+            if (squeeze < 1.f)
+                rt->SetTransform(D2D1::Matrix3x2F::Scale(squeeze, 1.f, D2D1::Point2F(x, 0)) * was);
+            brush->SetColor(c);
+            rt->DrawTextLayout(D2D1::Point2F(x - t.left, base - t.base), t.layout.p, brush.p);
+            rt->SetTransform(was);
+        };
         for (const Item& it : items) {
+            if (it.fit_only)
+                continue;
             // A reading wider than its place at the steady size: the same height, drawn narrower
             float place_w = it.rect.right - it.rect.left, squeeze = 1.f, need_w = 0, need_h = 0;
+            D2D1_RECT_F place = it.rect;
+            // A network ring's number: its arrow and unit as a small line centred under it
+            Ink ring_line;
+            if (!it.ring_unit.empty())
+                ring_line = ink(it.ring_arrow + L"\u2009" + it.ring_unit);
             if (steady(it.kind) && measure(it, sizes[it.kind], need_w, need_h) && need_w > place_w)
                 squeeze = place_w / need_w;
             Com<IDWriteTextLayout> layout;
-            if (!layout_for(it, sizes[it.kind], place_w / squeeze, it.rect.bottom - it.rect.top, layout))
+            if (!layout_for(it, sizes[it.kind], place_w / squeeze, place.bottom - place.top, layout))
                 continue;
             auto colour_range = [&](UINT32 start, UINT32 length, D2D1_COLOR_F c) {
                 ID2D1SolidColorBrush* b = nullptr;
@@ -3265,56 +3379,55 @@ struct Panel::Impl
                 colour_range(UINT32(it.text.size() + 1), UINT32(it.qualifier.size()), it.qualifier_color);
             for (const Span& s : it.spans)
                 colour_range(s.start, s.length, s.color);
-            D2D1_POINT_2F at = D2D1::Point2F(it.rect.left, it.rect.top);
+            D2D1_POINT_2F at = D2D1::Point2F(place.left, place.top);
             brush->SetColor(it.color);
             D2D1_MATRIX_3X2_F before;
             rt->GetTransform(&before);
             if (squeeze < 1.f)
-                rt->SetTransform(D2D1::Matrix3x2F::Scale(squeeze, 1.f, D2D1::Point2F(it.rect.left, 0)) * before);
+                rt->SetTransform(D2D1::Matrix3x2F::Scale(squeeze, 1.f, D2D1::Point2F(place.left, 0)) * before);
             rt->DrawTextLayout(at, layout.p, brush.p, D2D1_DRAW_TEXT_OPTIONS_CLIP);
-            if (stacked || it.lead) {
-                DWRITE_TEXT_METRICS tm {};
-                DWRITE_LINE_METRICS lm {};
-                UINT32 lines = 0;
-                layout->GetMetrics(&tm);
-                layout->GetLineMetrics(&lm, 1, &lines);
-                float baseline = at.y + tm.top + lm.baseline;
-                // The mark before the text's ink, on the middle of the digits' height
-                if (it.lead) {
-                    float em = sizes[it.kind];
-                    MarkBox box = mark_box(*it.lead, em);
-                    brush->SetColor(it.qualifier_color);
-                    draw_mark(*it.lead, D2D1::Point2F(at.x + tm.left - box.gap - box.ink / 2, baseline - em * sign_cap / 2), box.rad, brush.p);
-                }
-                if (stacked) {
-                    // The unit over the word, the pair centred on the digits' height
-                    DWRITE_HIT_TEST_METRICS hm {};
-                    FLOAT sx = 0, sy = 0;
-                    layout->HitTestTextPosition(UINT32(it.text.size() + 2), FALSE, &sx, &sy, &hm);
-                    float small = std::max(12.f, std::floor(sizes[it.kind] * kStack)), gap = small * 0.2f;
-                    float middle = baseline - sizes[it.kind] * digit_cap / 2;
-                    bool two = !it.stack_bottom.empty();
-                    float top_base = two ? middle - gap / 2 : middle + small * sign_cap / 2;
-                    float bottom_base = middle + gap / 2 + small * sign_cap;
-                    Com<IDWriteTextFormat> f;
-                    if (SUCCEEDED(gfx.dwrite->CreateTextFormat(text_face, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                                                               DWRITE_FONT_STRETCH_NORMAL, small, L"en-us", &f))) {
-                        auto line = [&](const std::wstring& s, float base, D2D1_COLOR_F c) {
-                            Com<IDWriteTextLayout> one;
-                            DWRITE_LINE_METRICS ol {};
-                            UINT32 n = 0;
-                            if (s.empty() || FAILED(gfx.dwrite->CreateTextLayout(s.c_str(), UINT32(s.size()), f.p, 1e6f, 1e6f, &one)))
-                                return;
-                            one->GetLineMetrics(&ol, 1, &n);
-                            brush->SetColor(c);
-                            rt->DrawTextLayout(D2D1::Point2F(at.x + sx, base - ol.baseline), one.p, brush.p);
-                        };
-                        line(it.stack_top, top_base, it.qualifier_color);
-                        if (two)
-                            line(it.stack_bottom, bottom_base, col_dim_large);
-                    }
+            DWRITE_TEXT_METRICS tm {};
+            DWRITE_LINE_METRICS lm {};
+            UINT32 lines = 0;
+            layout->GetMetrics(&tm);
+            layout->GetLineMetrics(&lm, 1, &lines);
+            float baseline = at.y + tm.top + lm.baseline;
+            if (stacked) {
+                // The unit over the word, both in the page's small size and closely set, the
+                // pair centred on the digits' height
+                DWRITE_HIT_TEST_METRICS hm {};
+                FLOAT sx = 0, sy = 0;
+                layout->HitTestTextPosition(UINT32(it.text.size() + 2), FALSE, &sx, &sy, &hm);
+                float small = small_px, gap = small * 0.2f;
+                float middle = baseline - sizes[it.kind] * digit_cap / 2;
+                bool two = !it.stack_bottom.empty();
+                float top_base = two ? middle - gap / 2 : middle + small * sign_cap / 2;
+                float bottom_base = middle + gap / 2 + small * sign_cap;
+                Com<IDWriteTextFormat> f;
+                if (SUCCEEDED(gfx.dwrite->CreateTextFormat(text_face, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                                           DWRITE_FONT_STRETCH_NORMAL, small, L"en-us", &f))) {
+                    auto line = [&](const std::wstring& s, float base, D2D1_COLOR_F c) {
+                        Com<IDWriteTextLayout> one;
+                        DWRITE_LINE_METRICS ol {};
+                        UINT32 n = 0;
+                        if (s.empty() || FAILED(gfx.dwrite->CreateTextLayout(s.c_str(), UINT32(s.size()), f.p, 1e6f, 1e6f, &one)))
+                            return;
+                        one->GetLineMetrics(&ol, 1, &n);
+                        brush->SetColor(c);
+                        rt->DrawTextLayout(D2D1::Point2F(at.x + sx, base - ol.baseline), one.p, brush.p);
+                    };
+                    line(it.stack_top, top_base, it.qualifier_color);
+                    if (two)
+                        line(it.stack_bottom, bottom_base, col_dim_large);
                 }
             }
+            if (squeeze < 1.f)
+                rt->SetTransform(before);
+            // (a small gap below the digits, centred under the number)
+            if (ring_line.layout)
+                draw_ink(ring_line, (place.left + place.right) / 2 - ring_line.width() / 2, baseline + small_px * (0.3f + sign_cap), it.color);
+            if (squeeze < 1.f)
+                rt->SetTransform(D2D1::Matrix3x2F::Scale(squeeze, 1.f, D2D1::Point2F(place.left, 0)) * before);
             if (raised_sign) {
                 // Where the combined layout put the sign, and the line's baseline
                 DWRITE_TEXT_METRICS tm {};
@@ -3341,6 +3454,108 @@ struct Panel::Impl
             if (squeeze < 1.f)
                 rt->SetTransform(before);
         }
+        // The openings' lines (see Opening), their digits and marks centred on the line's height
+        for (const Opening& o : openings) {
+            const float s = small_px, gap = s * 0.2f, base = o.wy + s * sign_cap / 2;
+            struct Laid
+            {
+                Ink text;
+                MarkBox box {};
+                float w = 0, slot = 0, squeeze = 1, digits_mid = 0, x = 0; // x: where its slot begins
+            };
+            std::vector<Laid> laid(o.pieces.size());
+            for (size_t k = 0; k < o.pieces.size(); k++) {
+                const Piece& p = o.pieces[k];
+                Laid& l = laid[k];
+                if (p.text.empty()) {
+                    l.box = mark_box(p.mark, s);
+                    l.w = l.slot = l.box.ink;
+                    continue;
+                }
+                l.text = ink(p.text);
+                l.w = l.slot = l.text.width();
+                l.digits_mid = l.w / 2;
+                if (!p.value)
+                    continue;
+                // A value: its slot is as wide as two digits with what follows them ("88%"); a
+                // wider one is drawn narrower to that width. Where its digits' ink is.
+                size_t last = p.text.find_last_of(L"0123456789-");
+                std::wstring after = last == std::wstring::npos ? L"" : p.text.substr(last + 1);
+                if (!after.empty()) {
+                    Ink d = ink(p.text.substr(0, last + 1));
+                    l.digits_mid = (d.left + d.right) / 2 - l.text.left;
+                }
+                float usual = ink(L"88" + after).width();
+                if (l.w > usual + 0.5f)
+                    l.squeeze = usual / l.w, l.digits_mid *= l.squeeze, l.w = usual;
+                l.slot = std::max(usual, l.w);
+            }
+            auto place_after = [&](size_t from, float x) { // pieces from `from` on, left to right from x
+                for (size_t k = from; k < laid.size(); k++)
+                    laid[k].x = x, x += laid[k].slot + gap;
+            };
+            if (o.form == LineForm::Centred || laid.size() < 2) {
+                float total = -gap;
+                for (const Laid& l : laid)
+                    total += l.slot + gap;
+                place_after(0, o.cx - total / 2);
+            } else if (o.form == LineForm::Digits) {
+                // The value's digits on the centre line; what is before it to its left
+                Laid& v = laid.back();
+                float ink_left = o.cx - v.digits_mid;
+                v.x = ink_left - (v.slot - v.w) / 2;
+                float x = ink_left - gap;
+                for (size_t k = laid.size() - 1; k-- > 0;)
+                    x -= laid[k].slot, laid[k].x = x, x -= gap;
+            } else {
+                // Pair and Triple: the outer values as far out as the ring's ends (a pair) or as
+                // their marks need; the marks evenly between
+                bool triple = o.form == LineForm::Triple && laid.size() == 5;
+                Laid &first = laid.front(), &last = laid.back();
+                float inner_marks = 0;
+                size_t marks_from = 1, marks_to = laid.size() - 1;
+                if (triple) {
+                    Laid& mid = laid[2];
+                    mid.x = o.cx - mid.slot / 2;
+                    float out = mid.slot / 2 + std::max(laid[1].slot, laid[3].slot) + 2 * gap;
+                    first.x = o.cx - out - first.slot;
+                    last.x = o.cx + out;
+                    // each mark centred in its space
+                    laid[1].x = (first.x + first.slot + mid.x) / 2 - laid[1].slot / 2;
+                    laid[3].x = (mid.x + mid.slot + last.x) / 2 - laid[3].slot / 2;
+                } else {
+                    for (size_t k = marks_from; k < marks_to; k++)
+                        inner_marks += laid[k].slot;
+                    size_t n = marks_to - marks_from;
+                    float out = std::max(o.R * kPairOut, (inner_marks + (n + 1) * gap + first.slot / 2 + last.slot / 2) / 2);
+                    first.x = o.cx - out - first.slot / 2;
+                    last.x = o.cx + out - last.slot / 2;
+                    float from = first.x + first.slot, space = (last.x - from - inner_marks) / float(n + 1);
+                    for (size_t k = marks_from; k < marks_to; k++)
+                        from += space, laid[k].x = from, from += laid[k].slot;
+                }
+            }
+            // A line wider than the ring is drawn narrower about the centre line
+            float reach = 0;
+            for (const Laid& l : laid)
+                reach = std::max({ reach, o.cx - l.x, l.x + l.slot - o.cx });
+            float narrow = std::min(1.f, (o.R + 2.f) / std::max(reach, 1.f));
+            D2D1_MATRIX_3X2_F was;
+            rt->GetTransform(&was);
+            if (narrow < 1.f)
+                rt->SetTransform(D2D1::Matrix3x2F::Scale(narrow, 1.f, D2D1::Point2F(o.cx, 0)) * was);
+            for (size_t k = 0; k < laid.size(); k++) {
+                const Piece& p = o.pieces[k];
+                const Laid& l = laid[k];
+                if (p.text.empty()) {
+                    brush->SetColor(p.color);
+                    draw_mark(p.mark, D2D1::Point2F(l.x + l.slot / 2 - l.box.off, o.wy), l.box.rad, brush.p);
+                } else {
+                    draw_ink(l.text, l.x + (l.slot - l.w) / 2, base, p.color, l.squeeze);
+                }
+            }
+            rt->SetTransform(was);
+        }
         for (auto* b : span_brushes)
             b->Release();
         hr = rt->EndDraw();
@@ -3360,10 +3575,11 @@ struct Panel::Impl
 
 Panel::Panel(lianli::Manager& lcd) : impl(std::make_unique<Impl>(&lcd)) { }
 
-bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options)
+bool Panel::RenderToFile(const std::wstring& path, Rotation rotation, const StatsOptions& options, StatsLookChoice look)
 {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Impl impl(nullptr, false);
+    impl.choice = look;
     if (!impl.gfx.Init())
         return false;
     impl.ram->Query(); // (no memory temperatures in a file render)

@@ -166,23 +166,25 @@ switch.
 On the stats page, the CPU, graphics card and memory tiles show load and temperature as
 ring gauges. A temperature's ring and number keep the tile's colour while the part is
 calm, turn amber when it is warm and red when it is hot. At the foot of each of these tiles a
-graph shows its load over the last minute (for memory, the share in use). Under a temperature stands the speed of the fan that cools the part: as a
-percentage of full speed with a small fan mark where its control value can be read (on the CPU
-tile also the pump, marked with a drop), else in RPM, else the word "Temp". On the memory
-tile the ring shows the hottest module and the line under it the modules one by one (the
-coolest and the hottest when there are more than two). Under each bar stands what the bar
-shows and its reading; the memory bar also shows, paler, the memory that only holds a cache
-and is free the moment a program asks for it. The row beneath the
-rings shows each value with its unit and label beside it. The graphics card's fan comes from its
-driver; the CPU's fan and pump sit on the mainboard, which Windows does not read. On a board with
-an ITE sensor chip the sensor helper reads them when **Memory temperatures and CPU fan** is on
-(see [Administrator rights](#administrator-rights)); otherwise they show only while
-LibreHardwareMonitor or Open Hardware Monitor is running.
+graph shows its load over the last minute (for memory, the share in use). Under a temperature stands the speed of the fans that cool the part, as a
+percentage of full speed with a small fan mark where the control value can be read, else in RPM,
+else the word "Temp": on the CPU tile the fans and the pump (marked with a drop), on the graphics
+card tile each of the card's fans. The memory tile's ring shows the hottest module; under it
+stand the case fans, after the word "Case". Under each bar stands what the bar shows and its
+reading; the memory bar also shows, paler, the memory that only holds a cache and is free the
+moment a program asks for it. The row beneath the rings shows each value with its unit over
+its label beside it. The graphics card's fans come from its driver; the CPU's fan and pump and
+the case fans sit on the mainboard, which Windows does not read. On a board with an ITE sensor
+chip the sensor helper reads them when **Memory temperatures and CPU fan** is on (see
+[Administrator rights](#administrator-rights)); otherwise the CPU's show only while
+LibreHardwareMonitor or Open Hardware Monitor is running, and the case fans not at all.
 
-The network tile is laid out the same way. Its rings show download and upload on a
-logarithmic scale; a ring is full at the fastest speed this PC has reached in that direction,
-rounded up to the usual plan step (100 Mb/s, 300 Mb/s, 1 Gb/s and so on), so it learns your
-connection by itself. Beneath them stand the last minute's peaks, then a bar of how today's
+The network tile is laid out the same way. Its rings show download and upload in bits a
+second (Kb/s, Mb/s, Gb/s) on a logarithmic scale; a ring is full at the fastest speed this PC
+has reached in that direction, rounded up to the usual plan step (100 Mb/s, 300 Mb/s, 1 Gb/s
+and so on), so it learns your connection by itself. Under each ring stands the same rate in
+megabytes a second (MB/s), the unit downloads are usually counted in. Beneath them stand the
+last minute's peaks, then a bar of how today's
 traffic splits between download and upload, with the two totals under it, and at the foot a
 graph of the last minute's traffic in both directions. Today's totals are what Lightswitch could
 count since midnight: traffic it cannot place in today, such as what came before it started in
