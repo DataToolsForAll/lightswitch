@@ -1562,9 +1562,12 @@ struct NetMeter
     /// A ring's number and its unit, two digits at most: whole Kb below 100 ("0" to "99"), then
     /// tenths of a Mb up to 9.9, whole Mb to 99, then Gb the same way. Rounded first, then the
     /// form chosen, so 99.6 Kb/s is "0.1" Mb and 9.96 Mb/s is "10" Mb (never "100" or "10.0").
+    /// A rate that is no number ("--", no unit) is no reading.
     static std::pair<std::wstring, std::wstring> RingRate(double bps)
     {
         wchar_t buf[32];
+        if (!std::isfinite(bps))
+            return { L"--", L"" };
         bps = std::max(bps, 0.0);
         if (double kb = std::round(bps / 1e3); kb < 100) {
             swprintf(buf, 32, L"%.0f", kb);
@@ -1589,6 +1592,8 @@ struct NetMeter
     static std::wstring RateBytes(double bps)
     {
         wchar_t buf[32];
+        if (!std::isfinite(bps))
+            return L"-- MB/s";
         double mbs = std::max(bps, 0.0) / 8e6;
         if (mbs >= 99.95) // (the bounds where the shorter form would round up to the next)
             swprintf(buf, 32, L"%.0f MB/s", mbs);
@@ -3036,10 +3041,14 @@ struct Panel::Impl
                         float part = bps < 1e3 ? 0.f : float(std::log10(bps / 1e3) / std::log10(full / 1e3));
                         D2D1_COLOR_F color = g ? t.color : down_color;
                         arc(cx, cy, r, 270.f, track.p, stroke);
-                        accent->SetColor(color);
-                        arc(cx, cy, r, std::max(1.f, 270.f * std::clamp(part, 0.f, 1.f)), accent.p, stroke);
+                        if (std::isfinite(bps)) { // (a rate that is no number is no reading: the track alone)
+                            accent->SetColor(color);
+                            arc(cx, cy, r, std::max(1.f, 270.f * std::clamp(part, 0.f, 1.f)), accent.p, stroke);
+                        }
                         auto [value, unit] = NetMeter::RingRate(bps);
-                        if (Item* it = add(KindGauge, value, number, color)) {
+                        if (unit.empty()) // (no reading: dim, as in the other rings)
+                            add(KindGauge, value, number, col_dim);
+                        else if (Item* it = add(KindGauge, value, number, color)) {
                             it->ring_unit = unit, it->ring_up = g == 1;
                             it->ring_cx = cx, it->ring_cy = cy, it->ring_inner = R - stroke, it->ring_wy = wy;
                         }
@@ -3049,7 +3058,7 @@ struct Panel::Impl
                         std::wstring mbs = NetMeter::RateBytes(bps);
                         mbs = mbs.substr(0, mbs.find(L' '));
                         line.form = LineForm::Digits;
-                        line.pieces.push_back({ mbs, Item::MarkFan, color, false });
+                        line.pieces.push_back({ mbs, Item::MarkFan, mbs == L"--" ? col_dim : color, false });
                         openings.push_back(line);
                         if (g == 1)
                             openings.push_back({ LineForm::Centred, (lx + rx) / 2, wy, R, { { L"MB/s", Item::MarkFan, col_dim_large, false } }, lx, rx });
