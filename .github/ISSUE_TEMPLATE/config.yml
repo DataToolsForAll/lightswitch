@@ -4,5 +4,5 @@ contact_links:
     url: https://gitlab.com/CalcProgrammer1/OpenRGB/-/work_items
     about: If the device does not work in OpenRGB's own window either, please report it to OpenRGB.
   - name: Security problem
-    url: https://docs.github.com/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability
+    url: https://github.com/DataToolsForAll/lightswitch/security/advisories/new
     about: Report it privately through this repository's Security tab ("Report a vulnerability"), not in an issue.

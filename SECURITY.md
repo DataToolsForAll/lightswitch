@@ -36,7 +36,9 @@ Only the latest release gets security fixes. Version 0.9.0 is a beta.
 Please report security problems privately, not in a public issue.
 
 Use GitHub's private vulnerability reporting: open the **Security** tab of this repository and
-choose **Report a vulnerability**. Only the maintainers can see the report.
+choose **Report a vulnerability**. Only the maintainers can see the report. If that is not
+available to you, write to support@datatoolsforall.com with "Lightswitch security" in the
+subject.
 
 Please include:
 
@@ -46,7 +48,7 @@ Please include:
 - steps to reproduce, or a proof of concept.
 
 We will acknowledge the report, keep you informed, and credit you in the release notes if you
-wish. Lightswitch is maintained by volunteers, so please allow reasonable time for a fix before
-you publish details.
+wish. Lightswitch is maintained by one person at Data Tools for All, so please allow reasonable
+time for a fix before you publish details.
 
 Problems in OpenRGB, PawnIO, libusb or a vendor's software belong with those projects.
