@@ -190,32 +190,43 @@ Memory temperatures and CPU fan is on. The code is `lsw-sensors/screen-port.cpp`
 
 - *Which port.* The helper finds it itself in Windows' device tree, which only Windows' Plug
   and Play manager writes. The screen's hub is a USB hub `1A86:8091` that has or had the
-  screen's LCD (`1CBE:A088`) or LED ring (`0416:8050`) on it; Lian Li's wireless receiver uses a
-  hub with the same ids and never had either, so it never counts. The port is one of: the port
-  where that hub was, when Windows lists a failed device there (`USB\VID_0000&PID_xxxx` with a
-  problem code, on the same parent hub and port number, with the same instance suffix); the
-  hub's own port, when the hub is listed with a problem code; or the LCD's port on that hub,
-  when the hub runs and the LCD is gone from it. The hub whose port it is must be running. Every
-  id is compared whole, ignoring case, as Windows compares them. A PC on which no such hub was
-  ever seen has no port to reset, and the helper does nothing.
+  screen's LCD (`1CBE:A088`) or LED ring (`0416:8050`) on it, and nothing else on it now. Lian
+  Li's wireless receiver uses a hub with the same ids; it never had either, and its own devices
+  are on it, so it never counts, even when it is plugged in where the screen's hub once was and
+  so takes that hub's old id (a hub without a serial number is named by its place). The port is
+  one of: the port where that hub was, when Windows lists a failed device there
+  (`USB\VID_0000&PID_xxxx`, on the same parent hub and port number, with the same instance
+  suffix); the hub's own port, when the hub is listed as failed; or the LCD's port on that hub,
+  when the hub runs, the LCD is gone from it or failed, and nothing else is on that port. Failed
+  means problem code 10 (could not start) or 43 (stopped answering). The hub whose port it is
+  must be running. Every id is compared whole, ignoring case, as Windows compares them. A PC on
+  which no such hub was ever seen has no port to reset, and the helper does nothing.
+- *What it leaves alone.* A device disabled in Device Manager, one without its driver, or with
+  any problem code other than 10 or 43; a port with something on it other than the screen's
+  failed LCD (for example the screen in a firmware updater); a screen's ring that fails while its
+  LCD runs (only the LCD's drop is handled). It looks after one screen: while a Universal Screen
+  is on USB it resets nothing, so on a PC with two, the second one's drop is not handled.
 - *What it does to it.* One request, `IOCTL_USB_HUB_CYCLE_PORT`, for that port number, to that
   hub (opened by the device path Windows gives for it). Never a restart or re-enumeration of a
   hub, a root hub or a controller, and in the LCD's case never the hub's own port.
 - *When.* It looks every 30 seconds. A failed device must have been failed for 15 seconds, so
   that Windows' own retries come first; a gone LCD must have been gone for a minute while its
   hub ran (Reconnect takes it away on purpose for a few seconds). Then one reset, and the next
-  ones 1, 5 and 15 minutes and every hour after the first, at most 27 in the 24 hours from the
-  start of the outage; then none until the screen's hub runs again or the helper starts again.
-  None while Windows has set that hub or its controller up again in the last two minutes (their
-  last arrival time in the device tree). The screen back on USB ends the outage.
+  ones 1, 5 and 15 minutes and every hour after the first, within the 24 hours from the start of
+  the outage; then none until the screen's hub runs again or the helper starts again. Never more
+  than 27 in any 24 hours, over all outages, until the helper starts again. None while Windows
+  has set that hub or its controller up again in the last two minutes (their last arrival time
+  in the device tree), and after a wake from sleep the 15 seconds or the minute are waited
+  again. The screen back on USB ends the outage; a port that stays empty after a reset does
+  not, so a port that fails again later in the day goes on with the same count.
 - *What you can tell it.* Nothing: the tray program sends it nothing, and no file, registry
   value, environment variable or command line names a device to it. `lsw-sensors.exe look`,
   without administrator rights, prints which port it would reset right now and why, and resets
   nothing.
 - *Why it is safe to offer.* The port is the screen's own, by its place next to the screen's
-  hub; nothing a user writes can move it. The worst it can do is reset a port whose device has
-  already failed, on a capped schedule; each reset of a failed device can bring up Windows'
-  "USB device not recognized" notice.
+  hub; nothing a user writes can move it. The worst it can do is reset the port where the
+  screen's hub or LCD was while nothing working is on it, at most 27 times in any 24 hours; each
+  reset of a failed device can bring up Windows' "USB device not recognized" notice.
 
 Lightswitch logs what the helper did and shows it on the Screen tab. When the helper is not
 running, or gave up, the log and the Screen tab say what you can do: press **Reconnect**, which

@@ -232,7 +232,8 @@ that hub), the sensor helper resets the USB port the screen sits on, without ask
 **Memory temperatures and CPU fan** is on: the port goes down and comes back, as if the cable
 were replugged. It does that 15 seconds after the drop (a minute for the LCD), then 1, 5 and 15
 minutes and every hour after the first, at most 27 times in a day; the log and the Screen tab
-say what it did. If that does not bring the screen back, or the setting is off, the screen's
+say what it did. It leaves the screen alone while it is disabled in Device Manager, and while
+anything else, such as a firmware updater, is on its port. If that does not bring the screen back, or the setting is off, the screen's
 USB cable, or its power, has to be unplugged and plugged in again; restarting Windows does not
 do it, since the USB ports keep their power: switch the PC's power supply off for a minute.
 

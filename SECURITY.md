@@ -13,12 +13,14 @@ writes no fan control, PWM or configuration value to the chip (only the configur
 logical-device select, exit and register numbers that reading takes).
 It does one thing that is not a reading: when the PC's Lian Li Universal Screen drops off USB,
 it resets the one USB port the screen sits on (`IOCTL_USB_HUB_CYCLE_PORT`), at most 27 times in
-24 hours. It finds that port itself in Windows' device tree, which only Windows writes: a
+any 24 hours. It finds that port itself in Windows' device tree, which only Windows writes: a
 device Windows could not set up on the port where the screen's own USB hub was, that hub
-itself when it failed, or the screen's LCD port on that hub. The hub counts as the screen's
-only when the screen's LCD or LED ring is or was on it. No user can name a device to it, and it
-never restarts a hub, a root hub or a controller; the worst it can do is reset a port that has
-already failed (`lsw-sensors/screen-port.cpp`).
+itself when it failed, or the screen's LCD port on that hub when nothing else is on it. The hub
+counts as the screen's only when the screen's LCD or LED ring is or was on it and nothing else
+is on it now. Only problem codes 10 and 43 count as failed; a disabled device, or one without
+its driver, is left alone. No user can name a device to it, and it never restarts a hub, a root
+hub or a controller; the worst it can do is reset the port where the screen's hub or LCD was
+while nothing working is on it (`lsw-sensors/screen-port.cpp`).
 The helper takes no input (its command line is one of four fixed words; it reads no user
 registry, environment or user-writable file), writes no files, opens no window and makes no
 network connection; it publishes the readings and what the port reset did in a 192-byte block,
