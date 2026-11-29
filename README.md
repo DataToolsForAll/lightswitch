@@ -186,7 +186,9 @@ chip the sensor helper reads them when **Memory temperatures and CPU fan** is on
 LibreHardwareMonitor or Open Hardware Monitor is running, and the case fans not at all.
 
 The network tile is laid out the same way. Its rings show download and upload, each marked
-with its arrow, in bits a second (Kb/s, Mb/s, Gb/s) on a logarithmic scale; a ring is full at
+with its arrow, in bits a second on a logarithmic scale. The number in a ring has two digits at
+most, its unit beside it written as a fraction (Kb, Mb or Gb over s): whole Kb up to 99, then
+tenths of a Mb up to 9.9 and whole Mb up to 99, then Gb the same way. A ring is full at
 the fastest speed this PC has reached in that direction, rounded up to the usual plan step
 (100 Mb/s, 300 Mb/s, 1 Gb/s and so on), so it learns your connection by itself. Under each
 ring stands the same rate in megabytes a second, the unit downloads are usually counted in,

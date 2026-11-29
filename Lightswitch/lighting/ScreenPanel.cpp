@@ -1559,6 +1559,31 @@ struct NetMeter
         return buf;
     }
 
+    /// A ring's number and its unit, two digits at most: whole Kb below 100 ("0" to "99"), then
+    /// tenths of a Mb up to 9.9, whole Mb to 99, then Gb the same way. Rounded first, then the
+    /// form chosen, so 99.6 Kb/s is "0.1" Mb and 9.96 Mb/s is "10" Mb (never "100" or "10.0").
+    static std::pair<std::wstring, std::wstring> RingRate(double bps)
+    {
+        wchar_t buf[32];
+        bps = std::max(bps, 0.0);
+        if (double kb = std::round(bps / 1e3); kb < 100) {
+            swprintf(buf, 32, L"%.0f", kb);
+            return { buf, L"Kb" };
+        }
+        for (int giga = 0; giga < 2; giga++) {
+            double v = bps / (giga ? 1e9 : 1e6);
+            if (double tenths = std::round(v * 10); tenths < 100) {
+                swprintf(buf, 32, L"%.1f", tenths / 10);
+                return { buf, giga ? L"Gb" : L"Mb" };
+            }
+            if (double whole = std::round(v); whole < 100 || giga) {
+                swprintf(buf, 32, L"%.0f", std::min(whole, 99.0));
+                return { buf, giga ? L"Gb" : L"Mb" };
+            }
+        }
+        return { L"--", L"" };
+    }
+
     /// A rate in bits per second as megabytes per second (10^6 bytes, so 8 Mb/s is 1 MB/s):
     /// "112 MB/s", "12.4 MB/s", "0.87 MB/s", "0 MB/s"
     static std::wstring RateBytes(double bps)
@@ -2465,7 +2490,7 @@ struct Panel::Impl
         {
             const wchar_t* label;
             std::wstring name;              // right of the label
-            std::vector<Cell> row1, row2;   // the network's rates for its rings; the clocks (or peaks) with their captions
+            std::vector<Cell> row2;         // the clocks (or the network's peaks) with their captions
             int percent;                    // bar fill, -1 none
             std::wstring usage;             // the line under the bar: its label, a tab, its reading
             D2D1_COLOR_F color;
@@ -2504,15 +2529,14 @@ struct Panel::Impl
         if (cpu_max_mhz >= 0)
             cpu_row2.push_back({ ghz(cpu_max_mhz), L"Max" });
         std::vector<Tile> tiles = {
-            { L"CPU", cpu_name, {}, cpu_row2, cpu.percent, cpu_usage, D2D1::ColorF(1.0f, 0.62f, 0.3f), false, thread_bars,
+            { L"CPU", cpu_name, cpu_row2, cpu.percent, cpu_usage, D2D1::ColorF(1.0f, 0.62f, 0.3f), false, thread_bars,
               cpu.percent, cpu_temp, 68.f, 75.f, 90.f, cpu_fan, &cpu_hist },
-            { L"GPU", gpu_name, {},
+            { L"GPU", gpu_name,
               { { mhz(gpu.core_mhz), L"Core" }, { ghz(gpu.memory_mhz), L"Mem" } }, vram_pct, vram_usage,
               D2D1::ColorF(0.45f, 0.88f, 0.52f), false, {}, gpu.utilization, gpu.temperature, 65.f, 72.f, 86.f, gpu.fan_rpm, &gpu_hist },
-            { L"RAM", ram_name, {}, { { mts(ram_clock), L"Speed" } }, ram_pct, ram_usage, D2D1::ColorF(0.33f, 0.64f, 1.0f), false, {},
+            { L"RAM", ram_name, { { mts(ram_clock), L"Speed" } }, ram_pct, ram_usage, D2D1::ColorF(0.33f, 0.64f, 1.0f), false, {},
               ram_pct, ram_temp, 45.f, 52.f, 62.f, -1, &ram_hist },
-            { L"NET", net_name, { { NetMeter::Rate(net.down_bps), L"↓" }, { NetMeter::Rate(net.up_bps), L"↑" } },
-              { { NetMeter::Rate(peak_down), L"Peak" }, { NetMeter::Rate(peak_up), L"Peak" } },
+            { L"NET", net_name, { { NetMeter::Rate(peak_down), L"Peak" }, { NetMeter::Rate(peak_up), L"Peak" } },
               -1, L"Today\t↓ " + net_down_total + L"   ↑ " + net_up_total, D2D1::ColorF(0.75f, 0.58f, 1.0f), true },
         };
         tiles[0].fan_pct = cpu_fan_pct, tiles[0].pump_pct = cpu_pump_pct;
@@ -2606,16 +2630,19 @@ struct Panel::Impl
             std::wstring stack_top, stack_bottom;
             // A drawn mark: a fan, a drop (the pump) or a case fan
             enum Mark { MarkFan, MarkDrop, MarkCase };
-            // A network ring's number carries its direction's arrow and its unit (Kb/s, Mb/s)
-            std::wstring ring_arrow, ring_unit;
+            // A network ring's number: its unit ("Kb", "Mb" or "Gb") stands beside it over the
+            // seconds, as a fraction, its direction's arrow under it (see `ring_rate`)
+            std::wstring ring_unit;
             bool fit_only = false;          // only sets its kind's size; drawn elsewhere
+            bool ring_up = false;           // the ring's direction: upload
+            float ring_cx = 0, ring_cy = 0, ring_inner = 0, ring_wy = 0; // its centre, its inner edge's radius, its opening's line
         };
         std::vector<Item> items;
         auto add = [&](Kind k, const std::wstring& text, D2D1_RECT_F r, D2D1_COLOR_F c, const std::wstring& qualifier = L"",
                        std::optional<D2D1_COLOR_F> qualifier_color = std::nullopt) -> Item* {
             if (text.empty())
                 return nullptr;
-            items.push_back({ k, text, r, c, qualifier, qualifier_color.value_or(col_dim), {}, {}, {}, {}, {}, false });
+            items.push_back({ k, text, r, c, qualifier, qualifier_color.value_or(col_dim), {}, {}, {}, {}, false });
             return &items.back();
         };
         /* The lines in the rings' openings, laid out once the page's small size is known. Each
@@ -2999,8 +3026,8 @@ struct Panel::Impl
                     auto value_piece = [&](const std::wstring& text, D2D1_COLOR_F c) { return Piece { text, Item::MarkFan, text == L"--" ? col_dim : c, true }; };
                     auto mark_piece = [](Item::Mark m, D2D1_COLOR_F c) { return Piece { L"", m, c, false }; };
                     if (t.graph) {
-                        // The network: download and upload, the number inside with its arrow and
-                        // unit, the same rate in megabytes a second in the opening. The ring fills
+                        // The network: download and upload, the number inside with its unit and
+                        // arrow, the same rate in megabytes a second in the opening. The ring fills
                         // on a logarithmic scale from 1 Kb/s to the fastest this PC has gone in
                         // that direction (rounded up to a plan's speed), so everyday rates move it
                         // visibly and the scale only ever grows.
@@ -3011,19 +3038,14 @@ struct Panel::Impl
                         arc(cx, cy, r, 270.f, track.p, stroke);
                         accent->SetColor(color);
                         arc(cx, cy, r, std::max(1.f, 270.f * std::clamp(part, 0.f, 1.f)), accent.p, stroke);
-                        std::wstring value = g < int(t.row1.size()) ? t.row1[g].first : L"--", unit;
-                        if (auto sp = value.find_last_of(L' '); sp != std::wstring::npos) {
-                            unit = value.substr(sp + 1);
-                            value = value.substr(0, sp);
-                        }
-                        std::wstring arrow = g ? L"↑" : L"↓";
+                        auto [value, unit] = NetMeter::RingRate(bps);
                         if (Item* it = add(KindGauge, value, number, color)) {
-                            it->ring_arrow = arrow;
-                            it->ring_unit = unit;
+                            it->ring_unit = unit, it->ring_up = g == 1;
+                            it->ring_cx = cx, it->ring_cy = cy, it->ring_inner = R - stroke, it->ring_wy = wy;
                         }
                         // Its MB/s in the opening, the digits on the ring's centre line; the unit
                         // once, between the rings: "0.05  MB/s  0.47" (the arrows stand once, in
-                        // the rings' unit lines)
+                        // the rings)
                         std::wstring mbs = NetMeter::RateBytes(bps);
                         mbs = mbs.substr(0, mbs.find(L' '));
                         line.form = LineForm::Digits;
@@ -3236,12 +3258,13 @@ struct Panel::Impl
             w = mt.width, h = mt.height;
             return true;
         };
-        /* The sizes must not follow the readings: "100%" is wider than "9%", "174 Kb/s" than
-         * "5 Kb/s", and a size worked out from what a place shows right now grows and shrinks by
-         * a point or two from one picture to the next. The loads, temperatures and rates are
-         * measured with the usual widest reading instead (two digits), which gives the large
-         * size at all times; a reading wider than that ("100%", "174") is drawn narrower
-         * below, at the same height. The other kinds are measured with their own text, digits
+        /* The sizes must not follow the readings: "100%" is wider than "9%", "9.9" than "5",
+         * and a size worked out from what a place shows right now grows and shrinks by a point
+         * or two from one picture to the next. The loads, temperatures and rates are measured
+         * with the usual widest reading instead (two digits), which gives the large size at all
+         * times; a reading wider than that ("100%") is drawn narrower below, at the same height
+         * (a network ring's number has two digits at most and its own rule, see `ring_rate`).
+         * The other kinds are measured with their own text, digits
          * as the widest digit, so "1" against "8" makes no difference. */
         auto eights = [](std::wstring s) {
             for (wchar_t& c : s)
@@ -3342,13 +3365,13 @@ struct Panel::Impl
         struct Ink
         {
             Com<IDWriteTextLayout> layout;
-            float left = 0, right = 0, base = 0, top = 0; // top: where its ink begins, from the baseline (up is -)
+            float left = 0, right = 0, base = 0, top = 0, bottom = 0; // top, bottom: where its ink begins and ends, from the baseline (up is -)
             float width() const { return right - left; }
         };
         Com<IDWriteTextFormat> small_format;
         gfx.dwrite->CreateTextFormat(text_face, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, small_px,
                                      L"en-us", &small_format);
-        // The network rings' unit line under the number: smaller still, as the "%" belongs to its
+        // The network rings' unit beside the number: smaller still, as the "%" belongs to its
         // number, so it reads as part of the number and not as a line of its own
         const float unit_px = std::round(small_px * 0.8f);
         Com<IDWriteTextFormat> unit_format;
@@ -3370,6 +3393,7 @@ struct Panel::Impl
             out.layout->GetOverhangMetrics(&om);
             out.layout->GetLineMetrics(&lm, 1, &n);
             out.left = -om.left, out.right = w + om.right, out.base = lm.baseline, out.top = -om.top - lm.baseline;
+            out.bottom = out.layout->GetMaxHeight() + om.bottom - lm.baseline;
             return out;
         };
         // Draws `t` with its ink starting at `x`, on the baseline `base`, `squeeze` times as wide
@@ -3384,18 +3408,96 @@ struct Panel::Impl
             rt->DrawTextLayout(D2D1::Point2F(x - t.left, base - t.base), t.layout.p, brush.p);
             rt->SetTransform(was);
         };
+        /* A network ring's number, on the line of the other rings' numbers and in their size, with
+         * its unit beside it written as a fraction: the unit ("Kb", "Mb", "Gb") over a thin bar
+         * over "s", in the unit's small size. The stack spans the digits' height as the values
+         * row's unit-over-word stacks span theirs (the unit's ink top level with the digits',
+         * the "s" on their baseline, the bar on the middle between the two, 2 px on whole pixels
+         * on the usual page and as wide as the wider text). Number and stack are centred as one
+         * group on the ring's centre line. Its direction's arrow stands alone under the number,
+         * on the centre line, in the middle of the free space down to the opening's line. The
+         * number has two digits at most (see NetMeter::RingRate); a group that would come
+         * within 7 px (on the usual page) of the ring's inner edge at any of its rows has its
+         * number drawn narrower. */
+        auto ring_rate = [&](const Item& it) {
+            const float digits_px = sizes[KindGauge];
+            Com<IDWriteTextFormat> digits_format;
+            Com<IDWriteTextLayout> layout;
+            if (FAILED(gfx.dwrite->CreateTextFormat(number_face, nullptr, styles[KindGauge].weight, DWRITE_FONT_STYLE_NORMAL,
+                                                     DWRITE_FONT_STRETCH_SEMI_CONDENSED, digits_px, L"en-us", &digits_format))
+                || !layout_for(it, digits_px, 1e4f, it.rect.bottom - it.rect.top, layout))
+                return;
+            // (the baseline the other rings' numbers have: the same layout in the same place)
+            DWRITE_TEXT_METRICS tm {};
+            DWRITE_LINE_METRICS lm {};
+            UINT32 lines = 0;
+            layout->GetMetrics(&tm);
+            layout->GetLineMetrics(&lm, 1, &lines);
+            const float base = it.rect.top + tm.top + lm.baseline;
+            Ink number = ink(it.text, digits_format.p), unit = ink(it.ring_unit, unit_format.p), per = ink(L"s", unit_format.p);
+            Ink eight = ink(L"8", digits_format.p);
+            const float digits_top = base + eight.top, digits_bottom = eight.bottom; // (bottom: from the baseline)
+            // (the values row's space between a number and its stack, 17 px on the usual page, in
+            // proportion to this stack's smaller text: 14 px)
+            const float gap = std::round(unit_px * 0.72f);
+            const float stack_w = std::ceil(std::max(unit.width(), per.width()));
+            /* The room for the group: its width at the row farthest from the ring's centre, 5 px
+             * clear of the inner edge there on the usual page (the digits' rounded tops and the
+             * unit's ascender leave about 2 px more, so the ink keeps 7 px at every row). The
+             * widest forms ("8.8" beside "Mb") need a little more, so the numbers are drawn
+             * narrower, at the same height, as "100%" is in the other rings: by one amount for
+             * every reading, set by the widest form, so the digits keep their shape from one
+             * reading to the next (a wider number than those would be narrowed further). */
+            const float clear = small_px * 5.f / 24.f;
+            float reach = std::max(std::abs(digits_top - it.ring_cy), std::abs(base - it.ring_cy));
+            float room = 2 * std::sqrt(std::max(0.f, it.ring_inner * it.ring_inner - reach * reach)) - 2 * clear - gap;
+            float widest_number = std::max(ink(L"8.8", digits_format.p).width(), ink(L"88", digits_format.p).width());
+            float widest_stack = std::ceil(std::max({ ink(L"Kb", unit_format.p).width(), ink(L"Mb", unit_format.p).width(),
+                                                      ink(L"Gb", unit_format.p).width(), per.width() }));
+            float squeeze = std::min((room - widest_stack) / std::max(widest_number, 1.f), (room - stack_w) / std::max(number.width(), 1.f));
+            squeeze = std::clamp(squeeze, 0.5f, 1.f);
+            float number_w = number.width() * squeeze, total = number_w + gap + stack_w;
+            float x = it.ring_cx - total / 2;
+            draw_ink(number, x, base, it.color, squeeze);
+            float sx = std::round(x + number_w + gap);
+            float unit_base = digits_top - unit.top;
+            draw_ink(unit, sx + (stack_w - unit.width()) / 2, unit_base, it.color);
+            draw_ink(per, sx + (stack_w - per.width()) / 2, base, it.color);
+            float bar = std::max(1.f, std::round(small_px / 12.f));
+            float bar_y = std::round((unit_base + unit.bottom + base + per.top) / 2 - bar / 2);
+            brush->SetColor(it.color);
+            rt->FillRectangle(D2D1::RectF(sx, bar_y, sx + stack_w, bar_y + bar), brush.p);
+            // The arrow: a shaft as thick as the bar on whole pixels and a filled head, a little
+            // taller than the small text's capitals
+            float h = std::round(small_px * sign_cap * 1.2f), shaft = bar, head_w = std::round(h * 0.72f / 2) * 2, head_h = std::round(h * 0.48f);
+            float opening_top = it.ring_wy + small_px * sign_cap / 2 + ink(L"8").top; // the opening's line's digits' ink top (see Opening)
+            float top = std::round((base + digits_bottom + opening_top) / 2 - h / 2), bottom = top + h, ax = std::round(it.ring_cx);
+            float tip = it.ring_up ? top : bottom, neck = it.ring_up ? top + head_h : bottom - head_h;
+            if (it.ring_up)
+                rt->FillRectangle(D2D1::RectF(ax - shaft / 2, neck - 0.5f, ax + shaft / 2, bottom), brush.p);
+            else
+                rt->FillRectangle(D2D1::RectF(ax - shaft / 2, top, ax + shaft / 2, neck + 0.5f), brush.p);
+            Com<ID2D1PathGeometry> head;
+            Com<ID2D1GeometrySink> sink;
+            if (SUCCEEDED(gfx.d2d->CreatePathGeometry(&head)) && SUCCEEDED(head->Open(&sink))) {
+                sink->BeginFigure(D2D1::Point2F(ax, tip), D2D1_FIGURE_BEGIN_FILLED);
+                sink->AddLine(D2D1::Point2F(ax + head_w / 2, neck));
+                sink->AddLine(D2D1::Point2F(ax - head_w / 2, neck));
+                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink->Close();
+                rt->FillGeometry(head.p, brush.p);
+            }
+        };
         for (const Item& it : items) {
             if (it.fit_only)
                 continue;
+            if (!it.ring_unit.empty()) {
+                ring_rate(it);
+                continue;
+            }
             // A reading wider than its place at the steady size: the same height, drawn narrower
             float place_w = it.rect.right - it.rect.left, squeeze = 1.f, need_w = 0, need_h = 0;
             D2D1_RECT_F place = it.rect;
-            // A network ring's number: on the line of the other rings' numbers, its arrow and
-            // unit as a small line centred under it, 10 px of air between their ink on the usual
-            // page
-            Ink ring_line;
-            if (!it.ring_unit.empty())
-                ring_line = ink(it.ring_arrow + L"\u2009" + it.ring_unit, unit_format.p);
             if (steady(it.kind) && measure(it, sizes[it.kind], need_w, need_h) && need_w > place_w)
                 squeeze = place_w / need_w;
             Com<IDWriteTextLayout> layout;
@@ -3462,10 +3564,6 @@ struct Panel::Impl
             }
             if (squeeze < 1.f)
                 rt->SetTransform(before);
-            // (centred under the number; from the baseline, where the digits' ink ends, 11/24 of the
-            // small size to the unit's ink: 10 clear rows on the usual page, the soft edges taken)
-            if (ring_line.layout)
-                draw_ink(ring_line, (place.left + place.right) / 2 - ring_line.width() / 2, baseline + small_px * 11.f / 24.f - ring_line.top, it.color);
             if (squeeze < 1.f)
                 rt->SetTransform(D2D1::Matrix3x2F::Scale(squeeze, 1.f, D2D1::Point2F(place.left, 0)) * before);
             if (raised_sign) {
