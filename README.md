@@ -115,7 +115,9 @@ saved-colour slot, the gear) and a tooltip says what it does.
 The Lighting card at the top has the master switch, and **Scenes…** next to it to save the
 lighting as a scene or bring one back. Below it, devices are grouped by type. Each group,
 device and zone has its own switch. A group's or a zone's colour dot opens a colour editor for
-it alone; a small dot on it means it has a colour of its own.
+it alone; a small dot on it means it has a colour of its own. The switches stay as you set them
+when Windows numbers a USB device anew (after it goes into another port, or a hub or driver
+above it changes).
 
 A zone row has a **…** button when there is something to do with it (a right-click on the
 button, or the menu key with it in focus, opens the same menu):
@@ -196,7 +198,10 @@ a Windows session begun on an earlier day, is left out.
 
 If the screen's picture freezes, or the screen is not found, press **Reconnect**: it restarts
 the screen's USB connection, like unplugging its cable and plugging it in again. Windows asks
-for administrator rights for that.
+for administrator rights for that. When the USB hub inside the screen does not come up at all
+(Windows lists an unknown USB device where it was), nothing on the PC can reach it: the log
+says so, and the screen's USB cable, or its power, has to be unplugged and plugged in again.
+Restarting Windows does not do it, since the USB ports keep their power.
 
 ### The menus
 

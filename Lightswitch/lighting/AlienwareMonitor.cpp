@@ -484,6 +484,20 @@ struct Monitors::Impl
         if (set == INVALID_HANDLE_VALUE)
             return;
         std::map<std::string, Device> found;
+        /* The monitors open now stay as they are: opened again, each would be let go and logged
+         * in afresh, and a scan comes with every USB change anywhere on the PC (one link that
+         * drops every few seconds made that a login every 3 s). One that failed three times
+         * in a row (a stale handle) is opened again, and so is one whose handle no longer
+         * answers: it went off USB and came back under the same path between two scans, and
+         * a handle of the device that left reaches nothing (only this thread closes them). */
+        std::map<std::string, HANDLE> open_now;
+        std::set<std::string> kept;
+        {
+            std::lock_guard lock(mutex);
+            for (const auto& [id, d] : devices)
+                if (d.handle != INVALID_HANDLE_VALUE && d.failed_flushes < 3)
+                    open_now.emplace(id, d.handle);
+        }
         SP_DEVICE_INTERFACE_DATA iface = { sizeof(iface) };
         for (DWORD i = 0; SetupDiEnumDeviceInterfaces(set, nullptr, &hid_guid, i, &iface); i++) {
             DWORD size = 0;
@@ -525,6 +539,13 @@ struct Monitors::Impl
                         d.info.key_problem = aw2725qf_key_problem;
                         found.emplace(key, std::move(d));
                     }
+                    continue;
+                }
+            }
+            if (auto open = open_now.find(std::string(path.begin(), path.end())); open != open_now.end()) {
+                HIDD_ATTRIBUTES attr = { sizeof(attr) };
+                if (HidD_GetAttributes(open->second, &attr)) {
+                    kept.insert(open->first);
                     continue;
                 }
             }
@@ -610,6 +631,11 @@ struct Monitors::Impl
         SetupDiDestroyDeviceInfoList(set);
 
         std::lock_guard lock(mutex);
+        for (const auto& id : kept)
+            if (auto it = devices.find(id); it != devices.end()) {
+                found.emplace(id, std::move(it->second));
+                devices.erase(it);
+            }
         // Keep what's wanted for devices that are still there
         for (auto& [id, d] : found) {
             auto old = devices.find(id);

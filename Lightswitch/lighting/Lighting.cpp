@@ -68,6 +68,30 @@ static constexpr size_t max_switches = 4096;
 /// Values an earlier run left in a switch key are read only this far (once: see LoadSwitches)
 static constexpr DWORD max_switch_scan = 65536;
 
+/* A device key with the part Windows makes up from the USB port path left out ("*" in its
+ * place), or "" when the key has no such part. Windows names a USB device it has no serial
+ * number for after where it sits: the "9&10364d03&0&3" in "usb\vid_1532&pid_02c4\9&10364d03&0&3"
+ * and in a HID path. That part changes when the device goes into another port, and for every
+ * device behind a hub when the hub comes up on another port or a filter driver above it is added
+ * or removed; the rest of the key stays. Only the devices Lightswitch lists itself (Razer,
+ * Alienware, LampArray) are looked at: OpenRGB's names are its own. */
+static std::string PortFreeKey(const std::string& key)
+{
+    if (key.rfind("razer|", 0) != 0 && key.rfind("aw|", 0) != 0 && key.rfind("lamp|", 0) != 0)
+        return {};
+    for (size_t i = key.find('|') + 1; i <= key.size();) {
+        size_t end = key.find_first_of("\\#/", i);
+        if (end == std::string::npos)
+            end = key.size();
+        bool made_up = end > i && key.find('&', i) < end
+            && std::all_of(key.begin() + i, key.begin() + end, [](char c) { return isxdigit(uint8_t(c)) || c == '&'; });
+        if (made_up)
+            return key.substr(0, i) + "*" + key.substr(end);
+        i = end + 1;
+    }
+    return {};
+}
+
 /* Razer devices driven by Lightswitch's own driver (stored as RazerViaOpenRGB). On unless
  * switched off in Lighting setup: Synapse 4 accepts Chroma SDK effects and then shows nothing of
  * them, so the SDK alone leaves the devices on whatever Synapse had. */
@@ -763,6 +787,8 @@ static bool ProcessRunning(const wchar_t* exe_name)
 
 } // namespace
 
+static void MoveKeyInPresets(const std::string& from, const std::string& to);
+
 //---------------------------------------------------------------------------
 
 struct Engine::Impl
@@ -806,6 +832,7 @@ struct Engine::Impl
     // The keys of device_on and zone_on that are stored (the others are defaults of devices as
     // they were found, and are forgotten when the device goes)
     std::set<std::string> saved_device_switches, saved_zone_switches;
+    std::set<std::string> listed_native; // the keys of the devices Lightswitch lists itself, as last found
     bool switch_cap_logged = false;
     std::map<std::string, std::wstring> device_mode; // device -> built-in mode name
     std::map<std::string, unsigned> led_counts;
@@ -901,6 +928,9 @@ struct Engine::Impl
     std::atomic<uint64_t> screen_reconnect_until { 0 }; // its hub is being restarted: the ring and LCD are let go meanwhile
     uint64_t lcd_dropped_since = 0;        // the Universal Screen's LCD is off USB while its ring is on (lighting thread)
     bool lcd_dropped_said = false;         // ... for half a minute: logged, and the screen's status says so
+    std::string screen_missing_said;       // the whole screen is off USB: what was logged about it (lighting thread)
+    uint64_t screen_missing_since = 0;     // ... since when (0: it is on USB)
+    uint64_t next_screen_missing_look = 0; // ... and when to look again (lighting thread)
     std::map<std::string, lianli::DeviceInfo> lianli_seen; // wireless devices seen this session
     std::set<std::string> was_driven;      // native zones driven on the last pass (to hand back once)
     unsigned lamp_hand_backs = 0;
@@ -1266,6 +1296,8 @@ struct Engine::Impl
     void Resolve(DeviceView& d)
     {
         auto dev = device_on.find(d.key);
+        if (dev == device_on.end() && CarryOverSwitches(d))
+            dev = device_on.find(d.key);
         if (dev == device_on.end()) {
             dev = device_on.emplace(d.key, false).first;
             hdrlog::Write("Lighting: new device %ls (%ls, %s): off until switched on", d.name.c_str(), BackendName(d.backend),
@@ -1281,6 +1313,95 @@ struct Engine::Impl
             z.look = lk != zone_look.end() ? std::optional<Look>(lk->second) : std::nullopt;
             z.driven = Outputs() && d.on && z.on;
         }
+    }
+
+    /* A device found under a key nothing is stored for: are its switches stored under an older
+     * key of the same device (PortFreeKey), one that is not a device listed now? Then they are
+     * moved to this key, with its zones' switches and looks, so a device that was on stays on
+     * after Windows numbered it anew. When it was stored under several older keys (numbered anew
+     * more than once), one that was on wins: nothing stored says which was switched last, and a
+     * device left dark that was on is what this is here to prevent. Those
+     * older keys are dropped when this is the only device of its kind listed; with two of the
+     * same kind each takes one. (mutex held) */
+    bool CarryOverSwitches(const DeviceView& d)
+    {
+        std::string kind = PortFreeKey(d.key);
+        if (kind.empty())
+            return false;
+        std::vector<std::string> older;
+        for (const auto& k : saved_device_switches)
+            if (k != d.key && !listed_native.count(k) && PortFreeKey(k) == kind)
+                older.push_back(k);
+        if (older.empty())
+            return false;
+        std::string from = older.front();
+        for (const auto& k : older)
+            if (auto it = device_on.find(k); it != device_on.end() && it->second) {
+                from = k;
+                break;
+            }
+        bool on = device_on.count(from) && device_on.at(from);
+        MoveStoredKey(from, d.key);
+        size_t listed_alike = std::count_if(listed_native.begin(), listed_native.end(),
+                                            [&](const std::string& k) { return PortFreeKey(k) == kind; });
+        size_t dropped = 0;
+        if (listed_alike <= 1)
+            for (const auto& k : older)
+                if (k != from) {
+                    MoveStoredKey(k, {});
+                    if (persist)
+                        MoveKeyInPresets(k, d.key);
+                    dropped++;
+                }
+        hdrlog::Write("Lighting: %ls (%s) is on USB under a new number; its switches carried over (%s)%s", d.name.c_str(),
+                      d.id_hash.c_str(), on ? "on" : "off", dropped ? ", older numbers of it forgotten" : "");
+        return true;
+    }
+
+    /// Moves a stored device key, its zones' switches and looks to another key, in the presets
+    /// too, or forgets them when `to` is empty (mutex held)
+    void MoveStoredKey(const std::string& from, const std::string& to)
+    {
+        auto move_switch = [&](bool device, const std::string& old_key, const std::string& new_key) {
+            auto& now = device ? device_on : zone_on;
+            auto& saved = device ? saved_device_switches : saved_zone_switches;
+            const wchar_t* sub = device ? key_device_switches : key_zone_switches;
+            auto it = now.find(old_key);
+            bool on = it != now.end() && it->second;
+            if (it != now.end())
+                now.erase(it);
+            saved.erase(old_key);
+            if (persist)
+                reg::Delete(SubPath(sub), old_key);
+            if (!new_key.empty()) {
+                now[new_key] = on;
+                SaveSwitch(device, new_key, on);
+            }
+        };
+        std::string zone_prefix = from + "|";
+        std::vector<std::string> zones;
+        for (const auto& k : saved_zone_switches)
+            if (k.rfind(zone_prefix, 0) == 0)
+                zones.push_back(k);
+        for (const auto& k : zones)
+            move_switch(false, k, to.empty() ? std::string() : to + k.substr(from.size()));
+        std::vector<std::string> looks;
+        for (const auto& [k, look] : zone_look)
+            if (k.rfind(zone_prefix, 0) == 0)
+                looks.push_back(k);
+        for (const auto& k : looks) {
+            Look l = zone_look[k];
+            zone_look.erase(k);
+            SaveZoneLook(k);
+            if (!to.empty()) {
+                std::string nk = to + k.substr(from.size());
+                zone_look[nk] = l;
+                SaveZoneLook(nk);
+            }
+        }
+        move_switch(true, from, to);
+        if (persist && !to.empty())
+            MoveKeyInPresets(from, to);
     }
 
     /// The device's and the zone's own switches are both on
@@ -2286,6 +2407,32 @@ struct Engine::Impl
                 std::lock_guard lock(mutex);
                 screen_hub = std::move(hub);
             }
+            /* The whole screen gone from USB (no LCD, no ring) while it is switched on: it is not
+             * listed then, so nothing else would say a word about it. Said once for each thing
+             * Windows shows where it was, and once when it is back. Looked at once a minute, the
+             * first time half a minute after it went: it is off USB for a while during Reconnect,
+             * and after wake or at sign-in it can arrive later than the first look. */
+            if (lianli_presence.ring || lianli_presence.lcd) {
+                if (!screen_missing_said.empty())
+                    hdrlog::Write("Lian Li: the Universal Screen is on USB again");
+                screen_missing_said.clear();
+                screen_missing_since = 0;
+            } else if (!screen_missing_since || now < screen_reconnect_until) {
+                screen_missing_since = now;
+                next_screen_missing_look = now + 30000;
+            } else if (now >= next_screen_missing_look) {
+                next_screen_missing_look = now + 60000;
+                bool wanted = false;
+                {
+                    std::lock_guard lock(mutex);
+                    auto it = device_on.find("lianli|screen");
+                    wanted = it != device_on.end() && it->second;
+                }
+                std::string why = wanted ? lianli::DescribeMissingScreen() : std::string();
+                if (!why.empty() && why != screen_missing_said)
+                    hdrlog::Write("Lian Li: the Universal Screen is switched on but not on USB: %s", why.c_str());
+                screen_missing_said = why;
+            }
             /* The screen's LCD gone from USB while its ring is there: it shows its last picture
              * and nothing new reaches it. No program can bring it back (that takes a replug),
              * so the user is told - after half a minute, since the two also arrive apart. */
@@ -2403,6 +2550,15 @@ struct Engine::Impl
         std::string lianli_status = lianli->GetStatus();
 
         std::lock_guard lock(mutex);
+        // What is listed now, so no stored switch of a device that is here is carried over to another
+        listed_native.clear();
+        for (const auto& d : razer_list)
+            listed_native.insert(d.key);
+        for (const auto& l : lamps)
+            if (!l.claimed)
+                listed_native.insert("lamp|" + l.id);
+        for (const auto& m : mons)
+            listed_native.insert("aw|" + m.id);
         for (auto& d : razer_list) {
             Resolve(d);
             list.push_back(std::move(d));
@@ -4129,6 +4285,42 @@ struct PresetData
         return header;
     }
 };
+
+/* A device's key, with its zones' switches and looks, renamed in every stored preset (see
+ * CarryOverSwitches): a preset saved before Windows numbered the device anew would otherwise
+ * switch it off under its new key and its old key on again. A preset that already names the
+ * new key keeps what it says about it. */
+static void MoveKeyInPresets(const std::string& from, const std::string& to)
+{
+    std::string prefix = from + "|";
+    auto renamed = [&](const std::string& k) {
+        return k == from ? to : k.rfind(prefix, 0) == 0 ? to + k.substr(from.size()) : std::string();
+    };
+    auto move = [&](auto& map) {
+        bool changed = false;
+        for (auto it = map.begin(); it != map.end();) {
+            std::string nk = renamed(it->first);
+            if (nk.empty()) {
+                ++it;
+                continue;
+            }
+            map.emplace(nk, it->second); // (no change where the new key is there already)
+            it = map.erase(it);
+            changed = true;
+        }
+        return changed;
+    };
+    for (const auto& v : reg::ReadAll(SubPath(key_presets))) {
+        PresetData p;
+        if (v.type != REG_SZ || !p.Decode(reg::AsString(v)))
+            continue;
+        bool changed = move(p.device_on);
+        changed |= move(p.zone_on);
+        changed |= move(p.zone_look);
+        if (changed)
+            reg::WriteString(SubPath(key_presets), v.name, p.Encode());
+    }
+}
 
 std::wstring Engine::CleanPresetName(const std::wstring& name)
 {

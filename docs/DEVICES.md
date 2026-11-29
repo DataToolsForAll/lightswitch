@@ -183,7 +183,11 @@ better.
   bus and come back, as when the cable is unplugged and plugged in again. Windows asks for
   administrator rights for it. Whether the screen also loses power for a moment depends on
   its hub; if Reconnect does not bring the picture back, unplug the screen's USB cable, or
-  the PC's power, and plug it in again.
+  the PC's power, and plug it in again. The screen's own hub can also fail to come up after a
+  restart: Windows then lists an "Unknown USB Device (Device Descriptor Request Failed)" where
+  it was, neither the LCD nor the ring is on USB, and the screen is not listed. Reconnect
+  cannot reach it then. With the screen switched on, the log says once what Windows shows
+  where the screen was ("the Universal Screen is switched on but not on USB: ...").
 - **Alienware monitors**, by known product only: the AW3225QF and the AW3423DWF. The AW2725QF
   needs a key that Alienware Command Center ships. Lightswitch does not include it. It reads
   `AW2725QF_ODMKey.bin` from an installed Alienware Command Center, or from
