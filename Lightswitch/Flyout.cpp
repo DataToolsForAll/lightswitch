@@ -3159,7 +3159,8 @@ void Flyout::PreviewScreenSection(PreviewScreen state)
     impl->preview_screen = true;
     impl->show_screen = true;
     impl->screen_on_usb = state == PreviewScreen::On || state == PreviewScreen::Off;
-    impl->screen_can_reconnect = state == PreviewScreen::LcdDropped; // (its ring and hub are there, the LCD is not)
+    // (Reconnect has the screen's hub to restart whenever that hub is there: on USB, or its LCD dropped off it)
+    impl->screen_can_reconnect = impl->screen_on_usb || state == PreviewScreen::LcdDropped;
     impl->screen_port_reset = state == PreviewScreen::NotOnUsbResetting ? 1 : state == PreviewScreen::NotOnUsbGaveUp ? 2 : 0;
     bool shows = state == PreviewScreen::On || state == PreviewScreen::LcdDropped;
     impl->screen_mode = int(shows ? screen::Mode::Stats : screen::Mode::Off);
