@@ -64,9 +64,12 @@ The first public release.
     display appears. The monitors are asked every 5 seconds (every 2 while the lights are out
     for this), with one brightness read each, and not at all with the setting off or while the
     lights are out for another reason. A monitor never seen answering DDC/CI cannot be told
-    apart from one that is on, so it keeps the lights on. The log says what each detection
-    found about every display, when the watch starts, and each time the lights go out or come
-    back for this, and why.
+    apart from one that is on, so it keeps the lights on. The log says what a detection
+    found about a display when that differs from the last detection, when the watch starts,
+    and each time the lights go out or come back for this, and why. The monitors are detected
+    again when a display comes, goes or changes, HDR is switched or the PC wakes; a USB device
+    coming or going does not ask them anything, and an Alienware monitor that stays plugged in
+    stays logged in.
     Signing out and shutting down leave the lights dark as well: they go dark when Windows
     asks whether the session may end, and when it ends nothing is handed back to its own
     software; Lightswitch waits at most 2.5 s for the dark to reach the devices and logs what

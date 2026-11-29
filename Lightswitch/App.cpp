@@ -58,6 +58,7 @@ enum : UINT_PTR
     kTimerHdrSettle,
     kTimerHdrPoll,
     kTimerRedetect,
+    kTimerDevices,
     kTimerHdrPrograms,
     kTimerSceneTimes,
 };
@@ -86,6 +87,7 @@ private:
     scene_times::Scheduler scenes_by_time;
     std::unique_ptr<brightness::Service> brightness;
     std::unique_ptr<lighting::Engine> lighting;
+    std::wstring monitor_list; ///< the monitors Windows listed at the last detection (brightness::MonitorList)
     std::unique_ptr<Flyout> flyout;
 
     bool sensor_helper_busy = false;
@@ -152,6 +154,7 @@ Controller::Controller(HWND window_)
     settings::RepairSignInEntry();
     hdrlog::Write("%ls " VERSION_STR " starting, Windows build %lu", app_ids::product, winbuild::Current());
 
+    monitor_list = brightness::MonitorList();
     brightness = std::make_unique<brightness::Service>(window, kMsgBrightness, true);
     brightness->SetBacklightInHdr(settings::GetBacklightInHdr());
     lighting = std::make_unique<lighting::Engine>(window, kMsgLighting);
@@ -922,8 +925,12 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         return 0;
 
     case WM_DEVICECHANGE:
+        /* Any device coming or going, USB ones included. Only the lighting has to look again;
+         * the monitors are asked again only when one came or went (kTimerDevices). A USB link
+         * that drops and comes back every few seconds would otherwise have every monitor asked
+         * over DDC/CI and the Alienware bridge logged in again just as often. */
         if (wparam == DBT_DEVNODES_CHANGED)
-            RedetectSoon(1500);
+            SetTimer(window, kTimerDevices, 1500, nullptr);
         return TRUE;
 
     case WM_POWERBROADCAST:
@@ -1015,11 +1022,21 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             break;
         case kTimerRedetect:
             KillTimer(window, kTimerRedetect);
+            monitor_list = brightness::MonitorList();
             brightness->Refresh(true);
-            // The same notifications cover USB peripherals coming and going
             if (lighting)
                 lighting->DevicesChanged();
             break;
+        case kTimerDevices: {
+            KillTimer(window, kTimerDevices);
+            if (auto now = brightness::MonitorList(); now != monitor_list) {
+                monitor_list = std::move(now);
+                brightness->Refresh(true);
+            }
+            if (lighting)
+                lighting->DevicesChanged();
+            break;
+        }
         default:
             break;
         }

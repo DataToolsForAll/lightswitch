@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdarg>
+#include <cstdio>
 #include <cwctype>
 #include <tuple>
 
@@ -16,6 +18,7 @@
 #include <wbemidl.h>
 #include <physicalmonitorenumerationapi.h>
 #include <lowlevelmonitorconfigurationapi.h>
+#include <cfgmgr32.h>
 
 namespace brightness {
 
@@ -134,6 +137,42 @@ static std::wstring WmiInstanceToInstanceId(const std::wstring& name)
 
 struct Service::Worker
 {
+    /* A detection's lines about one display, held back until it is known whether anything
+     * about that display differs from the last detection: a detection runs at every display
+     * change and HDR switch, and the log says a state when it changes, not each time it is
+     * looked at again. */
+    std::vector<std::string>* held_lines = nullptr;
+    std::map<std::wstring, std::string> last_found; ///< display key -> what the last detection found
+
+    void Say(const char* format, ...)
+#if defined(__GNUC__) || defined(__clang__)
+        __attribute__((format(printf, 2, 3)))
+#endif
+    {
+        char buf[1024];
+        va_list args;
+        va_start(args, format);
+        vsnprintf(buf, sizeof(buf), format, args);
+        va_end(args);
+        if (held_lines)
+            held_lines->push_back(buf);
+        else
+            hdrlog::Write("%s", buf);
+    }
+
+    /// The held lines go to the log when `found` differs from the display's last detection
+    void SayIfChanged(const std::wstring& key, std::string found)
+    {
+        if (!held_lines)
+            return;
+        auto& last = last_found[key];
+        if (last != found)
+            for (const auto& line : *held_lines)
+                hdrlog::Write("%s", line.c_str());
+        last = std::move(found);
+        held_lines->clear();
+    }
+
     struct Display
     {
         hdrctl::Screen info;
@@ -546,8 +585,8 @@ struct Service::Worker
             }
             if (same_id.size() != 1) {
                 if (!quiet)
-                    hdrlog::Write("Brightness: %ls: %zu NVIDIA outputs with this name; not guessing which", d.info.name.c_str(),
-                                  candidates.size());
+                    Say("Brightness: %ls: %zu NVIDIA outputs with this name; not guessing which", d.info.name.c_str(),
+                        candidates.size());
                 result = NvSaid::Ambiguous;
                 return false;
             }
@@ -561,8 +600,7 @@ struct Service::Worker
             result = value ? NvSaid::Answers : NvSaid::NoAnswer;
             if (!value) {
                 if (!quiet)
-                    hdrlog::Write("Brightness: %ls doesn't answer over the NVIDIA I2C route either (status %d)", d.info.name.c_str(),
-                                  status);
+                    Say("Brightness: %ls doesn't answer over the NVIDIA I2C route either (status %d)", d.info.name.c_str(), status);
                 return false;
             }
             d.nv = disp;
@@ -570,8 +608,8 @@ struct Service::Worker
             d.ddc_ok = true;
             d.ddc_max = value->second;
             d.ddc_percent = DDCToPercent(value->first, value->second);
-            hdrlog::Write("Brightness: %ls answers DDC/CI over the NVIDIA I2C route (%d of %lu); using that", d.info.name.c_str(),
-                          *d.ddc_percent, d.ddc_max);
+            Say("Brightness: %ls answers DDC/CI over the NVIDIA I2C route (%d of %lu); using that", d.info.name.c_str(),
+                *d.ddc_percent, d.ddc_max);
             return true;
         }
         return false;
@@ -700,7 +738,19 @@ struct Service::Worker
             d.primary = !ctx.primary_device.empty() && ToUpper(d.info.gdi_device_name) == ctx.primary_device;
 
         /* Each listed display, one line each about what was found, whatever it is: a start or
-         * a detection with the monitors switched off must say what it saw */
+         * a detection with the monitors switched off must say what it saw. Said again only when
+         * something in it changed (SayIfChanged); a display that went is forgotten, so it is
+         * said again when it comes back. */
+        std::vector<std::string> lines;
+        held_lines = &lines;
+        struct StopHolding
+        {
+            std::vector<std::string>*& held;
+            ~StopHolding() { held = nullptr; }
+        } stop_holding { held_lines };
+        std::erase_if(last_found, [&](const auto& e) {
+            return std::none_of(displays.begin(), displays.end(), [&](const Display& d) { return d.key == e.first; });
+        });
         for (auto& d : displays) {
             const Known* before = FindKnown(d);
             const char* remembered = !before ? "no" : before->this_run ? "yes, in this run" : "yes, from an earlier run";
@@ -719,8 +769,8 @@ struct Service::Worker
             else
                 about += L", virtual (adapter enumerated by software: " + DevicePathToInstanceId(d.info.adapter_device_path) + L")";
             if (d.info.internal) {
-                hdrlog::Write("Brightness: found %ls: %ls; built in (Windows' own brightness, no DDC/CI)", d.info.name.c_str(),
-                              about.c_str());
+                Say("Brightness: found %ls: %ls; built in (Windows' own brightness, no DDC/CI)", d.info.name.c_str(), about.c_str());
+                SayIfChanged(d.key, "built in");
                 continue;
             }
             /* No entry at all from Windows' physical monitor list is no reason to skip the
@@ -729,6 +779,7 @@ struct Service::Worker
              * device is not asked on either route: nothing is there to answer. */
             const char* handle = "none (no physical monitor listed for it)";
             const char* through_windows = "not asked";
+            DWORD windows_error = 0;
             auto it = physical_by_device.find(ToUpper(d.info.gdi_device_name));
             if (no_monitor) {
                 if (it != physical_by_device.end() && !it->second.empty())
@@ -746,13 +797,14 @@ struct Service::Worker
                     d.ddc_percent = DDCToPercent(value->first, value->second);
                 }
                 auto took = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - started).count();
+                windows_error = error;
                 if (d.ddc_ok)
-                    hdrlog::Write("Brightness: %ls hdr=%d DDC/CI ok (%d of %lu)", d.info.name.c_str(),
-                                  int(d.info.state == hdrctl::State::On), *d.ddc_percent, d.ddc_max);
+                    Say("Brightness: %ls hdr=%d DDC/CI ok (%d of %lu)", d.info.name.c_str(), int(d.info.state == hdrctl::State::On),
+                        *d.ddc_percent, d.ddc_max);
                 else
-                    hdrlog::Write("Brightness: %ls hdr=%d DDC/CI not available through Windows (error %lu after %lld ms%s)",
-                                  d.info.name.c_str(), int(d.info.state == hdrctl::State::On), error, static_cast<long long>(took),
-                                  d.physical_monitor ? "" : "; GetPhysicalMonitorsFromHMONITOR gave a null handle for it");
+                    Say("Brightness: %ls hdr=%d DDC/CI not available through Windows (error %lu after %lld ms%s)", d.info.name.c_str(),
+                        int(d.info.state == hdrctl::State::On), error, static_cast<long long>(took),
+                        d.physical_monitor ? "" : "; GetPhysicalMonitorsFromHMONITOR gave a null handle for it");
                 if (d.physical_monitor)
                     through_windows = d.ddc_ok ? "answers" : "no answer";
             }
@@ -773,9 +825,14 @@ struct Service::Worker
             }
             if (!d.ddc_ok)
                 ddc_missing = true;
-            hdrlog::Write("Brightness: found %ls: %ls; physical monitor handle %s, DDC/CI through Windows %s, NVIDIA route %s; "
-                          "remembered as answering: %s",
-                          d.info.name.c_str(), about.c_str(), handle, through_windows, nv_text.c_str(), remembered);
+            Say("Brightness: found %ls: %ls; physical monitor handle %s, DDC/CI through Windows %s, NVIDIA route %s; "
+                "remembered as answering: %s",
+                d.info.name.c_str(), about.c_str(), handle, through_windows, nv_text.c_str(), remembered);
+            // What was found, without the times and the brightness, which change at every look
+            char found[64];
+            snprintf(found, sizeof(found), "hdr %d, error %lu, %s", int(d.info.state == hdrctl::State::On), windows_error,
+                     d.ddc_via_nv ? "nvidia" : "");
+            SayIfChanged(d.key, lines.empty() ? std::string() : lines.back() + found);
             if (d.ddc_ok) {
                 Answered(d);
             } else if (before && !no_monitor) {
@@ -1417,6 +1474,24 @@ void Service::ThreadFunc()
     }
 
     worker.reset();
+}
+
+std::wstring MonitorList()
+{
+    // GUID_DEVINTERFACE_MONITOR
+    static GUID monitor = { 0xe6f07b5f, 0xee97, 0x4a90, { 0xb0, 0x76, 0x33, 0xf5, 0x7b, 0xf4, 0xea, 0xa7 } };
+    for (int attempt = 0; attempt < 3; attempt++) {
+        ULONG chars = 0;
+        if (CM_Get_Device_Interface_List_SizeW(&chars, &monitor, nullptr, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS)
+            return {};
+        std::wstring list(chars, L'\0');
+        CONFIGRET cr = CM_Get_Device_Interface_ListW(&monitor, nullptr, list.data(), chars, CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
+        if (cr == CR_SUCCESS)
+            return list;
+        if (cr != CR_BUFFER_SMALL)
+            return {};
+    }
+    return {};
 }
 
 } // namespace brightness

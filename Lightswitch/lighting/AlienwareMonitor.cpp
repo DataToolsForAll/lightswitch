@@ -484,6 +484,17 @@ struct Monitors::Impl
         if (set == INVALID_HANDLE_VALUE)
             return;
         std::map<std::string, Device> found;
+        /* The monitors open now stay as they are: opened again, each would be let go and logged
+         * in afresh, and a scan comes with every USB change anywhere on the PC (one link that
+         * drops every few seconds made that a login every 3 s). One that failed three times
+         * in a row (a stale handle) is opened again. */
+        std::set<std::string> open_now, kept;
+        {
+            std::lock_guard lock(mutex);
+            for (const auto& [id, d] : devices)
+                if (d.handle != INVALID_HANDLE_VALUE && d.failed_flushes < 3)
+                    open_now.insert(id);
+        }
         SP_DEVICE_INTERFACE_DATA iface = { sizeof(iface) };
         for (DWORD i = 0; SetupDiEnumDeviceInterfaces(set, nullptr, &hid_guid, i, &iface); i++) {
             DWORD size = 0;
@@ -527,6 +538,10 @@ struct Monitors::Impl
                     }
                     continue;
                 }
+            }
+            if (std::string id(path.begin(), path.end()); open_now.count(id)) {
+                kept.insert(id);
+                continue;
             }
             HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                    nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
@@ -610,6 +625,11 @@ struct Monitors::Impl
         SetupDiDestroyDeviceInfoList(set);
 
         std::lock_guard lock(mutex);
+        for (const auto& id : kept)
+            if (auto it = devices.find(id); it != devices.end()) {
+                found.emplace(id, std::move(it->second));
+                devices.erase(it);
+            }
         // Keep what's wanted for devices that are still there
         for (auto& [id, d] : found) {
             auto old = devices.find(id);
