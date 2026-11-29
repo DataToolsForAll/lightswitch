@@ -785,9 +785,11 @@ struct Flyout::Impl
          * before), switched off or not, on USB or not: Off is a state on the tab, and settings
          * made while it is away are kept for when it is back */
         bool new_show = st.screen_known || st.screen_lcd || scr.mode != screen::Mode::Off;
-        changed |= new_show != show_screen || st.screen_lcd != screen_on_usb;
+        // (while Reconnect restarts its hub the LCD is away on purpose: no note line for that)
+        bool on_usb = st.screen_lcd || st.screen_reconnecting;
+        changed |= new_show != show_screen || on_usb != screen_on_usb;
         show_screen = new_show;
-        screen_on_usb = st.screen_lcd;
+        screen_on_usb = on_usb;
         if (!show_screen && tab == 2) {
             // The screen has gone: back to the displays
             tab = 0;
@@ -2151,15 +2153,17 @@ struct Flyout::Impl
         const auto& c = colors;
         auto icon_rect = D2D1::RectF(screen_header.left, screen_header.top, screen_header.left + 20.f, screen_header.bottom);
         DrawTextIn(glyph_monitor, fmt_icon_small, icon_rect, c.text_secondary);
-        // (off USB: what it is set to show, the line under the header saying where it is)
-        static const wchar_t* mode_names[3] = { L"Off", L"Picture", L"Stats" };
-        std::wstring status = screen_on_usb || screen_reconnecting ? screen_status : mode_names[std::clamp(screen_mode, 0, 2)];
+        /* Off USB: what it is set to show, and the line under the header saying where it is
+         * (with its hub running, the LCD dropped off it, and Reconnect is what brings it back) */
+        static const wchar_t* modes[3] = { L"Off", L"Picture", L"Stats" };
+        std::wstring status = screen_on_usb ? screen_status : modes[std::clamp(screen_mode, 0, 2)];
         float caption_width = MeasureText(status, fmt_caption, flyout_width);
         auto caption_rect = D2D1::RectF(screen_header.right - caption_width - 1.f, screen_header.top, screen_header.right,
                                         screen_header.bottom);
         DrawTextIn(status, fmt_caption, caption_rect, c.text_secondary);
         if (!screen_on_usb) {
-            std::wstring note = L"Not on USB: changes apply when it is back";
+            std::wstring note = screen_can_reconnect ? L"Not on USB: try Reconnect; changes apply when it is back"
+                                                     : L"Not on USB: changes apply when it is back";
             float w = std::min(MeasureText(note, fmt_caption, flyout_width) + 1.f, screen_note.right - screen_note.left);
             DrawTextIn(note, fmt_caption, D2D1::RectF(screen_note.left, screen_note.top, screen_note.left + w, screen_note.bottom),
                        c.text_secondary);
@@ -2172,7 +2176,6 @@ struct Flyout::Impl
         auto track = D2D1::RectF(screen_mode_rects[0].left, screen_mode_rects[0].top, screen_mode_rects[2].right,
                                  screen_mode_rects[2].bottom);
         ui.FillRound(track, 6.f, c.control_fill);
-        static const wchar_t* modes[3] = { L"Off", L"Picture", L"Stats" };
         for (int i = 0; i < 3; i++) {
             HitResult self { Target::ScreenMode, i };
             auto r = D2D1::RectF(screen_mode_rects[i].left + 2.f, screen_mode_rects[i].top + 2.f, screen_mode_rects[i].right - 2.f,
@@ -3149,11 +3152,13 @@ void Flyout::PreviewScreenSection(PreviewScreen state)
 {
     impl->preview_screen = true;
     impl->show_screen = true;
-    impl->screen_on_usb = state != PreviewScreen::NotOnUsb;
-    impl->screen_mode = int(state == PreviewScreen::On ? screen::Mode::Stats : screen::Mode::Off);
+    impl->screen_on_usb = state == PreviewScreen::On || state == PreviewScreen::Off;
+    impl->screen_can_reconnect = state == PreviewScreen::LcdDropped; // (its ring and hub are there, the LCD is not)
+    bool shows = state == PreviewScreen::On || state == PreviewScreen::LcdDropped;
+    impl->screen_mode = int(shows ? screen::Mode::Stats : screen::Mode::Off);
     impl->screen_rotation = int(screen::Rotation::Right);
     impl->screen_backlight = 80;
-    impl->screen_status = state == PreviewScreen::On ? L"Stats on a picture" : L"Off";
+    impl->screen_status = shows ? L"Stats on a picture" : L"Off";
     impl->openrgb_installed = true;
     impl->openrgb_service = true;
     impl->Relayout();

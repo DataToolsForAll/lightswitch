@@ -512,6 +512,9 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     flyout.PreviewScreenSection(Flyout::PreviewScreen::NotOnUsb);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen-not-on-usb.png").c_str(), 144, true);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen-not-on-usb-light.png").c_str(), 144, false);
+    // The LCD dropped off its running hub (showing stats): Reconnect is what brings it back
+    flyout.PreviewScreenSection(Flyout::PreviewScreen::LcdDropped);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-screen-lcd-dropped.png").c_str(), 144, true);
     flyout.PreviewScreenSection();
     flyout.SetTab(1);
     // This PC, as found (read only)
