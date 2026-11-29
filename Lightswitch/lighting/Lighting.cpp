@@ -936,6 +936,7 @@ struct Engine::Impl
     std::atomic<int> screen_port_reset { 0 };
     memsensors::PortReading port_said;     // what the log last said about it (lighting thread)
     bool port_read_once = false;
+    bool port_found_said = false;          // the log said this outage was found
     /// A Universal Screen belongs to this PC: on USB now, or seen or set up before (stored as
     /// ScreenKnown, or its settings are there). Its Screen tab stays while it is off or off USB.
     std::atomic<bool> screen_known { false };
@@ -2423,24 +2424,31 @@ struct Engine::Impl
         std::string where = "port " + std::to_string(p.port)
             + (p.hub == memsensors::PortHub::RootHub ? " of its USB controller" : p.hub == memsensors::PortHub::ScreenHub ? " of its own hub" : "");
         if (first) {
-            // Started in the middle of an outage: say once where it stands
+            // Started in the middle of an outage: say once where it stands (a wait goes on below)
             if (p.state == memsensors::PortState::Cycling)
                 hdrlog::Write("Lian Li: the sensor helper is resetting the screen's USB port (%s): %u of %u resets made",
                               where.c_str(), unsigned(p.cycles), unsigned(p.max));
             else if (p.state == memsensors::PortState::GaveUp)
                 hdrlog::Write("Lian Li: %u resets of the screen's USB port did not bring it back; switch the PC's power supply off for "
                               "a minute", unsigned(p.cycles));
-            return;
+            port_found_said = p.state != memsensors::PortState::None;
+            if (p.state != memsensors::PortState::Waiting)
+                return;
         }
-        if (p.state == memsensors::PortState::Waiting && was.state == memsensors::PortState::None)
+        /* Found: said when an outage is open, and for a dropped LCD only after half its minute's
+         * hold, so a short drop (a slow start after Reconnect or a wake) stays out of the log */
+        if (p.Resetting() && !port_found_said
+            && (p.kind != memsensors::PortCase::LcdGone || p.cycles || GetTickCount64() - p.since >= 30000)) {
+            port_found_said = true;
             hdrlog::Write("Lian Li: the sensor helper found the Universal Screen off USB (%s); it resets that port shortly",
                           p.kind == memsensors::PortCase::LcdGone ? "its LCD dropped off its hub" : where.c_str());
+        }
         if (p.last_at && p.last_at != was.last_at && p.cycles) {
             std::string result = p.last == 1 ? "ok" : "refused (error " + std::to_string(p.error) + ")";
             hdrlog::Write("Lian Li: the sensor helper reset the screen's USB port (%s, %s time this outage): %s", where.c_str(),
                           Ordinal(p.cycles).c_str(), result.c_str());
         }
-        if (p.back_at && p.back_at != was.back_at) {
+        if (p.back_at && p.back_at != was.back_at && !first && port_found_said) {
             if (p.cycles && p.last_at && p.back_at >= p.last_at)
                 hdrlog::Write("Lian Li: the Universal Screen is back on USB, %llu s after the helper's reset",
                               static_cast<unsigned long long>((p.back_at - p.last_at + 500) / 1000));
@@ -2450,6 +2458,8 @@ struct Engine::Impl
         if (p.state == memsensors::PortState::GaveUp && was.state != memsensors::PortState::GaveUp)
             hdrlog::Write("Lian Li: %u resets of the screen's USB port did not bring it back; switch the PC's power supply off for a "
                           "minute", unsigned(p.cycles));
+        if (p.state == memsensors::PortState::None && !p.since)
+            port_found_said = false; // over: the next outage is said afresh
     }
 
     void DiscoverNative(uint64_t now, bool force)
