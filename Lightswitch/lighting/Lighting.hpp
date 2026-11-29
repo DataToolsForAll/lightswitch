@@ -172,6 +172,9 @@ struct Status
     int heat_celsius = -1;              ///< What the Heat effect follows, while a look uses it (-1: no reading, or not in use)
     bool screen_can_reconnect = false;  ///< The Universal Screen's hub is known: ReconnectScreen has something to restart
     bool screen_reconnecting = false;   ///< ... and that restart was asked for a moment ago
+    /// The sensor helper's reset of the screen's USB port: 0 none (no helper does it), 1 resets
+    /// are still to come, 2 it gave up
+    int screen_port_reset = 0;
     bool openrgb_ours = false;          ///< Lightswitch started it (and stops it on quit)
     /// Lighting hardware that OpenRGB may reach was found and OpenRGB isn't installed
     bool openrgb_hint = false;

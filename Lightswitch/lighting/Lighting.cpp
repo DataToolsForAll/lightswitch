@@ -931,6 +931,11 @@ struct Engine::Impl
     std::string screen_missing_said;       // the whole screen is off USB: what was logged about it (lighting thread)
     uint64_t screen_missing_since = 0;     // ... since when (0: it is on USB)
     uint64_t next_screen_missing_look = 0; // ... and when to look again (lighting thread)
+    /// The sensor helper's reset of the screen's USB port: 0 when no helper does it (the setting is
+    /// off, or the helper is older), 1 while resets are still to come, 2 when it gave up
+    std::atomic<int> screen_port_reset { 0 };
+    memsensors::PortReading port_said;     // what the log last said about it (lighting thread)
+    bool port_read_once = false;
     /// A Universal Screen belongs to this PC: on USB now, or seen or set up before (stored as
     /// ScreenKnown, or its settings are there). Its Screen tab stays while it is off or off USB.
     std::atomic<bool> screen_known { false };
@@ -2397,6 +2402,56 @@ struct Engine::Impl
     // The devices Lightswitch drives itself (lighting thread)
 
     /// What was found on USB, with each device's switches; then the drivers' allow lists
+    static std::string Ordinal(unsigned n)
+    {
+        const char* end = n % 100 >= 11 && n % 100 <= 13 ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
+        return std::to_string(n) + end;
+    }
+
+    /* What the sensor helper does about the screen's USB port (it finds the port and resets it
+     * on its own; nothing is asked of it from here), in the log as it changes */
+    void FollowScreenPort()
+    {
+        bool helper = false;
+        memsensors::PortReading p = settings::ReadScreenPort(helper);
+        screen_port_reset = p.Resetting() ? 1 : p.valid && p.state == memsensors::PortState::GaveUp ? 2 : 0;
+        if (!p.valid)
+            return; // no helper, an older one, or none fresh: the log keeps what it said
+        const memsensors::PortReading was = port_said;
+        bool first = !std::exchange(port_read_once, true);
+        port_said = p;
+        std::string where = "port " + std::to_string(p.port)
+            + (p.hub == memsensors::PortHub::RootHub ? " of its USB controller" : p.hub == memsensors::PortHub::ScreenHub ? " of its own hub" : "");
+        if (first) {
+            // Started in the middle of an outage: say once where it stands
+            if (p.state == memsensors::PortState::Cycling)
+                hdrlog::Write("Lian Li: the sensor helper is resetting the screen's USB port (%s): %u of %u resets made",
+                              where.c_str(), unsigned(p.cycles), unsigned(p.max));
+            else if (p.state == memsensors::PortState::GaveUp)
+                hdrlog::Write("Lian Li: %u resets of the screen's USB port did not bring it back; switch the PC's power supply off for "
+                              "a minute", unsigned(p.cycles));
+            return;
+        }
+        if (p.state == memsensors::PortState::Waiting && was.state == memsensors::PortState::None)
+            hdrlog::Write("Lian Li: the sensor helper found the Universal Screen off USB (%s); it resets that port shortly",
+                          p.kind == memsensors::PortCase::LcdGone ? "its LCD dropped off its hub" : where.c_str());
+        if (p.last_at && p.last_at != was.last_at && p.cycles) {
+            std::string result = p.last == 1 ? "ok" : "refused (error " + std::to_string(p.error) + ")";
+            hdrlog::Write("Lian Li: the sensor helper reset the screen's USB port (%s, %s time this outage): %s", where.c_str(),
+                          Ordinal(p.cycles).c_str(), result.c_str());
+        }
+        if (p.back_at && p.back_at != was.back_at) {
+            if (p.cycles && p.last_at && p.back_at >= p.last_at)
+                hdrlog::Write("Lian Li: the Universal Screen is back on USB, %llu s after the helper's reset",
+                              static_cast<unsigned long long>((p.back_at - p.last_at + 500) / 1000));
+            else
+                hdrlog::Write("Lian Li: the Universal Screen is back on USB before the helper reset its port");
+        }
+        if (p.state == memsensors::PortState::GaveUp && was.state != memsensors::PortState::GaveUp)
+            hdrlog::Write("Lian Li: %u resets of the screen's USB port did not bring it back; switch the PC's power supply off for a "
+                          "minute", unsigned(p.cycles));
+    }
+
     void DiscoverNative(uint64_t now, bool force)
     {
         static uint64_t next_razer = 0, next_lianli = 0;
@@ -2412,6 +2467,7 @@ struct Engine::Impl
                 std::lock_guard lock(mutex);
                 screen_hub = std::move(hub);
             }
+            FollowScreenPort();
             /* The whole screen gone from USB (no LCD, no ring) while it is switched on: it is not
              * listed then, so nothing else would say a word about it. Said once for each thing
              * Windows shows where it was, and once when it is back. Looked at once a minute, the
@@ -2435,7 +2491,7 @@ struct Engine::Impl
                     auto it = device_on.find("lianli|screen");
                     wanted = it != device_on.end() && it->second;
                 }
-                std::string why = wanted ? lianli::DescribeMissingScreen() : std::string();
+                std::string why = wanted ? lianli::DescribeMissingScreen(screen_port_reset == 1) : std::string();
                 if (!why.empty() && why != screen_missing_said)
                     hdrlog::Write("Lian Li: the Universal Screen is switched on but not on USB: %s", why.c_str());
                 screen_missing_said = why;
@@ -2452,9 +2508,13 @@ struct Engine::Impl
                 lcd_dropped_since = now;
             } else if (!lcd_dropped_said && now - lcd_dropped_since >= 30000) {
                 lcd_dropped_said = true;
-                hdrlog::Write("Lian Li: the Universal Screen LCD is not on USB while its ring is: it dropped off and shows its "
-                              "last picture. Reconnect (the Screen tab) restarts its USB hub; else its USB cable has to be "
-                              "unplugged and plugged in again");
+                if (screen_port_reset == 1)
+                    hdrlog::Write("Lian Li: the Universal Screen LCD is not on USB while its ring is: it dropped off and shows "
+                                  "its last picture. The sensor helper resets its USB port");
+                else
+                    hdrlog::Write("Lian Li: the Universal Screen LCD is not on USB while its ring is: it dropped off and shows "
+                                  "its last picture. Reconnect (the Screen tab) restarts its USB hub; else its USB cable has to "
+                                  "be unplugged and plugged in again");
             }
         }
         dynamic_lighting = environment::GetDynamicLighting();
@@ -3098,7 +3158,8 @@ struct Engine::Impl
         st.screen_status = panel ? panel->Status() : L"";
         st.screen_known = screen_known;
         if (lcd_dropped_said)
-            st.screen_status = L"Not on USB: try Reconnect";
+            st.screen_status = screen_port_reset == 1 ? L"Not on USB: resetting its port" : L"Not on USB: try Reconnect";
+        st.screen_port_reset = screen_port_reset;
         st.screen_reconnecting = GetTickCount64() < screen_reconnect_until;
         if (st.screen_reconnecting)
             st.screen_status = L"Reconnecting…";

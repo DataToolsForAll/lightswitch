@@ -9,6 +9,7 @@
 #include "PathTrust.h"
 #include "lighting/Log.hpp"
 
+#include <aclapi.h>
 #include <sddl.h>
 
 #include <string>
@@ -205,6 +206,54 @@ HANDLE OpenSensorSection(DWORD access)
     HANDLE section = OpenFileMappingW(access, FALSE, memsensors::section_name);
     ClosePrivateNamespace(ns, 0);
     return section;
+}
+
+memsensors::PortReading ReadScreenPort(bool& running)
+{
+    running = false;
+    memsensors::PortReading r;
+    HANDLE section = OpenSensorSection(FILE_MAP_READ | READ_CONTROL);
+    if (!section)
+        return r;
+    // Made by SYSTEM or Administrators only, as the stats page's reader checks too
+    PSID owner = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    bool trusted = GetSecurityInfo(section, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd)
+            == ERROR_SUCCESS
+        && owner && IsValidSid(owner) && (IsWellKnownSid(owner, WinLocalSystemSid) || IsWellKnownSid(owner, WinBuiltinAdministratorsSid));
+    if (sd)
+        LocalFree(sd);
+    if (!trusted) {
+        CloseHandle(section);
+        return r;
+    }
+    running = true;
+    // An older helper's section is smaller than the whole of it and can't be mapped this big
+    const auto* view = static_cast<const uint8_t*>(MapViewOfFile(section, FILE_MAP_READ, 0, 0, sizeof(memsensors::FullSection)));
+    CloseHandle(section);
+    if (!view)
+        return r;
+    MEMORY_BASIC_INFORMATION mbi {};
+    if (VirtualQuery(view, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))
+        && mbi.RegionSize >= sizeof(memsensors::FullSection)) {
+        // A consistent copy: the helper makes the sequence odd while it writes
+        for (int attempt = 0; attempt < 4; attempt++) {
+            memsensors::FullSection s {};
+            uint32_t before = 0, after = 0;
+            memcpy(&before, view + offsetof(memsensors::Block, sequence), 4);
+            MemoryBarrier();
+            memcpy(&s, view, sizeof(s));
+            MemoryBarrier();
+            memcpy(&after, view + offsetof(memsensors::Block, sequence), 4);
+            if (before == after && !(before & 1)) {
+                r = memsensors::ValidatePort(s, GetTickCount64());
+                break;
+            }
+            Sleep(1);
+        }
+    }
+    UnmapViewOfFile(view);
+    return r;
 }
 
 bool MemorySensorsInstalled()

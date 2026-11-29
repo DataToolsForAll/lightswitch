@@ -4,6 +4,7 @@
 #define SETTINGS_HPP_
 
 #include "WinSdk.h"
+#include "MemorySensors.h"
 
 #include <string>
 
@@ -57,6 +58,10 @@ std::wstring SensorHelperPath();
 HANDLE OpenSensorSection(DWORD access);
 /// The helper's task is installed (HKLM\SOFTWARE\Lightswitch\MemorySensors = 1, written by the helper)
 bool MemorySensorsInstalled();
+/// What the helper's reset of the Universal Screen's USB port is doing, from its section (opened,
+/// copied and closed again; every field judged by memsensors::ValidatePort). `running` is false
+/// when no helper runs; `present` false in the result when it is one from before the port reset.
+memsensors::PortReading ReadScreenPort(bool& running);
 
 bool StartsAtSignIn();
 /// Turns autostart (the per-user Run entry) on or off

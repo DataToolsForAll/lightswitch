@@ -294,6 +294,7 @@ struct Flyout::Impl
     D2D1_RECT_F screen_backlight_row {};
     D2D1_RECT_F screen_reconnect_row {}, screen_reconnect_rect {};
     bool screen_can_reconnect = false, screen_reconnecting = false;
+    int screen_port_reset = 0; ///< the sensor helper resets its USB port: 1 resets to come, 2 it gave up
     float backlight_x0 = 0, backlight_x1 = 0; // its rail
     bool backlight_drag = false;
     float backlight_thumb = 6.f;
@@ -801,8 +802,10 @@ struct Flyout::Impl
         screen_rotation = int(scr.rotation);
         screen_backlight = lighting->GetScreenBacklight();
         screen_status = st.screen_status;
-        changed |= screen_reconnecting != st.screen_reconnecting || screen_can_reconnect != st.screen_can_reconnect;
+        changed |= screen_reconnecting != st.screen_reconnecting || screen_can_reconnect != st.screen_can_reconnect
+            || screen_port_reset != st.screen_port_reset;
         screen_can_reconnect = st.screen_can_reconnect;
+        screen_port_reset = st.screen_port_reset;
         screen_reconnecting = st.screen_reconnecting;
         openrgb_installed = st.openrgb_installed;
         openrgb_service = st.openrgb_service;
@@ -2162,8 +2165,11 @@ struct Flyout::Impl
                                         screen_header.bottom);
         DrawTextIn(status, fmt_caption, caption_rect, c.text_secondary);
         if (!screen_on_usb) {
-            std::wstring note = screen_can_reconnect ? L"Not on USB: try Reconnect; changes apply when it is back"
-                                                     : L"Not on USB: changes apply when it is back";
+            // While the sensor helper resets its port, that; after it gave up, or without it, what he can do
+            std::wstring note = screen_port_reset == 1 ? L"Not on USB: resetting its port; changes apply when it is back"
+                : screen_can_reconnect                 ? L"Not on USB: try Reconnect; changes apply when it is back"
+                : screen_port_reset == 2               ? L"Not on USB: switch the power supply off for a minute"
+                                                       : L"Not on USB: replug its cable; changes apply when it is back";
             float w = std::min(MeasureText(note, fmt_caption, flyout_width) + 1.f, screen_note.right - screen_note.left);
             DrawTextIn(note, fmt_caption, D2D1::RectF(screen_note.left, screen_note.top, screen_note.left + w, screen_note.bottom),
                        c.text_secondary);
@@ -3154,6 +3160,7 @@ void Flyout::PreviewScreenSection(PreviewScreen state)
     impl->show_screen = true;
     impl->screen_on_usb = state == PreviewScreen::On || state == PreviewScreen::Off;
     impl->screen_can_reconnect = state == PreviewScreen::LcdDropped; // (its ring and hub are there, the LCD is not)
+    impl->screen_port_reset = state == PreviewScreen::NotOnUsbResetting ? 1 : state == PreviewScreen::NotOnUsbGaveUp ? 2 : 0;
     bool shows = state == PreviewScreen::On || state == PreviewScreen::LcdDropped;
     impl->screen_mode = int(shows ? screen::Mode::Stats : screen::Mode::Off);
     impl->screen_rotation = int(screen::Rotation::Right);

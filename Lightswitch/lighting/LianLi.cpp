@@ -113,9 +113,10 @@ static void LogWindowsUsbStatus(const wchar_t* hardware_id, const char* what)
 //---------------------------------------------------------------------------
 // The Universal Screen's USB hub sometimes comes up broken after a power cut or a crash: Windows
 // then lists an "Unknown USB Device (Device Descriptor Request Failed)" on the port where the
-// screen's hub used to be, and the screen is "not connected". Cycling that port would bring it
-// back, but that takes administrator rights, which this program never has; so the outage is
-// recognised and logged, and the user is told to unplug and replug the screen's USB cable.
+// screen's hub used to be, and the screen is "not connected". Cycling that port brings it back;
+// that takes administrator rights, which this program never has, so the sensor helper does it
+// on its own while it runs (lsw-sensors/screen-port.cpp). Here the outage is only recognised and
+// logged.
 
 static std::wstring UpperW(std::wstring s)
 {
@@ -2072,7 +2073,7 @@ std::wstring ScreenHubInstanceId()
     return found;
 }
 
-std::string DescribeMissingScreen()
+std::string DescribeMissingScreen(bool helper_resetting)
 {
     HDEVINFO set = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_ALLCLASSES);
     if (set == INVALID_HANDLE_VALUE)
@@ -2132,8 +2133,9 @@ std::string DescribeMissingScreen()
     }
     if (!seen)
         return {};
-    static const char* const replug = "it needs its USB cable, or its power, unplugged and plugged in again (a restart of Windows "
-                                      "keeps the power on)";
+    const char* const replug = helper_resetting
+        ? "the sensor helper is resetting its USB port"
+        : "it needs its USB cable, or its power, unplugged and plugged in again (a restart of Windows keeps the power on)";
     if (!hub)
         return std::string("Windows no longer knows the hub it was on; ") + replug;
     if (hub->started)

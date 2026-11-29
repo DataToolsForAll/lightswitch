@@ -515,6 +515,11 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     // The LCD dropped off its running hub (showing stats): Reconnect is what brings it back
     flyout.PreviewScreenSection(Flyout::PreviewScreen::LcdDropped);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen-lcd-dropped.png").c_str(), 144, true);
+    // Not on USB while the sensor helper resets its port, and after it gave up
+    flyout.PreviewScreenSection(Flyout::PreviewScreen::NotOnUsbResetting);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-screen-port-resetting.png").c_str(), 144, true);
+    flyout.PreviewScreenSection(Flyout::PreviewScreen::NotOnUsbGaveUp);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-screen-port-gave-up.png").c_str(), 144, true);
     flyout.PreviewScreenSection();
     flyout.SetTab(1);
     // This PC, as found (read only)
@@ -608,6 +613,19 @@ static void MemorySensorReport(FILE* f)
     Out(f, "  its block: %s, status %u, %u module(s), hottest %d C\n", r.valid ? "valid" : "not valid (or stale)",
         unsigned(copied ? s.memory.status : 0), r.count, r.HottestDegrees());
     memsensors::FanReading fans = copied ? memsensors::ValidateFans(s, now) : memsensors::FanReading {};
+    {
+        bool running = false;
+        memsensors::PortReading p = settings::ReadScreenPort(running);
+        static const char* const states[] = { "none", "waiting", "resetting", "gave up" };
+        if (!p.present)
+            Out(f, "  screen USB port reset: %s\n", running ? "none published (a helper from before it)" : "-");
+        else
+            Out(f, "  screen USB port reset: %s, state %s, case %u, hub kind %u, port %u, %u of %u resets, last result %u (error %lu, "
+                   "status 0x%lx)\n",
+                p.valid ? "valid" : "not valid (or stale)", states[unsigned(p.state) & 3], unsigned(p.kind), unsigned(p.hub),
+                unsigned(p.port), unsigned(p.cycles), unsigned(p.max), unsigned(p.last), static_cast<unsigned long>(p.error),
+                static_cast<unsigned long>(p.status));
+    }
     if (!fans.present) {
         Out(f, "  fans: none published (a helper from before the fan reading)\n");
         return;
