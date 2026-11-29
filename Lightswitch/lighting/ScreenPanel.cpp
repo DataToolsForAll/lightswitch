@@ -3370,7 +3370,7 @@ struct Panel::Impl
         struct Ink
         {
             Com<IDWriteTextLayout> layout;
-            float left = 0, right = 0, base = 0;
+            float left = 0, right = 0, base = 0, top = 0; // top: where its ink begins, from the baseline (up is -)
             float width() const { return right - left; }
         };
         Com<IDWriteTextFormat> small_format;
@@ -3397,7 +3397,7 @@ struct Panel::Impl
             out.layout->SetMaxWidth(w);
             out.layout->GetOverhangMetrics(&om);
             out.layout->GetLineMetrics(&lm, 1, &n);
-            out.left = -om.left, out.right = w + om.right, out.base = lm.baseline;
+            out.left = -om.left, out.right = w + om.right, out.base = lm.baseline, out.top = -om.top - lm.baseline;
             return out;
         };
         // Draws `t` with its ink starting at `x`, on the baseline `base`, `squeeze` times as wide
@@ -3418,15 +3418,12 @@ struct Panel::Impl
             // A reading wider than its place at the steady size: the same height, drawn narrower
             float place_w = it.rect.right - it.rect.left, squeeze = 1.f, need_w = 0, need_h = 0;
             D2D1_RECT_F place = it.rect;
-            // A network ring's number: its arrow and unit as a small line centred under it, the
-            // two set apart (10 px of air on the usual page), the number as far up as the line
-            // goes down, so the pair keeps its middle
+            // A network ring's number: on the line of the other rings' numbers, its arrow and
+            // unit as a small line centred under it, 10 px of air between their ink on the usual
+            // page
             Ink ring_line;
-            const float apart = small_px / 6.f;
-            if (!it.ring_unit.empty()) {
+            if (!it.ring_unit.empty())
                 ring_line = ink(it.ring_arrow + L"\u2009" + it.ring_unit, unit_format.p);
-                place.top -= apart, place.bottom -= apart;
-            }
             if (steady(it.kind) && measure(it, sizes[it.kind], need_w, need_h) && need_w > place_w)
                 squeeze = place_w / need_w;
             Com<IDWriteTextLayout> layout;
@@ -3499,9 +3496,10 @@ struct Panel::Impl
             }
             if (squeeze < 1.f)
                 rt->SetTransform(before);
-            // (close under the digits, centred under the number)
+            // (centred under the number; from the baseline, where the digits' ink ends, 11/24 of the
+            // small size to the unit's ink: 10 clear rows on the usual page, the soft edges taken)
             if (ring_line.layout)
-                draw_ink(ring_line, (place.left + place.right) / 2 - ring_line.width() / 2, baseline + unit_px * (0.2f + sign_cap) + 2 * apart, it.color);
+                draw_ink(ring_line, (place.left + place.right) / 2 - ring_line.width() / 2, baseline + small_px * 11.f / 24.f - ring_line.top, it.color);
             if (!it.mid_top.empty()) {
                 // (as a value's unit-over-word stack, both lines grey, centred by their ink)
                 float small = small_px, gap = small * 0.2f, middle = baseline - sizes[it.kind] * digit_cap / 2;
