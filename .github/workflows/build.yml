@@ -161,7 +161,8 @@ jobs:
           $sums = $files | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
           }
-          $sums | Set-Content -LiteralPath out\dist\SHA256SUMS.txt -Encoding ascii
+          # (LF line ends, so that "sha256sum -c" reads the file too)
+          [IO.File]::WriteAllText((Join-Path $PWD 'out\dist\SHA256SUMS.txt'), (($sums -join "`n") + "`n"), [Text.Encoding]::ASCII)
           $sums
 
       # ---- Signed release: only with SignPath set up (env.SIGNING). Two rounds: the executables
@@ -262,7 +263,8 @@ jobs:
           $sums = $files | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
           }
-          $sums | Set-Content -LiteralPath out\dist\SHA256SUMS.txt -Encoding ascii
+          # (LF line ends, so that "sha256sum -c" reads the file too)
+          [IO.File]::WriteAllText((Join-Path $PWD 'out\dist\SHA256SUMS.txt'), (($sums -join "`n") + "`n"), [Text.Encoding]::ASCII)
           $sums
 
       - name: Upload the installer and the portable zip
