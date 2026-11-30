@@ -60,7 +60,7 @@ This only lasts for that window. Step 4 can find the tools by itself instead.
 From the repository root:
 
 ```powershell
-cmake -S . -B out -G Ninja -DCMAKE_TOOLCHAIN_FILE=build/mingw-toolchain.cmake -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B out -G Ninja "-DCMAKE_TOOLCHAIN_FILE=build/mingw-toolchain.cmake" "-DCMAKE_BUILD_TYPE=Release"
 cmake --build out
 ```
 

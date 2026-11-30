@@ -96,9 +96,13 @@ jobs:
           $tools = Join-Path $env:RUNNER_TEMP 'tools'
           $zip = Join-Path $tools "nsis-$env:NSIS_VERSION.zip"
           $url = "https://downloads.sourceforge.net/project/nsis/NSIS%203/$env:NSIS_VERSION/nsis-$env:NSIS_VERSION.zip"
+          # curl, not Invoke-WebRequest: SourceForge answers PowerShell's client with a web page
+          # instead of the file (the checksum below catches it either way)
           for ($i = 1; $i -le 3; $i++) {
-            try { Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing; break }
-            catch { if ($i -eq 3) { throw }; Start-Sleep -Seconds (5 * $i) }
+            curl.exe --fail --silent --show-error --location --output $zip $url
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($i -eq 3) { throw "could not download NSIS ($LASTEXITCODE)" }
+            Start-Sleep -Seconds (5 * $i)
           }
           $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($actual -ne $env:NSIS_SHA256) { throw "SHA-256 mismatch for NSIS: expected $env:NSIS_SHA256, got $actual" }
