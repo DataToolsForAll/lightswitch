@@ -170,8 +170,12 @@ better.
   lock that Razer Synapse and OpenRGB use, so the programs do not send at the same time.
   A wireless mouse is reached through its dock or receiver, so switching on one of them lets
   Lightswitch ask the other for its firmware and serial number; lighting commands, including
-  the first look at how many LEDs a device has, go only to the device you switched on.
-  Brightness is set without saving it to the device. When a device is switched off, Lightswitch
+  the first look at how many LEDs a device has, go only to the device you switched on. While
+  the mouse is plugged in by its cable, it is sent its colours over the cable only, not through
+  the dock; a mouse of the same model that moves through the dock meanwhile is another one and
+  is driven through the dock as before. A wireless mouse that has gone to sleep is tried again
+  every half hour and as soon as it moves; the log says when it stops answering and when it is
+  back. Brightness is set without saving it to the device. When a device is switched off, Lightswitch
   stops sending and Synapse takes over again. As an alternative, Lighting setup can
   switch Razer to Synapse's Chroma SDK, where Synapse decides which devices show the colours.
 - **Lian Li SL V3 wireless receiver** and the Strimer Wireless cables and other wireless devices

@@ -149,6 +149,18 @@ static const Hint* FindHint(uint16_t pid)
     return nullptr;
 }
 
+/* The model a product id belongs to: a mouse has one product id on its cable and another
+ * wirelessly (the Basilisk V3 Pro 00AA and 00AB), and the hint table gives both the same name.
+ * Without a hint only the product id itself is known. */
+static std::wstring Model(uint16_t pid)
+{
+    if (const Hint* h = FindHint(pid))
+        return h->name;
+    wchar_t m[16];
+    swprintf(m, 16, L"%04X", pid);
+    return m;
+}
+
 bool Handles(uint16_t)
 {
     return true;
@@ -292,6 +304,20 @@ struct Dev
     std::vector<clock::time_point> wake_resends;
     bool mode_logged = false; // the device's answer to the first lighting command was logged
     bool probe_logged = false;
+    /* A wireless device that stopped answering (three frames in a row): asleep, or out of reach.
+     * Said once when it goes and once when it is back; the tries in between are only counted
+     * (each one is five seconds of Windows waiting on the dock, and a line for each filled the
+     * log all night). */
+    clock::time_point asleep_since {};
+    int asleep_tries = 0;
+    bool moved = false; // it moved while asleep (see Woke)
+    /* Slow or failed frames for a wireless device while it answers otherwise: the first slow one
+     * is said at once, the rest are counted and said once an hour (they came every two minutes or
+     * so, all day) */
+    clock::time_point tally_since {}; // {}: no count open
+    int tally_slow = 0, tally_failed = 0;
+    long long tally_longest = 0;
+    bool tally_said = false; // the first one was said at once (not counted)
 
     void Describe()
     {
@@ -367,12 +393,27 @@ struct Unit
      * the probe writes lighting commands, and the other one stays "not yet probed" until it is
      * switched on itself (Send probes it then). */
     std::set<std::string> switched_on;
+    /* The Razer devices on USB by a cable of their own: their model (Model()) and what the log
+     * calls them, from the coordinator's look at USB; guarded by mutex.
+     *
+     * A mouse paired with a dock is on USB twice over once its cable is plugged in: on the cable
+     * under its wired product id, and still in the dock's list of paired devices. It then talks
+     * over the cable only, and every frame sent through the dock waited five seconds in Windows
+     * for nothing (and held the dock as long). What can be known: the dock names the product id
+     * of what is paired with it, not which one of that model; a serial number can be asked through
+     * the dock only from a mouse that answers there, which this one doesn't. So a paired device
+     * whose model is on its own cable is taken to be that mouse, and nothing is sent to it
+     * through the dock (`set_aside`) until the cable's identity leaves USB. It may be another
+     * mouse of the same model: movement through the dock (raw input names the dock) says so,
+     * and it is driven again from then on (`not_on_cable`), without a frame tried blind. */
+    std::map<std::wstring, std::wstring> on_cable;
+    std::set<std::string> set_aside, not_on_cable; // device ids; this unit's thread and Woke, under mutex
     std::atomic<bool> stopping { false }; // quitting: the long retry loops give up early
     std::thread thread;                 // last: it uses everything above
 
-    Unit(Shared& s, Found f, bool on, std::set<std::string> on_ids)
+    Unit(Shared& s, Found f, bool on, std::set<std::string> on_ids, std::map<std::wstring, std::wstring> cable)
         : shared(s), found(std::move(f)), label(found.product.empty() ? L"A Razer device" : found.product), enabled(on),
-          switched_on(std::move(on_ids)), thread([this] { Run(); }) { }
+          switched_on(std::move(on_ids)), on_cable(std::move(cable)), thread([this] { Run(); }) { }
     /// Ask the thread to finish (without waiting for it)
     void Stop()
     {
@@ -411,6 +452,15 @@ struct Unit
     /// device filled in (STATUS_NEW when it never answered), or -1 when Windows refused.
     static int Exchange(HANDLE h, Report& r, bool wait, Report* response = nullptr, int attempts = 50)
     {
+        /* HidD_SetFeature and HidD_GetFeature are one USB control transfer each, and they return
+         * only when the device has taken it. A dock that holds the transfer (it waits on its radio
+         * for a mouse that is asleep, on its cable, or slow to answer; or Synapse's own command
+         * through it is in front of ours) holds the call until Windows gives up after five seconds
+         * with error 121 (ERROR_SEM_TIMEOUT). Frames for a mouse behind a dock that went through
+         * after just over five seconds are most likely ours waiting behind another transfer to
+         * the dock that Windows gave up on (not proven: Synapse's traffic can't be seen from
+         * here). No HID call takes a shorter time (see Open), so the time below is only how long
+         * a device that took the command has to fill in its answer. */
         r.crc = Crc(r);
         if (!HidD_SetFeature(h, &r, sizeof(r)))
             return -1;
@@ -1375,6 +1425,35 @@ struct Unit
         d.shown.clear();
     }
 
+    /// Sets aside the devices reached through this one whose model is on USB by a cable of its
+    /// own, and takes them back once it isn't (see on_cable). Under mutex, on this unit's thread.
+    void ApplyCable(clock::time_point now)
+    {
+        for (auto& [id, d] : devices) {
+            if (!d.relayed)
+                continue;
+            auto cable = on_cable.find(Model(d.info.pid));
+            if (cable != on_cable.end()) {
+                if (!not_on_cable.count(id) && set_aside.insert(id).second)
+                    hdrlog::Write("Razer direct: %ls is taken to be on USB directly, as %ls; nothing is sent to it through "
+                                  "the %ls while that is there (if a mouse moves through the dock, it is another one, and "
+                                  "it is driven again)",
+                                  d.info.name.c_str(), cable->second.c_str(), label.c_str());
+                continue;
+            }
+            not_on_cable.erase(id);
+            if (set_aside.erase(id)) {
+                hdrlog::Write("Razer direct: %ls is no longer on USB directly; sent its colours through the %ls again",
+                              d.info.name.c_str(), label.c_str());
+                // (as if fresh: it is back on the dock's radio a moment after the cable goes)
+                d.failures = 0;
+                d.sent.clear();
+                d.retry_after = now + std::chrono::seconds(2);
+                dirty = true;
+            }
+        }
+    }
+
     void Run()
     {
         SetThreadDescription(GetCurrentThread(), L"Lightswitch Razer device");
@@ -1482,6 +1561,18 @@ struct Unit
                      * read; turned up only when it is near 0) */
                     if (relayed_due)
                         d.prepared = false;
+                    // The hour's count of slow frames for a wireless device (see Dev::tally_since)
+                    if (d.tally_since != clock::time_point {} && now - d.tally_since >= std::chrono::hours(1)) {
+                        if (d.tally_slow)
+                            hdrlog::Write("Razer direct: in the last hour %d%s frames for %ls took a quarter of a second or more "
+                                          "or failed: %d failed, the longest took %lld ms",
+                                          d.tally_slow, d.tally_said ? " more" : "", d.info.name.c_str(), d.tally_failed,
+                                          d.tally_longest);
+                        d.tally_since = {};
+                        d.tally_slow = d.tally_failed = 0;
+                        d.tally_longest = 0;
+                        d.tally_said = false;
+                    }
                 }
                 dirty = true;
             }
@@ -1499,10 +1590,12 @@ struct Unit
                 if (!d.wake_resends.empty())
                     next_wake = std::min(next_wake, d.wake_resends.front());
             }
+            // (every time round: a device just found through the dock gets no frame before this)
+            ApplyCable(now);
             if (enabled && dirty) {
                 dirty = false;
                 for (auto& [id, d] : devices) {
-                    if (d.wanted.empty() || d.wanted == d.sent)
+                    if (d.wanted.empty() || d.wanted == d.sent || set_aside.count(id))
                         continue;
                     if (now < d.retry_after) {
                         dirty = true;
@@ -1548,7 +1641,29 @@ struct Unit
                     }
                     if (!d.relayed && d.refresh_pause_s)
                         d.refresh_after = clock::now() + std::chrono::seconds(d.refresh_pause_s);
-                    if (send_took >= 250 && (spaced_out || send_started - d.slow_logged > std::chrono::minutes(1))) {
+                    /* A wireless device: while it is asleep its tries are only counted (said when it
+                     * answers again); while it answers, the first slow or failed frame of the hour
+                     * is said (if it went through: a failure is said once three are in a row) and
+                     * the rest are counted for the hour's line */
+                    const bool asleep = d.relayed && d.failures >= 3;
+                    if (asleep && may && !ok)
+                        d.asleep_tries++;
+                    if (d.relayed && !asleep && may && (send_took >= 250 || !ok)) {
+                        bool said = false;
+                        if (d.tally_since == clock::time_point {}) {
+                            d.tally_since = send_started;
+                            d.tally_said = said = ok;
+                            if (ok)
+                                hdrlog::Write("Razer direct: a frame for %ls took %lld ms; any more that slow in the next hour "
+                                              "are counted and said then", d.info.name.c_str(), static_cast<long long>(send_took));
+                        }
+                        if (!said) {
+                            d.tally_slow++;
+                            d.tally_failed += ok ? 0 : 1;
+                            d.tally_longest = std::max<long long>(d.tally_longest, send_took);
+                        }
+                    }
+                    if (!d.relayed && send_took >= 250 && (spaced_out || send_started - d.slow_logged > std::chrono::minutes(1))) {
                         d.slow_logged = send_started;
                         wchar_t spacing[96] = L"";
                         if (spaced_out)
@@ -1567,11 +1682,15 @@ struct Unit
                     if (ok) {
                         d.sent = colors;
                         d.shown = colors;
-                        if (d.failures >= 3) {
-                            hdrlog::Write("Razer direct: %ls answering again", d.info.name.c_str());
+                        if (d.failures >= 3 && d.relayed) {
+                            auto asleep_min = std::chrono::duration_cast<std::chrono::minutes>(clock::now() - d.asleep_since).count();
+                            hdrlog::Write("Razer direct: %ls answering again, after %lld min (%d tries in that time%s)",
+                                          d.info.name.c_str(), static_cast<long long>(asleep_min), d.asleep_tries,
+                                          d.moved ? "; it moved" : "");
                             // Woken up: Synapse may have dimmed it again; check on the next frame
-                            if (d.relayed)
-                                d.prepared = false;
+                            d.prepared = false;
+                        } else if (d.failures >= 3) {
+                            hdrlog::Write("Razer direct: %ls answering again", d.info.name.c_str());
                         }
                         d.failures = 0;
                         /* A wireless device behind a dock: at most a frame every two seconds, even
@@ -1582,23 +1701,33 @@ struct Unit
                         if (routine)
                             d.sent = colors; // (wanted may have changed meanwhile: that is still sent)
                         dirty = true;
-                        if (++d.failures == 3) {
-                            hdrlog::Write("Razer direct: %ls not answering (error %lu)", d.info.name.c_str(), err);
-                            // Unplugged or power-cycled? A fresh look at USB drops or reopens it
-                            if (!d.relayed)
-                                shared.enumerate_wanted = true;
-                        }
                         /* A sleeping wireless device: try again later, others shortly. Each try on a
                          * sleeping one keeps its dock busy for five seconds (Windows waits that long
                          * for the dock to take the command), during which the dock's own lights and
                          * Synapse get nothing through: half a minute, then - once it is clear that
-                         * it sleeps - two minutes, or ten when its movement is watched for (it is
-                         * sent its frame the moment it moves again, see Woke). */
+                         * it sleeps - two minutes, or half an hour when its movement is watched for
+                         * (it is sent its frame the moment it moves again, see Woke). It was ten
+                         * minutes: a five-second stall of the dock every ten minutes all night, for a
+                         * wake that its movement shows anyway. */
+                        const int asleep_retry_min = shared.wake_watch ? 30 : 2;
+                        if (++d.failures == 3) {
+                            if (d.relayed) {
+                                d.asleep_since = clock::now();
+                                d.asleep_tries = 0;
+                                d.moved = false;
+                                hdrlog::Write("Razer direct: %ls not answering (error %lu): asleep or out of reach; tried again "
+                                              "every %d minutes and as soon as it moves, without a line for each try",
+                                              d.info.name.c_str(), err, asleep_retry_min);
+                            } else {
+                                hdrlog::Write("Razer direct: %ls not answering (error %lu)", d.info.name.c_str(), err);
+                                // Unplugged or power-cycled? A fresh look at USB drops or reopens it
+                                shared.enumerate_wanted = true;
+                            }
+                        }
                         d.retry_after = clock::now()
-                            + (!d.relayed          ? std::chrono::milliseconds(500)
-                               : d.failures < 3    ? std::chrono::milliseconds(30000)
-                               : shared.wake_watch ? std::chrono::milliseconds(600000)
-                                                   : std::chrono::milliseconds(120000));
+                            + (!d.relayed       ? std::chrono::milliseconds(500)
+                               : d.failures < 3 ? std::chrono::milliseconds(30000)
+                                                : std::chrono::milliseconds(asleep_retry_min * 60000));
                     }
                     if (quit)
                         break;
@@ -1612,7 +1741,7 @@ struct Unit
                             [this] { return quit || (enabled && rescan) || poke; });
             if (!quit && !dirty) {
                 for (auto& [id, d] : devices)
-                    dirty |= !d.wanted.empty() && d.wanted != d.sent;
+                    dirty |= !d.wanted.empty() && d.wanted != d.sent && !set_aside.count(id);
             }
         }
         lock.unlock();
@@ -1638,6 +1767,19 @@ struct Unit
     {
         std::lock_guard lock(mutex);
         switched_on = on_ids;
+    }
+
+    /// The Razer devices on USB by a cable of their own (see on_cable)
+    void SetOnCable(const std::map<std::wstring, std::wstring>& models)
+    {
+        {
+            std::lock_guard lock(mutex);
+            if (on_cable == models)
+                return;
+            on_cable = models;
+            poke = true;
+        }
+        cond.notify_all();
     }
 
     void SetEnabled(bool on)
@@ -1671,8 +1813,20 @@ struct Unit
                 if (!d.relayed)
                     continue;
                 any = true;
-                if (d.failures >= 3)
-                    hdrlog::Write("Razer direct: %ls moved; sending it its colours", d.info.name.c_str());
+                if (set_aside.erase(id)) {
+                    // A mouse of its model is on its own cable, and a mouse moved through the dock:
+                    // not the one on the cable (see on_cable)
+                    not_on_cable.insert(id);
+                    auto cable = on_cable.find(Model(d.info.pid));
+                    hdrlog::Write("Razer direct: a mouse moved through the %ls while %ls is on USB directly: another one, "
+                                  "so %ls is sent its colours through the dock again", label.c_str(),
+                                  cable != on_cable.end() ? cable->second.c_str() : L"one of its model", d.info.name.c_str());
+                    d.failures = 0;
+                    d.sent.clear();
+                    d.retry_after = {};
+                } else if (d.failures >= 3) {
+                    d.moved = true; // (said when it answers again)
+                }
                 // (a second first: the radio link takes a moment after the wake)
                 d.wake_resends = { now + std::chrono::seconds(1), now + std::chrono::seconds(4), now + std::chrono::seconds(10),
                                    now + std::chrono::seconds(25) };
@@ -1970,6 +2124,16 @@ struct Devices::Impl
             std::vector<std::unique_ptr<Unit>> gone;
             lock.lock();
             if (scan && enabled) {
+                // Every Razer device on USB directly, switched on or not: a mouse on its cable that
+                // is also paired with a dock (see Unit::on_cable)
+                std::map<std::wstring, std::wstring> on_cable;
+                for (const Found& f : found) {
+                    const Hint* hint = FindHint(f.pid);
+                    wchar_t n[160];
+                    swprintf(n, 160, L"%ls (%04X)", !f.product.empty() ? f.product.c_str() : hint ? hint->name : L"a Razer device",
+                             f.pid);
+                    on_cable.emplace(Model(f.pid), n);
+                }
                 std::set<std::string> present;
                 for (Found& f : found) {
                     std::string key = f.key;
@@ -1980,7 +2144,7 @@ struct Devices::Impl
                     present.insert(key);
                     auto it = units.find(key);
                     if (it == units.end())
-                        units.emplace(key, std::make_unique<Unit>(shared, std::move(f), true, switched_on));
+                        units.emplace(key, std::make_unique<Unit>(shared, std::move(f), true, switched_on, on_cable));
                     else
                         it->second->Update(std::move(f));
                 }
@@ -1992,6 +2156,8 @@ struct Devices::Impl
                     gone.push_back(std::move(it->second));
                     it = units.erase(it);
                 }
+                for (auto& [key, unit] : units)
+                    unit->SetOnCable(on_cable);
                 if (units.empty() && !logged_none)
                     hdrlog::Write("Razer direct: no Razer device switched on (%zu on USB)", found.size());
                 logged_none = units.empty();

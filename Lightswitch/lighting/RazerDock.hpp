@@ -68,7 +68,8 @@ std::vector<UsbDevice> List();
  * size of its LED matrix. What was learned is cached per product id in the registry
  * (Software\Lightswitch\Lighting\Razer) so later starts skip the probing; delete a key to probe
  * again. Wireless devices reached through a receiver or dock are found through the
- * receiver's list of paired devices.
+ * receiver's list of paired devices; one whose model is also on USB by its own cable is taken
+ * to be that mouse, and is sent nothing through the dock while the cable's is there.
  *
  * Each command takes Razer's device lock (shared with Synapse/OpenRGB). All USB traffic
  * happens on worker threads, one per USB device, so a device that is slow to answer (a
