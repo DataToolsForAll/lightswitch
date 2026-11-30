@@ -1,5 +1,6 @@
 # Shared by the tray program and the command-line tool: the Windows SDK setup, build checks,
-# HDR and SDR white level through DisplayConfig, string table access and the program's names
+# HDR and SDR white level through DisplayConfig, string table access, the program's names and the
+# sensor helper's memory of the Universal Screen's port (read only)
 add_library(common STATIC
             WinSdk.h
             WinBuild.h
@@ -7,7 +8,8 @@ add_library(common STATIC
             DisplayHdr.cpp
             UiText.h
             UiText.cpp
-            AppIds.h)
+            AppIds.h
+            ScreenPortMemory.h)
 target_compile_definitions(common PRIVATE UNICODE _UNICODE)
 target_include_directories(common PUBLIC .)
 

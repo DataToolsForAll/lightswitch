@@ -30,10 +30,17 @@ struct Look
     bool hub_running = false;  ///< ...and one of them runs
     bool back = false;         ///< ...with its LCD running on it: the screen is on USB
     Target target;
+    /// Where Windows' own entries place the screen's hub (its parent hub and its port there, and
+    /// its own id), for the helper's memory of it; empty when they identify none
+    std::wstring seen_parent, seen_hub;
+    uint8_t seen_port = 0;
+    bool from_memory = false;  ///< Windows identifies no hub of the screen: what is said comes from the helper's memory
+    bool forget = false;       ///< ...and something else works on the remembered port now: the screen was moved or removed
     std::vector<std::wstring> notes; ///< why, line by line (only when asked for)
 };
 
-/// Looks at Windows' device tree and nothing else; changes nothing
+/// Looks at Windows' device tree and, only when that identifies no hub of the screen, at the
+/// helper's memory of where it was (ScreenPortMemory.h); changes nothing
 Look Find(bool explain);
 
 /// Windows re-enumerated the target's hub or its controller less than `window_ms` ago
@@ -50,7 +57,7 @@ struct CycleResult
 CycleResult Cycle(const Target& target);
 
 /// The schedule: looks every 30 s (every 5 s for two minutes after a reset), resets on the
-/// schedule in screen-port.cpp, and keeps the block the tray reads
+/// schedule in screen-port.cpp, keeps the block the tray reads and keeps the memory of the port
 class Watch
 {
 public:
@@ -74,8 +81,16 @@ private:
     unsigned made_next = 0;        ///< the oldest of `made`, written over by the next reset
     bool gave_up = false;
     bool hub_was_running = false;
+    /// The memory of the screen's port (ScreenPortMemory.h) as last read or written
+    std::wstring memory_hub, memory_screen_hub;
+    uint8_t memory_port = 0;
+    uint64_t memory_seen = 0;
+    bool memory_read = false;
 
     void EndOutage();
+    /// Writes where Windows' entries place the screen's hub when that differs from the memory (or
+    /// only its Seen, once a day), and deletes the memory when the look says to forget it
+    void Remember(const Look& look);
 };
 
 } // namespace screenport

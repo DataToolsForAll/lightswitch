@@ -430,6 +430,9 @@ Section "Uninstall"
     Call un.WaitWritable
   ${EndIf}
   DeleteRegValue HKLM "${MACHINE_KEY}" "MemorySensors"
+  ; The helper's memory of the Universal Screen's port (written by the helper only; kept by its
+  ; uninstall, which an upgrade runs too)
+  DeleteRegKey HKLM "${MACHINE_KEY}\ScreenPort"
   DeleteRegKey /ifempty HKLM "${MACHINE_KEY}"
   ; This account's sign-in entry, when it starts this installation (a value in this account's
   ; own registry; nothing in its folders is touched)

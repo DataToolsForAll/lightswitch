@@ -16,6 +16,7 @@
 #include "Environment.hpp"
 #include "Log.hpp"
 #include "Timing.hpp"
+#include "ScreenPortMemory.h"
 
 #include <bcrypt.h>
 #include <cfgmgr32.h>
@@ -2070,7 +2071,69 @@ std::wstring ScreenHubInstanceId()
     for (const auto& p : parents)
         if (running.count(p))
             found = p;
+    /* Windows lists neither part (their entries were deleted, as Device Manager's "uninstall"
+     * does): the hub on the port where the sensor helper last saw the screen's hub, when it has the
+     * screen's hub's ids, runs and has nothing else on it (the wireless receiver's hub has its own
+     * devices on it) */
+    screenmemory::Memory m;
+    if (parents.empty() && screenmemory::Read(m)) {
+        screenmemory::OnPort on = screenmemory::LookAt(m);
+        if (on.what == screenmemory::OnPort::What::ScreenKindHub && on.running && on.other.empty() && !on.unreadable)
+            found = UpperW(on.id);
+    }
     return found;
+}
+
+/// What Windows' name for a device it could not set up says went wrong
+static const char* UnknownDeviceWhat(const std::wstring& id)
+{
+    std::wstring upper = UpperW(id);
+    return upper.find(L"VID_0000&PID_0001") != std::wstring::npos ? "port reset failed"
+        : upper.find(L"VID_0000&PID_0002") != std::wstring::npos  ? "device descriptor request failed"
+        : upper.find(L"VID_0000&PID_0003") != std::wstring::npos  ? "configuration descriptor request failed"
+        : upper.find(L"VID_0000&PID_0004") != std::wstring::npos  ? "set address failed"
+                                                                   : "it failed";
+}
+
+/// Windows lists no part of the screen (their entries were deleted, as Device Manager's
+/// "uninstall" does): what is on the port where the sensor helper last saw its hub, in a sentence
+/// for the log that says so. Empty when the helper remembers no such port.
+static std::string DescribeRememberedPort(const char* replug)
+{
+    screenmemory::Memory m;
+    if (!screenmemory::Read(m))
+        return {};
+    screenmemory::OnPort on = screenmemory::LookAt(m);
+    std::string where = "port " + std::to_string(m.port) + (screenmemory::IsRootHub(m.hub) ? " of its USB controller" : " of a USB hub");
+    const std::string last = ", where its USB hub was last seen (Windows no longer lists the screen itself)";
+    using What = screenmemory::OnPort::What;
+    switch (on.what) {
+    case What::Nothing:
+        return "nothing is on " + where + last + ": unplugged, or without power";
+    case What::Unknown:
+        if (on.failed)
+            return "on " + where + last + ", Windows lists an unknown USB device with problem code " + std::to_string(on.problem) + " ("
+                + UnknownDeviceWhat(on.id) + "): the screen's hub does not answer; " + replug;
+        break;
+    case What::ScreenKindHub:
+        if (!on.other.empty())
+            return "another device is on " + where + last + ": the screen was moved to another port, or unplugged";
+        if (on.running)
+            return "its USB hub is up on " + where + last
+                + ", but neither its LCD nor its LED ring came up on it: the screen itself did not start; " + replug;
+        if (on.failed)
+            return "on " + where + last + ", Windows lists a USB hub of the screen's kind with problem code " + std::to_string(on.problem)
+                + ": the screen's hub does not answer; " + replug;
+        break;
+    case What::Other:
+        if (on.running)
+            return "another device works on " + where + last + ": the screen was moved to another port, or unplugged";
+        break;
+    default:
+        break;
+    }
+    return std::string("Windows no longer lists the screen, and nothing on the port where its USB hub was last seen can be told "
+                       "apart; ") + replug;
 }
 
 std::string DescribeMissingScreen(bool helper_resetting)
@@ -2131,11 +2194,11 @@ std::string DescribeMissingScreen(bool helper_resetting)
         if (h && (!hub || (h->started && !hub->started)))
             hub = h;
     }
-    if (!seen)
-        return {};
     const char* const replug = helper_resetting
         ? "the sensor helper is resetting its USB port"
         : "it needs its USB cable, or its power, unplugged and plugged in again (a restart of Windows keeps the power on)";
+    if (!seen)
+        return DescribeRememberedPort(replug);
     if (!hub)
         return std::string("Windows no longer knows the hub it was on; ") + replug;
     if (hub->started)
@@ -2146,14 +2209,9 @@ std::string DescribeMissingScreen(bool helper_resetting)
     for (const auto& e : entries) {
         if (!e.failed || port.empty() || UsbPortSuffix(e.id) != port || e.id == hub->id)
             continue;
-        const char* what = e.id.find(L"VID_0000&PID_0001") != std::wstring::npos ? "port reset failed"
-            : e.id.find(L"VID_0000&PID_0002") != std::wstring::npos             ? "device descriptor request failed"
-            : e.id.find(L"VID_0000&PID_0003") != std::wstring::npos             ? "configuration descriptor request failed"
-            : e.id.find(L"VID_0000&PID_0004") != std::wstring::npos             ? "set address failed"
-                                                                                 : "it failed";
         return "on " + port_text(e.location.empty() ? hub->location : e.location)
             + ", where its USB hub was, Windows lists an unknown USB device with problem code " + std::to_string(e.problem) + " ("
-            + what + "): the screen's hub does not answer; " + replug;
+            + UnknownDeviceWhat(e.id) + "): the screen's hub does not answer; " + replug;
     }
     return "nothing is on " + port_text(hub->location) + ", where its USB hub was: unplugged, or without power";
 }

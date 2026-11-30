@@ -1,6 +1,6 @@
 # lsw-sensors: the sensor helper (the only part that runs with administrator rights).
 # Depends on nothing of the tray program: only the permission check and the block layout from
-# common/, kernel32, advapi32 and cfgmgr32 (the device tree, for the Universal Screen's port reset). COM (for its install and uninstall verbs) is loaded at run time
+# common/ (and the memory of the Universal Screen's port, ScreenPortMemory.h), kernel32, advapi32 and cfgmgr32 (the device tree, for the Universal Screen's port reset). COM (for its install and uninstall verbs) is loaded at run time
 # from System32.
 add_executable(lsw-sensors
                lsw-sensors.cpp
@@ -9,7 +9,8 @@ add_executable(lsw-sensors
                boards.inc
                lsw-sensors.rc
                lsw-sensors.manifest
-               ../common/MemorySensors.h)
+               ../common/MemorySensors.h
+               ../common/ScreenPortMemory.h)
 target_compile_definitions(lsw-sensors PRIVATE UNICODE _UNICODE)
 lightswitch_version_info(lsw-sensors "Lightswitch sensor helper: memory temperatures and CPU fan (runs as a system task)" "lsw-sensors.exe")
 target_link_libraries(lsw-sensors PRIVATE pathtrust advapi32 cfgmgr32)

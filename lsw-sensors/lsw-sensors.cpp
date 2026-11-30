@@ -1314,9 +1314,14 @@ int LookAtScreenPort()
         Print(look.back ? L"Would do: nothing (the screen is on USB)" : L"Would do: nothing (no port of the screen to reset)");
         return exit_ok;
     }
-    const wchar_t* kind = look.target.kind == memsensors::PortCase::FailedOnPort ? L"case A, a failed device on the screen's port"
-        : look.target.kind == memsensors::PortCase::FailedHub                    ? L"case A, the screen's hub failed"
-                                                                                 : L"case B, the LCD gone from the screen's running hub";
+    // (from the helper's memory: Windows no longer lists the screen, only what is on its last port)
+    const wchar_t* kind = look.from_memory
+        ? (look.target.kind == memsensors::PortCase::FailedOnPort
+               ? L"case A, a failed device on the port where the screen's hub was last seen; Windows no longer lists the screen itself"
+               : L"case A, a failed hub with the screen's hub's ids on the port where it was last seen; Windows no longer lists the screen itself")
+        : look.target.kind == memsensors::PortCase::FailedOnPort ? L"case A, a failed device on the screen's port"
+        : look.target.kind == memsensors::PortCase::FailedHub    ? L"case A, the screen's hub failed"
+                                                                 : L"case B, the LCD gone from the screen's running hub";
     const wchar_t* hub = look.target.hub_kind == memsensors::PortHub::RootHub ? L"root hub"
         : look.target.hub_kind == memsensors::PortHub::ScreenHub             ? L"the screen's hub"
                                                                              : L"hub";

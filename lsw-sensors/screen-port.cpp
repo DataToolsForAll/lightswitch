@@ -6,15 +6,18 @@
  * comes back, and the screen is set up afresh, as after a replug), on a capped schedule.
  *
  * What it can never be made to do: reset any other port, or restart or re-enumerate a hub, a root
- * hub or a controller. It takes no input: nothing from the tray, the command line, a file, the
- * registry or the environment names a device. The port is found here, from Windows' device tree
- * (written only by Windows' Plug and Play manager), and only where it is tied by position to the
- * screen's own hub (USB\VID_1A86&PID_8091), a hub that has or had the screen's LCD
+ * hub or a controller. It takes no input: nothing from the tray, the command line, a file, a
+ * user's registry or the environment names a device. The port is found here, from Windows' device
+ * tree (written only by Windows' Plug and Play manager), and only where it is tied by position to
+ * the screen's own hub (USB\VID_1A86&PID_8091), a hub that has or had the screen's LCD
  * (USB\VID_1CBE&PID_A088) or LED ring (USB\VID_0416&PID_8050) on it and has nothing else on it now
  * (so the Lian Li wireless receiver's hub, same ids, never counts, even where it took the screen's
- * old place and id). A PC on which no such hub was ever seen has nothing to reset. The worst it
- * can do: reset the port where the screen's hub or LCD was while nothing working is on it, at most
- * 27 times in any 24 hours.
+ * old place and id). Once Windows' entries for the screen are deleted (Device Manager's
+ * "uninstall"), the helper's own memory of that position stands in for them (ScreenPortMemory.h:
+ * written only here, from those entries, under HKLM): then only a device Windows could not set up,
+ * or a failed hub with the screen's hub's ids, on that very port is reset. A PC on which no such
+ * hub was ever seen has nothing to reset. The worst it can do: reset the port where the screen's
+ * hub or LCD was while nothing working is on it, at most 27 times in any 24 hours.
  *
  * The three cases (Find):
  *   A1  a device Windows could not set up (USB\VID_0000&PID_xxxx, code 10 or 43) on the very
@@ -37,7 +40,8 @@
  * or its controller less than two minutes ago. The screen back on USB (its hub running with its
  * LCD) ends the outage; a port with nothing on it for 15 minutes after a reset only quiets it, and
  * if it fails again within the outage's 24 hours the schedule goes on. What it does goes into the block the tray reads
- * (MemorySensors.h); it writes no file and no log. */
+ * (MemorySensors.h); it writes no file and no log, and in the registry only the memory of the port
+ * (Watch::Remember: when the place changes, else its Seen once a day). */
 
 #include "screen-port.h"
 
@@ -53,6 +57,8 @@
 #include <winioctl.h>
 #include <usbioctl.h>
 
+#include "ScreenPortMemory.h"
+
 #include <algorithm>
 #include <cwchar>
 #include <cwctype>
@@ -66,50 +72,30 @@ using memsensors::PortState;
 
 static_assert(IOCTL_USB_HUB_CYCLE_PORT == 0x220444, "IOCTL_USB_HUB_CYCLE_PORT as Microsoft documents it");
 
-// The device properties read (devpkey.h), and the USB hub interface (usbiodef.h)
+// The device properties read (devpkey.h; the address is in ScreenPortMemory.h), and the USB hub interface (usbiodef.h)
 constexpr DEVPROPKEY key_parent = { { 0x4340a6c5, 0x93fa, 0x4706, { 0x97, 0x2c, 0x7b, 0x64, 0x80, 0x08, 0xa5, 0xa7 } }, 8 };
-constexpr DEVPROPKEY key_address = { { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 30 };
 constexpr DEVPROPKEY key_arrival = { { 0x83da6326, 0x97a6, 0x4088, { 0x94, 0x53, 0xa1, 0x92, 0x3f, 0x57, 0x3b, 0x29 } }, 102 };
 constexpr GUID usb_hub_interface = { 0xf18a0e88, 0xc30c, 0x11d0, { 0x88, 0x15, 0x00, 0xa0, 0xc9, 0x06, 0xbe, 0xd8 } };
 
-// The Universal Screen's parts, as instance id prefixes (the hardware part of the id and its backslash)
-constexpr wchar_t screen_hub_prefix[] = L"USB\\VID_1A86&PID_8091\\";
-constexpr wchar_t screen_lcd_prefix[] = L"USB\\VID_1CBE&PID_A088\\";
-constexpr wchar_t screen_ring_prefix[] = L"USB\\VID_0416&PID_8050\\";
-// What Windows lists on a port whose device did not answer: USB\VID_0000&PID_xxxx\<suffix>
-constexpr wchar_t unknown_prefix[] = L"USB\\VID_0000&PID_";
+// The screen's ids, the id tests and the walk over a hub's ports, shared with the tray
+using screenmemory::Child;
+using screenmemory::Children;
+using screenmemory::IsScreenPart;
+using screenmemory::IsUnknownDevice;
+using screenmemory::key_address;
+using screenmemory::max_id;
+using screenmemory::Property;
+using screenmemory::Same;
+using screenmemory::screen_hub_prefix;
+using screenmemory::screen_lcd_prefix;
+using screenmemory::screen_ring_prefix;
+using screenmemory::StartsWith;
 
-constexpr size_t max_id = 200;              // MAX_DEVICE_ID_LEN
 constexpr ULONG max_list_chars = 1u << 20;  // the USB devices' id list, at most 2 MB
 constexpr ULONG max_interface_chars = 4096;
 
-/// Equal, ignoring case, as Windows compares device instance ids
-bool Same(const std::wstring& a, const std::wstring& b)
-{
-    return !a.empty() && a.size() == b.size() && a.size() < 0x7FFFFFFF
-        && CompareStringOrdinal(a.c_str(), int(a.size()), b.c_str(), int(b.size()), TRUE) == CSTR_EQUAL;
-}
-
-bool StartsWith(const std::wstring& s, const wchar_t* prefix)
-{
-    size_t n = wcslen(prefix);
-    return s.size() > n && CompareStringOrdinal(s.c_str(), int(n), prefix, int(n), TRUE) == CSTR_EQUAL;
-}
-
-/// USB\VID_0000&PID_xxxx\<suffix>: four hex digits, then the suffix
-bool IsUnknownDevice(const std::wstring& id)
-{
-    size_t n = wcslen(unknown_prefix);
-    if (!StartsWith(id, unknown_prefix) || id.size() < n + 6 || id[n + 4] != L'\\')
-        return false;
-    for (size_t i = n; i < n + 4; i++)
-        if (!iswxdigit(id[i]))
-            return false;
-    return true;
-}
-
 /// The part after the last backslash: for a device without a serial number, its parent's prefix
-/// and its port ("8&1FB63BB6&0&8")
+/// and its port ("7&2C4D6E8F&0&4")
 std::wstring Suffix(const std::wstring& id)
 {
     size_t slash = id.find_last_of(L'\\');
@@ -126,13 +112,6 @@ struct Node
     uint32_t address = 0;     ///< its port on its parent hub, 0 when not known
     uint64_t arrival = 0;     ///< FILETIME of its last arrival, 0 when not known
 };
-
-bool Property(DEVINST inst, const DEVPROPKEY& key, DEVPROPTYPE want, void* buf, ULONG size)
-{
-    DEVPROPTYPE type = 0;
-    ULONG n = size;
-    return CM_Get_DevNode_PropertyW(inst, &key, &type, static_cast<PBYTE>(buf), &n, 0) == CR_SUCCESS && type == want && n <= size;
-}
 
 /// One device node, present or gone, by its instance id as Windows lists it
 bool ReadNode(const std::wstring& id, Node& n)
@@ -160,51 +139,6 @@ bool ReadNode(const std::wstring& id, Node& n)
     return true;
 }
 
-/// A device present on one of a hub's ports (a direct child of it in the device tree)
-struct Child
-{
-    std::wstring id;
-    uint32_t address = 0;
-    bool running = false, failed = false;
-    ULONG problem = 0;
-};
-
-/// What is on a present hub's ports now. False when that cannot be read in full (then nothing is
-/// done for that hub); at most 64 children, each id under MAX_DEVICE_ID_LEN.
-bool Children(DEVINST hub, std::vector<Child>& out)
-{
-    out.clear();
-    DEVINST c = 0;
-    CONFIGRET cr = CM_Get_Child(&c, hub, 0);
-    if (cr == CR_NO_SUCH_DEVNODE)
-        return true; // nothing on it
-    if (cr != CR_SUCCESS)
-        return false;
-    for (int i = 0; i < 64; i++) {
-        Child ch;
-        wchar_t id[max_id + 1] = {};
-        if (CM_Get_Device_IDW(c, id, ULONG(max_id), 0) != CR_SUCCESS)
-            return false;
-        ch.id.assign(id, wcsnlen(id, max_id));
-        ULONG status = 0, problem = 0;
-        if (CM_Get_DevNode_Status(&status, &problem, c, 0) == CR_SUCCESS) {
-            ch.failed = status & DN_HAS_PROBLEM;
-            ch.running = (status & DN_STARTED) && !ch.failed;
-            ch.problem = ch.failed ? problem : 0;
-        }
-        UINT32 address = 0;
-        if (Property(c, key_address, DEVPROP_TYPE_UINT32, &address, sizeof(address)))
-            ch.address = address;
-        out.push_back(std::move(ch));
-        cr = CM_Get_Sibling(&c, c, 0);
-        if (cr == CR_NO_SUCH_DEVNODE)
-            return true;
-        if (cr != CR_SUCCESS)
-            return false;
-    }
-    return false; // more than a hub has ports
-}
-
 /** A problem code that means the device did not work on the bus, which a port reset can mend:
  * Windows could not start it (10), or it stopped answering (43; also what Windows gives a device
  * it could not set up, USB\VID_0000). Disabled (22, 29), without a driver (28), waiting for a
@@ -217,11 +151,6 @@ bool Resettable(ULONG problem)
 std::wstring ProblemWord(ULONG problem)
 {
     return L"problem code " + std::to_wstring(problem) + (problem == CM_PROB_DISABLED ? L", disabled" : L"");
-}
-
-bool IsScreenPart(const std::wstring& id)
-{
-    return StartsWith(id, screen_lcd_prefix) || StartsWith(id, screen_ring_prefix);
 }
 
 /// Every USB device instance id Windows knows, present or gone
@@ -292,6 +221,121 @@ const wchar_t* HubWord(PortHub kind)
     case PortHub::ScreenHub: return L"the screen's hub";
     case PortHub::OtherHub: return L"hub";
     default: return L"hub";
+    }
+}
+
+/// The date of a FILETIME, as 2026-11-28 (UTC)
+std::wstring Day(uint64_t filetime)
+{
+    FILETIME ft = { DWORD(filetime), DWORD(filetime >> 32) };
+    SYSTEMTIME st = {};
+    if (!filetime || !FileTimeToSystemTime(&ft, &st))
+        return L"a day not known";
+    wchar_t buf[16] = {};
+    swprintf(buf, 16, L"%04u-%02u-%02u", unsigned(st.wYear), unsigned(st.wMonth), unsigned(st.wDay));
+    return buf;
+}
+
+/** Windows' entries identify no hub of the screen (Device Manager's "uninstall", or pnputil
+ * /remove-device, deletes them): the port where the helper last saw the screen's hub, judged by
+ * what is on it now as cases A1 and A2 are. Never case B: with no LCD known on that hub, the LCD's
+ * port on it is not known, and the hub's own port is never reset for a dropped LCD. Something
+ * else working on the port means the screen was moved or removed: the running helper then
+ * forgets the port (Watch::Remember). */
+void FindFromMemory(Look& look, bool explain, bool had_parts)
+{
+    auto note = [&](const std::wstring& s) {
+        if (explain)
+            look.notes.push_back(s);
+    };
+    const std::wstring none = had_parts ? L"no hub of the Universal Screen can be told apart now"
+                                        : L"Windows lists no hub of a Universal Screen (none was ever on this PC, or its entries were removed)";
+    screenmemory::Memory m;
+    if (!screenmemory::Read(m)) {
+        note(none + L", and the helper remembers no port where one was: nothing to reset");
+        return;
+    }
+    look.from_memory = true;
+    const std::wstring where = L"port " + std::to_wstring(m.port) + L" of " + m.hub;
+    const std::wstring last = L", where the screen's hub was last seen (Windows no longer lists the screen itself)";
+    note(none + L"; the helper remembers the screen's hub " + m.screen_hub + L" on " + where + L", last seen there on " + Day(m.seen));
+    screenmemory::OnPort on = screenmemory::LookAt(m);
+    using What = screenmemory::OnPort::What;
+    Node parent;
+    auto parent_ok = [&] { return ReadNode(m.hub, parent) && parent.running && !HubInterface(parent.id).empty(); };
+    auto aim = [&](PortCase kind) {
+        look.target.kind = kind;
+        look.target.hub_kind = KindOf(parent, m.screen_hub);
+        look.target.port = m.port;
+        look.target.hub = parent.id;
+        look.target.device = on.id;
+        look.target.screen_hub = m.screen_hub;
+        look.screen_seen = true;
+    };
+    switch (on.what) {
+    case What::HubNotRunning:
+        note(L"the hub of the port where the screen's hub was last seen, " + m.hub
+             + L", is not there or not running now (Windows no longer lists the screen itself): nothing to reset");
+        return;
+    case What::Unreadable:
+        note(L"what is on the ports of " + m.hub + L" could not be read (the hub of the port where the screen's hub was last seen; "
+             L"Windows no longer lists the screen itself): nothing to reset");
+        return;
+    case What::Nothing:
+        note(L"nothing is on " + where + last + L": nothing to reset (unplugged, or without power)");
+        return;
+    case What::Unknown:
+        if (!on.failed) {
+            note(on.id + L" is on " + where + last + L", and is not failed: left alone");
+        } else if (!Resettable(on.problem)) {
+            note(L"case A: " + on.id + L" is on " + where + last + L", with " + ProblemWord(on.problem)
+                 + L", which a port reset does not mend: left alone");
+        } else if (!Same(Suffix(on.id), Suffix(m.screen_hub))) {
+            note(L"case A: " + on.id + L" is failed on " + where + last + L", but its id is not the one Windows gives a device on "
+                 L"that port: left alone");
+        } else if (!parent_ok()) {
+            note(L"case A: " + on.id + L" is failed on " + where + last + L", but " + m.hub + L" is not a running hub");
+        } else {
+            aim(PortCase::FailedOnPort);
+            note(L"case A: " + on.id + L" has problem code " + std::to_wstring(on.problem) + L" on " + where + last);
+        }
+        return;
+    case What::ScreenKindHub:
+        if (!on.other.empty()) {
+            look.forget = true;
+            note(on.id + L" is on " + where + last + L", with " + on.other
+                 + L" on it, which is not a part of the Universal Screen: the screen was moved or removed; nothing to reset (the "
+                   L"running helper forgets that port)");
+        } else if (on.unreadable) {
+            note(on.id + L" is on " + where + last + L", but what is on its ports could not be read: nothing to reset");
+        } else if (on.failed && !Resettable(on.problem)) {
+            note(L"case A: " + on.id + L" is on " + where + last + L", with " + ProblemWord(on.problem)
+                 + L", which a port reset does not mend: left alone");
+        } else if (on.failed && !parent_ok()) {
+            note(L"case A: " + on.id + L" is failed on " + where + last + L", but " + m.hub + L" is not a running hub");
+        } else if (on.failed) {
+            aim(PortCase::FailedHub);
+            note(L"case A: " + on.id + L", a hub with the screen's hub's ids, has problem code " + std::to_wstring(on.problem) + L" on "
+                 + where + last);
+        } else if (on.running) {
+            look.hub_running = true;
+            look.screen_seen = true;
+            note(on.id + L", a hub with the screen's hub's ids and nothing else on it, runs on " + where + last
+                 + L", with neither its LCD nor its ring on it: nothing to reset (the LCD's port on it is not known, and the hub's own "
+                   L"port is not reset for that)");
+        } else {
+            note(on.id + L" is on " + where + last + L", present but not started: left alone");
+        }
+        return;
+    case What::Other:
+        if (on.running) {
+            look.forget = true;
+            note(on.id + L" works on " + where + last + L": the screen was moved or removed; nothing to reset (the running helper "
+                 L"forgets that port)");
+        } else {
+            note(on.id + L" is on " + where + last + L", and is not the screen's: left alone");
+        }
+        return;
     }
 }
 
@@ -371,9 +415,33 @@ Look Find(bool explain)
         look.screen_seen = true;
     }
     if (screen_hubs.empty()) {
-        note(had_parts ? L"no hub of the Universal Screen can be told apart now: nothing to reset"
-                       : L"no hub of a Universal Screen was ever on this PC: nothing to reset");
+        FindFromMemory(look, explain, had_parts);
         return look;
+    }
+
+    /* Where Windows' entries place the screen's hub, for the helper's memory (used once they no
+     * longer do): a running one first, then one present, then the one that arrived last */
+    const Node* placed = nullptr;
+    auto rank = [](const Node* h) { return h->running ? 2 : h->present ? 1 : 0; };
+    for (const Node* h : screen_hubs)
+        if (screenmemory::PlainUsbId(h->parent) && screenmemory::PlainUsbId(h->id) && h->address >= 1 && h->address <= 255
+            && (!placed || rank(h) > rank(placed) || (rank(h) == rank(placed) && h->arrival > placed->arrival)))
+            placed = h;
+    if (placed) {
+        look.seen_parent = placed->parent;
+        look.seen_port = uint8_t(placed->address);
+        look.seen_hub = placed->id;
+        screenmemory::Memory m;
+        bool remembered = explain && screenmemory::Read(m);
+        if (!remembered)
+            note(L"the helper remembers no port of the screen's hub yet (the running helper keeps port " + std::to_wstring(placed->address)
+                 + L" of " + placed->parent + L", for when Windows no longer lists the screen)");
+        else if (Same(m.hub, placed->parent) && m.port == placed->address && Same(m.screen_hub, placed->id))
+            note(L"the helper remembers this port of the screen's hub, port " + std::to_wstring(m.port) + L" of " + m.hub
+                 + L" (last seen there on " + Day(m.seen) + L"), for when Windows no longer lists the screen");
+        else
+            note(L"the helper remembers port " + std::to_wstring(m.port) + L" of " + m.hub + L" for the screen's hub; the running helper "
+                 L"keeps port " + std::to_wstring(placed->address) + L" of " + placed->parent + L" instead");
     }
 
     // Back: a screen's hub runs with its LCD running on it
@@ -562,6 +630,74 @@ uint64_t DueAfterFirst(uint16_t index)
 
 } // namespace
 
+namespace {
+
+/// The helper's memory of the screen's port (ScreenPortMemory.h): written here only, by the
+/// running helper as SYSTEM, under HKLM (64-bit view), which only administrators can write
+bool WriteMemory(const std::wstring& hub, uint8_t port, const std::wstring& screen_hub, uint64_t seen)
+{
+    if (!screenmemory::PlainUsbId(hub) || !screenmemory::PlainUsbId(screen_hub) || port < 1)
+        return false;
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, screenmemory::key, 0, nullptr, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key, nullptr)
+        != ERROR_SUCCESS)
+        return false;
+    DWORD number = port;
+    ULONGLONG when = seen;
+    auto text = [&](const wchar_t* name, const std::wstring& value) {
+        return RegSetValueExW(key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()), DWORD((value.size() + 1) * sizeof(wchar_t)))
+            == ERROR_SUCCESS;
+    };
+    bool ok = text(screenmemory::value_hub, hub)
+        && RegSetValueExW(key, screenmemory::value_port, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&number), sizeof(number)) == ERROR_SUCCESS
+        && text(screenmemory::value_screen_hub, screen_hub)
+        && RegSetValueExW(key, screenmemory::value_seen, 0, REG_QWORD, reinterpret_cast<const BYTE*>(&when), sizeof(when)) == ERROR_SUCCESS;
+    RegCloseKey(key);
+    return ok;
+}
+
+} // namespace
+
+void Watch::Remember(const Look& look)
+{
+    if (!memory_read) {
+        memory_read = true;
+        screenmemory::Memory m;
+        if (screenmemory::Read(m)) {
+            memory_hub = m.hub;
+            memory_port = m.port;
+            memory_screen_hub = m.screen_hub;
+            memory_seen = m.seen;
+        }
+    }
+    // Something else works where the screen's hub was last seen: it was moved or removed
+    if (look.forget) {
+        RegDeleteKeyExW(HKEY_LOCAL_MACHINE, screenmemory::key, KEY_WOW64_64KEY, 0);
+        memory_hub.clear();
+        memory_screen_hub.clear();
+        memory_port = 0;
+        memory_seen = 0;
+        return;
+    }
+    if (look.seen_hub.empty())
+        return; // Windows' entries do not place it (the memory itself is never written back)
+    FILETIME ft = {};
+    GetSystemTimeAsFileTime(&ft);
+    uint64_t now = uint64_t(ft.dwHighDateTime) << 32 | ft.dwLowDateTime;
+    constexpr uint64_t day = 24ull * 3600 * 10000000; // FILETIME counts 100 ns
+    /* Written when the place changes; with the same place only its Seen, at most once a day (not
+     * at every look), so the registry is written a few times a year on a PC whose screen stays put */
+    if (Same(memory_hub, look.seen_parent) && memory_port == look.seen_port && Same(memory_screen_hub, look.seen_hub) && memory_seen <= now
+        && now - memory_seen < day)
+        return;
+    WriteMemory(look.seen_parent, look.seen_port, look.seen_hub, now);
+    // (kept as written even when the write failed: it is tried again on a change or a day later, not every 30 s)
+    memory_hub = look.seen_parent;
+    memory_port = look.seen_port;
+    memory_screen_hub = look.seen_hub;
+    memory_seen = now;
+}
+
 void Watch::EndOutage()
 {
     block.state = uint8_t(PortState::None);
@@ -593,6 +729,7 @@ void Watch::Tick(uint64_t now)
         return;
     next_look = now + (block.last_at && now - block.last_at < watch_after_reset ? look_after_reset : look_every);
     Look look = Find(false);
+    Remember(look);
 
     // The screen is on USB: an outage is over, and the next one starts afresh
     if (look.back) {
