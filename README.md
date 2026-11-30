@@ -124,10 +124,11 @@ saved-colour slot, the gear) and a tooltip says what it does.
 ## Remove it
 
 - **Installed copy:** Settings > Apps > Installed apps > Lightswitch > Uninstall (one UAC
-  prompt). It removes the program, its shortcuts, the sensor helper's scheduled task and the
-  sign-in entry of the account that runs the uninstaller. It leaves your settings and log; to
-  remove them too, delete the registry key `HKEY_CURRENT_USER\Software\Lightswitch` and the
-  folder `%LOCALAPPDATA%\Lightswitch`, for each account that used it.
+  prompt). It removes the program, its shortcuts, the sensor helper's scheduled task and its
+  note of where the screen's port is, and the sign-in entry of the account that runs the
+  uninstaller. It leaves your settings and log; to remove them too, delete the registry key
+  `HKEY_CURRENT_USER\Software\Lightswitch` and the folder `%LOCALAPPDATA%\Lightswitch`, for
+  each account that used it.
 - **Portable copy:** quit Lightswitch from its menu and delete the folder. If you ticked
   **Start when signing in**, untick it first (Settings menu), or the sign-in entry stays. Your
   settings and log stay as above.
@@ -394,7 +395,8 @@ starts itself again as you. Sign-in start is a plain per-user entry.
   needs administrator rights, so it is done by a small separate helper, `lsw-sensors.exe`, that
   reads those; it never sets a fan's speed. The helper also resets the Lian Li Universal
   Screen's USB port when the screen drops off USB (see [The Screen tab](#the-screen-tab)): it finds
-  that one port itself in Windows' device list, next to the screen's own USB hub, and resets
+  that one port itself in Windows' device list, next to the screen's own USB hub (or, once
+  Windows' entries for the screen are uninstalled, where it last saw that hub), and resets
   nothing else. It is off by default and
   comes only with the installer. Ticking it in the menu shows one UAC prompt, which installs a
   scheduled task that starts the helper at sign-in; unticking it removes the task (one prompt).
