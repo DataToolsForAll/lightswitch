@@ -224,13 +224,17 @@ const wchar_t* HubWord(PortHub kind)
     }
 }
 
-/// The date of a FILETIME, as 2026-11-28 (UTC)
+/// The local date of a FILETIME (which is UTC), as 2026-11-28
 std::wstring Day(uint64_t filetime)
 {
     FILETIME ft = { DWORD(filetime), DWORD(filetime >> 32) };
-    SYSTEMTIME st = {};
-    if (!filetime || !FileTimeToSystemTime(&ft, &st))
+    SYSTEMTIME utc = {}, st = {};
+    if (!filetime || !FileTimeToSystemTime(&ft, &utc))
         return L"a day not known";
+    // (late in the evening the UTC date is already the next day here; the time zone's rules for
+    // that date, so a date across a change of summer time is right too)
+    if (!SystemTimeToTzSpecificLocalTime(nullptr, &utc, &st))
+        st = utc;
     wchar_t buf[16] = {};
     swprintf(buf, 16, L"%04u-%02u-%02u", unsigned(st.wYear), unsigned(st.wMonth), unsigned(st.wDay));
     return buf;

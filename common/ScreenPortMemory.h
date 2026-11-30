@@ -17,6 +17,7 @@
  *   Port       REG_DWORD  the port number on it, 1..255
  *   ScreenHub  REG_SZ     the screen's hub's instance id there, e.g. USB\VID_1A86&PID_8091\5&2B3C4D5E&0&3
  *   Seen       REG_QWORD  FILETIME (UTC) of the last time Windows' own entries placed it there
+ *                         (shown as a local date)
  * The uninstaller deletes the key. */
 #pragma once
 
