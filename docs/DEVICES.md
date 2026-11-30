@@ -174,8 +174,8 @@ better.
   the mouse is plugged in by its cable, it is sent its colours over the cable only, not through
   the dock; a mouse of the same model that moves through the dock meanwhile is another one and
   is driven through the dock as before. A wireless mouse that has gone to sleep is tried again
-  every half hour and as soon as it moves; the log says when it stops answering and when it is
-  back. Brightness is set without saving it to the device. When a device is switched off, Lightswitch
+  every half hour, as soon as it moves after a pause, and every two minutes while it keeps
+  moving; the log says when it stops answering and when it is back. Brightness is set without saving it to the device. When a device is switched off, Lightswitch
   stops sending and Synapse takes over again. As an alternative, Lighting setup can
   switch Razer to Synapse's Chroma SDK, where Synapse decides which devices show the colours.
 - **Lian Li SL V3 wireless receiver** and the Strimer Wireless cables and other wireless devices

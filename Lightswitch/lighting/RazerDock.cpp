@@ -126,19 +126,20 @@ struct Hint
     int iface;
     unsigned rows, cols;
     Mode mode;
+    bool receiver; ///< the mouse's wireless dongle (HyperSpeed), not the mouse on its cable
 };
 static const Hint hints[] = {
-    { 0x028D, L"BlackWidow V4 Pro", Kind::Keyboard, 0x1F, 0, 3, 8, 23, Mode::Matrix },
-    { 0x02C4, L"Pro Type Ergo", Kind::Keyboard, 0x1F, 0, 3, 1, 1, Mode::Static },
-    { 0x0C05, L"Strider Chroma", Kind::Mousepad, 0x3F, 0, 0, 1, 19, Mode::Matrix },
-    { 0x00A4, L"Mouse Dock Pro", Kind::Accessory, 0xFF, 0, 0, 1, 9, Mode::Matrix },
-    { 0x054A, L"Leviathan V2 X", Kind::Accessory, 0x1F, 7, 0, 1, 14, Mode::Matrix },
-    { 0x00AA, L"Basilisk V3 Pro", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix },
-    { 0x00AB, L"Basilisk V3 Pro", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix },
-    { 0x00CC, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix },
-    { 0x00CD, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix },
-    { 0x00D6, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix },
-    { 0x00D7, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix },
+    { 0x028D, L"BlackWidow V4 Pro", Kind::Keyboard, 0x1F, 0, 3, 8, 23, Mode::Matrix, false },
+    { 0x02C4, L"Pro Type Ergo", Kind::Keyboard, 0x1F, 0, 3, 1, 1, Mode::Static, false },
+    { 0x0C05, L"Strider Chroma", Kind::Mousepad, 0x3F, 0, 0, 1, 19, Mode::Matrix, false },
+    { 0x00A4, L"Mouse Dock Pro", Kind::Accessory, 0xFF, 0, 0, 1, 9, Mode::Matrix, false },
+    { 0x054A, L"Leviathan V2 X", Kind::Accessory, 0x1F, 7, 0, 1, 14, Mode::Matrix, false },
+    { 0x00AA, L"Basilisk V3 Pro", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, false },
+    { 0x00AB, L"Basilisk V3 Pro", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, true },
+    { 0x00CC, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, false },
+    { 0x00CD, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, true },
+    { 0x00D6, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, false },
+    { 0x00D7, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, true },
 };
 
 static const Hint* FindHint(uint16_t pid)
@@ -318,6 +319,11 @@ struct Dev
     int tally_slow = 0, tally_failed = 0;
     long long tally_longest = 0;
     bool tally_said = false; // the first one was said at once (not counted)
+    /* Failed frames in a row not yet in the count: they go in once a frame gets through again,
+     * and are dropped when it turns out to be asleep (else every sleep left its three failures
+     * for the hour's line) */
+    int run_failed = 0;
+    long long run_longest = 0;
 
     void Describe()
     {
@@ -460,7 +466,12 @@ struct Unit
          * after just over five seconds are most likely ours waiting behind another transfer to
          * the dock that Windows gave up on (not proven: Synapse's traffic can't be seen from
          * here). No HID call takes a shorter time (see Open), so the time below is only how long
-         * a device that took the command has to fill in its answer. */
+         * a device that took the command has to fill in its answer. The five seconds themselves
+         * stay: cancelling the blocked call from another thread (CancelSynchronousIo) is untried,
+         * and whether the USB stack lets go of a control transfer early can't be found out
+         * without the dock. So a quit or a switch-off that lands in such a call waits for it (up
+         * to five seconds, ten for a frame whose read blocked too); the fewer tries on a sleeping
+         * mouse are what keeps that rare. */
         r.crc = Crc(r);
         if (!HidD_SetFeature(h, &r, sizeof(r)))
             return -1;
@@ -1447,6 +1458,8 @@ struct Unit
                               d.info.name.c_str(), label.c_str());
                 // (as if fresh: it is back on the dock's radio a moment after the cable goes)
                 d.failures = 0;
+                d.run_failed = 0;
+                d.run_longest = 0;
                 d.sent.clear();
                 d.retry_after = now + std::chrono::seconds(2);
                 dirty = true;
@@ -1603,6 +1616,7 @@ struct Unit
                         continue;
                     }
                     auto colors = d.wanted;
+                    const bool asleep = d.relayed && d.failures >= 3; // (Woke changes failures, under mutex)
                     lock.unlock();
                     // The device lock: held by the coordinator while there is one to hold, else
                     // taken for this frame
@@ -1614,7 +1628,12 @@ struct Unit
                         locked = w == WAIT_OBJECT_0 || w == WAIT_ABANDONED;
                     }
                     bool may = held || locked || !guard;
-                    if (may)
+                    /* A wireless device's time counts its brightness check too: on one that doesn't
+                     * answer, that read waits on the dock as long as the frame does. One that sleeps
+                     * isn't asked at all (it is asked once it answers again): that was a second
+                     * five-second wait on the dock for every try. */
+                    auto prepare_started = clock::now();
+                    if (may && !asleep)
                         Prepare(d);
                     auto send_started = clock::now();
                     bool ok = may && Send(d, colors);
@@ -1622,7 +1641,8 @@ struct Unit
                     // A slow frame holds up the next ones for this device (and for what is reached
                     // through it): worth a line, once a minute, since it is what a lagging colour
                     // change looks like
-                    auto send_took = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - send_started).count();
+                    auto send_took = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        clock::now() - (d.relayed ? prepare_started : send_started)).count();
                     if (ok && !d.first_frame_logged) {
                         d.first_frame_logged = true;
                         hdrlog::Write("Razer direct: %ls first frame sent in %lld ms", d.info.name.c_str(), static_cast<long long>(send_took));
@@ -1642,24 +1662,30 @@ struct Unit
                     if (!d.relayed && d.refresh_pause_s)
                         d.refresh_after = clock::now() + std::chrono::seconds(d.refresh_pause_s);
                     /* A wireless device: while it is asleep its tries are only counted (said when it
-                     * answers again); while it answers, the first slow or failed frame of the hour
-                     * is said (if it went through: a failure is said once three are in a row) and
-                     * the rest are counted for the hour's line */
-                    const bool asleep = d.relayed && d.failures >= 3;
+                     * answers again); while it answers, the first slow frame of the hour that went
+                     * through is said and the rest are counted for the hour's line. Failures wait
+                     * until a frame gets through (see Dev::run_failed): three in a row is it gone
+                     * to sleep, said on its own. */
                     if (asleep && may && !ok)
                         d.asleep_tries++;
-                    if (d.relayed && !asleep && may && (send_took >= 250 || !ok)) {
-                        bool said = false;
-                        if (d.tally_since == clock::time_point {}) {
+                    if (d.relayed && !asleep && may && !ok) {
+                        d.run_failed++;
+                        d.run_longest = std::max<long long>(d.run_longest, send_took);
+                    }
+                    if (d.relayed && !asleep && may && ok && (send_took >= 250 || d.run_failed)) {
+                        if (d.tally_since == clock::time_point {})
                             d.tally_since = send_started;
-                            d.tally_said = said = ok;
-                            if (ok)
-                                hdrlog::Write("Razer direct: a frame for %ls took %lld ms; any more that slow in the next hour "
-                                              "are counted and said then", d.info.name.c_str(), static_cast<long long>(send_took));
-                        }
-                        if (!said) {
+                        d.tally_slow += d.run_failed;
+                        d.tally_failed += d.run_failed;
+                        d.tally_longest = std::max(d.tally_longest, d.run_longest);
+                        d.run_failed = 0;
+                        d.run_longest = 0;
+                        if (send_took >= 250 && !d.tally_said) {
+                            d.tally_said = true;
+                            hdrlog::Write("Razer direct: a frame for %ls took %lld ms; any more that slow in the next hour "
+                                          "are counted and said then", d.info.name.c_str(), static_cast<long long>(send_took));
+                        } else if (send_took >= 250) {
                             d.tally_slow++;
-                            d.tally_failed += ok ? 0 : 1;
                             d.tally_longest = std::max<long long>(d.tally_longest, send_took);
                         }
                     }
@@ -1706,18 +1732,25 @@ struct Unit
                          * for the dock to take the command), during which the dock's own lights and
                          * Synapse get nothing through: half a minute, then - once it is clear that
                          * it sleeps - two minutes, or half an hour when its movement is watched for
-                         * (it is sent its frame the moment it moves again, see Woke). It was ten
-                         * minutes: a five-second stall of the dock every ten minutes all night, for a
-                         * wake that its movement shows anyway. */
+                         * (it is sent its frame the moment it moves after a pause, and every two
+                         * minutes while it keeps moving, see Woke). It was ten minutes: a five-second
+                         * stall of the dock every ten minutes all night, for a wake that its
+                         * movement shows anyway. */
                         const int asleep_retry_min = shared.wake_watch ? 30 : 2;
                         if (++d.failures == 3) {
                             if (d.relayed) {
                                 d.asleep_since = clock::now();
                                 d.asleep_tries = 0;
                                 d.moved = false;
-                                hdrlog::Write("Razer direct: %ls not answering (error %lu): asleep or out of reach; tried again "
-                                              "every %d minutes and as soon as it moves, without a line for each try",
-                                              d.info.name.c_str(), err, asleep_retry_min);
+                                d.run_failed = 0; // (said here, not in the hour's count)
+                                d.run_longest = 0;
+                                if (shared.wake_watch)
+                                    hdrlog::Write("Razer direct: %ls not answering (error %lu): asleep or out of reach; tried "
+                                                  "again every 30 minutes, every 2 while it moves, and at once when it moves "
+                                                  "after a pause, without a line for each try", d.info.name.c_str(), err);
+                                else
+                                    hdrlog::Write("Razer direct: %ls not answering (error %lu): asleep or out of reach; tried "
+                                                  "again every 2 minutes, without a line for each try", d.info.name.c_str(), err);
                             } else {
                                 hdrlog::Write("Razer direct: %ls not answering (error %lu)", d.info.name.c_str(), err);
                                 // Unplugged or power-cycled? A fresh look at USB drops or reopens it
@@ -1798,7 +1831,12 @@ struct Unit
     /// a pause: it may have just woken up, and Synapse paints a waking device over (in its
     /// Chroma App state with nothing; dark). Send its frame now and a few times more while
     /// Synapse gets round to that.
-    void Woke(uint16_t host_pid)
+    ///
+    /// Without `after_pause` it is still moving (said at most every ten seconds, see WatchProc).
+    /// A mouse in use that missed three frames isn't asleep, whatever its answers say: it is
+    /// tried again within two minutes, not half an hour (in one afternoon a mouse taken for
+    /// asleep moved within a minute three times, and one in steady use never pauses for 20 s).
+    void Woke(uint16_t host_pid, bool after_pause)
     {
         bool any = false;
         {
@@ -1809,6 +1847,15 @@ struct Unit
             if (!hosts)
                 return;
             auto now = clock::now();
+            if (!after_pause) {
+                for (auto& [id, d] : devices) {
+                    if (!d.relayed || d.failures < 3 || set_aside.count(id))
+                        continue;
+                    d.moved = true;
+                    d.retry_after = std::min(d.retry_after, now + std::chrono::minutes(2));
+                }
+                return;
+            }
             for (auto& [id, d] : devices) {
                 if (!d.relayed)
                     continue;
@@ -1968,7 +2015,8 @@ struct Devices::Impl
      * of its own). A wireless mouse that sleeps is dark anyway, and each command tried on it
      * held its dock for five seconds; when it wakes, Synapse paints it over. So Lightswitch waits
      * for it to move: movement after 20 s without any is a possible wake, and the unit sends the
-     * mouse its frame then and a few times more (Unit::Woke).
+     * mouse its frame then and a few times more (Unit::Woke). Movement without such a pause is
+     * passed on too: a mouse that stopped answering while in use is tried again sooner.
      *
      * Raw input brings every report of every mouse (1000 or more a second), so it is only on
      * while needed: off for 10 s after each movement seen (the user is clearly there), and off
@@ -2027,8 +2075,7 @@ struct Devices::Impl
                     uint64_t& last = w->last_seen[it->second];
                     bool after_pause = !last || now - last >= 20000;
                     last = now;
-                    if (after_pause)
-                        w->impl->Moved(it->second);
+                    w->impl->Moved(it->second, after_pause);
                     WatchPause(*w);
                 } else {
                     if (now - w->window_start >= 1000) {
@@ -2088,12 +2135,12 @@ struct Devices::Impl
         DestroyWindow(w.hwnd);
     }
 
-    /// A Razer mouse moved after a pause (watch thread)
-    void Moved(uint16_t pid)
+    /// A Razer mouse moved, after a pause or not (watch thread)
+    void Moved(uint16_t pid, bool after_pause)
     {
         std::lock_guard lock(mutex);
         for (auto& [key, unit] : units)
-            unit->Woke(pid);
+            unit->Woke(pid, after_pause);
     }
 
     void Run()
@@ -2129,6 +2176,10 @@ struct Devices::Impl
                 std::map<std::wstring, std::wstring> on_cable;
                 for (const Found& f : found) {
                     const Hint* hint = FindHint(f.pid);
+                    // (not a mouse's dongle: plugged in, it says nothing of where the mouse is, and
+                    // the mouse it serves is of the same model)
+                    if (hint && hint->receiver)
+                        continue;
                     wchar_t n[160];
                     swprintf(n, 160, L"%ls (%04X)", !f.product.empty() ? f.product.c_str() : hint ? hint->name : L"a Razer device",
                              f.pid);
