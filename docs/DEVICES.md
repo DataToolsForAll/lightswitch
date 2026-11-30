@@ -175,7 +175,11 @@ better.
   the dock; a mouse of the same model that moves through the dock meanwhile is another one and
   is driven through the dock as before. A wireless mouse that has gone to sleep is tried again
   every half hour, as soon as it moves after a pause, and every two minutes while it keeps
-  moving; the log says when it stops answering and when it is back. Brightness is set without saving it to the device. When a device is switched off, Lightswitch
+  moving; the log says when it stops answering and when it is back. The Mouse Dock Pro sometimes
+  never finishes Lightswitch's (or any program's) read of its answer, and Windows would wait five
+  seconds for it, holding up every other command to the dock meanwhile, Synapse's too. Lightswitch
+  cancels such a read after a quarter of a second, reads the dock's answers less often, and does
+  not read its brightness (it always reads 0). Brightness is set without saving it to the device. When a device is switched off, Lightswitch
   stops sending and Synapse takes over again. As an alternative, Lighting setup can
   switch Razer to Synapse's Chroma SDK, where Synapse decides which devices show the colours.
 - **Lian Li SL V3 wireless receiver** and the Strimer Wireless cables and other wireless devices

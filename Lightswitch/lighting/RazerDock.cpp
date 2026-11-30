@@ -307,7 +307,7 @@ struct Dev
     bool probe_logged = false;
     /* A wireless device that stopped answering (three frames in a row): asleep, or out of reach.
      * Said once when it goes and once when it is back; the tries in between are only counted
-     * (each one is five seconds of Windows waiting on the dock, and a line for each filled the
+     * (each one was five seconds of Windows waiting on the dock, and a line for each filled the
      * log all night). */
     clock::time_point asleep_since {};
     int asleep_tries = 0;
@@ -433,10 +433,20 @@ struct Unit
     ~Unit()
     {
         Stop();
+        /* A call of the thread's on the Mouse Dock Pro that waits behind another program's
+         * transfer (up to five seconds) is cancelled, so a quit doesn't wait for it: on the
+         * dock's handles (see Open) the call then returns within a fraction of a millisecond.
+         * Other devices' calls are left to finish; they take a few milliseconds. */
+        {
+            std::lock_guard lock(mutex);
+            for (auto& [id, d] : devices)
+                if (d.handle != INVALID_HANDLE_VALUE && CutsReads(d.handle))
+                    CancelIoEx(d.handle, nullptr);
+        }
         thread.join();
         for (auto& [id, d] : devices)
             if (d.handle != INVALID_HANDLE_VALUE)
-                CloseHandle(d.handle);
+                Close(d.handle);
     }
 
     static Report Make(uint8_t report_id, uint8_t tid, uint8_t cls, uint8_t id, uint8_t size)
@@ -459,20 +469,19 @@ struct Unit
     static int Exchange(HANDLE h, Report& r, bool wait, Report* response = nullptr, int attempts = 50)
     {
         /* HidD_SetFeature and HidD_GetFeature are one USB control transfer each, and they return
-         * only when the device has taken it. A dock that holds the transfer (it waits on its radio
-         * for a mouse that is asleep, on its cable, or slow to answer; or Synapse's own command
-         * through it is in front of ours) holds the call until Windows gives up after five seconds
-         * with error 121 (ERROR_SEM_TIMEOUT). Frames for a mouse behind a dock that went through
-         * after just over five seconds are most likely ours waiting behind another transfer to
-         * the dock that Windows gave up on (not proven: Synapse's traffic can't be seen from
-         * here). No HID call takes a shorter time (see Open), so the time below is only how long
-         * a device that took the command has to fill in its answer. The five seconds themselves
-         * stay: cancelling the blocked call from another thread (CancelSynchronousIo) is untried,
-         * and whether the USB stack lets go of a control transfer early can't be found out
-         * without the dock. So a quit or a switch-off that lands in such a call waits for it (up
-         * to five seconds, ten for a frame whose read blocked too); the fewer tries on a sleeping
-         * mouse are what keeps that rare. */
+         * only when the device has taken it. Windows sends a device one transfer at a time, and
+         * gives up on one the device doesn't finish after five seconds, with error 121
+         * (ERROR_SEM_TIMEOUT). The Mouse Dock Pro (firmware 2.01) sometimes never finishes a
+         * read: measured, 3 to 13 of every 100 reads of its answers, whoever reads, and nearly
+         * every read while it passes a command to a mouse that is on its cable. Its writes are
+         * never held by the dock itself; they only wait behind such a read of another program's
+         * (Synapse's). The keyboard, the mat and the mouse on its cable never held one. The
+         * dock's handles get their own way of talking (ExchangeCut), which ends a held read
+         * early; every other device is talked to as before. The time below is only how long a
+         * device that took the command has to fill in its answer. */
         r.crc = Crc(r);
+        if (CutsReads(h))
+            return ExchangeCut(h, r, wait, response, attempts);
         if (!HidD_SetFeature(h, &r, sizeof(r)))
             return -1;
         if (!wait)
@@ -512,13 +521,163 @@ struct Unit
         return Exchange(h, r, wait, response) == STATUS_SUCCESS;
     }
 
-    static HANDLE Open(const std::wstring& path)
+    /* Cutting a held read short (the Mouse Dock Pro's; see Exchange). Measured on the dock: the
+     * HID driver finishes a feature report inside DeviceIoControl even on a handle opened for
+     * overlapped I/O (it never returns ERROR_IO_PENDING), so waiting on the OVERLAPPED with a
+     * time limit cancels nothing. CancelIoEx from another thread while the call is blocked
+     * does end it, on such a handle: 19 held reads of 19 returned 0.1 to 0.2 ms after the
+     * cancel, and the dock answered its next read in 10 to 12 ms. On a handle opened without
+     * overlapped I/O neither CancelIoEx nor CancelSynchronousIo shortened the five seconds.
+     * The dock's real answers came within 13 ms, and no held read ever carried one. */
+    static constexpr uint16_t mouse_dock_pro = 0x00A4;
+    static constexpr DWORD ioctl_hid_set_feature = 0xB0191; // IOCTL_HID_SET_FEATURE (hidclass.h)
+    static constexpr DWORD ioctl_hid_get_feature = 0xB0192; // IOCTL_HID_GET_FEATURE
+    static constexpr int cut_read_ms = 250;
+    static inline std::mutex cut_mutex;
+    static inline std::set<HANDLE> cut_handles; // the open handles opened for overlapped I/O (see Open)
+    static inline std::atomic<int> cut_reads { 0 }; // held reads cancelled since the start
+
+    static bool CutsReads(HANDLE h)
     {
-        /* Feature reports need no read/write access (and Windows owns keyboard/mouse collections).
-         * (A report the device doesn't take - a dock asked to pass a command to a mouse that is
-         * asleep - sits in Windows for five seconds. Overlapped I/O with a time limit doesn't
-         * shorten that: the HID driver finishes the request inside the call either way.) */
-        return CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        std::lock_guard lock(cut_mutex);
+        return cut_handles.count(h) != 0;
+    }
+
+    /// What the timer that cuts a held read needs
+    struct CutRead
+    {
+        HANDLE handle = INVALID_HANDLE_VALUE;
+        std::atomic<bool> fired { false };
+    };
+
+    static void CALLBACK OnCutRead(PTP_CALLBACK_INSTANCE, PVOID context, PTP_TIMER)
+    {
+        auto* cut = static_cast<CutRead*>(context);
+        cut->fired = true;
+        /* All of the handle's calls: only this unit's thread talks on it, one call at a time,
+         * and the timer is disarmed before the next one (this is how the cancel was measured) */
+        CancelIoEx(cut->handle, nullptr);
+    }
+
+    /// One feature report on a handle opened for overlapped I/O. With `timer` (reads only) the
+    /// call is cancelled when it isn't done after cut_read_ms; `cancelled` then says so. False
+    /// with the error in GetLastError.
+    static bool CutFeature(HANDLE h, DWORD ioctl, Report& r, HANDLE event, PTP_TIMER timer, CutRead* cut, bool& cancelled)
+    {
+        OVERLAPPED ov {};
+        ov.hEvent = event;
+        DWORD n = 0;
+        if (timer) {
+            cut->fired = false;
+            ULARGE_INTEGER rel;
+            rel.QuadPart = ULONGLONG(-LONGLONG(cut_read_ms) * 10000); // negative: relative, in 100 ns
+            FILETIME due { rel.LowPart, rel.HighPart };
+            SetThreadpoolTimer(timer, &due, 0, 0);
+        }
+        BOOL ok = ioctl == ioctl_hid_get_feature ? DeviceIoControl(h, ioctl, nullptr, 0, &r, sizeof(r), &n, &ov)
+                                                 : DeviceIoControl(h, ioctl, &r, sizeof(r), nullptr, 0, &n, &ov);
+        if (!ok && GetLastError() == ERROR_IO_PENDING)
+            ok = GetOverlappedResult(h, &ov, &n, TRUE);
+        DWORD err = ok ? 0 : GetLastError();
+        if (timer) {
+            // Disarmed, and a callback that already started waited for, before `ov` goes
+            SetThreadpoolTimer(timer, nullptr, 0, 0);
+            WaitForThreadpoolTimerCallbacks(timer, TRUE);
+        }
+        cancelled = timer && cut->fired;
+        SetLastError(err);
+        return ok;
+    }
+
+    /* Exchange on the Mouse Dock Pro's handles (the dock's own, and the mouse's reached through
+     * it). Its writes go as they are: a write waits only behind another program's held read,
+     * and it still delivers the colours. Each read is cut after cut_read_ms. A cut read (error
+     * 995, ERROR_OPERATION_ABORTED, or one that came back after the cut) is no answer, and the
+     * polling goes on within the same patience; the next read needs a cut of its own if the
+     * dock holds that one too. The answer is read 5 ms after the write and then every 10 ms
+     * instead of every 2: the dock's own answers took 6 to 13 ms, and reading less means fewer
+     * held reads (measured: 12.5% of commands had one with the read at once, 1.9% with it at
+     * 5 ms). */
+    static int ExchangeCut(HANDLE h, Report& r, bool wait, Report* response, int attempts)
+    {
+        HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!event)
+            return -1;
+        CutRead cut;
+        cut.handle = h;
+        PTP_TIMER timer = nullptr;
+        auto finish = [&](int st) {
+            DWORD err = GetLastError();
+            if (timer)
+                CloseThreadpoolTimer(timer);
+            CloseHandle(event);
+            SetLastError(err);
+            return st;
+        };
+        bool cancelled = false;
+        if (!CutFeature(h, ioctl_hid_set_feature, r, event, nullptr, nullptr, cancelled))
+            return finish(-1);
+        if (!wait)
+            return finish(STATUS_SUCCESS);
+        // (no timer to be had: the reads go uncut, as on any other device)
+        timer = CreateThreadpoolTimer(OnCutRead, &cut, nullptr);
+        auto give_up = clock::now() + std::chrono::milliseconds(attempts * 10);
+        Report resp {};
+        for (int poll = 0;; poll++) {
+            timing::Pause(poll ? 10 : 5);
+            resp = {};
+            resp.report_id = r.report_id;
+            if (!CutFeature(h, ioctl_hid_get_feature, resp, event, timer, &cut, cancelled)) {
+                if (GetLastError() != ERROR_OPERATION_ABORTED)
+                    return finish(-1);
+                cancelled = true;
+            }
+            if (cancelled) {
+                // (what came back is stale: a cut read never carried an answer)
+                resp = {};
+                resp.report_id = r.report_id;
+                if (cut_reads++ == 0)
+                    hdrlog::Write("Razer direct: the Mouse Dock Pro held a read of its answer; it was cancelled after %d ms "
+                                  "(said once; the count is in the log at quit)", cut_read_ms);
+            } else if (resp.transaction_id == r.transaction_id && resp.command_class == r.command_class
+                       && resp.command_id == r.command_id && resp.status != STATUS_NEW && resp.status != STATUS_BUSY) {
+                if (response)
+                    *response = resp;
+                return finish(resp.status);
+            }
+            if (clock::now() >= give_up)
+                break;
+        }
+        if (response)
+            *response = resp;
+        return finish(STATUS_NEW);
+    }
+
+    /// `commands`: the handle is for sending commands (the Mouse Dock Pro's is then opened for
+    /// overlapped I/O, see CutFeature; close it with Close)
+    static HANDLE Open(const std::wstring& path, bool commands = true)
+    {
+        // Feature reports need no read/write access (and Windows owns keyboard/mouse collections)
+        wchar_t dock[16];
+        swprintf(dock, 16, L"pid_%04x", mouse_dock_pro);
+        const bool cut = commands && Contains(Lower(path), dock);
+        HANDLE h = CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                               cut ? FILE_FLAG_OVERLAPPED : 0, nullptr);
+        if (cut && h != INVALID_HANDLE_VALUE) {
+            std::lock_guard lock(cut_mutex);
+            cut_handles.insert(h);
+        }
+        return h;
+    }
+
+    static void Close(HANDLE h)
+    {
+        {
+            // (first: Windows may hand the same value to the next handle it opens)
+            std::lock_guard lock(cut_mutex);
+            cut_handles.erase(h);
+        }
+        CloseHandle(h);
     }
 
     /// The USB device an HID interface belongs to: the first ancestor that is the Razer USB
@@ -606,7 +765,7 @@ struct Unit
     /// `usb_inst`: the USB device it belongs to (0: unknown). False when it can't be opened.
     static bool ReadFacts(const std::wstring& path, DEVINST usb_inst, InterfaceFacts& out)
     {
-        HANDLE h = Open(path);
+        HANDLE h = Open(path, false); // (no commands go on it)
         if (h == INVALID_HANDLE_VALUE)
             return false;
         // Attributes and report descriptor: the HID driver's own copies (no device traffic)
@@ -801,7 +960,7 @@ struct Unit
                     timing::Pause(5);
                 }
             }
-            CloseHandle(h);
+            Close(h);
         }
         return INVALID_HANDLE_VALUE;
     }
@@ -1043,7 +1202,7 @@ struct Unit
             }
             if (stopping) {
                 if (h != INVALID_HANDLE_VALUE)
-                    CloseHandle(h);
+                    Close(h);
                 continue; // quitting: nothing more for this device
             }
             bool blind = h == INVALID_HANDLE_VALUE;
@@ -1380,6 +1539,21 @@ struct Unit
         d.prepared = true;
         if (d.brightness_unreadable)
             return; // its reading means nothing (see below): no point asking every half minute
+        /* The Mouse Dock Pro reads 0 whatever it was set to (see below): it is turned up once
+         * without the reads before and after, each of which was one more chance for the dock to
+         * hold a transfer (see Exchange) */
+        if (d.info.pid == mouse_dock_pro && !d.relayed) {
+            Report st = Make(d, 0x0F, 0x04, 0x03);
+            st.args[0] = 0x00; // NOSTORE
+            st.args[1] = 0x00;
+            st.args[2] = 0xFF;
+            bool ok = Transact(d.handle, st, true);
+            d.brightness_unreadable = true;
+            hdrlog::Write("Razer direct: %ls brightness set to 255 (not stored): %s; its reading means nothing, so it is not read",
+                          d.info.name.c_str(), ok ? "ok" : "refused");
+            timing::Pause(2);
+            return;
+        }
         auto read = [&](Report& br) {
             Report b = Make(d, 0x0F, 0x84, 0x03);
             b.args[0] = 0x01;
@@ -1508,7 +1682,7 @@ struct Unit
                     else
                         hdrlog::Write("Razer direct: %ls gone", d.info.name.c_str());
                     if (d.handle != INVALID_HANDLE_VALUE)
-                        CloseHandle(d.handle);
+                        Close(d.handle);
                 }
                 for (auto& [id, d] : scanned.fresh)
                     next.emplace(id, std::move(d));
@@ -1538,7 +1712,7 @@ struct Unit
                     }
                     for (auto& [id, d] : paired) {
                         if (devices.count(id)) {
-                            CloseHandle(d.handle);
+                            Close(d.handle);
                             continue;
                         }
                         devices.emplace(id, std::move(d));
@@ -1553,8 +1727,8 @@ struct Unit
             if (enabled && now - last_refresh > std::chrono::seconds(1)) {
                 last_refresh = now;
                 /* Not wireless devices reached through a dock or receiver: every command for one
-                 * goes over the radio and holds the dock until the device answers (five seconds
-                 * when it doesn't), and Synapse talks to the same dock for its settings and
+                 * goes over the radio and holds the dock until the device answers (on the Mouse
+                 * Dock Pro, up to the half second Exchange waits when it doesn't), and Synapse talks to the same dock for its settings and
                  * button mappings. Resending to them every second kept the dock busy most of the
                  * time; they get the frame again every half minute (and at once on a change). */
                 bool relayed_due = now - last_relayed_refresh >= std::chrono::seconds(30);
@@ -1728,8 +1902,8 @@ struct Unit
                             d.sent = colors; // (wanted may have changed meanwhile: that is still sent)
                         dirty = true;
                         /* A sleeping wireless device: try again later, others shortly. Each try on a
-                         * sleeping one keeps its dock busy for five seconds (Windows waits that long
-                         * for the dock to take the command), during which the dock's own lights and
+                         * sleeping one keeps its dock busy (for five seconds, before a held read of
+                         * the Mouse Dock Pro was cut short; half a second now), during which the dock's own lights and
                          * Synapse get nothing through: half a minute, then - once it is clear that
                          * it sleeps - two minutes, or half an hour when its movement is watched for
                          * (it is sent its frame the moment it moves after a pause, and every two
@@ -1957,6 +2131,8 @@ struct Devices::Impl
         for (auto& [key, unit] : units)
             unit->Stop();
         units.clear(); // each hands its devices back to their own effects
+        if (int n = Unit::cut_reads)
+            hdrlog::Write("Razer direct: %d held read%s of the Mouse Dock Pro cancelled since the start", n, n == 1 ? "" : "s");
         if (HANDLE guard = shared.guard)
             CloseHandle(guard);
     }
