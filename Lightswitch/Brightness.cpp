@@ -11,6 +11,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cwctype>
+#include <set>
 #include <tuple>
 
 #include <objbase.h>
@@ -533,14 +534,15 @@ struct Service::Worker
         return std::make_pair(current, maximum);
     }
 
-    static bool NvWriteVCP(const nvddc::Display& nv, DWORD value)
+    /// The NvAPI status (0: ok)
+    static int NvWriteVCP(const nvddc::Display& nv, DWORD value)
     {
         uint8_t msg[] = { 0x84, 0x03, VCP_BRIGHTNESS, uint8_t(value >> 8), uint8_t(value), 0x00 };
         uint8_t chk = 0x6E ^ 0x51;
         for (size_t i = 0; i + 1 < sizeof(msg); i++)
             chk ^= msg[i];
         msg[5] = chk;
-        return nvddc::Write(nv, msg, sizeof(msg)) == 0;
+        return nvddc::Write(nv, msg, sizeof(msg));
     }
 
     /* Windows' route failed: is the monitor reachable over the GPU driver's I2C? (NVIDIA only)
@@ -653,28 +655,40 @@ struct Service::Worker
         return std::nullopt;
     }
 
-    bool WriteDDC(Display& d, int percent)
+    /// `why`: what failed, for the log ("status 1", "error 31")
+    bool WriteDDC(Display& d, int percent, std::string* why = nullptr)
     {
         DWORD value = static_cast<DWORD>(std::lround(std::clamp(percent, 0, 100) * d.ddc_max / 100.0));
         if (d.ddc_via_nv) {
+            int status = 0;
             for (int attempt = 0; attempt < 2; attempt++) {
                 WaitDDC(d);
-                bool ok = NvWriteVCP(d.nv, value);
+                status = NvWriteVCP(d.nv, value);
                 d.ddc_last_command = clock::now();
-                if (ok)
+                if (status == 0)
                     return true;
             }
+            if (why)
+                *why = "status " + std::to_string(status);
             return false;
         }
-        if (!d.physical_monitor)
+        if (!d.physical_monitor) {
+            if (why)
+                *why = "no physical monitor handle";
             return false;
+        }
+        DWORD error = 0;
         for (int attempt = 0; attempt < 2; attempt++) {
             WaitDDC(d);
+            SetLastError(0);
             BOOL ok = SetVCPFeature(d.physical_monitor, VCP_BRIGHTNESS, value);
+            error = ok ? 0 : GetLastError();
             d.ddc_last_command = clock::now();
             if (ok)
                 return true;
         }
+        if (why)
+            *why = "error " + std::to_string(error);
         return false;
     }
 
@@ -979,7 +993,8 @@ struct Service::Worker
         }
     }
 
-    bool Apply(const std::wstring& key, Kind kind, int percent)
+    /// `missed`: a linked slider's value that did not reach this display when it was set
+    bool Apply(const std::wstring& key, Kind kind, int percent, bool missed = false)
     {
         percent = std::clamp(percent, 0, 100);
         for (auto& d : displays) {
@@ -988,14 +1003,21 @@ struct Service::Worker
             if (!Applies(d, kind))
                 return false; // not shown: nothing is written
             bool ok = false;
+            std::string why = "failed";
+            const char* route = "";
             switch (GetMethod(d, kind)) {
             case Method::None:
                 break;
             case Method::WMI:
+                route = " through Windows' own brightness";
                 ok = SetWMIBrightness(d.wmi_instance, percent);
                 break;
             case Method::DDC:
-                ok = WriteDDC(d, percent);
+                route = d.ddc_via_nv ? " over the NVIDIA I2C route" : " over DDC/CI through Windows";
+                if (!WriteDDC(d, percent, &why))
+                    why = "failed (" + why + ")";
+                else
+                    ok = true;
                 if (d.info.state == hdrctl::State::On) {
                     // Check the monitor actually took the value
                     auto back = ok ? ReadDDC(d) : std::nullopt;
@@ -1011,6 +1033,8 @@ struct Service::Worker
                             hdrlog::Write("Brightness: %ls ignores DDC/CI brightness in HDR mode, backlight slider left out in HDR",
                                           d.info.name.c_str());
                         }
+                        if (ok)
+                            why = "not taken (read back " + std::to_string(got) + "%)";
                         ok = false;
                     } else {
                         d.ddc_hdr_failures = 0;
@@ -1021,6 +1045,7 @@ struct Service::Worker
                 {
                     float nits = hdrctl::kSdrWhiteMinNits + percent * (hdrctl::kSdrWhiteMaxNits - hdrctl::kSdrWhiteMinNits) / 100.f;
                     ok = hdrctl::WriteSdrWhite(d.info.id, nits);
+                    why = "refused by Windows";
                     if (ok) {
                         d.nits = nits;
                     } else if (!d.sdr_write_failed) {
@@ -1034,9 +1059,76 @@ struct Service::Worker
             }
             if (ok)
                 (kind == Kind::SdrContent ? d.sdr_percent : d.percent) = percent;
+            NoteWrite(d, kind, percent, route,
+                      (ok ? std::string("ok") : why) + (missed ? " (the linked value, which it missed while it had no control)" : ""));
             return ok;
         }
         return false;
+    }
+
+    /// Whether a write of this kind reaches the display now (it is listed, and the control
+    /// applies in its present HDR state)
+    bool Reaches(const std::wstring& key, Kind kind) const
+    {
+        return std::any_of(displays.begin(), displays.end(), [&](const Display& d) { return d.key == key && Applies(d, kind); });
+    }
+
+    /* What the latest write of each display and kind did, said in the log once the writes to
+     * it have stopped for a moment (a slider let go, the last turn of the wheel), never once
+     * per step of a drag; a write that fails is said at once, the first of a row of them, as
+     * that is the line a report needs. */
+    struct Written
+    {
+        std::string line;
+        std::string said; ///< the line last said for it (a failure said at once isn't said twice)
+        bool failed = false;
+        clock::time_point at;
+    };
+    std::map<std::pair<std::wstring, Kind>, Written> written;
+    static constexpr auto write_quiet = std::chrono::seconds(1);
+
+    void NoteWrite(const Display& d, Kind kind, int percent, const char* route, const std::string& outcome)
+    {
+        char line[512];
+        if (kind == Kind::SdrContent)
+            snprintf(line, sizeof(line), "Brightness: %ls SDR content brightness set to %d%% (%ld nits): %s", d.info.name.c_str(), percent,
+                     std::lround(hdrctl::kSdrWhiteMinNits + percent * (hdrctl::kSdrWhiteMaxNits - hdrctl::kSdrWhiteMinNits) / 100.f),
+                     outcome.c_str());
+        else
+            snprintf(line, sizeof(line), "Brightness: %ls backlight set to %d%%%s: %s", d.info.name.c_str(), percent, route,
+                     outcome.c_str());
+        auto& w = written[{ d.key, kind }];
+        bool failed = outcome != "ok";
+        w.line = line;
+        w.at = clock::now();
+        if (failed && !w.failed) {
+            hdrlog::Write("%s", line);
+            w.said = line;
+        }
+        w.failed = failed;
+    }
+
+    /// When the next quiet write is due to be said
+    std::optional<clock::time_point> SayWrittenAt() const
+    {
+        std::optional<clock::time_point> at;
+        for (const auto& [target, w] : written)
+            if (!at || w.at + write_quiet < *at)
+                at = w.at + write_quiet;
+        return at;
+    }
+
+    void SayWritten()
+    {
+        auto now = clock::now();
+        std::erase_if(written, [&](const auto& e) {
+            const Written& w = e.second;
+            if (now - w.at < write_quiet)
+                return false;
+            if (w.line != w.said)
+                hdrlog::Write("%s", w.line.c_str());
+            return true;
+        });
     }
 
     //-----------------------------------------------------------------------
@@ -1372,18 +1464,38 @@ void Service::ThreadFunc()
     unsigned seen_epoch = 0;
     Watch seen_watch = Watch::Off;
 
+    /* A linked slider's value is kept for a while for the displays it did not reach: one that
+     * had no brightness control of that kind just then gets it as soon as the control is back.
+     * Within seconds of an HDR switch the displays are detected several times, and a monitor
+     * still busy with the mode change can drop out of one of them (its DDC/CI silent, or
+     * answering on another route); a slider moved then used to set only the other displays,
+     * which then stayed apart until each was set on its own. The time covers the late looks
+     * after a detection (8 s, and 30 s after that); a display set on its own is left alone. */
+    struct LinkedSet
+    {
+        int percent = 0;
+        clock::time_point at;
+        std::set<std::wstring> reached; ///< display keys it was written to (or set on their own since)
+    };
+    std::map<Kind, LinkedSet> linked_sets;
+    static constexpr auto linked_hold = std::chrono::seconds(45);
+
     for (;;) {
         std::unique_lock lock(mutex);
         auto wake = [&]() {
             return quit || want_redetect || want_refresh || !pending.empty() || !pending_all.empty() || watch_epoch != seen_epoch
                 || watch != seen_watch;
         };
-        bool from_retry = false, from_look = false;
+        bool from_retry = false, from_look = false, timed_out = false;
         std::optional<clock::time_point> deadline = retry_at;
         if (look_at && (!deadline || *look_at < *deadline))
             deadline = look_at;
+        // (the writes of a slider let go are said in the log a moment later)
+        if (auto say_at = worker->SayWrittenAt(); say_at && (!deadline || *say_at < *deadline))
+            deadline = say_at;
         if (deadline) {
             if (!cond.wait_until(lock, *deadline, wake)) {
+                timed_out = true;
                 auto now = clock::now();
                 if (retry_at && *retry_at <= now) {
                     retry_at.reset();
@@ -1461,18 +1573,37 @@ void Service::ThreadFunc()
                 presence_changed = true;
             }
         }
-        // A look alone that changed nothing to be seen tells nobody
+        worker->SayWritten();
+        // A look (or the log's moment) alone that changed nothing to be seen tells nobody
         bool shown_changed = std::exchange(worker->shown_changed, false);
-        if (from_look && !redetect && !refresh && sets.empty() && set_all.empty() && !presence_changed && !shown_changed)
+        if (timed_out && !redetect && !refresh && sets.empty() && set_all.empty() && !presence_changed && !shown_changed)
             continue;
         if (refresh)
             worker->ReadAll();
+
+        auto now = clock::now();
+        std::erase_if(linked_sets, [&](const auto& e) { return now - e.second.at > linked_hold; });
+        // (a display set on its own waits for no linked value)
+        for (const auto& [target, percent] : sets)
+            if (auto it = linked_sets.find(target.second); it != linked_sets.end())
+                it->second.reached.insert(target.first);
         for (const auto& [kind, percent] : set_all) {
+            linked_sets[kind] = { percent, now, {} };
             for (const auto& d : worker->displays)
                 sets[{ d.key, kind }] = percent;
         }
+        // A display a linked value didn't reach, that has the control now, gets it
+        std::set<std::pair<std::wstring, Kind>> missed;
+        for (const auto& [kind, linked] : linked_sets)
+            for (const auto& d : worker->displays)
+                if (!linked.reached.contains(d.key) && worker->Reaches(d.key, kind)
+                    && sets.try_emplace({ d.key, kind }, linked.percent).second)
+                    missed.insert({ d.key, kind });
         for (const auto& [target, percent] : sets) {
-            worker->Apply(target.first, target.second, percent);
+            bool reaches = worker->Reaches(target.first, target.second);
+            worker->Apply(target.first, target.second, percent, missed.contains(target));
+            if (auto it = linked_sets.find(target.second); it != linked_sets.end() && reaches)
+                it->second.reached.insert(target.first);
             // Publish after each change, gives quicker feedback with multiple slow displays
             if (sets.size() > 1)
                 PublishState(worker->BuildState());

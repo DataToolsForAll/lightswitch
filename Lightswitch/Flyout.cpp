@@ -168,6 +168,8 @@ struct Item
     bool enabled = false;   // a slider (not a note): it can be dragged
     bool has_value = false;
     int value = 0;
+    /// Linked: the displays it moves are not all at `value` (it shows the first one's)
+    bool values_differ = false;
     steady_clock::time_point last_user_change;
     std::wstring tag;  // the first slider: "HDR On", "HDR Off", "No HDR" (linked: all displays')
     std::wstring role; // the first slider: "Primary" / "Secondary" (none with one display, or linked)
@@ -953,7 +955,9 @@ struct Flyout::Impl
                 item.name = ui_text::Get(TXT_ALL_DISPLAYS);
                 item.kind = kind;
                 item.first = new_items.empty();
-                // Its method and value: the first display's for which it works now
+                /* Its method and value: the first display's for which it works now. Where the
+                 * others are elsewhere (set apart with a monitor's own buttons), the first move
+                 * sets them all to the slider's value. */
                 for (const auto& s : state) {
                     const auto& c = s.Of(kind);
                     if (!Usable(c))
@@ -965,6 +969,8 @@ struct Flyout::Impl
                     if (c.percent && !item.has_value) {
                         item.has_value = true;
                         item.value = *c.percent;
+                    } else if (c.percent && *c.percent != item.value) {
+                        item.values_differ = true;
                     }
                 }
                 if (!item.enabled)
@@ -2558,10 +2564,12 @@ struct Flyout::Impl
         auto& item = items[index];
         value = std::clamp(value, 0, 100);
         item.last_user_change = steady_clock::now();
-        if (item.value == value && item.has_value)
+        // (linked displays at different values: a click on the value the slider shows still sets them all)
+        if (item.value == value && item.has_value && !item.values_differ)
             return;
         item.value = value;
         item.has_value = true;
+        item.values_differ = false;
         if (item.all)
             service.SetBrightnessAll(item.kind, value);
         else
