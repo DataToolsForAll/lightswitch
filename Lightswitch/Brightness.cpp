@@ -1069,7 +1069,7 @@ struct Service::Worker
             }
             if (ok)
                 (kind == Kind::SdrContent ? d.sdr_percent : d.percent) = percent;
-            NoteWrite(d, kind, percent, route,
+            NoteWrite(d, kind, percent, route, !ok,
                       (ok ? std::string("ok") : why) + (missed ? " (the linked value, which it missed while it had no control)" : ""));
             return ok;
         }
@@ -1090,7 +1090,7 @@ struct Service::Worker
     std::map<std::pair<std::wstring, Kind>, Written> written;
     static constexpr auto write_quiet = std::chrono::seconds(1);
 
-    void NoteWrite(const Display& d, Kind kind, int percent, const char* route, const std::string& outcome)
+    void NoteWrite(const Display& d, Kind kind, int percent, const char* route, bool failed, const std::string& outcome)
     {
         char line[512];
         if (kind == Kind::SdrContent)
@@ -1101,7 +1101,6 @@ struct Service::Worker
             snprintf(line, sizeof(line), "Brightness: %ls backlight set to %d%%%s: %s", d.info.name.c_str(), percent, route,
                      outcome.c_str());
         auto& w = written[{ d.key, kind }];
-        bool failed = outcome != "ok";
         w.line = line;
         w.at = clock::now();
         if (failed && !w.failed) {
