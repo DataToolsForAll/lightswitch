@@ -1039,6 +1039,16 @@ struct Service::Worker
                     } else {
                         d.ddc_hdr_failures = 0;
                     }
+                } else if (ok && missed) {
+                    /* (a monitor whose control has just come back may still be busy with a mode
+                     * change: the transfer goes through and the command is dropped, so the value
+                     * counts as reached only once it is read back) */
+                    auto back = ReadDDC(d);
+                    int got = back ? DDCToPercent(back->first, back->second) : -1;
+                    if (!back || std::abs(got - percent) > 2) {
+                        why = back ? "not taken (read back " + std::to_string(got) + "%)" : "not read back";
+                        ok = false;
+                    }
                 }
                 break;
             case Method::SdrWhite:
@@ -1064,13 +1074,6 @@ struct Service::Worker
             return ok;
         }
         return false;
-    }
-
-    /// Whether a write of this kind reaches the display now (it is listed, and the control
-    /// applies in its present HDR state)
-    bool Reaches(const std::wstring& key, Kind kind) const
-    {
-        return std::any_of(displays.begin(), displays.end(), [&](const Display& d) { return d.key == key && Applies(d, kind); });
     }
 
     /* What the latest write of each display and kind did, said in the log once the writes to
@@ -1470,12 +1473,15 @@ void Service::ThreadFunc()
      * still busy with the mode change can drop out of one of them (its DDC/CI silent, or
      * answering on another route); a slider moved then used to set only the other displays,
      * which then stayed apart until each was set on its own. The time covers the late looks
-     * after a detection (8 s, and 30 s after that); a display set on its own is left alone. */
+     * after a detection (8 s, and 30 s after that); a display set on its own is left alone.
+     * Only the displays listed when it was set wait for it, each in the HDR state it had then
+     * (one switched to the other state, or plugged in later, never asked for that value); a
+     * write that failed is tried again in the later rounds of that time. */
     struct LinkedSet
     {
         int percent = 0;
         clock::time_point at;
-        std::set<std::wstring> reached; ///< display keys it was written to (or set on their own since)
+        std::map<std::wstring, hdrctl::State> waiting; ///< display keys it hasn't reached yet, with their HDR state then
     };
     std::map<Kind, LinkedSet> linked_sets;
     static constexpr auto linked_hold = std::chrono::seconds(45);
@@ -1582,28 +1588,38 @@ void Service::ThreadFunc()
             worker->ReadAll();
 
         auto now = clock::now();
-        std::erase_if(linked_sets, [&](const auto& e) { return now - e.second.at > linked_hold; });
+        std::erase_if(linked_sets, [&](const auto& e) { return now - e.second.at > linked_hold || e.second.waiting.empty(); });
         // (a display set on its own waits for no linked value)
         for (const auto& [target, percent] : sets)
             if (auto it = linked_sets.find(target.second); it != linked_sets.end())
-                it->second.reached.insert(target.first);
+                it->second.waiting.erase(target.first);
         for (const auto& [kind, percent] : set_all) {
-            linked_sets[kind] = { percent, now, {} };
-            for (const auto& d : worker->displays)
+            auto& linked = linked_sets[kind];
+            linked = { percent, now, {} };
+            for (const auto& d : worker->displays) {
                 sets[{ d.key, kind }] = percent;
+                linked.waiting[d.key] = d.info.state;
+            }
         }
         // A display a linked value didn't reach, that has the control now, gets it
         std::set<std::pair<std::wstring, Kind>> missed;
-        for (const auto& [kind, linked] : linked_sets)
-            for (const auto& d : worker->displays)
-                if (!linked.reached.contains(d.key) && worker->Reaches(d.key, kind)
-                    && sets.try_emplace({ d.key, kind }, linked.percent).second)
+        for (auto& [kind, linked] : linked_sets) {
+            for (const auto& d : worker->displays) {
+                auto it = linked.waiting.find(d.key);
+                if (it == linked.waiting.end())
+                    continue;
+                if (it->second != d.info.state) {
+                    linked.waiting.erase(it); // (switched to the other HDR state since: the value wasn't for that)
+                    continue;
+                }
+                if (worker->Applies(d, kind) && sets.try_emplace({ d.key, kind }, linked.percent).second)
                     missed.insert({ d.key, kind });
+            }
+        }
         for (const auto& [target, percent] : sets) {
-            bool reaches = worker->Reaches(target.first, target.second);
-            worker->Apply(target.first, target.second, percent, missed.contains(target));
-            if (auto it = linked_sets.find(target.second); it != linked_sets.end() && reaches)
-                it->second.reached.insert(target.first);
+            bool ok = worker->Apply(target.first, target.second, percent, missed.contains(target));
+            if (auto it = linked_sets.find(target.second); it != linked_sets.end() && ok)
+                it->second.waiting.erase(target.first);
             // Publish after each change, gives quicker feedback with multiple slow displays
             if (sets.size() > 1)
                 PublishState(worker->BuildState());
