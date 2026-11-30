@@ -141,8 +141,9 @@ Windows at start-up) to find the board in the table above.
 
 **What the helper does not do.** It reads nothing from any user's registry or environment and no
 file from a folder users can write to. It takes no input: its command line is one of four fixed
-words (`run`, `install`, `uninstall`, `look`), and anything else is refused. It writes no files, sets no
-fan speed, opens no window, and makes no network connection. Apart from the screen's one USB
+words (`run`, `install`, `uninstall`, `look`), and anything else is refused. It writes no files
+(in the registry only its opt-in value and its note of the screen's port), sets no fan speed,
+opens no window, and makes no network connection. Apart from the screen's one USB
 port, it changes no device: it never disables, restarts or re-enumerates a device, a hub, a root
 hub or a USB controller. It loads system libraries from System32 only
 (`SetDefaultDllDirectories` before anything else; its imports are Windows' own known libraries).
@@ -201,6 +202,14 @@ Memory temperatures and CPU fan is on. The code is `lsw-sensors/screen-port.cpp`
   means problem code 10 (could not start) or 43 (stopped answering). The hub whose port it is
   must be running. Every id is compared whole, ignoring case, as Windows compares them. A PC on
   which no such hub was ever seen has no port to reset, and the helper does nothing.
+- *When Windows forgets the screen.* Uninstalling the screen's entries in Device Manager (or
+  `pnputil /remove-device`) deletes what ties the port to it. So the running helper keeps its own
+  note of where the screen's hub was last seen, taken from Windows' entries only, in
+  `HKLM\SOFTWARE\Lightswitch\ScreenPort` (see the table below). It uses the note only while
+  Windows lists no hub of the screen at all, and then resets that port only for a failed device
+  or a failed hub with the screen's hub's ids on it, as above. Something else working on that
+  port means the screen was moved or removed: the note is deleted. `look` says when what it
+  prints comes from the note.
 - *What it leaves alone.* A device disabled in Device Manager, one without its driver, or with
   any problem code other than 10 or 43; a port with something on it other than the screen's
   failed LCD (for example the screen in a firmware updater); a screen's ring that fails while its
@@ -220,9 +229,9 @@ Memory temperatures and CPU fan is on. The code is `lsw-sensors/screen-port.cpp`
   again. The screen back on USB ends the outage; a port that stays empty after a reset does
   not, so a port that fails again later in the day goes on with the same count.
 - *What you can tell it.* Nothing: the tray program sends it nothing, and no file, registry
-  value, environment variable or command line names a device to it. `lsw-sensors.exe look`,
-  without administrator rights, prints which port it would reset right now and why, and resets
-  nothing.
+  value a user can write, environment variable or command line names a device to it.
+  `lsw-sensors.exe look`, without administrator rights, prints which port it would reset right
+  now and why, and resets nothing.
 - *Why it is safe to offer.* The port is the screen's own, by its place next to the screen's
   hub; nothing a user writes can move it. The worst it can do is reset the port where the
   screen's hub or LCD was while nothing working is on it, at most 27 times in any 24 hours; each
@@ -353,6 +362,7 @@ may place there yourself (see [DEVICES.md](DEVICES.md)).
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\CloudStore\...\windows.data.bluelightreduction.bluelightreductionstate`, value `Data` | Lightswitch, as you, when you use the Night light switch | Windows' own Night light state (on or off, and when it changed). An undocumented format: written only when the value read matches the known layout |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Lightswitch` | Lightswitch, as you | Sign-in start, when you turn it on (`"<path>\Lightswitch.exe" --autostart`) |
 | `HKLM\SOFTWARE\Lightswitch`, value `MemorySensors` | `lsw-sensors.exe install` (removed by `uninstall`) | 1 while Memory temperatures and CPU fan are on (the name is the first version's, kept so upgrades find it) |
+| `HKLM\SOFTWARE\Lightswitch\ScreenPort`, values `Hub`, `Port`, `ScreenHub`, `Seen` | `lsw-sensors.exe run` (the helper, as SYSTEM) | Where the Universal Screen's hub was last seen: the hub above it, the port number, the screen's hub's own id and when (written when that changes, else at most once a day; deleted when something else works on that port). Kept when Memory temperatures and CPU fan is switched off and through upgrades; removed by the uninstaller. Every user can read it; the tray uses it read-only for the log and Reconnect |
 | Task Scheduler, `\Lightswitch memory sensors` | `lsw-sensors.exe install` (removed by `uninstall`) | Starts the helper at sign-in (see above) |
 | `HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\Lightswitch` | The installer | The entry in Settings > Apps |
 
@@ -410,9 +420,9 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
   installer's rights.
 - The uninstaller asks a running Lightswitch to quit (it hands devices back first), runs
   `lsw-sensors.exe uninstall`, removes the sign-in entry of the account that runs the uninstaller
-  when it starts this installation, and removes the program files, the shortcuts and the entry in
-  Settings > Apps. A program file still in use, and the folder with it, is removed at the next
-  restart.
+  when it starts this installation, and removes the program files, the shortcuts, the entry in
+  Settings > Apps and the helper's note of the screen's port in HKLM. A program file still in
+  use, and the folder with it, is removed at the next restart.
 - **The uninstaller does not delete your settings or the log.** It runs with administrator
   rights, and an administrator's program deleting files in a folder you can write to can be
   tricked into deleting something else. It tells you where they are: the registry key
