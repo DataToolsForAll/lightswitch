@@ -1454,7 +1454,7 @@ struct Unit
             }
             not_on_cable.erase(id);
             if (set_aside.erase(id)) {
-                hdrlog::Write("Razer direct: %ls is no longer on USB directly; sent its colours through the %ls again",
+                hdrlog::Write("Razer direct: %ls is no longer on USB directly; it is sent its colours through the %ls again",
                               d.info.name.c_str(), label.c_str());
                 // (as if fresh: it is back on the dock's radio a moment after the cable goes)
                 d.failures = 0;
