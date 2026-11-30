@@ -116,7 +116,7 @@ jobs:
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         shell: pwsh
         run: |
-          cmake -S . -B out -G Ninja -DCMAKE_TOOLCHAIN_FILE=build/mingw-toolchain.cmake -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B out -G Ninja "-DCMAKE_TOOLCHAIN_FILE=build/mingw-toolchain.cmake" "-DCMAKE_BUILD_TYPE=Release"
           if ($LASTEXITCODE -ne 0) { throw "configure failed" }
           cmake --build out
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
