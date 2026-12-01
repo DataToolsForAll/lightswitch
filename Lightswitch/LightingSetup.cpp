@@ -908,11 +908,16 @@ struct Window
     int RowHeight() const { return field.height ? field.height : Scale(26); }
 
     /// The client height that holds the list's few rows, every status line and the rows under them
-    /// (see LayoutChildren)
-    int MinClientHeight() const
+    /// (see LayoutChildren), with the status lines as tall as at `width`
+    int NeededClientHeight(int width) const
     {
-        return Scale(kMargin) + Scale(56) + Scale(100) + RowHeight() * 3 + Scale(kGap) * 4 + Scale(kMargin) + status_h;
+        int m = Scale(kMargin);
+        return m + Scale(56) + Scale(100) + RowHeight() * 3 + Scale(kGap) * 4 + m + StatusHeight(width - 2 * m);
     }
+
+    /// The smallest client height: the status lines wrap most at the smallest width, so the window
+    /// never cuts off the rows under them when it is made narrower
+    int MinClientHeight() const { return NeededClientHeight(MinClientWidth(dpi)); }
 
     /// The height the status lines take at `width`, every line whole (a vendor program that holds
     /// devices adds a line each, and a long one wraps)
@@ -1140,6 +1145,17 @@ struct Window
     {
         RECT rc;
         GetClientRect(hwnd, &rc);
+        // A status line that came or grew since the window was sized (a vendor program that holds
+        // devices) gets its room: the window grows by what is missing, and is laid out at that size
+        if (int missing = NeededClientHeight(rc.right) - rc.bottom; missing > 0 && !IsZoomed(hwnd) && !IsIconic(hwnd)) {
+            RECT frame;
+            GetWindowRect(hwnd, &frame);
+            SetWindowPos(hwnd, nullptr, 0, 0, frame.right - frame.left, frame.bottom - frame.top + missing,
+                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            GetClientRect(hwnd, &rc);
+            if (NeededClientHeight(rc.right) <= rc.bottom)
+                return; // (done at the new size, from its WM_SIZE)
+        }
         int w = rc.right, h = rc.bottom;
         int m = Scale(kMargin), gap = Scale(kGap), group_gap = Scale(kGroupGap);
         MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, Scale(52), TRUE);
@@ -1270,7 +1286,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
             UINT dpi = GetDpiForWindow(hwnd);
             // Tall enough for a few rows of the list and every status line
-            int client_h = w && w->status_h ? w->MinClientHeight() : 0;
+            int client_h = w && w->status ? w->MinClientHeight() : 0;
             RECT frame = { 0, 0, Window::MinClientWidth(dpi), client_h };
             AdjustWindowRectExForDpi(&frame, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE,
                                      DWORD(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)), dpi);
