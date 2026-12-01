@@ -656,8 +656,10 @@ struct Flyout::Impl
      * be set. `all`: the linked view's line, for every display. */
     static std::wstring NoControlNote(const std::vector<brightness::DisplayState>& displays, bool all)
     {
-        bool hdr_on = std::any_of(displays.begin(), displays.end(),
-                                  [](const brightness::DisplayState& s) { return s.hdr_state == hdrctl::State::On && !s.internal; });
+        // A virtual display with HDR on is still not adjustable because it is virtual
+        bool hdr_on = std::any_of(displays.begin(), displays.end(), [](const brightness::DisplayState& s) {
+            return s.hdr_state == hdrctl::State::On && !s.internal && !s.virtual_display;
+        });
         bool monitor = std::any_of(displays.begin(), displays.end(),
                                    [](const brightness::DisplayState& s) { return !s.internal && !s.virtual_display; });
         bool virtual_only = std::all_of(displays.begin(), displays.end(), [](const brightness::DisplayState& s) { return s.virtual_display; });
