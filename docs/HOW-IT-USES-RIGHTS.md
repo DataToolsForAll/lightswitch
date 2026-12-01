@@ -15,9 +15,8 @@ to. To report a security problem, see [SECURITY.md](../SECURITY.md).
   speeds, the fans' control values and the temperature inputs (the CPU's among them), and
   publishes the numbers. It never sets a fan's speed. Its one other job: when a Lian Li
   Universal Screen drops off USB, it resets the one USB port the screen sits on, a port it finds
-  itself and nobody can name to it (see below). It is off by default,
-  is only in the installed version, and asks for rights once (one UAC prompt) when you switch it
-  on or off.
+  itself and nobody can name to it (see below). It is off by default, is only in the installed
+  version, and asks for rights once (one UAC prompt) when you switch it on or off.
 - Lightswitch makes no internet connections. It connects only to OpenRGB on this PC
   (127.0.0.1). The only download it can start is an OpenRGB install that you confirm, which
   Windows' package manager (winget) does.
@@ -40,7 +39,7 @@ the kind.
 | `Lightswitch.exe` | Yours, always | HDR, brightness, lighting, the stats page, hotkeys, HDR for programs, lights out and the settings file need no more |
 | `lsw.exe` | Yours | Switching HDR needs no more |
 | `lsw-sensors.exe run` | SYSTEM, started by the scheduled task "Lightswitch memory sensors" | Reading the memory modules' sensors and the mainboard's sensor chip goes through PawnIO, which accepts only administrators; resetting a USB port needs administrator rights |
-| `lsw-sensors.exe look` | Yours | Prints which port of the Universal Screen the helper would reset now, and why; reads Windows' device list only |
+| `lsw-sensors.exe look` | Yours | Prints which port of the Universal Screen the helper would reset now, and why; reads only Windows' device list and the helper's note of the screen's port in HKLM (`HKLM\SOFTWARE\Lightswitch\ScreenPort`) |
 | `lsw-sensors.exe install` / `uninstall` | Administrator, one UAC prompt, when you tick or untick **Memory temperatures and CPU fan** | Creating or deleting a machine-wide scheduled task needs it |
 | The installer and the uninstaller | Administrator (one UAC prompt) | They write to Program Files and to the machine's list of installed programs |
 | "Restart OpenRGB", when OpenRGB runs as a Windows service | Administrator, one UAC prompt each time you press it | Stopping and starting a service needs it |
@@ -55,11 +54,12 @@ OpenRGB ships:
   AMD chipsets (`SmbusPIIX4.bin`).
 - The CPU fan, the pump and the CPU's temperature sensor are wired to the mainboard, whose sensor
   chip (the "Super I/O") counts every fan header's turns, drives each header's fan control (its
-  PWM duty) and reads several temperature inputs. On boards with an ITE chip the helper reads all three with the LPC module (`LpcIO.bin`), the same file
-  LibreHardwareMonitor ships. The ITE chips it reads are IT8613E, IT8620E, IT8625E, IT8628E,
-  IT8631E, IT8638E, IT8686E, IT8688E, IT8689E, IT8696E, IT8721F, IT8728F, IT8771E and IT8772E, as
-  the mainboard's first chip at port 0x2E. The IT8771E's control values are not published:
-  LibreHardwareMonitor and Linux's driver disagree about where that chip keeps them.
+  PWM duty) and reads several temperature inputs. On boards with an ITE chip the helper reads all
+  three with the LPC module (`LpcIO.bin`), the same file LibreHardwareMonitor ships. The ITE
+  chips it reads are IT8613E, IT8620E, IT8625E, IT8628E, IT8631E, IT8638E, IT8686E, IT8688E,
+  IT8689E, IT8696E, IT8721F, IT8728F, IT8771E and IT8772E, as the mainboard's first chip at port
+  0x2E. The IT8771E's control values are not published: LibreHardwareMonitor and Linux's driver
+  disagree about where that chip keeps them.
 - Which header is the CPU fan, which is the CPU's second header (CPU_OPT, where an AIO pump
   usually sits) and which temperature input is the CPU's comes from LibreHardwareMonitor's table
   of boards with these chips, matched by the maker and board name the BIOS reports. It holds 138
@@ -79,12 +79,12 @@ OpenRGB ships:
   Monitor running for the CPU fan and the CPU temperature (MSI Afterburner also gives the CPU
   temperature).
 
-**Switching it on.** Tick **Memory temperatures and CPU fan** in the menu. Lightswitch first checks that
-`lsw-sensors.exe` and every folder above it can be changed by administrators only (see "The
-permission check" below), then starts `lsw-sensors.exe install` by the final path that check
-resolved and judged (never by a path built again afterwards, so a link the tray was started
-through cannot be pointed elsewhere before the prompt), through one UAC prompt, with nothing
-else on the command line. The helper checks the same again and then:
+**Switching it on.** Tick **Memory temperatures and CPU fan** in the menu. Lightswitch first
+checks that `lsw-sensors.exe` and every folder above it can be changed by administrators only
+(see "The permission check" below), then starts `lsw-sensors.exe install` by the final path that
+check resolved and judged (never by a path built again afterwards, so a link the tray was started
+through cannot be pointed elsewhere before the prompt), through one UAC prompt, with nothing else
+on the command line. The helper checks the same again and then:
 
 - registers the scheduled task **Lightswitch memory sensors** (root folder of the Task
   Scheduler): run as SYSTEM, highest run level, started at any user's sign-in, no time limit, not
@@ -145,36 +145,38 @@ words (`run`, `install`, `uninstall`, `look`), and anything else is refused. It 
 (in the registry only its opt-in value and its note of the screen's port), sets no fan speed,
 opens no window, and makes no network connection. Apart from the screen's one USB
 port, it changes no device: it never disables, restarts or re-enumerates a device, a hub, a root
-hub or a USB controller. It loads system libraries from System32 only
-(`SetDefaultDllDirectories` before anything else; its imports are Windows' own known libraries).
+hub or a USB controller. Windows' libraries come from System32 only: its imports are resolved
+from System32 only (the program file tells Windows so), and `SetDefaultDllDirectories` limits
+later searches to System32 before anything else runs. PawnIO's library is the one other, loaded
+by the full path the permission check judged (above).
 COM is used only by `install` and `uninstall`, for the Task Scheduler; `run` loads no COM, no
 shell and nothing from a user profile.
 
 **What it publishes.** A block of 192 bytes in the memory section `Block` inside a private
 namespace (`Lightswitch.MemorySensors`) whose boundary holds the SYSTEM account. Windows lets
 only a process running as SYSTEM create that namespace, so no other account can take its names
-first and keep the helper from starting. One copy runs at a time: the helper holds a mutex in
-the namespace for as long as it runs, which no user may open. When a new copy finds the namespace
+first and keep the helper from starting. One copy runs at a time: the helper holds a mutex in the
+namespace for as long as it runs, which no user may open. When a new copy finds the namespace
 left by a copy that was stopped (a reader may still hold it), it can take that mutex, knows the
-old copy is gone, destroys the old namespace and makes a new one.
-Signed-in users may only look names up in the namespace, and the section can be written by
-SYSTEM and Administrators and only read by signed-in users. The block holds a version, the number of modules,
-each module's temperature in tenths of a degree, the time of the reading and a status; then the
-sensor chip's id and port, each fan header's speed and control value, which of them is the CPU
-fan and which the pump header, each temperature input and which is the CPU's, their own time and
-a status. The first 64 bytes are laid out as the first helper wrote them, so an older
-Lightswitch reads its memory temperatures as before and sees no fan block, and a newer
-Lightswitch next to an older helper finds no fan block and shows no fan speed from it. The
-control values and temperatures came later than the speeds and are marked as present: a
-Lightswitch that knows only the speeds reads those as before, and a newer one next to a helper
-that wrote only the speeds has no control values or temperatures from it. The last 64 bytes say
-what the screen's port reset is doing (waiting, resetting or given up; which case, which port, how
-many resets this outage, the last one's time and result, when the screen came back); a
-Lightswitch from before it maps only the first 128 bytes, and a newer one next to an older
-helper finds no such block and tells you what you can do yourself. The
-layout is in [`common/MemorySensors.h`](../common/MemorySensors.h). The tray program treats it as
-untrusted: it checks that the section belongs to SYSTEM or Administrators and checks every field
-(version, size, count, value ranges, age) before it shows a number.
+old copy is gone, destroys the old namespace and makes a new one. Signed-in users may only look
+names up in the namespace, and the section can be written by SYSTEM and Administrators and only
+read by signed-in users. The block holds a version, the number of modules, each module's
+temperature in tenths of a degree, the time of the reading and a status; then the sensor chip's
+id and port, each fan header's speed and control value, which of them is the CPU fan and which
+the pump header, each temperature input and which is the CPU's, their own time and a status. The
+first 64 bytes are laid out as the first helper wrote them, so an older Lightswitch reads its
+memory temperatures as before and sees no fan block, and a newer Lightswitch next to an older
+helper finds no fan block and shows no fan speed from it. The control values and temperatures
+came later than the speeds and are marked as present: a Lightswitch that knows only the speeds
+reads those as before, and a newer one next to a helper that wrote only the speeds has no control
+values or temperatures from it. The last 64 bytes say what the screen's port reset is doing
+(waiting, resetting or given up; which case, which port, how many resets this outage, the last
+one's time and result, when the screen came back); a Lightswitch from before it maps only the
+first 128 bytes, and a newer one next to an older helper finds no such block and tells you what
+you can do yourself. The layout is in [`common/MemorySensors.h`](../common/MemorySensors.h). The
+tray program treats it as untrusted: it checks that the section belongs to SYSTEM or
+Administrators and checks every field (version, size, count, value ranges, age) before it shows a
+number.
 
 **Without it.** The portable version has no helper: its menu item is greyed out and says so.
 Without PawnIO, or on a PC whose memory has no such sensors, the stats page shows "--" for the
@@ -275,6 +277,11 @@ itself runs with administrator rights (User Account Control switched off), it sh
 and leaves. The diagnostics modes (`--selftest`, `--render-*`) started elevated show the same
 message.
 
+A portable copy runs with the rights of whoever can write its folder: a library put next to
+`Lightswitch.exe` under the name of one it uses is loaded with it, before it can check its
+rights. Do not start it with "Run as administrator" from a folder that other accounts or
+programs can write, such as Downloads.
+
 ## What it starts
 
 | Program | When | How |
@@ -333,25 +340,25 @@ planted in the folder. Lightswitch writes nothing to its install folder. The hel
 files at all.
 
 **The settings file.** **Export settings…** writes everything stored under
-`HKCU\Software\Lightswitch` (see below) to one UTF-8 text file, at the place you pick in the
-Save dialog, and nowhere else. It holds your switches, colours, scenes, hotkeys, the HDR for
-programs list, scenes by time and the other options. It does not hold: what this PC's Razer
-devices answered when they were first asked (`Lighting\Razer`, a cache that is learned again
-and could be wrong for another PC's devices), what the network tile measured on this PC
-(`Lighting\Stats`), which monitors answered DDC/CI (`Brightness`, a measurement of this PC's
-monitors), the sign-in entry, the Memory temperatures and
-CPU fan setting in HKLM, the AW2725QF key file or the log. **Import settings…** reads only the file you
-pick. Before anything changes, the whole file is checked: it must be a file on disk of at most
-4 MB, start with Lightswitch's header and a format version this version knows, hold only
-numbers, text, lists of text and binary values, end with the line that counts its keys and
-values (a file cut short is refused), name the Universal Screen's pictures only by paths on this
-PC's own drives (never a network share or a device path), stay within fixed limits on the number of keys and values and
-their sizes, and name only keys made of letters, digits, spaces, `-`, `_` and `.`, so nothing
-can land outside the settings key. A file with the Razer cache or the network measurements in it
+`HKCU\Software\Lightswitch` (see below) to one UTF-8 text file, at the place you pick in the Save
+dialog, and nowhere else. It holds your switches, colours, scenes, hotkeys, the HDR for programs
+list, scenes by time and the other options. It does not hold: what this PC's Razer devices
+answered when they were first asked (`Lighting\Razer`, a cache that is learned again and could be
+wrong for another PC's devices), what the network tile measured on this PC (`Lighting\Stats`),
+which monitors answered DDC/CI (`Brightness`, a measurement of this PC's monitors), the sign-in
+entry, the Memory temperatures and CPU fan setting in HKLM, the AW2725QF key file or the log.
+**Import settings…** reads only the file you pick. Before anything changes, the whole file is
+checked: it must be a file on disk of at most 4 MB, start with Lightswitch's header and a format
+version this version knows, hold only numbers, text, lists of text and binary values, end with
+the line that counts its keys and values (a file cut short is refused), name the Universal
+Screen's pictures only by paths on this PC's own drives (never a network share or a device path),
+stay within fixed limits on the number of keys and values and their sizes, and name only keys
+made of letters, digits, spaces, `-`, `_` and `.`, so nothing can land outside the settings key.
+A file with the Razer cache, the network measurements or the monitors that answered DDC/CI in it
 is refused. Only after that, and after you confirm, does Lightswitch restart with
-`--import-settings` (see "What it starts"); the new copy checks the file again before it
-replaces the settings. The Razer cache and the network measurements on this PC are kept as they
-were.
+`--import-settings` (see "What it starts"); the new copy checks the file again before it replaces
+the settings. The Razer cache, the network measurements and the monitors that answered DDC/CI on
+this PC are kept as they were.
 
 Lightswitch also reads, but never writes, `%APPDATA%\Lightswitch\keys\AW2725QF.bin`, a file you
 may place there yourself (see [DEVICES.md](DEVICES.md)).
@@ -418,8 +425,9 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
   prompt (no second one); whether it was on is read from HKLM. The
   old helper is run only from the installed version's folder, never from any other folder.
   Nothing per-user decides anything the installer does.
-- At the end, it starts Lightswitch through Explorer, so the program runs as you, not with the
-  installer's rights.
+- At the end, the installer's last page starts Lightswitch (**Start Lightswitch now**) through
+  Explorer, so the program runs as you, not with the installer's rights. A silent install
+  (`/S`) shows no pages and starts nothing.
 - The uninstaller asks a running Lightswitch to quit (it hands devices back first), runs
   `lsw-sensors.exe uninstall`, removes the sign-in entry of the account that runs the uninstaller
   when it starts this installation, and removes the program files, the shortcuts, the entry in

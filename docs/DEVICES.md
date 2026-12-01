@@ -79,7 +79,8 @@ Brightness has a slider per display:
   Most monitors ignore it in HDR mode, so with HDR on it is left out, unless "Monitor
   backlight while HDR is on" is ticked in Settings; then it is shown under SDR content, until
   the monitor is seen to ignore it. A display with no slider that works says why ("Not
-  adjustable: turn on DDC/CI in its menu").
+  adjustable: turn on DDC/CI in its menu", or "Not adjustable: a virtual display" for a
+  streaming program's display).
 - With HDR off the backlight is the slider that works, and 100 is all the monitor gives in
   its SDR mode. That is often less bright than SDR content at 100 with HDR on (480 nits), so
   the same picture can look darker with HDR off.
@@ -166,22 +167,25 @@ better.
 
 - **Razer** keyboards, mice, mouse mats and docks that answer Razer's USB control protocol, plus
   a few known devices that do not answer it (they are in a built-in list). A device that does not
-  answer and is not in that list is left alone. While driving, Lightswitch holds the same device
-  lock that Razer Synapse and OpenRGB use, so the programs do not send at the same time.
-  A wireless mouse is reached through its dock or receiver, so switching on one of them lets
-  Lightswitch ask the other for its firmware and serial number; lighting commands, including
-  the first look at how many LEDs a device has, go only to the device you switched on. While
-  the mouse is plugged in by its cable, it is sent its colours over the cable only, not through
-  the dock; a mouse of the same model that moves through the dock meanwhile is another one and
-  is driven through the dock as before. A wireless mouse that has gone to sleep is tried again
-  every half hour, as soon as it moves after a pause, and every two minutes while it keeps
-  moving; the log says when it stops answering and when it is back. The Mouse Dock Pro sometimes
-  never finishes Lightswitch's (or any program's) read of its answer, and Windows would wait five
-  seconds for it, holding up every other command to the dock meanwhile, Synapse's too. Lightswitch
-  cancels such a read after a quarter of a second, reads the dock's answers less often, and does
-  not read its brightness (it always reads 0). Brightness is set without saving it to the device. When a device is switched off, Lightswitch
-  stops sending and Synapse takes over again. As an alternative, Lighting setup can
-  switch Razer to Synapse's Chroma SDK, where Synapse decides which devices show the colours.
+  answer and is not in that list is left alone. With Synapse 3, which creates a device lock and
+  takes it around every command it sends, Lightswitch holds that lock while it drives the
+  devices, so Synapse does not send at the same time. Synapse 4 has no such lock, so a device can
+  briefly show Synapse's own effect (after a profile switch, say, or when it wakes up) until
+  Lightswitch's next frame, within a second. A wireless mouse is reached through its dock or
+  receiver, so switching on one of them lets Lightswitch ask the other for its firmware and
+  serial number; lighting commands, including the first look at how many LEDs a device has, go
+  only to the device you switched on. While the mouse is plugged in by its cable, it is sent its
+  colours over the cable only, not through the dock; a mouse of the same model that moves through
+  the dock meanwhile is another one and is driven through the dock as before. A wireless mouse
+  that has gone to sleep is tried again every half hour, as soon as it moves after a pause, and
+  every two minutes while it keeps moving; the log says when it stops answering and when it is
+  back. The Mouse Dock Pro sometimes never finishes Lightswitch's (or any program's) read of its
+  answer, and Windows would wait five seconds for it, holding up every other command to the dock
+  meanwhile, Synapse's too. Lightswitch cancels such a read after a quarter of a second, reads
+  the dock's answers less often, and does not read its brightness (it always reads 0). Brightness
+  is set without saving it to the device. When a device is switched off, Lightswitch stops
+  sending and Synapse takes over again. As an alternative, Lighting setup can switch Razer to
+  Synapse's Chroma SDK, where Synapse decides which devices show the colours.
 - **Lian Li SL V3 wireless receiver** and the Strimer Wireless cables and other wireless devices
   paired to it (one receiver pair per PC). The **Lian Li Universal Screen** 8.8 inch: its LED
   ring and its LCD, over USB. Lian Li L-Connect must not be running. The LCD can drop off USB

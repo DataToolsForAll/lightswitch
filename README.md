@@ -33,7 +33,8 @@ The devices on the Lighting pictures are samples, and the stats page shows sampl
   that changes its brightness now, named for what it sets: **SDR content** while HDR is on (the
   brightness Windows gives SDR pictures in HDR), **Monitor backlight** while it is off. When HDR
   switches, the sliders change with it. A display with no slider that works says why instead
-  ("Not adjustable: turn on DDC/CI in its menu", "Not adjustable while HDR is on"). Each
+  ("Not adjustable: turn on DDC/CI in its menu", "Not adjustable while HDR is on", "Not
+  adjustable: a virtual display"). Each
   display's name has a tag with its HDR state, and with more than one display, whether it is
   the primary display. **Link displays** at the foot of the Display page sets all displays with
   one slider of each kind; with HDR on for some displays and off for others, SDR content sets
