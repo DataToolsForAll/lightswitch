@@ -234,6 +234,12 @@ struct Devices::Impl
     std::set<std::string> allowed;        // switched on by the user; guarded by mutex
     std::set<uint32_t> claimed;           // controllers another driver has; guarded by mutex
     std::set<std::string> claimed_logged;
+    /* LampArray collections whose description couldn't be read, and when to try each again: a
+     * feature-report read every ten seconds for a device that never answers it is only traffic,
+     * and a log line each time filled the log. Tried again after ten minutes, or at once when a
+     * device arrives; said once until it can be read. */
+    std::map<std::string, clock::time_point> unreadable;
+    bool retry_unreadable = false; // guarded by mutex
     std::atomic<unsigned> hand_backs { 0 };
     std::thread thread;
 
@@ -385,6 +391,12 @@ struct Devices::Impl
     ScanResult Scan(const std::map<std::string, Dev>& current)
     {
         ScanResult result;
+        const auto now = clock::now();
+        bool retry_all = false;
+        {
+            std::lock_guard lock(mutex);
+            retry_all = std::exchange(retry_unreadable, false);
+        }
         GUID hid_guid;
         HidD_GetHidGuid(&hid_guid);
         HDEVINFO set = SetupDiGetClassDevsW(&hid_guid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
@@ -415,6 +427,8 @@ struct Devices::Impl
                 }
                 hdrlog::Write("LampArray: %ls stopped answering; opening it again", it->second.info.name.c_str());
             }
+            if (auto it = unreadable.find(id); it != unreadable.end() && !retry_all && now < it->second)
+                continue;
             // Feature reports need no read/write access (Windows owns keyboard/mouse collections)
             HANDLE h = CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
             if (h == INVALID_HANDLE_VALUE)
@@ -450,10 +464,14 @@ struct Devices::Impl
                 d.info.name = fallback;
             }
             if (!Describe(d)) {
-                hdrlog::Write("LampArray: %ls (%04x:%04x) has a LampArray collection Lightswitch couldn't read", d.info.name.c_str(),
-                              attr.VendorID, attr.ProductID);
+                if (!unreadable.count(id))
+                    hdrlog::Write("LampArray: %ls (%04x:%04x) has a LampArray collection Lightswitch couldn't read; tried "
+                                  "again every ten minutes and when a device arrives", d.info.name.c_str(), attr.VendorID,
+                                  attr.ProductID);
+                unreadable[id] = now + std::chrono::minutes(10);
                 continue; // ~Dev closes the handle
             }
+            unreadable.erase(id);
             /* Every kind is found here (a motherboard's ITE controller reports itself as a one-lamp
              * "chassis"); one that another driver reaches as well is then left to that driver
              * (SetClaimed), since driving one controller two ways leaves its headers dark. */
@@ -761,6 +779,7 @@ void Devices::Rescan()
     {
         std::lock_guard lock(impl->mutex);
         impl->rescan = true;
+        impl->retry_unreadable = true;
     }
     impl->cond.notify_all();
 }
