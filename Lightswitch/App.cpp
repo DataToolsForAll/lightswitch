@@ -100,6 +100,7 @@ private:
     // ... or no display is on: the monitors switched off with their own buttons, or Windows
     // drives none but virtual ones (the brightness service judges it, see brightness::Presence)
     bool monitors_off = false;
+    bool watching = false; ///< the brightness service is asked whether any display is on
     // ... or the session is ending: Windows asks whether it may, and the lights go out already
     bool session_ending = false;
     HPOWERNOTIFY display_state_notify = nullptr;
@@ -161,8 +162,9 @@ Controller::Controller(HWND window_)
     monitor_list = brightness::MonitorList();
     brightness = std::make_unique<brightness::Service>(window, kMsgBrightness, true);
     brightness->SetBacklightInHdr(settings::GetBacklightInHdr());
-    lighting = std::make_unique<lighting::Engine>(window, kMsgLighting);
     AwayChanged(); // (starts asking the monitors whether they are on, if the setting is on)
+    // Dark from the start when Windows' list of displays already says nobody can see the lights
+    lighting = std::make_unique<lighting::Engine>(window, kMsgLighting, true, settings::GetAutoDark() && monitors_off);
     BuildFlyout();
     hotkeys::RegisterAll(window);
     // A rule that came into force while the program wasn't running
@@ -206,10 +208,20 @@ void Controller::AwayChanged()
         hdrlog::Write("Lights out for no display on: ended, as %s; the monitors are asked again afterwards",
                       auto_dark ? "the session is locked or ending, the PC sleeps or Windows has the displays off" : "the setting is off");
     }
+    /* As the asking starts (at the start, after an unlock or a wake, or with the setting switched
+     * on), Windows' list of displays may already say that none is on (only virtual ones): then
+     * the lights stay dark from the outset, rather than lighting up until the looks agree, and
+     * come on at the first look that finds a display on. */
+    bool watch = auto_dark && !away;
+    std::wstring why;
+    if (watch && !watching && !monitors_off && brightness::NoDisplayOn(why)) {
+        monitors_off = true;
+        hdrlog::Write("Lights out: no display is on (%ls)", why.c_str());
+    }
+    watching = watch;
     if (brightness)
-        brightness->SetWatch(!auto_dark || away ? brightness::Watch::Off
-                                 : monitors_off ? brightness::Watch::Quick
-                                                : brightness::Watch::Normal);
+        brightness->SetWatch(!watch ? brightness::Watch::Off : monitors_off ? brightness::Watch::Quick : brightness::Watch::Normal,
+                             monitors_off);
     if (lighting)
         lighting->SetAway(auto_dark && (away || monitors_off));
 }

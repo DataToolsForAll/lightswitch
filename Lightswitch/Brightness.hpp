@@ -123,9 +123,10 @@ public:
     /// Whether an external monitor's backlight is written while HDR is on (off: its slider is
     /// left out then, as most monitors ignore it in HDR)
     void SetBacklightInHdr(bool on);
-    /// Start, change or stop asking the monitors whether they are on. Each change starts the
-    /// judgement afresh: until it has been made again, every display counts as on.
-    void SetWatch(Watch watch);
+    /// Start, change or stop asking the monitors whether they are on. Starting or stopping
+    /// starts the judgement afresh: until it has been made again, every display counts as on,
+    /// or, with `none_on` (NoDisplayOn said so), none does, until a look finds one on.
+    void SetWatch(Watch watch, bool none_on = false);
     /// Whether any display counts as on (with Watch::Off, always "some display is on")
     Presence GetPresence() const;
 
@@ -154,6 +155,7 @@ private:
     bool backlight_in_hdr = false;
     Watch watch = Watch::Off;
     unsigned watch_epoch = 0; ///< counts the SetWatch changes; a judgement made before one is dropped
+    bool start_none_on = false; ///< the watch started with no display on (SetWatch)
     Presence presence;
 
     std::thread thread;
@@ -165,6 +167,12 @@ private:
 /// The monitors Windows lists now (their device paths), read without asking any of them
 /// anything: a USB change that leaves it the same needs no new detection
 std::wstring MonitorList();
+
+/// Whether Windows' list of displays alone says no display is on: every display it lists is
+/// virtual or has no monitor behind it (a list with none, or one it could not give in full, says
+/// nothing). Read without asking any monitor anything, so it can be known before the first
+/// look; `why` names the displays, as the looks' judgement does.
+bool NoDisplayOn(std::wstring& why);
 
 } // namespace brightness
 

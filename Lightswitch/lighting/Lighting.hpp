@@ -210,7 +210,9 @@ class Engine
 {
 public:
     /// With drive_outputs = false nothing is sent to devices and no setting is stored (diagnostics)
-    Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs = true);
+    /// `away`: nobody is looking from the start (see SetAway), so nothing lights up before the
+    /// first SetAway(false)
+    Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs = true, bool away = false);
     ~Engine();
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;

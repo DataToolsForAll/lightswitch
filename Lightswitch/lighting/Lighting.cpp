@@ -3437,9 +3437,14 @@ struct Engine::Impl
 
 //---------------------------------------------------------------------------
 
-Engine::Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs)
+Engine::Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs, bool away)
     : impl(std::make_unique<Impl>(notify_wnd, notify_msg, drive_outputs))
 {
+    // (set before the threads start, so no frame goes out lit first)
+    if (away) {
+        impl->away = true;
+        hdrlog::Write("Lighting: nobody is looking from the start (no display on): dark for now");
+    }
     impl->thread = std::thread([this]() { impl->Run(); });
     impl->orgb_thread = std::thread([this]() { impl->RunOpenRGB(); });
 }

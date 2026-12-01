@@ -1289,11 +1289,12 @@ struct Service::Worker
         }
     }
 
-    /// The judgement starts afresh (the watch was switched): every display counts as on again
-    void ForgetPresence()
+    /// The judgement starts afresh (the watch was switched): every display counts as on again,
+    /// or, with `dark`, none does (Windows' list said so: see NoDisplayOn) until a look finds one
+    void ForgetPresence(bool dark)
     {
         dark_rounds = 0;
-        none_on = false;
+        none_on = dark;
         why.clear();
     }
 
@@ -1388,7 +1389,7 @@ void Service::SetBacklightInHdr(bool on)
     cond.notify_all();
 }
 
-void Service::SetWatch(Watch new_watch)
+void Service::SetWatch(Watch new_watch, bool none_on)
 {
     {
         std::lock_guard lock(mutex);
@@ -1397,7 +1398,9 @@ void Service::SetWatch(Watch new_watch)
         // Normal and Quick only differ in how often; starting or stopping starts afresh
         if (watch == Watch::Off || new_watch == Watch::Off) {
             watch_epoch++;
+            start_none_on = new_watch != Watch::Off && none_on;
             presence = {};
+            presence.none_on = start_none_on;
         }
         watch = new_watch;
     }
@@ -1529,12 +1532,13 @@ void Service::ThreadFunc()
         worker->backlight_in_hdr = backlight_in_hdr;
         bool watch_restarted = watch_epoch != seen_epoch;
         bool watch_changed = watch != seen_watch;
+        bool restart_none_on = start_none_on;
         seen_epoch = watch_epoch;
         seen_watch = watch;
         lock.unlock();
 
         if (watch_restarted)
-            worker->ForgetPresence();
+            worker->ForgetPresence(restart_none_on);
         if (watch_changed) {
             if (seen_watch == Watch::Off)
                 hdrlog::Write("Brightness: no longer watching whether any display is on");
@@ -1629,6 +1633,26 @@ void Service::ThreadFunc()
     }
 
     worker.reset();
+}
+
+bool NoDisplayOn(std::wstring& why)
+{
+    bool complete = false;
+    auto screens = hdrctl::ListScreens(&complete);
+    if (!complete || screens.empty())
+        return false;
+    why.clear();
+    for (const auto& screen : screens) {
+        std::wstring part;
+        if (screen.virtual_display)
+            part = screen.name + L" is virtual";
+        else if (screen.monitor_device_path.empty())
+            part = screen.name + L" is listed with no monitor behind it";
+        else
+            return false;
+        why += (why.empty() ? L"" : L", ") + part;
+    }
+    return true;
 }
 
 std::wstring MonitorList()
