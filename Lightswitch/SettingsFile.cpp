@@ -17,13 +17,15 @@
 // name=type:data, the type one of
 //   dword   8 hex digits, the number
 //   sz      the text
+//   multi   a list of texts (REG_MULTI_SZ), each written as sz text, with %00 between two;
+//           nothing after the colon is an empty list
 //   binary  2 hex digits a byte
 // Names, key parts and sz text are UTF-8 in which every byte outside "!" to "~", and each of
 // % = [ ] \, is written %XX: a line then has no spaces, and no character inside a field can be
 // taken for the end of one. Empty lines are allowed; nothing else is.
 //
 // Importing reads a file someone else may have made, so it is checked whole before anything is
-// written: sizes and counts are capped, only the three value types above are taken, and a key
+// written: sizes and counts are capped, only the four value types above are taken, and a key
 // part may only be letters, digits, space, "-", "_" and "." (not "." or ".." alone), so nothing
 // can land outside the settings key.
 
@@ -87,7 +89,9 @@ struct Value
 {
     std::wstring name;
     DWORD type = 0;
-    std::vector<BYTE> data; ///< REG_SZ: the UTF-16 text without its terminator
+    /// REG_SZ: the UTF-16 text without its terminator; REG_MULTI_SZ: the texts with one L'\0'
+    /// between two and none after the last (none at all for an empty list)
+    std::vector<BYTE> data;
 };
 
 struct Key
@@ -280,6 +284,23 @@ bool Exportable(Value& v)
         v.data.assign(reinterpret_cast<const BYTE*>(text.data()), reinterpret_cast<const BYTE*>(text.data() + text.size()));
         return v.data.size() + sizeof(wchar_t) <= kMaxDataBytes;
     }
+    case REG_MULTI_SZ: {
+        // The strings as the program reads them: up to the first empty one or the end
+        std::wstring all = TextOf(v), list;
+        for (size_t start = 0; start < all.size();) {
+            size_t end = std::min(all.find(L'\0', start), all.size());
+            if (end == start)
+                break;
+            if (!list.empty())
+                list += L'\0';
+            list.append(all, start, end - start);
+            start = end + 1;
+        }
+        if (!ToUtf8(list))
+            return false;
+        v.data.assign(reinterpret_cast<const BYTE*>(list.data()), reinterpret_cast<const BYTE*>(list.data() + list.size()));
+        return v.data.size() + 2 * sizeof(wchar_t) <= kMaxDataBytes;
+    }
     case REG_BINARY:
         return v.data.size() <= kMaxDataBytes;
     default:
@@ -382,6 +403,9 @@ std::string Text(const Contents& contents)
                 t += std::string("dword:") + number;
             } else if (v.type == REG_SZ) {
                 t += "sz:" + Escape(ToUtf8(TextOf(v)).value_or(""));
+            } else if (v.type == REG_MULTI_SZ) {
+                // The L'\0' between two texts comes out as %00
+                t += "multi:" + Escape(ToUtf8(TextOf(v)).value_or(""));
             } else {
                 t += "binary:";
                 for (BYTE b : v.data) {
@@ -534,6 +558,16 @@ std::optional<Value> ParseValueLine(std::string_view line)
         if (!text || (text->size() + 1) * sizeof(wchar_t) > kMaxDataBytes)
             return std::nullopt;
         v.data.assign(reinterpret_cast<const BYTE*>(text->data()), reinterpret_cast<const BYTE*>(text->data() + text->size()));
+    } else if (type == "multi") {
+        v.type = REG_MULTI_SZ;
+        std::optional<std::string> bytes = Unescape(data);
+        std::optional<std::wstring> list = bytes ? FromUtf8(*bytes) : std::nullopt;
+        // No empty text in the list: in the registry an empty one ends it
+        if (!list || (!list->empty() && (list->front() == L'\0' || list->back() == L'\0'))
+            || list->find(std::wstring_view(L"\0\0", 2)) != std::wstring::npos
+            || (list->size() + 2) * sizeof(wchar_t) > kMaxDataBytes)
+            return std::nullopt;
+        v.data.assign(reinterpret_cast<const BYTE*>(list->data()), reinterpret_cast<const BYTE*>(list->data() + list->size()));
     } else if (type == "binary") {
         v.type = REG_BINARY;
         if (!hex_bytes(data))
@@ -672,6 +706,12 @@ bool Store(const Contents& contents)
             std::vector<BYTE> bytes = v.data;
             if (v.type == REG_SZ)
                 bytes.insert(bytes.end(), sizeof(wchar_t), 0); // the terminator
+            if (v.type == REG_MULTI_SZ) {
+                // The last text's end and the list's end; an empty list is the list's end alone
+                if (!bytes.empty())
+                    bytes.insert(bytes.end(), sizeof(wchar_t), 0);
+                bytes.insert(bytes.end(), sizeof(wchar_t), 0);
+            }
             if (RegSetValueExW(k, v.name.c_str(), 0, v.type, bytes.data(), DWORD(bytes.size())) != ERROR_SUCCESS)
                 ok = false;
         }
@@ -729,9 +769,15 @@ void Export(HWND owner)
         return;
     }
     std::wstring name = file + ofn.nFileOffset;
+    // Only values Lightswitch never writes itself can be left out (another type, or past a cap)
+    std::wstring left_out;
+    if (walk.left_out)
+        left_out = L"\n\n" + std::to_wstring(walk.left_out)
+            + (walk.left_out == 1 ? L" stored item that Lightswitch did not write itself was left out."
+                                  : L" stored items that Lightswitch did not write itself were left out.");
     Tell(owner,
          L"Your settings are saved in “" + name
-             + L"”.\n\nTo get them back after a reinstall or on another PC, choose Import settings… and pick this file.",
+             + L"”.\n\nTo get them back after a reinstall or on another PC, choose Import settings… and pick this file." + left_out,
          kExportTitle, MB_OK | MB_ICONINFORMATION);
 }
 
