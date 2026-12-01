@@ -319,12 +319,17 @@ std::vector<Screen> ListScreens(bool* complete)
         const wchar_t* edid_name = target.monitorFriendlyDeviceName;
         size_t edid_length = wcsnlen(edid_name, std::size(target.monitorFriendlyDeviceName));
         if (target.flags.friendlyNameFromEdid && edid_length > 0) {
-            // The EDID is the monitor's word: shown on one line, so control characters become spaces
+            // The EDID is the monitor's word: shown on one line, so control characters become
+            // spaces, and the spaces around it (an EDID often pads its name, or ends it with a
+            // line end) go, so that nothing placed after the name stands apart from it
             screen.name.assign(edid_name, edid_length);
             std::replace_if(screen.name.begin(), screen.name.end(), [](wchar_t c) { return c < L' ' || c == 0x7F; }, L' ');
-        } else {
-            screen.name = FallbackName(screen.internal, screen.gdi_device_name);
+            size_t first = screen.name.find_first_not_of(L' ');
+            screen.name = first == std::wstring::npos ? std::wstring()
+                                                      : screen.name.substr(first, screen.name.find_last_not_of(L' ') - first + 1);
         }
+        if (screen.name.empty())
+            screen.name = FallbackName(screen.internal, screen.gdi_device_name);
         screens.push_back(std::move(screen));
     }
     if (complete)
