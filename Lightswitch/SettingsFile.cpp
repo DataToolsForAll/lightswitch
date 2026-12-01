@@ -3,7 +3,7 @@
 //
 // The settings file: UTF-8 text, one item a line (written with CRLF; LF alone is read too).
 //
-//   Lightswitch settings file, format 1
+//   Lightswitch settings file, format 2
 //   []
 //   GuideShown=dword:00000001
 //   [Lighting]
@@ -21,11 +21,13 @@
 //           nothing after the colon is an empty list
 //   binary  2 hex digits a byte
 // Names, key parts and sz text are UTF-8 in which every byte outside "!" to "~", and each of
-// % = [ ] \, is written %XX: a line then has no spaces, and no character inside a field can be
-// taken for the end of one. Empty lines are allowed; nothing else is.
+// % = [ ] \, is written %XX: a key or value line then has no spaces, and no character inside a
+// field can be taken for the end of one. Empty lines are allowed; nothing else is.
 //
 // The last line counts what came before it, so a file cut short is known for one:
 //   End of the settings: 7 keys, 76 values
+// ("1 key", "1 value" when there is one). Format 1, written before 0.9.0, may lack that line
+// and is read without it.
 //
 // Importing reads a file someone else may have made, so it is checked whole before anything is
 // written: sizes and counts are capped, only the four value types above are taken, and a key
@@ -56,7 +58,8 @@ namespace settings_file {
 namespace {
 
 constexpr char kHeader[] = "Lightswitch settings file, format ";
-constexpr int kFormat = 1;
+constexpr int kFormat = 2;
+constexpr int kFirstFormatWithEnd = 2; ///< the end line is required from this format on
 
 // What a file may hold: far more than this program stores (4096 device and 4096 zone switches
 // at most, a handful of keys), far less than could tie it up
@@ -426,7 +429,8 @@ std::string Text(const Contents& contents)
             t += "\r\n";
         }
     }
-    t += kEnd + std::to_string(contents.keys.size()) + " keys, " + std::to_string(contents.values) + " values\r\n";
+    t += kEnd + std::to_string(contents.keys.size()) + (contents.keys.size() == 1 ? " key, " : " keys, ")
+        + std::to_string(contents.values) + (contents.values == 1 ? " value\r\n" : " values\r\n");
     return t;
 }
 
@@ -474,8 +478,8 @@ std::wstring BadLine(size_t line)
     return L"Line " + std::to_wstring(line) + L" of that file is not as Lightswitch writes it.";
 }
 
-/// The first line: the program's name and a format this version reads
-bool CheckHeader(std::string_view line, std::wstring& problem)
+/// The first line: the program's name and a format this version reads, which goes to `format`
+bool CheckHeader(std::string_view line, int& format, std::wstring& problem)
 {
     std::string_view header = kHeader;
     std::string_view version = line.substr(std::min(line.size(), header.size()));
@@ -499,6 +503,7 @@ bool CheckHeader(std::string_view line, std::wstring& problem)
         problem = kNotOurs;
         return false;
     }
+    format = number;
     return true;
 }
 
@@ -594,7 +599,8 @@ struct Counts
     size_t keys = 0, values = 0;
 };
 
-/// "End of the settings: 7 keys, 76 values", or nothing when it isn't one
+/// "End of the settings: 7 keys, 76 values" ("1 key", "1 value"; earlier builds wrote "1 keys"
+/// too), or nothing when it isn't one
 std::optional<Counts> ParseEndLine(std::string_view line)
 {
     auto number = [&line](size_t& n) {
@@ -612,7 +618,8 @@ std::optional<Counts> ParseEndLine(std::string_view line)
         return true;
     };
     Counts c;
-    if (!word(kEnd) || !number(c.keys) || !word(" keys, ") || !number(c.values) || !word(" values") || !line.empty())
+    if (!word(kEnd) || !number(c.keys) || !(word(" keys, ") || word(" key, ")) || !number(c.values)
+        || !(word(" values") || word(" value")) || !line.empty())
         return std::nullopt;
     return c;
 }
@@ -642,6 +649,7 @@ std::optional<Contents> Parse(std::string_view text, std::wstring& problem)
     Contents contents;
     std::set<std::wstring, NoCase> names; // of the values of the key read now
     std::optional<Counts> counted; // by the end line
+    int format = 0;
     size_t number = 0;
     while (!text.empty()) {
         size_t end = text.find('\n');
@@ -651,7 +659,7 @@ std::optional<Contents> Parse(std::string_view text, std::wstring& problem)
             line.remove_suffix(1);
         number++;
         if (number == 1) {
-            if (!CheckHeader(line, problem))
+            if (!CheckHeader(line, format, problem))
                 return std::nullopt;
             continue;
         }
@@ -713,14 +721,15 @@ std::optional<Contents> Parse(std::string_view text, std::wstring& problem)
         problem = kNotOurs;
         return std::nullopt;
     }
-    if (!counted) {
+    if (!counted && format >= kFirstFormatWithEnd) {
         problem = kNoEnd;
         return std::nullopt;
     }
-    if (counted->keys != contents.keys.size() || counted->values != contents.values) {
-        problem = L"That file is not whole, or was changed: its last line counts " + std::to_wstring(counted->keys) + L" keys and "
-            + std::to_wstring(counted->values) + L" values, but it holds " + std::to_wstring(contents.keys.size()) + L" keys and "
-            + std::to_wstring(contents.values) + L" values.";
+    if (counted && (counted->keys != contents.keys.size() || counted->values != contents.values)) {
+        auto count = [](size_t n, const wchar_t* one, const wchar_t* more) { return std::to_wstring(n) + (n == 1 ? one : more); };
+        problem = L"That file is not whole, or was changed: its last line counts " + count(counted->keys, L" key", L" keys")
+            + L" and " + count(counted->values, L" value", L" values") + L", but it holds "
+            + count(contents.keys.size(), L" key", L" keys") + L" and " + count(contents.values, L" value", L" values") + L".";
         return std::nullopt;
     }
     return contents;
