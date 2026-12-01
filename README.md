@@ -221,17 +221,19 @@ LibreHardwareMonitor or Open Hardware Monitor, when one of them is running.
 
 ### If the screen freezes or is not found
 
-If the screen's picture freezes, or the screen is not found, press **Reconnect**: it restarts
-the screen's USB connection, like unplugging its cable and plugging it in again. Windows asks
-for administrator rights for that.
+If the screen's picture freezes, or the screen is not found, press **Reconnect** on the Screen
+tab (or **Reconnect the screen** in Lighting setup): it restarts the screen's USB connection,
+like unplugging its cable and plugging it in again. Windows asks for administrator rights for
+that. When the whole screen is gone from USB, Reconnect is greyed out and the line under the
+screen's name says what to do instead; see below.
 
 When the screen drops off USB by itself, the sensor helper resets the USB port the screen sits
-on, without asking, while **Memory temperatures and CPU fan** is on: the port goes down and
-comes back, as if the cable were replugged. It tries 15 seconds after the drop (a minute when
-only the LCD dropped off the screen's own hub), then after 1, 5 and 15 minutes and every hour,
-at most 27 times in a day; the log and the Screen tab say what it did. It leaves the screen
-alone while it is disabled in Device Manager, and while anything else, such as a firmware
-updater, is on its port.
+on, without asking, while **Memory temperatures and CPU fan** is on (installed copy only, see
+[Administrator rights](#administrator-rights)): the port goes down and comes back, as if the
+cable were replugged. It tries 15 seconds after the drop (a minute when only the LCD dropped off
+the screen's own hub), then after 1, 5 and 15 minutes and every hour, at most 27 times in a day;
+the log and the Screen tab say what it did. It leaves the screen alone while it is disabled in
+Device Manager, and while anything else, such as a firmware updater, is on its port.
 
 If that does not bring the screen back, or the setting is off, switch the PC's power supply off
 for a minute, or unplug the screen's USB cable and plug it in again. Restarting Windows does not
