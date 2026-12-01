@@ -71,7 +71,7 @@ laptop screens and with monitors that have DDC/CI turned on, and lighting with t
   `lsw hdr toggle`, `lsw hdr status [-m short|long|exitcode]` (`hdr` may be left out). It is in
   the installation folder (`C:\Program Files\Lightswitch\lsw.exe`, not on the PATH) and in the
   portable zip. `on` and `off` exit with 1 when a display that can do HDR did not end up in the
-  requested state.
+  requested state. A switch that did not take says why in one line on stderr.
 
 ## Download and install
 

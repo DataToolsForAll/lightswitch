@@ -60,15 +60,28 @@ struct Screen
 /// The state of the PC: the greatest state of any active display
 State SystemState();
 
+/// What a switch did on one display, for a log or a message
+struct SwitchStep
+{
+    std::wstring name;                 ///< as ListScreens names it
+    State before = State::Unavailable;
+    State after = State::Unavailable;  ///< as the display reports it afterwards
+    bool sent = false;                 ///< a request went to Windows (the display was not there already)
+    long error = 0;                    ///< Windows' answer when it refused the request (0 when it took it)
+    /// Windows 11 24H2 and later: the answer to the older "advanced colour" request, tried after
+    /// the HDR request was refused (0 when it was not tried or was taken)
+    long colour_error = 0;
+};
+
 /**
  * Turns HDR on or off on every display that has it, leaving the ones already in that state
  * alone. Returns the resulting state of the PC as the displays now report it, or nothing when
- * not one display could be switched.
+ * not one display could be switched. `steps` (if given) gets a line for each active display.
  */
-std::optional<State> SwitchAll(bool on);
+std::optional<State> SwitchAll(bool on, std::vector<SwitchStep>* steps = nullptr);
 
 /// Off when anything is on, otherwise on; Unavailable (without trying) when no display has HDR
-std::optional<State> Flip();
+std::optional<State> Flip(std::vector<SwitchStep>* steps = nullptr);
 
 /// The active displays, with names and states, in DisplayConfig's order. `complete` (if given)
 /// is false when Windows could not be asked, or did not name every display it listed: then an

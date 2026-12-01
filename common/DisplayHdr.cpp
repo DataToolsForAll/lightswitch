@@ -132,33 +132,41 @@ State ReadState(const Route& route)
     return StateFromAdvancedColour(route);
 }
 
-bool SendSwitch(const Route& route, bool on)
+/// Sends the switch; true when Windows took it. `step` gets Windows' answers when it refused.
+bool SendSwitch(const Route& route, bool on, SwitchStep& step)
 {
     if (HasHdrRequests()) {
         Request<DISPLAYCONFIG_SET_HDR_STATE> hdr(DISPLAYCONFIG_DEVICE_INFO_SET_HDR_STATE, route.adapter, route.target);
         hdr.enableHdr = on ? 1u : 0u;
-        if (hdr.Send())
+        step.error = DisplayConfigSetDeviceInfo(&hdr.header);
+        if (step.error == ERROR_SUCCESS)
             return true;
     }
     Request<DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE> colour(DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE, route.adapter,
                                                            route.target);
     colour.enableAdvancedColor = on ? 1u : 0u;
-    return colour.Send();
+    LONG answer = DisplayConfigSetDeviceInfo(&colour.header);
+    if (HasHdrRequests())
+        step.colour_error = answer;
+    else
+        step.error = answer;
+    return answer == ERROR_SUCCESS;
 }
 
 /// One display towards the wanted state. Nothing when it has no HDR or refused the request.
-std::optional<State> Drive(const Route& route, bool on)
+std::optional<State> Drive(const Route& route, bool on, SwitchStep& step)
 {
-    State before = ReadState(route);
+    State before = step.before = step.after = ReadState(route);
     if (before == State::Unavailable)
         return std::nullopt;
     // Every switch blanks the screen for a moment: a display already there is not touched
     if ((before == State::On) == on)
         return before;
-    if (!SendSwitch(route, on))
+    step.sent = true;
+    if (!SendSwitch(route, on, step))
         return std::nullopt;
     // Accepted is not the same as done: what counts is what the display reports afterwards
-    return ReadState(route);
+    return step.after = ReadState(route);
 }
 
 /**
@@ -245,23 +253,31 @@ State SystemState()
     return greatest;
 }
 
-std::optional<State> SwitchAll(bool on)
+std::optional<State> SwitchAll(bool on, std::vector<SwitchStep>* steps)
 {
+    // The names first, only when they are wanted: they take a few more requests per display
+    std::vector<Screen> named = steps ? ListScreens() : std::vector<Screen>();
     std::optional<State> greatest;
     for (const Route& route : ActiveRoutes()) {
-        if (std::optional<State> now = Drive(route, on))
+        SwitchStep step;
+        if (std::optional<State> now = Drive(route, on, step))
             greatest = std::max(greatest.value_or(State::Unavailable), *now);
+        if (steps) {
+            auto screen = std::find_if(named.begin(), named.end(), [&](const Screen& s) { return s.id == route.Ref(); });
+            step.name = screen != named.end() ? screen->name : L"Display";
+            steps->push_back(std::move(step));
+        }
     }
     if (greatest)
         ReapplyCalibration();
     return greatest;
 }
 
-std::optional<State> Flip()
+std::optional<State> Flip(std::vector<SwitchStep>* steps)
 {
     switch (SystemState()) {
-    case State::On: return SwitchAll(false);
-    case State::Off: return SwitchAll(true);
+    case State::On: return SwitchAll(false, steps);
+    case State::Off: return SwitchAll(true, steps);
     case State::Unavailable: break;
     }
     return State::Unavailable;
