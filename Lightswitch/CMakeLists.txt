@@ -48,6 +48,10 @@ add_executable(Lightswitch
                lighting/Lighting.cpp
                lighting/Environment.hpp
                lighting/Environment.cpp
+               lighting/VendorPrograms.hpp
+               lighting/VendorPrograms.cpp
+               lighting/ClosePrograms.hpp
+               lighting/ClosePrograms.cpp
                lighting/RazerDock.hpp
                lighting/RazerDock.cpp
                lighting/LampArray.hpp

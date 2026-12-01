@@ -932,6 +932,12 @@ struct Engine::Impl
      * prompt, which the window that asked must not wait for. One at a time. */
     std::thread reconnect_thread;
     std::atomic<bool> reconnecting { false };
+    /* "Close them" runs on a thread of its own too (Windows' prompt, the waits). One at a time;
+     * what it did is shown for a few minutes (close_result and close_result_at: mutex). */
+    std::thread close_thread;
+    std::atomic<bool> closing { false };
+    std::wstring close_result;
+    uint64_t close_result_at = 0;
     uint64_t lcd_dropped_since = 0;        // the Universal Screen's LCD is off USB while its ring is on (lighting thread)
     bool lcd_dropped_said = false;         // ... for half a minute: logged, and the screen's status says so
     std::string screen_missing_said;       // the whole screen is off USB: what was logged about it (lighting thread)
@@ -3230,6 +3236,15 @@ struct Engine::Impl
             c.app = app.name;
             c.holds = app.holds;
             c.advice = app.advice;
+            c.running = app.has_window ? L"is running" : L"runs as background services (no window to quit)";
+            c.closable = app.closable;
+            if (app.closable) {
+                bool several = app.names.size() > 1;
+                c.advice = several ? L"Close them here: they start again when Windows restarts."
+                                   : L"Close it here: it starts again when Windows restarts.";
+            } else if (!app.has_window) {
+                c.advice = L"Open " + app.name + L" and turn its control of those devices off, then press Rescan.";
+            }
             for (auto& d : st.devices) {
                 std::wstring text = Lower(d.name + L" " + Widen(vendor_of.count(d.key) ? vendor_of.at(d.key) : std::string()));
                 bool match = app.everything;
@@ -3244,11 +3259,30 @@ struct Engine::Impl
                         d.vendor_app = app.name;
                 }
             }
-            // Synapse is expected next to Lightswitch's own Razer driver: only said when something is wrong
-            bool quiet = app.name == L"Razer Synapse" && razer_via_openrgb && !razer_lock_was_stuck;
-            if (c.relevant && !quiet)
+            /* Synapse is expected next to Lightswitch's own Razer driver, and is the way in through
+             * its Chroma SDK: only said when the devices' lock is stuck */
+            bool synapse = app.name == L"Razer Synapse";
+            if (synapse && !razer_via_openrgb)
+                c.advice = L"The Razer devices' lock has been held for 10 s or more: quit Synapse and start it again, or tick "
+                           L"“Drive Razer devices directly” in Lighting setup.";
+            bool quiet = synapse && !razer_lock_was_stuck;
+            if (c.relevant && !quiet) {
+                st.can_close |= c.closable;
                 st.conflicts.push_back(std::move(c));
+            }
         }
+        st.closing = closing;
+        if (close_result_at && GetTickCount64() - close_result_at < 180000)
+            st.close_result = close_result;
+        for (const auto& d : st.devices) {
+            st.razer_present |= d.backend == Backend::Razer || d.backend == Backend::RazerSdk;
+            st.lianli_present |= d.backend == Backend::LianLi;
+            for (const auto& z : d.zones)
+                st.resizable_zones |= z.resizable;
+        }
+        st.razer_present |= !razer_usb.empty();
+        st.lianli_present |= lianli_presence.dongle || lianli_presence.ring || lianli_presence.lcd || !lianli_seen.empty()
+            || st.screen_known;
         // Hardware only OpenRGB reaches, and no OpenRGB
         st.openrgb_hint_text = openrgb_hint;
         st.openrgb_hint = !openrgb_hint.empty() && !st.openrgb_installed && !st.openrgb_service && !st.openrgb_connected;
@@ -3480,6 +3514,7 @@ Engine::~Engine()
     join(impl->orgb_thread, "OpenRGB");
     // (one still at Windows' consent prompt is left behind too: the prompt can't be called off)
     join(impl->reconnect_thread, "screen reconnect");
+    join(impl->close_thread, "close programs");
     if (left_behind)
         (void)impl.release();
 }
@@ -4251,6 +4286,49 @@ void Engine::RescanDevices()
         impl->rescan_why = "Rescan";
     }
     impl->cond.notify_all();
+}
+
+bool Engine::ClosePrograms(close_programs::Plan plan)
+{
+    if (plan.items.empty() || impl->closing.exchange(true))
+        return false;
+    // (the one before has ended: closing was false)
+    if (impl->close_thread.joinable())
+        impl->close_thread.join();
+    {
+        std::lock_guard lock(impl->mutex);
+        impl->close_result.clear();
+        impl->close_result_at = 0;
+        impl->dirty = true;
+    }
+    impl->cond.notify_all();
+    hdrlog::Write("Close: closing %ls (%zu windows and services)", plan.Programs().c_str(), plan.items.size());
+    Impl* p = impl.get();
+    impl->close_thread = std::thread([p, plan = std::move(plan)]() {
+        SetThreadDescription(GetCurrentThread(), L"Lightswitch close programs");
+        auto wait = [p](unsigned ms) {
+            std::unique_lock lock(p->mutex);
+            return !p->cond.wait_for(lock, std::chrono::milliseconds(ms), [p] { return p->quit; });
+        };
+        std::wstring result = close_programs::Run(plan, wait);
+        hdrlog::Write("Close: %ls", result.c_str());
+        {
+            std::lock_guard lock(p->mutex);
+            p->close_result = result;
+            p->close_result_at = GetTickCount64();
+            // Every device looked for again, now that they may be free (as Rescan does)
+            p->devices_changed = true;
+            p->dirty = true;
+            p->lianli_reconnect = true;
+            p->reconnect = true;
+            p->conflicts_wanted = true;
+            p->rescan_due = GetTickCount64() + 3000;
+            p->rescan_why = "programs closed";
+        }
+        p->closing = false;
+        p->cond.notify_all();
+    });
+    return true;
 }
 
 void Engine::Reconnect()

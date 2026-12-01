@@ -671,9 +671,20 @@ float LightingPanel::Layout(float new_width)
         AddNotice(y, status.master ? L"Starting OpenRGB, which reaches the motherboard, memory and more…"
                                    : L"OpenRGB is installed but not running. It reaches the motherboard, memory and more.",
                   false, status.master ? Action::None : Action::StartOpenRGB, L"Start OpenRGB");
-    // (the advice ends in "then press Rescan": the button is right there)
-    for (const auto& c : status.conflicts)
-        AddNotice(y, c.app + L" is running and may hold " + c.holds + L". " + c.advice, true, Action::Rescan, L"Rescan");
+    /* (the advice ends in "then press Rescan": the button is right there; for a program
+     * "Close them" closes, the button closes it) */
+    for (const auto& c : status.conflicts) {
+        std::wstring text = c.app + L" " + c.running + L" and may hold " + c.holds + L". " + c.advice;
+        if (!c.closable)
+            AddNotice(y, text, true, Action::Rescan, L"Rescan");
+        else
+            AddNotice(y, text, true, status.closing ? Action::None : Action::ClosePrograms,
+                      c.advice.rfind(L"Close it ", 0) == 0 ? L"Close it" : L"Close them");
+    }
+    if (status.closing)
+        AddNotice(y, L"Closing the other lighting programs…", false);
+    else if (!status.close_result.empty())
+        AddNotice(y, status.close_result, false);
     if (status.dynamic_lighting && lamp_devices > 0)
         AddNotice(y,
                   L"Windows Dynamic Lighting drives " + std::to_wstring(lamp_devices) + (lamp_devices == 1 ? L" device" : L" devices")
@@ -1405,6 +1416,8 @@ void LightingPanel::Activate(const Element& e)
             callbacks.install_openrgb();
         else if (e.action == Action::DynamicLightingSettings)
             lighting::Engine::OpenDynamicLightingSettings();
+        else if (e.action == Action::ClosePrograms && callbacks.close_programs)
+            callbacks.close_programs();
         Changed(false);
         break;
     case Kind::Link:

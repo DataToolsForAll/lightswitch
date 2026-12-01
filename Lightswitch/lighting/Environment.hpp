@@ -11,22 +11,36 @@
 #include <string>
 #include <vector>
 
+#include "VendorPrograms.hpp"
+
 namespace environment {
 
 /// A vendor lighting program found running
 struct VendorApp
 {
+    size_t program = 0;             ///< place in vendor_programs::Table()
     std::wstring name;              ///< "Corsair iCUE"
     std::wstring holds;             ///< "Corsair devices, memory and coolers"
-    std::wstring advice;            ///< what to do about it
+    std::wstring advice;            ///< what to do about it (empty for one "Close them" closes)
     std::vector<std::wstring> brands; ///< lower case words in device names it may hold
     bool board_suite = false;       ///< also holds motherboard, memory and header lighting
     bool everything = false;        ///< holds any RGB device it supports (SignalRGB)
-    std::wstring found_as;          ///< the process or service it was found by
+    bool closable = false;          ///< "Close them" closes it
+    /// Its windows and services that run (a program with no window in the user's session runs
+    /// only as background services: there is nothing to quit)
+    std::vector<vendor_programs::Found> found;
+    bool has_window = false;
+    std::vector<std::wstring> names; ///< the windows' file names and the services' names found, each once
+    std::wstring found_as;         ///< what it was found by, for the log ("LConnectService (service), ...")
 };
 
-/// The vendor lighting programs running now (by process and service name)
+/// The vendor lighting programs running now (by exact program file and service names)
 std::vector<VendorApp> FindVendorApps();
+
+/// The processes that run (file name, id, whether in the signed-in user's session)
+std::vector<vendor_programs::Process> RunningProcesses();
+/// The short names of the Windows services that run
+std::vector<std::wstring> RunningServices();
 
 enum class DynamicLighting
 {

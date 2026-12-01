@@ -17,86 +17,27 @@
 
 namespace environment {
 
-static std::wstring Lower(std::wstring s)
+std::vector<vendor_programs::Process> RunningProcesses()
 {
-    for (auto& c : s)
-        c = static_cast<wchar_t>(towlower(c));
-    return s;
-}
-
-namespace {
-struct Known
-{
-    const wchar_t* name;
-    const wchar_t* holds;
-    const wchar_t* advice;
-    std::vector<const wchar_t*> processes; ///< exe names, lower case; "*word" matches a part of the name
-    std::vector<const wchar_t*> services;  ///< service names, lower case
-    std::vector<const wchar_t*> brands;
-    bool board_suite;
-    bool everything;
-};
-} // namespace
-
-/* The programs, with the process and service names they are known to run under. A program
- * that isn't found under any of these simply isn't mentioned: this only ever helps. */
-static const std::vector<Known>& Table()
-{
-    static const std::vector<Known> table = {
-        { L"Corsair iCUE", L"Corsair devices, and Corsair memory and coolers",
-          L"Quit iCUE from its tray icon (or turn off its control of those devices), then press Rescan.",
-          { L"icue.exe", L"corsair.service.exe", L"icuedevicepluginhost.exe" }, { L"corsairservice", L"corsairllaservice" },
-          { L"corsair" }, false, false },
-        { L"ASUS Armoury Crate", L"ASUS motherboard, graphics card and memory lighting, and ROG devices",
-          L"Turn its lighting (Aura Sync) off, or quit Armoury Crate and its LightingService, then press Rescan.",
-          { L"armourycrate.exe", L"armourycrate.service.exe", L"lightingservice.exe", L"aurawallpaperservice.exe" },
-          { L"lightingservice", L"armourycrateservice" }, { L"asus", L"rog ", L"aura" }, true, false },
-        { L"MSI Center / Mystic Light", L"MSI motherboard, graphics card and memory lighting",
-          L"Remove or turn off Mystic Light in MSI Center (or quit it), then press Rescan.",
-          { L"msi center.exe", L"msi.centralserver.exe", L"mysticlight.exe", L"mysticlight2.exe", L"ledkeeper2.exe" },
-          { L"mystic_light_service", L"msi_central_service", L"msi_center_service" }, { L"msi", L"mystic" }, true, false },
-        { L"GIGABYTE Control Center / RGB Fusion", L"GIGABYTE and AORUS motherboard, graphics card and memory lighting",
-          L"Turn off RGB Fusion in GIGABYTE Control Center (or quit it), then press Rescan.",
-          { L"gcc.exe", L"gigabytecontrolcenter.exe", L"rgbfusion.exe", L"rgbfusion2.exe", L"aorusengine.exe" }, {},
-          { L"gigabyte", L"aorus" }, true, false },
-        { L"ASRock Polychrome RGB", L"ASRock motherboard lighting", L"Quit Polychrome RGB, then press Rescan.",
-          { L"*polychrome" }, {}, { L"asrock" }, true, false },
-        { L"Razer Synapse", L"Razer keyboards, mice, mats and headsets",
-          L"Lightswitch drives Razer devices itself and keeps Synapse's lighting out of the way. If one keeps going back "
-          L"to Synapse's effect, turn its lighting off in Synapse.",
-          { L"razer synapse 3.exe", L"razer synapse service.exe", L"razerappengine.exe", L"rzsynapse.exe", L"razer central.exe" },
-          { L"razer synapse service" }, { L"razer" }, false, false },
-        { L"Logitech G HUB", L"Logitech keyboards, mice and headsets",
-          L"Quit G HUB (or turn its lighting off for those devices), then press Rescan.",
-          { L"lghub.exe", L"lghub_agent.exe", L"lghub_system_tray.exe" }, { L"lghubupdaterservice" }, { L"logitech" }, false, false },
-        { L"SteelSeries GG", L"SteelSeries keyboards, mice and headsets",
-          L"Quit SteelSeries GG (or its Engine/Prism lighting), then press Rescan.",
-          { L"steelseriesgg.exe", L"steelseriesggclient.exe", L"steelseriesengine.exe", L"steelseriesprism.exe" }, {},
-          { L"steelseries" }, false, false },
-        { L"NZXT CAM", L"NZXT coolers, fans, hubs and cases", L"Quit NZXT CAM, then press Rescan.",
-          { L"nzxt cam.exe", L"nzxt.cam.exe" }, {}, { L"nzxt", L"kraken" }, false, false },
-        { L"Lian Li L-Connect", L"Lian Li fans, Strimers and the Universal Screen",
-          L"Quit L-Connect (it keeps the wireless dongle and the screen to itself), then press Rescan.",
-          { L"*l-connect", L"*lconnect" }, {}, { L"lian li", L"strimer", L"universal screen", L"uni fan" }, false, false },
-        { L"Alienware Command Center", L"Alienware monitor and PC lighting",
-          L"Turn its lighting (AlienFX) off for those devices, or quit it, then press Rescan.",
-          { L"awcc.exe", L"awcc.background.server.exe" }, { L"awccservice" }, { L"alienware", L"aw3", L"aw2" }, false, false },
-        { L"SignalRGB", L"any RGB device it supports", L"Quit SignalRGB, or remove the devices from it, then press Rescan.",
-          { L"signalrgb.exe", L"signalrgblauncher.exe" }, {}, {}, false, true },
-    };
-    return table;
-}
-
-std::vector<VendorApp> FindVendorApps()
-{
-    std::set<std::wstring> processes, services;
+    std::vector<vendor_programs::Process> processes;
+    DWORD own = 0;
+    ProcessIdToSessionId(GetCurrentProcessId(), &own);
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap != INVALID_HANDLE_VALUE) {
         PROCESSENTRY32W pe = { sizeof(pe) };
-        for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
-            processes.insert(Lower(pe.szExeFile));
+        for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+            DWORD session = ~0u;
+            bool mine = ProcessIdToSessionId(pe.th32ProcessID, &session) && session == own;
+            processes.push_back({ pe.szExeFile, pe.th32ProcessID, mine });
+        }
         CloseHandle(snap);
     }
+    return processes;
+}
+
+std::vector<std::wstring> RunningServices()
+{
+    std::vector<std::wstring> services;
     if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ENUMERATE_SERVICE)) {
         DWORD needed = 0, count = 0, resume = 0;
         EnumServicesStatusExW(scm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_ACTIVE, nullptr, 0, &needed, &count, &resume,
@@ -108,44 +49,39 @@ std::vector<VendorApp> FindVendorApps()
                                       &needed, &count, &resume, nullptr)) {
                 auto* list = reinterpret_cast<ENUM_SERVICE_STATUS_PROCESSW*>(buf.data());
                 for (DWORD i = 0; i < count; i++)
-                    services.insert(Lower(list[i].lpServiceName));
+                    services.push_back(list[i].lpServiceName);
             }
         }
         CloseServiceHandle(scm);
     }
+    return services;
+}
+
+std::vector<VendorApp> FindVendorApps()
+{
     std::vector<VendorApp> result;
-    for (const Known& k : Table()) {
-        std::wstring found;
-        for (const wchar_t* p : k.processes) {
-            if (p[0] == L'*') {
-                for (const auto& name : processes)
-                    if (name.find(p + 1) != std::wstring::npos) {
-                        found = name;
-                        break;
-                    }
-            } else if (processes.count(p)) {
-                found = p;
-            }
-            if (!found.empty())
-                break;
-        }
-        for (const wchar_t* s : k.services) {
-            if (!found.empty())
-                break;
-            if (services.count(s))
-                found = std::wstring(s) + L" (service)";
-        }
-        if (found.empty())
-            continue;
+    const auto& table = vendor_programs::Table();
+    for (auto& m : vendor_programs::Find(RunningProcesses(), RunningServices())) {
+        const auto& k = table[m.program];
         VendorApp a;
+        a.program = m.program;
         a.name = k.name;
         a.holds = k.holds;
-        a.advice = k.advice;
+        a.advice = k.advice ? k.advice : L"";
         for (const wchar_t* b : k.brands)
             a.brands.push_back(b);
         a.board_suite = k.board_suite;
         a.everything = k.everything;
-        a.found_as = found;
+        a.closable = k.closable;
+        a.has_window = m.HasWindow();
+        // Each name once (a program often runs as several processes of one file)
+        for (const auto& f : m.found)
+            if (std::find(a.names.begin(), a.names.end(), f.name) == a.names.end()) {
+                a.names.push_back(f.name);
+                a.found_as += (a.found_as.empty() ? L"" : L", ") + f.name
+                    + (f.kind == vendor_programs::Kind::Service ? L" (service)" : L"");
+            }
+        a.found = std::move(m.found);
         result.push_back(std::move(a));
     }
     return result;

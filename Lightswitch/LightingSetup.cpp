@@ -43,6 +43,7 @@ enum
     ID_LABEL_LEDS,
     ID_RAZER_OPENRGB,
     ID_SPLIT,
+    ID_CLOSE_PROGRAMS,
 };
 
 /* ---- Stats page options: a small window beside Lighting setup. Every change applies at once
@@ -896,6 +897,7 @@ struct Window
     std::vector<lighting::DeviceView> shown; ///< what the list was filled from
     UINT dpi = 96;
     int leds_label_w = 0; ///< "LEDs:" as wide as its text, so the gap after it is the row's gap
+    int razer_box_w = 0;  ///< the Razer option as wide as its box and text, so "Close them" can follow it
     int status_h = 0;     ///< the status lines' height as last laid out
     window_parts::Row field; ///< the zone row: it has a field
 
@@ -905,7 +907,7 @@ struct Window
     /* The rows of buttons, left to right (at 96 DPI). Buttons that belong together are `gap`
      * apart, groups twice that. The repair buttons and Close share the bottom row, so the window
      * is never narrower than that row (see MinClientWidth). */
-    static constexpr int kGap = 8, kGroupGap = 16, kMargin = 12, kCloseW = 110;
+    static constexpr int kGap = 8, kGroupGap = 16, kMargin = 12, kCloseW = 110, kCloseProgramsW = 120;
     static constexpr int kRepairW[] = { 90, 130, 110, 130, 160 }; // Rescan, Start OpenRGB, Open the log, self-test, Reconnect
 
     /// The client width the bottom row needs at `dpi`: the repair buttons, a group's gap, Close
@@ -1044,10 +1046,19 @@ struct Window
         if (!st.screen_status.empty())
             text += L"\r\nUniversal Screen LCD: " + st.screen_status;
         for (const auto& c : st.conflicts)
-            text += L"\r\n" + c.app + L" is running: " + c.advice;
+            text += L"\r\n" + c.app + L" " + c.running + L". " + c.advice;
+        if (st.closing)
+            text += L"\r\nClosing the other lighting programs…";
+        else if (!st.close_result.empty())
+            text += L"\r\n" + st.close_result;
         SetWindowTextW(status, text.c_str());
         if (RECT rc; GetClientRect(hwnd, &rc) && StatusHeight(rc.right - 2 * Scale(kMargin)) != status_h)
             LayoutChildren();
+        // "Close them": while a program it closes is in the way, and while it works
+        HWND close_programs = GetDlgItem(hwnd, ID_CLOSE_PROGRAMS);
+        ShowWindow(close_programs, st.can_close || st.closing ? SW_SHOW : SW_HIDE);
+        EnableWindow(close_programs, !st.closing);
+        SetWindowTextW(close_programs, st.closing ? L"Closing…" : L"Close them…");
         // (only where there is a Universal Screen)
         HWND reconnect = GetDlgItem(hwnd, ID_RECONNECT_SCREEN);
         ShowWindow(reconnect, st.screen_can_reconnect ? SW_SHOW : SW_HIDE);
@@ -1148,6 +1159,12 @@ struct Window
         HWND razer_box = Child(WC_BUTTONW, L"Drive Razer devices directly (not through Synapse's Chroma SDK)",
                                BS_AUTOCHECKBOX | WS_TABSTOP, ID_RAZER_OPENRGB);
         Button_SetCheck(razer_box, engine->GetRazerViaOpenRGB() ? BST_CHECKED : BST_UNCHECKED);
+        {
+            // The box, the gap Windows draws after it, and the text, as the button measures them
+            SIZE ideal {};
+            razer_box_w = Button_GetIdealSize(razer_box, &ideal) ? int(ideal.cx) : Scale(400);
+        }
+        Child(WC_BUTTONW, L"Close them…", BS_PUSHBUTTON | WS_TABSTOP, ID_CLOSE_PROGRAMS);
         Child(WC_BUTTONW, L"Rescan", BS_PUSHBUTTON | WS_TABSTOP, ID_REFRESH);
         Child(WC_BUTTONW, L"Open the log", BS_PUSHBUTTON | WS_TABSTOP, ID_OPEN_LOG);
         Child(WC_BUTTONW, L"Run the self-test", BS_PUSHBUTTON | WS_TABSTOP, ID_SELFTEST);
@@ -1205,8 +1222,9 @@ struct Window
         y += fh + gap;
         MoveWindow(status, m, y, w - 2 * m, status_h, TRUE);
         y += status_h + gap;
-        // The Razer option on a line of its own; under it what repairs things, and Close
-        MoveWindow(GetDlgItem(hwnd, ID_RAZER_OPENRGB), m, y, w - 2 * m, fh, TRUE);
+        // The Razer option and "Close them" on a line of their own; under it what repairs things, and Close
+        MoveWindow(GetDlgItem(hwnd, ID_RAZER_OPENRGB), m, y, razer_box_w, fh, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_CLOSE_PROGRAMS), m + razer_box_w + group_gap, y, Scale(kCloseProgramsW), fh, TRUE);
         y += fh + gap;
         const int repair[] = { ID_REFRESH, ID_START_OPENRGB, ID_OPEN_LOG, ID_SELFTEST, ID_RECONNECT_SCREEN };
         x = m;
@@ -1263,6 +1281,10 @@ struct Window
             engine->StartOpenRGB();
             SetTimer(hwnd, 1, 6000, nullptr);
             break;
+        case ID_CLOSE_PROGRAMS:
+            AskClosePrograms(hwnd, *engine);
+            SetTimer(hwnd, 1, 1500, nullptr);
+            break;
         case ID_RECONNECT_SCREEN:
             engine->ReconnectScreen();
             SetTimer(hwnd, 1, 8000, nullptr);
@@ -1282,6 +1304,39 @@ struct Window
 };
 
 static Window* instance = nullptr;
+
+bool AskClosePrograms(HWND owner, lighting::Engine& engine)
+{
+    // What runs now, not what ran when the button was shown
+    auto plan = close_programs::Make();
+    if (plan.items.empty()) {
+        engine.RescanDevices();
+        return false;
+    }
+    std::wstring instruction = L"Close " + plan.Programs() + L"?";
+    std::wstring content = close_programs::ConfirmText(plan);
+    TASKDIALOG_BUTTON buttons[] = { { IDOK, L"Close them" }, { IDCANCEL, L"Cancel" } };
+    TASKDIALOGCONFIG cfg = { sizeof(cfg) };
+    cfg.hwndParent = owner;
+    cfg.hInstance = g_module;
+    cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+    cfg.pszWindowTitle = L"Lightswitch — Close other lighting programs";
+    cfg.pszMainIcon = plan.NeedsAdmin() ? TD_SHIELD_ICON : nullptr;
+    cfg.pszMainInstruction = instruction.c_str();
+    cfg.pszContent = content.c_str();
+    cfg.pButtons = buttons;
+    cfg.cButtons = UINT(std::size(buttons));
+    cfg.nDefaultButton = IDCANCEL;
+    int button = IDCANCEL;
+    {
+        modal::Scope dialog_loop;
+        if (FAILED(TaskDialogIndirect(&cfg, &button, nullptr, nullptr)))
+            button = IDCANCEL;
+    }
+    if (button != IDOK)
+        return false;
+    return engine.ClosePrograms(std::move(plan));
+}
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {

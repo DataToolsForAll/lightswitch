@@ -18,6 +18,10 @@ void SelectZone(const std::string& zone_key, bool split);
 void Refresh();
 void Close();
 
+/// "Close them": shows what would be closed, as found now, and on a yes closes it
+/// (Engine::ClosePrograms). False when nothing was started.
+bool AskClosePrograms(HWND owner, lighting::Engine& engine);
+
 /// File dialog for the Universal Screen's picture or GIF; when one is chosen the screen
 /// switches to it. True when a file was chosen.
 bool PickScreenPicture(HWND owner, lighting::Engine& engine);

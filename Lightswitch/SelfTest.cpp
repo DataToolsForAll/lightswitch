@@ -232,7 +232,9 @@ static std::string LightingReport(lighting::Engine& engine)
     auto apps = environment::FindVendorApps();
     Add(out, "  Vendor lighting programs running: %s\n", apps.empty() ? "none found" : "");
     for (const auto& a : apps)
-        Add(out, "    - %s (found as %s): may hold %s\n", Narrow(a.name).c_str(), Narrow(a.found_as).c_str(), Narrow(a.holds).c_str());
+        Add(out, "    - %s (found as %s; %s; %s): may hold %s\n", Narrow(a.name).c_str(), Narrow(a.found_as).c_str(),
+            a.has_window ? "a window" : "background services only", a.closable ? "\"Close them\" closes it" : "advice only",
+            Narrow(a.holds).c_str());
     Add(out, "  Devices found: %zu\n", st.devices.size());
     for (const auto& d : st.devices) {
         unsigned leds = 0;
@@ -261,7 +263,8 @@ static std::string LightingReport(lighting::Engine& engine)
                     z.look ? ", colour of its own" : "");
     }
     for (const auto& c : st.conflicts)
-        Add(out, "  Conflict: %s (holds %s): %s\n", Narrow(c.app).c_str(), Narrow(c.holds).c_str(), Narrow(c.advice).c_str());
+        Add(out, "  Conflict: %s %s (holds %s): %s\n", Narrow(c.app).c_str(), Narrow(c.running).c_str(), Narrow(c.holds).c_str(),
+            Narrow(c.advice).c_str());
     return out;
 }
 
@@ -319,7 +322,8 @@ static lighting::Status DemoStatus(int which)
         st.master = st.outputs_enabled = true;
         st.dynamic_lighting = true;
         st.conflicts.push_back({ L"Corsair iCUE", L"Corsair devices, and Corsair memory and coolers",
-                                 L"Quit iCUE from its tray icon (or turn off its control of those devices), then press Rescan.", true });
+                                 L"Quit iCUE from its tray icon (or turn off its control of those devices), then press Rescan.", true,
+                                 L"is running" });
         const wchar_t* names[] = { L"Corsair iCUE LINK System Hub with a very long controller name", L"NZXT Kraken Elite 360 RGB",
                                    L"Lian Li UNI HUB - SL Infinity", L"Cooler Master ARGB LED Controller", L"Thermaltake Riing Trio",
                                    L"Phanteks Digital RGB strip" };

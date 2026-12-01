@@ -1,9 +1,12 @@
-# Unit tests for the scrubber and the sensor block validation (pure code; touches nothing).
+# Unit tests for the scrubber, the sensor block validation and the vendor program table (pure
+# code; touches nothing).
 # Run: out\lightswitch-tests.exe (exit code = number of failures)
 add_executable(lightswitch-tests
                lightswitch-tests.cpp
                ../Lightswitch/Scrub.cpp
                ../Lightswitch/Scrub.hpp
+               ../Lightswitch/lighting/VendorPrograms.cpp
+               ../Lightswitch/lighting/VendorPrograms.hpp
                ../common/MemorySensors.h)
 target_compile_definitions(lightswitch-tests PRIVATE UNICODE _UNICODE)
 target_include_directories(lightswitch-tests PRIVATE ../Lightswitch ../common)

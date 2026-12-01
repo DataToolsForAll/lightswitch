@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lightswitch contributors
 /* Unit tests for the pure parts that guard what leaves the PC and what comes in from outside:
- * the self-test report's scrubber (Lightswitch/Scrub.cpp) and the memory sensor block's
- * validation (common/MemorySensors.h). Run out\lightswitch-tests.exe; it prints each failure and
- * exits with the number of failures. It touches nothing on the PC. */
+ * the self-test report's scrubber (Lightswitch/Scrub.cpp), the memory sensor block's
+ * validation (common/MemorySensors.h), and the vendor program table with the command line that
+ * "Close them" runs with administrator rights (Lightswitch/lighting/VendorPrograms.cpp). Run
+ * out\lightswitch-tests.exe; it prints each failure and exits with the number of failures. It
+ * touches nothing on the PC. */
 
 #include "MemorySensors.h"
 #include "Scrub.hpp"
+#include "lighting/VendorPrograms.hpp"
 
 #include <cstdio>
 #include <string>
@@ -146,10 +149,110 @@ static void SensorTests()
     Check(memsensors::Validate(neg, now).HottestDegrees() == -6, "negative readings round half away from zero");
 }
 
+static std::string Narrow(const std::wstring& w)
+{
+    std::string s;
+    for (wchar_t c : w)
+        s += c < 0x80 ? char(c) : '?';
+    return s;
+}
+
+static size_t ProgramIndex(const wchar_t* name)
+{
+    const auto& table = vendor_programs::Table();
+    for (size_t i = 0; i < table.size(); i++)
+        if (std::wstring(table[i].name) == name)
+            return i;
+    return SIZE_MAX;
+}
+
+static void VendorTests()
+{
+    using namespace vendor_programs;
+    const auto& table = Table();
+    size_t lconnect = ProgramIndex(L"Lian Li L-Connect"), signalrgb = ProgramIndex(L"SignalRGB");
+    Check(lconnect != SIZE_MAX && signalrgb != SIZE_MAX, "the table has L-Connect and SignalRGB");
+    if (lconnect == SIZE_MAX || signalrgb == SIZE_MAX)
+        return;
+
+    // Every name a closable program can put on the elevated command line is plain
+    for (const auto& p : table) {
+        if (!p.closable)
+            continue;
+        for (const wchar_t* w : p.windows)
+            Check(Plain(w), "a closable program's file name is plain", Narrow(w));
+        for (const auto& s : p.services) {
+            Check(Plain(s.name), "a closable program's service name is plain", Narrow(s.name));
+            Check(!s.image || Plain(s.image), "a closable program's service file is plain", Narrow(s.image ? s.image : L""));
+        }
+    }
+    Check(!Plain(L"a & b") && !Plain(L"a\"b") && !Plain(L"%x%") && !Plain(L"a|b") && !Plain(L"") && !Plain(nullptr),
+          "Plain refuses what cmd.exe reads as more than a name");
+
+    // L-Connect's two services, with their processes, and no window: found as services only
+    std::vector<Process> procs = { { L"explorer.exe", 10, true },
+                                   { L"L-Connect-Service.exe", 20, false },
+                                   { L"L-Connect-Service-Watcher.exe", 21, false } };
+    std::vector<std::wstring> services = { L"Dhcp", L"LConnectService", L"LConnectServiceWatcher" };
+    auto found = Find(procs, services);
+    Check(found.size() == 1 && found[0].program == lconnect, "L-Connect's services are found as L-Connect");
+    if (found.size() == 1) {
+        Check(!found[0].HasWindow(), "L-Connect's services are not a window");
+        Check(found[0].found.size() == 2 && found[0].found[0].kind == Kind::Service && found[0].found[1].kind == Kind::Service,
+              "both services are found, as services");
+        Check(found[0].found.size() == 2 && found[0].found[0].name == L"L-Connect Service Watcher", "the watcher comes first",
+              found[0].found.empty() ? "" : Narrow(found[0].found[0].name));
+    }
+
+    // Whole names only, without case; a window counts in the user's session only
+    found = Find({ { L"my-l-connect-helper.exe", 5, true }, { L"lconnect.exe", 6, true } }, {});
+    Check(found.empty(), "a file name that only contains L-Connect's is not L-Connect");
+    found = Find({ { L"l-connect 3.EXE", 7, true } }, {});
+    Check(found.size() == 1 && found[0].HasWindow() && found[0].found[0].pid == 7 && found[0].found[0].name == L"L-Connect 3.exe",
+          "L-Connect's window is found without case, under the table's name");
+    found = Find({ { L"L-Connect 3.exe", 8, false } }, {});
+    Check(found.empty(), "a window in another session does not count");
+    found = Find({ { L"SignalRgb.exe", 9, true } }, { L"lconnectservice" });
+    Check(found.size() == 2, "SignalRGB and L-Connect (a service name without case) are both found");
+
+    // The command line: tools by full path, the watcher stopped before the service it starts again
+    const std::wstring sys = L"C:\\Windows\\system32";
+    std::wstring cmd = StopCommand(sys, {}, { { lconnect, 1 }, { lconnect, 0 } });
+    std::wstring want = L"/d /c \""
+                        L"\"C:\\Windows\\system32\\sc.exe\" stop \"LConnectServiceWatcher\" >nul & "
+                        L"\"C:\\Windows\\system32\\timeout.exe\" /t 2 /nobreak >nul & "
+                        L"\"C:\\Windows\\system32\\sc.exe\" stop \"LConnectService\" >nul & "
+                        L"\"C:\\Windows\\system32\\timeout.exe\" /t 3 /nobreak >nul & "
+                        L"\"C:\\Windows\\system32\\taskkill.exe\" /F /IM \"L-Connect-Service-Watcher.exe\" /IM "
+                        L"\"L-Connect-Service.exe\" >nul 2>&1\"";
+    Check(cmd == want, "the services' command line", Narrow(cmd));
+    // A window with administrator rights: asked to close, ended 5 s later, before the services
+    cmd = StopCommand(sys, { { lconnect, 0 } }, { { lconnect, 1 } });
+    size_t ask = cmd.find(L"taskkill.exe\" /IM \"L-Connect 3.exe\""), end = cmd.find(L"taskkill.exe\" /F /IM \"L-Connect 3.exe\""),
+           stop = cmd.find(L"stop \"LConnectService\"");
+    Check(ask != std::wstring::npos && end != std::wstring::npos && stop != std::wstring::npos && ask < end && end < stop,
+          "a window is asked, then ended, then the services stop", Narrow(cmd));
+    Check(cmd.find(L"/t 5 /nobreak") != std::wstring::npos, "the window gets 5 s", Narrow(cmd));
+    // Only the table's names: a place outside it, or an odd folder, gives nothing at all
+    Check(StopCommand(sys, {}, { { table.size(), 0 } }).empty(), "a program outside the table gives no command line");
+    Check(StopCommand(sys, {}, { { lconnect, 9 } }).empty(), "a service outside the table gives no command line");
+    Check(StopCommand(sys, { { signalrgb, 9 } }, {}).empty(), "a window outside the table gives no command line");
+    Check(StopCommand(L"C:\\Win&dows", {}, { { lconnect, 0 } }).empty(), "a folder with '&' gives no command line");
+    Check(StopCommand(L"C:\\Windows\"", {}, { { lconnect, 0 } }).empty(), "a folder with a quote gives no command line");
+    Check(StopCommand(L"relative", {}, { { lconnect, 0 } }).empty(), "a folder without a drive gives no command line");
+    Check(StopCommand(sys, {}, {}).empty(), "nothing to do gives no command line");
+    // Nothing is ever disabled or reconfigured
+    cmd = StopCommand(sys, { { lconnect, 0 } }, { { lconnect, 0 }, { lconnect, 1 } });
+    Check(cmd.find(L"config") == std::wstring::npos && cmd.find(L"disabled") == std::wstring::npos
+              && cmd.find(L"delete") == std::wstring::npos,
+          "the command line only stops and ends", Narrow(cmd));
+}
+
 int main()
 {
     ScrubTests();
     SensorTests();
+    VendorTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }

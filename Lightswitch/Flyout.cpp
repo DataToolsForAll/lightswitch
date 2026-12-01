@@ -5,6 +5,7 @@
 
 #include "FlyoutUI.hpp"
 #include "LightingPanel.hpp"
+#include "LightingSetup.hpp"
 #include "Modal.hpp"
 #include "NightLight.hpp"
 
@@ -3031,6 +3032,11 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, Callbac
             }
             if (answer == IDOK && impl->lighting)
                 impl->lighting->InstallOpenRGB();
+        };
+        panel_callbacks.close_programs = [this]() {
+            Hide();
+            if (impl->lighting)
+                lighting_setup::AskClosePrograms(nullptr, *impl->lighting);
         };
         impl->panel = std::make_unique<LightingPanel>(*lighting, std::move(panel_callbacks));
     }

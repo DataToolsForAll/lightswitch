@@ -6,6 +6,7 @@
 #include "WinSdk.h"
 
 #include <array>
+#include "ClosePrograms.hpp"
 #include "ScreenPanel.hpp"
 
 #include <cstdint>
@@ -160,6 +161,10 @@ struct Conflict
     std::wstring holds;         ///< "Corsair devices, memory and coolers"
     std::wstring advice;        ///< what to do, in plain words
     bool relevant = false;      ///< a device it may hold was found
+    /// "is running", or "runs as background services (no window to quit)" when no window of
+    /// it is open in this session
+    std::wstring running;
+    bool closable = false;      ///< "Close them" closes it (Engine::ClosePrograms)
     bool operator==(const Conflict&) const = default;
 };
 
@@ -196,6 +201,12 @@ struct Status
     bool dynamic_lighting = false;
     std::vector<DeviceView> devices;    ///< sorted by group, then name
     std::vector<Conflict> conflicts;
+    bool can_close = false;             ///< a conflict "Close them" closes is shown
+    bool closing = false;               ///< "Close them" is under way (the prompt may be up)
+    std::wstring close_result;          ///< what the last "Close them" did, for a few minutes afterwards
+    bool razer_present = false;         ///< a Razer device is on USB (Lightswitch's own driver sees it)
+    bool lianli_present = false;        ///< a Lian Li receiver, ring or LCD is there, or a wireless device was seen
+    bool resizable_zones = false;       ///< a zone's LED count can be set (an addressable header)
     bool operator==(const Status&) const = default;
 };
 
@@ -325,6 +336,14 @@ public:
     std::string EndSession(DWORD ms);
     /// The Rescan button: look for every device again, reconnect, check for vendor programs
     void RescanDevices();
+    /**
+     * "Close them": closes what `plan` names (see ClosePrograms.hpp; the UI shows the plan and
+     * asks first), then looks for every device again. Returns at once: the closing, Windows'
+     * prompt and the wait for what comes back run on a thread of their own, and the status says
+     * how it went (Status::closing, close_result). False when a close is already under way or
+     * the plan is empty.
+     */
+    bool ClosePrograms(close_programs::Plan plan);
     /// Opens Windows' Dynamic Lighting settings (Settings > Personalization > Dynamic Lighting)
     static void OpenDynamicLightingSettings();
 
