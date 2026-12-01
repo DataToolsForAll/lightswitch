@@ -3413,14 +3413,17 @@ struct Engine::Impl
         }
 
         // Leave devices in a sane state: each driver hands its devices back as it closes. The
-        // SDK thread is told first so its shutdown runs while the others wind down.
+        // SDK thread is told first so its shutdown runs while the others wind down. The Razer
+        // units go last: one waiting on a receiver for a wireless device (up to five seconds) can
+        // outlast the 4 s the engine waits for this thread, and the LampArray devices, handed back
+        // in milliseconds, must not wait behind it.
         if (razer)
             razer->AskStop();
         panel.reset();
         lianli.reset();
         monitors.reset();
-        razer_direct_devs.reset();
         lamp_devs.reset();
+        razer_direct_devs.reset();
         if (razer && !razer->Stop(3000))
             (void)razer.release();
         else
