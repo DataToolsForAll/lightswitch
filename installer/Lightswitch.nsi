@@ -16,12 +16,18 @@
 ;  - lsw-sensors.exe (the helper) is run with its fixed verbs only: "uninstall" before its file is
 ;    replaced or removed, and "install" again after an upgrade when it was installed before
 ;    (decided from HKLM, which only administrators can write; never from anything per-user).
-;    "uninstall" runs only from the installed version's folder as HKLM records it, never from
-;    a folder this installer hasn't made administrators-only.
+;    On an upgrade, "uninstall" runs only from the installed version's folder as HKLM records
+;    it, never from a folder this installer hasn't made administrators-only. The uninstaller
+;    runs the helper that is next to it, in the folder it removes.
 ;  - Nothing in a user's folders is deleted, moved or opened for writing. The uninstaller leaves
 ;    each account's settings and log in place and says where they are.
 ;  - The install folder gets an explicit access list: SYSTEM and Administrators full control,
 ;    Users and app packages read and run; owner Administrators.
+;
+; Exit codes (a silent run has no other way to say what happened): 0 installed, 1 cancelled,
+; 2 the folder was refused, 5 Lightswitch was still running and could not be closed, 6 installed,
+; but the sensor helper that was on before could not be installed again (Memory temperatures and
+; CPU fan stay off until it is switched on again in the menu).
 
 Unicode true
 ManifestDPIAware true
@@ -386,10 +392,18 @@ Section "${NAME} (required)" SEC_MAIN
   IntFmt $0 "0x%08X" $0
   WriteRegDWORD HKLM "${UNINST_KEY}" "EstimatedSize" "$0"
 
-  ; Memory temperatures and CPU fan were on before this upgrade: on again, with the new helper
+  ; Memory temperatures and CPU fan were on before this upgrade: on again, with the new helper.
+  ; When that fails, the exit code says so (a silent upgrade shows nothing).
   ${If} $8 = 1
+    ClearErrors
     ExecWait '"$INSTDIR\${HELPER}" install' $0
-    DetailPrint "Sensor helper (Memory temperatures and CPU fan) installed again ($0)"
+    ${If} ${Errors}
+    ${OrIf} $0 <> 0
+      DetailPrint "Sensor helper (Memory temperatures and CPU fan) could not be installed again ($0)"
+      SetErrorLevel 6
+    ${Else}
+      DetailPrint "Sensor helper (Memory temperatures and CPU fan) installed again"
+    ${EndIf}
   ${EndIf}
 SectionEnd
 
