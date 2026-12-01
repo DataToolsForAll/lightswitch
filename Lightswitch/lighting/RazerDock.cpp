@@ -300,6 +300,8 @@ struct Dev
     bool prepared = false;    // brightness checked (and raised when the device was dark)
     bool brightness_logged = false;
     bool brightness_unreadable = false; // its brightness reading is refused or ignores what was set
+    bool brightness_seen = false; // it has read above 0 in this run, so its reading means something
+    bool dark_said = false;       // it stayed at 0 after being turned up, and the log has said so
     // After a wireless device wakes up: when to send its frame again (Synapse paints it over
     // anywhere from one to twenty-odd seconds after it wakes); next entry first
     std::vector<clock::time_point> wake_resends;
@@ -1601,27 +1603,40 @@ struct Unit
         bool first = !std::exchange(d.brightness_logged, true);
         Report br {};
         if (read(br)) {
-            if (first || br.args[2] == 0)
+            const bool dark = br.args[2] == 0;
+            if (!dark) {
+                d.brightness_seen = true;
+                d.dark_said = false;
+            }
+            if (first || (dark && !d.dark_said))
                 hdrlog::Write("Razer direct: %ls brightness %u/255", d.info.name.c_str(), br.args[2]);
-            if (br.args[2] == 0) {
+            if (dark) {
                 timing::Pause(2);
                 Report st = Make(d, 0x0F, 0x04, 0x03);
                 st.args[0] = 0x00; // NOSTORE: not kept by the device (0x01, VARSTORE, would be)
                 st.args[1] = 0x00;
                 st.args[2] = 0xFF;
                 bool ok = Transact(d.handle, st, true);
-                hdrlog::Write("Razer direct: %ls brightness set to 255 (not stored): %s", d.info.name.c_str(), ok ? "ok" : "refused");
-                if (!ok)
-                    d.brightness_unreadable = true; // no second try every half minute
+                if (!d.dark_said)
+                    hdrlog::Write("Razer direct: %ls brightness set to 255 (not stored): %s", d.info.name.c_str(), ok ? "ok" : "refused");
                 /* The Mouse Dock Pro takes the 255 and still reads 0 straight after (it has no
                  * other brightness to read either): on such a device the reading says nothing,
-                 * and turning it up every half minute only filled the log */
+                 * and turning it up every half minute only filled the log. A device that has read
+                 * a level in this run does mean its 0: it is dimmed or asleep for now (a locked
+                 * PC, Synapse after a wake) and ignores the write until it wakes, so it is asked
+                 * again every half minute, and the log says so once until it reads a level again. */
                 timing::Pause(2);
                 Report again {};
-                if (ok && read(again) && again.args[2] == 0) {
-                    d.brightness_unreadable = true;
-                    hdrlog::Write("Razer direct: %ls still reads %u/255 right after that, so its reading means nothing; "
-                                  "not checking it again", d.info.name.c_str(), again.args[2]);
+                bool still_dark = !ok || (read(again) && again.args[2] == 0);
+                if (still_dark && !d.brightness_seen) {
+                    d.brightness_unreadable = true; // no second try every half minute
+                    if (ok)
+                        hdrlog::Write("Razer direct: %ls still reads %u/255 right after that, so its reading means nothing; "
+                                      "not checking it again", d.info.name.c_str(), again.args[2]);
+                } else if (still_dark && !d.dark_said) {
+                    d.dark_said = true;
+                    hdrlog::Write("Razer direct: %ls stays at 0/255 for now (it read a level before): checked again every "
+                                  "half minute, not said again until it has read a level", d.info.name.c_str());
                 }
             }
         } else {
