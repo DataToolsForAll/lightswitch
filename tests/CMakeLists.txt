@@ -1,10 +1,11 @@
-# Unit tests for the scrubber, the sensor block validation and the vendor program table (pure
-# code; touches nothing).
+# Unit tests for the scrubber, the sensor block validation, the vendor program table and the SDR
+# content brightness announcement's timing (pure code; touches nothing).
 # Run: out\lightswitch-tests.exe (exit code = number of failures)
 add_executable(lightswitch-tests
                lightswitch-tests.cpp
                ../Lightswitch/Scrub.cpp
                ../Lightswitch/Scrub.hpp
+               ../Lightswitch/SdrNotice.hpp
                ../Lightswitch/lighting/VendorPrograms.cpp
                ../Lightswitch/lighting/VendorPrograms.hpp
                ../common/MemorySensors.h)

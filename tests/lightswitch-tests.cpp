@@ -3,12 +3,15 @@
 /* Unit tests for the pure parts that guard what leaves the PC and what comes in from outside:
  * the self-test report's scrubber (Lightswitch/Scrub.cpp), the memory sensor block's
  * validation (common/MemorySensors.h), and the vendor program table with the command line that
- * "Close them" runs with administrator rights (Lightswitch/lighting/VendorPrograms.cpp). Run
+ * "Close them" runs with administrator rights (Lightswitch/lighting/VendorPrograms.cpp), and
+ * when an SDR content brightness change is announced to other programs (Lightswitch/SdrNotice.hpp,
+ * which sends nothing itself). Run
  * out\lightswitch-tests.exe; it prints each failure and exits with the number of failures. It
  * touches nothing on the PC. */
 
 #include "MemorySensors.h"
 #include "Scrub.hpp"
+#include "SdrNotice.hpp"
 #include "lighting/VendorPrograms.hpp"
 
 #include <cstdio>
@@ -277,11 +280,65 @@ static void VendorTests()
     Check(!InFolder(home, home), "the folder itself is not a file in it");
 }
 
+static void SdrNoticeTests()
+{
+    using namespace std::chrono_literals;
+    using clock = SdrNotice::clock;
+    const clock::time_point t0 {};
+
+    SdrNotice n;
+    Check(!n.DueAt() && !n.Take(t0 + 1s), "nothing written: nothing to announce");
+
+    // One step: announced once the slider has rested for 200 ms, then nothing more
+    n.Written(t0);
+    Check(n.DueAt() == t0 + 200ms, "one write is due 200 ms later");
+    Check(!n.Take(t0 + 199ms), "not before the slider has rested");
+    Check(n.Take(t0 + 200ms), "announced once it has rested");
+    Check(!n.DueAt() && !n.Take(t0 + 1s), "announced once only");
+
+    // A continuous drag (a write every 16 ms for two seconds): one every 250 ms or so, the last at rest
+    SdrNotice d;
+    int sent = 0;
+    clock::time_point last {};
+    bool gaps_ok = true;
+    for (auto t = t0; t <= t0 + 3s; t += 1ms) {
+        if ((t - t0) % 16ms == 0ms && t < t0 + 2s)
+            d.Written(t);
+        if (d.Take(t)) {
+            if (sent && t - last < 250ms)
+                gaps_ok = false;
+            last = t;
+            sent++;
+        }
+    }
+    Check(gaps_ok, "a drag is announced at most every 250 ms");
+    Check(sent == 8 && !d.DueAt(), "a two-second drag is announced about four times a second", std::to_string(sent));
+
+    // Writes 210 ms apart: each rests long enough to be announced, but 250 ms between two still holds
+    SdrNotice s;
+    int slow = 0;
+    clock::time_point slow_last {};
+    bool slow_ok = true;
+    for (auto t = t0; t <= t0 + 3s; t += 1ms) {
+        if ((t - t0) % 210ms == 0ms && t < t0 + 2s)
+            s.Written(t);
+        if (s.Take(t)) {
+            if (slow && t - slow_last < 250ms)
+                slow_ok = false;
+            slow_last = t;
+            slow++;
+        }
+    }
+    Check(slow_ok && slow >= 4, "writes about a fifth of a second apart are announced at most every 250 ms", std::to_string(slow));
+    Check(!s.DueAt(), "the last of them is announced too");
+}
+
 int main()
 {
     ScrubTests();
     SensorTests();
     VendorTests();
+    SdrNoticeTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }

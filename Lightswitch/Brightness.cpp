@@ -1659,6 +1659,10 @@ void Service::ThreadFunc()
 
         PublishState(worker->BuildState());
     }
+    // A change still waiting for the slider to rest is announced on the way out, or an idle
+    // window would keep the old level until it is clicked
+    if (sdr_notice.DueAt())
+        announce_sdr();
 
     worker.reset();
 }
