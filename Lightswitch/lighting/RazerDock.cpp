@@ -303,8 +303,10 @@ struct Dev
      * and when it is opened fresh, the times Synapse puts its own state back on Razer devices.
      * It does so device by device, for up to about two minutes, and on the Mouse Dock Pro after
      * a minute or more of asking its mouse through it: with the spacing a slow frame sets, the
-     * dock then showed Synapse's state for a minute and more. */
-    clock::time_point reassert_until {};
+     * dock then showed Synapse's state for a minute and more. A frame that took a second or more
+     * meanwhile puts the next one off by five seconds (`reassert_next`) instead of every second:
+     * each of those holds the dock, which Synapse is asking its mouse through. */
+    clock::time_point reassert_until {}, reassert_next {};
     std::vector<uint32_t> shown; // the colours it last took (empty: none since it was let go)
     bool first_frame_logged = false;
     int failures = 0;
@@ -1819,7 +1821,10 @@ struct Unit
                         hdrlog::Write("Razer direct: %ls has taken every frame promptly for ten minutes; its frame is sent "
                                       "again every second", d.info.name.c_str());
                     }
-                    if (d.relayed ? relayed_due : !d.refresh_pause_s || now >= d.refresh_after || now < d.reassert_until)
+                    bool due = d.relayed                 ? relayed_due
+                        : now < d.reassert_until ? now >= d.reassert_next
+                                                 : !d.refresh_pause_s || now >= d.refresh_after;
+                    if (due)
                         d.sent.clear();
                     /* Something keeps setting the Mouse Dock Pro's brightness back to 0 (found
                      * at 0 again within half a minute), and Synapse dims devices
@@ -1911,6 +1916,8 @@ struct Unit
                         // (not while it is being painted again after somebody came back: see Dev::reassert_until)
                         if (clock::now() >= d.reassert_until)
                             d.refresh_pause_s = before ? std::min(before * 2, 300) : 30;
+                        else
+                            d.reassert_next = clock::now() + std::chrono::seconds(5);
                         d.last_slow = clock::now();
                         spaced_out = d.refresh_pause_s != before;
                     }
@@ -2147,11 +2154,14 @@ struct Unit
      * up again, one after another, for up to about two minutes (measured: 102 s after an unlock,
      * 99 s after the displays came on), and the Mouse Dock Pro last, after a minute or more of
      * asking its mouse through it. Every device on USB itself (not reached through a dock or
-     * receiver) gets its frame now, and again every second for the next three minutes however
-     * slow its frames are meanwhile (see Dev::reassert_until); its brightness is checked with
-     * the next frame. A device reached through a dock is left to its half-minute resend: each
-     * of its frames reads its answer through the dock, and every read of the dock can hold it
-     * for five seconds. Returns whether this unit has a device of the first kind. */
+     * receiver) gets its frame now, and again every second for the next three minutes, or
+     * every five seconds after a frame that took a second or more (see Dev::reassert_until); its
+     * brightness is checked with the next frame, and the Mouse Dock Pro's is set to full again
+     * (one write, no read, see Prepare). A window that is still open is not made longer: the
+     * displays or the lock going back and forth start no new three minutes until it is over. A
+     * device reached through a dock is left to its half-minute resend: each of its frames reads
+     * its answer through the dock, and every read of the dock can hold it for five seconds.
+     * Returns whether this unit has a device of the first kind. */
     bool Reassert(clock::time_point until)
     {
         bool any = false;
@@ -2163,9 +2173,15 @@ struct Unit
                 if (d.relayed)
                     continue;
                 any = true;
-                d.reassert_until = until;
+                if (clock::now() >= d.reassert_until) {
+                    d.reassert_until = until;
+                    d.reassert_next = {};
+                }
                 d.sent.clear();
-                d.prepared = false; // (the dock's is set without a read, see Prepare)
+                d.prepared = false;
+                // (the dock's reading means nothing: its brightness is set again without one)
+                if (d.info.pid == mouse_dock_pro)
+                    d.brightness_unreadable = false;
             }
             if (any)
                 dirty = poke = true;
@@ -2589,8 +2605,8 @@ void Devices::Reassert()
         any |= unit->Reassert(until);
     if (any)
         hdrlog::Write("Razer direct: somebody is back: the Razer devices get their frame again every second for three minutes, "
-                      "however slow (Synapse sets them up again for up to about two minutes after an unlock, a wake or the "
-                      "displays coming on)");
+                      "every five seconds after a slow one (Synapse sets them up again for up to about two minutes after an "
+                      "unlock, a wake or the displays coming on)");
 }
 
 void Devices::Rescan()

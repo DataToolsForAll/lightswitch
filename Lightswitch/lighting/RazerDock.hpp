@@ -98,7 +98,9 @@ public:
     void Rescan();
     /// Somebody is back (an unlock, a wake, the displays on): the devices on USB themselves (not
     /// reached through a dock or receiver) get their frame now and every second for the next
-    /// three minutes, while Synapse sets them up again, however slow their frames have been
+    /// three minutes while Synapse sets them up again (every five seconds after a frame that took
+    /// a second or more), and the Mouse Dock Pro its brightness again. A three minutes still
+    /// running is not made longer.
     void Reassert();
 
 private:
