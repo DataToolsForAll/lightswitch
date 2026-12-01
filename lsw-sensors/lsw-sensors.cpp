@@ -73,7 +73,7 @@ namespace {
 enum Exit : int
 {
     exit_ok = 0,
-    exit_usage = 2,           ///< not one of the three verbs
+    exit_usage = 2,           ///< not one of the four verbs
     exit_not_elevated = 3,    ///< install/uninstall/run without administrator rights
     exit_untrusted = 4,       ///< this program's folder can be changed by non-administrators
     exit_scheduler = 5,       ///< the Task Scheduler refused
@@ -1347,7 +1347,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPWSTR command_li
     if (!sys.empty())
         SetCurrentDirectoryW(sys.c_str());
 
-    // The command line is exactly one of three fixed words
+    // The command line is exactly one of four fixed words
     std::wstring verb = command_line ? command_line : L"";
     while (!verb.empty() && (verb.back() == L' ' || verb.back() == L'\t'))
         verb.pop_back();

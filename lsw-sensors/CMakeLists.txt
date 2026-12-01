@@ -1,7 +1,8 @@
 # lsw-sensors: the sensor helper (the only part that runs with administrator rights).
-# Depends on nothing of the tray program: only the permission check and the block layout from
-# common/ (and the memory of the Universal Screen's port, ScreenPortMemory.h), kernel32, advapi32 and cfgmgr32 (the device tree, for the Universal Screen's port reset). COM (for its install and uninstall verbs) is loaded at run time
-# from System32.
+# Depends on nothing of the tray program: only the permission check, the block layout and the
+# memory of the Universal Screen's port (ScreenPortMemory.h) from common/, kernel32, advapi32 and
+# cfgmgr32 (the device tree, for the Universal Screen's port reset). COM (for its install and
+# uninstall verbs) is loaded at run time from System32.
 add_executable(lsw-sensors
                lsw-sensors.cpp
                screen-port.cpp
@@ -18,7 +19,8 @@ set_target_properties(lsw-sensors PROPERTIES
                       WIN32_EXECUTABLE ON
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 if(MINGW)
-    # Its imports resolve from System32 only (they are KnownDLLs and API sets anyway)
+    # Its imports are resolved from System32 only, never from its own folder (not all of them
+    # are KnownDLLs: cfgmgr32 and the C runtime's API sets are not)
     target_link_options(lsw-sensors PRIVATE -municode -Wl,--dependent-load-flag=0x800)
     target_sources(lsw-sensors PRIVATE lsw-sensors-manifest.rc)
 endif()

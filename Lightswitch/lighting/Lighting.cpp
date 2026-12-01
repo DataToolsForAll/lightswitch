@@ -70,7 +70,7 @@ static constexpr DWORD max_switch_scan = 65536;
 
 /* A device key with the part Windows makes up from the USB port path left out ("*" in its
  * place), or "" when the key has no such part. Windows names a USB device it has no serial
- * number for after where it sits: the "9&10364d03&0&3" in "usb\vid_1532&pid_02c4\9&10364d03&0&3"
+ * number for after where it sits: the "7&1a2b3c4d&0&2" in "usb\vid_1532&pid_xxxx\7&1a2b3c4d&0&2"
  * and in a HID path. That part changes when the device goes into another port, and for every
  * device behind a hub when the hub comes up on another port or a filter driver above it is added
  * or removed; the rest of the key stays. Only the devices Lightswitch lists itself (Razer,

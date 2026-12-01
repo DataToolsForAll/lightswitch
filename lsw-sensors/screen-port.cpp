@@ -25,7 +25,7 @@
  *   A2  the screen's hub itself listed with problem code 10 or 43: its port on its parent hub;
  *   B   the screen's hub runs, but its LCD is gone from it or listed with code 10 or 43, and nothing
  *       else is on the LCD's port: that port on the screen's hub (never the hub's own upstream
- *       port: in November 2026 resetting that looped and left the hub failed).
+ *       port: resetting that can leave the hub failed, and the resets then go on in a loop).
  * In A1 and A2 the parent hub must be running; every id is compared whole, ignoring case, as
  * Windows compares instance ids. A device disabled, without a driver or with any other problem
  * code is left alone. With a Universal Screen on USB nothing is done (one screen is looked after),
