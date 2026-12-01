@@ -5,13 +5,24 @@
 #include <cstdio>
 #include <string>
 
-/// Diagnostics log: %LOCALAPPDATA%\Lightswitch\Lightswitch.log
+/**
+ * Diagnostics log: %LOCALAPPDATA%\Lightswitch\Lightswitch.log, one file for every copy of the
+ * program. The tray program's lines are written as they are, under a banner that says it
+ * started; every other copy (a self-test, a render, a second start that hands over to the
+ * running one) puts its process id at the start of each line, so its lines can't be taken for
+ * the tray's. Only the tray starts the file over when it has grown too big.
+ */
 namespace hdrlog {
 void Write(const char* format, ...)
 #if defined(__GNUC__) || defined(__clang__)
     __attribute__((format(printf, 1, 2)))
 #endif
     ;
+/// This copy is the tray program (it holds the single-instance lock): writes its banner, and
+/// from now on its lines go without the process id
+void BeginTray();
+/// This copy is a run of another kind ("self-test"): writes a banner that says so
+void BeginRun(const char* what);
 std::wstring Path();
 std::wstring Folder();
 

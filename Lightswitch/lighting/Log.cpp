@@ -15,6 +15,12 @@ namespace hdrlog {
 
 static std::mutex log_mutex;
 
+// Guarded by log_mutex
+static FILE* file = nullptr;
+static bool tried = false;
+static unsigned lines = 0;
+static bool tray = false; ///< this copy is the tray program (BeginTray)
+
 static std::wstring EnvPath(const wchar_t* name)
 {
     wchar_t buf[MAX_PATH];
@@ -113,6 +119,38 @@ static void StartOver(FILE* f)
     rewind(f);
 }
 
+/// Opens the file the first time it is needed (under log_mutex)
+static void Open()
+{
+    if (tried)
+        return;
+    tried = true;
+    file = OpenUserFile(EnvPath(L"LOCALAPPDATA"), L"Lightswitch\\Lightswitch.log", false);
+}
+
+void BeginTray()
+{
+    std::lock_guard lock(log_mutex);
+    Open();
+    tray = true;
+    if (TooBig(file))
+        StartOver(file);
+    if (file) {
+        fprintf(file, "\n===== Lightswitch started (pid %lu) =====\n", GetCurrentProcessId());
+        fflush(file);
+    }
+}
+
+void BeginRun(const char* what)
+{
+    std::lock_guard lock(log_mutex);
+    Open();
+    if (file) {
+        fprintf(file, "\n===== Lightswitch %s (pid %lu) =====\n", what, GetCurrentProcessId());
+        fflush(file);
+    }
+}
+
 void Write(const char* format, ...)
 {
     // A line written from inside Write (the scrubber, or anything it calls, logging one day)
@@ -126,22 +164,13 @@ void Write(const char* format, ...)
         ~Done() { writing = false; }
     } done;
     std::lock_guard lock(log_mutex);
-    static FILE* file = nullptr;
-    static bool tried = false;
-    static unsigned lines = 0;
-    if (!tried) {
-        tried = true;
-        std::wstring local = EnvPath(L"LOCALAPPDATA");
-        file = OpenUserFile(local, L"Lightswitch\\Lightswitch.log", false);
-        if (TooBig(file))
-            StartOver(file);
-        if (file)
-            fprintf(file, "\n===== Lightswitch started (pid %lu) =====\n", GetCurrentProcessId());
-    }
+    Open();
     SYSTEMTIME t;
     GetLocalTime(&t);
     char line[2048];
     int len = snprintf(line, sizeof(line), "%02d:%02d:%02d.%03d ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
+    if (!tray)
+        len += snprintf(line + len, sizeof(line) - len, "[pid %lu] ", GetCurrentProcessId());
     va_list args;
     va_start(args, format);
     vsnprintf(line + len, sizeof(line) - len, format, args);
@@ -156,8 +185,9 @@ void Write(const char* format, ...)
     // so nothing has to be remembered at each Write
     static const scrub::Context context = scrub::FromSystem();
     std::string clean = scrub::Line(line, context);
-    // A tray program runs for weeks: the size is checked as it goes, not only at the start
-    bool check = ++lines % 1000 == 0;
+    // A tray program runs for weeks: the size is checked as it goes, not only at the start.
+    // Only the tray starts the file over: another copy could cut it while the tray writes.
+    bool check = tray && ++lines % 1000 == 0;
     if (file) {
         if (check && TooBig(file)) {
             StartOver(file);

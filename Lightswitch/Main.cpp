@@ -158,6 +158,7 @@ std::optional<int> RunSelfTestIfAsked(const CommandLine& args)
         while (folder.size() > 3 && (folder.back() == L'\\' || folder.back() == L'/'))
             folder.pop_back();
     }
+    hdrlog::BeginRun(full ? "self-test (full)" : "self-test");
     return RunSelfTest(full, folder, by_switch);
 }
 
@@ -170,6 +171,7 @@ std::optional<int> RenderFlyoutIfAsked(const CommandLine& args)
     std::wstring folder = *rest;
     folder.erase(0, folder.find_first_not_of(L" \""));
     folder.erase(folder.find_last_not_of(L" \"\\") + 1);
+    hdrlog::BeginRun("flyout render");
     return RenderFlyoutPreviews(folder);
 }
 
@@ -183,6 +185,7 @@ std::optional<int> RenderStatsIfAsked(const CommandLine& args)
     std::optional<std::wstring> after = args.After(L"--render-stats");
     if (!after)
         return std::nullopt;
+    hdrlog::BeginRun("stats render");
     std::wstring rest = *after;
     std::wstring file = TakeArgument(rest, [&rest](const std::wstring& r) {
         size_t options = r.find(L" --");
@@ -397,6 +400,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int)
         CloseHandle(one_copy);
         return 0;
     }
+    // From here on this copy is the tray program; its lines above carry its process id
+    hdrlog::BeginTray();
     if (settings_import) {
         // A copy that holds the mutex but shows no window may still be writing: nothing goes in then
         if (other_copy)
