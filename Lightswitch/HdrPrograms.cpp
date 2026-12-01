@@ -6,8 +6,6 @@
 #include "AppIds.h"
 #include "Modal.hpp"
 #include "Settings.hpp"
-#include "Theme.hpp"
-#include "WinBuild.h"
 #include "lighting/Log.hpp"
 
 #include <algorithm>
@@ -246,7 +244,7 @@ INT_PTR RunDialog(HWND owner, const wchar_t* title, DLGPROC proc, void* param)
                                    reinterpret_cast<LPARAM>(param));
 }
 
-/// What both windows share: the font, DPI scaling, the dark title bar, the size
+/// What both windows share: the font, DPI scaling, the size
 struct Frame
 {
     HWND hwnd = nullptr;
@@ -263,8 +261,8 @@ struct Frame
         return h;
     }
 
-    /// Fonts for the window's DPI, a dark title bar when Windows is dark, and a client area of
-    /// `width` by `height` (at 96 DPI) in the middle of the display the window is on
+    /// Fonts for the window's DPI and a client area of `width` by `height` (at 96 DPI) in the
+    /// middle of the display the window is on. The title bar stays light, as the window is.
     void Begin(HWND dlg, int width, int height)
     {
         hwnd = dlg;
@@ -273,9 +271,6 @@ struct Frame
         ncm.cbSize = sizeof(ncm);
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
         font = CreateFontIndirectW(&ncm.lfMessageFont);
-        BOOL dark = theme::IsSystemDark();
-        DWORD dark_attribute = winbuild::Current() >= winbuild::Win10_2004 ? 20 : 19;
-        DwmSetWindowAttribute(hwnd, dark_attribute, &dark, sizeof(dark));
         RECT rc = { 0, 0, Scale(width), Scale(height) };
         AdjustWindowRectExForDpi(&rc, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE, DWORD(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)),
                                  dpi);

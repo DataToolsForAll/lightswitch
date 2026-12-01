@@ -6,15 +6,12 @@
 #include "AppIds.h"
 #include "Modal.hpp"
 #include "Settings.hpp"
-#include "Theme.hpp"
-#include "WinBuild.h"
 #include "lighting/Log.hpp"
 
 #include <algorithm>
 #include <cwchar>
 
 #include <commctrl.h>
-#include <dwmapi.h>
 
 namespace scene_times {
 
@@ -284,8 +281,8 @@ struct Window
 
     int Selected() const { return ListView_GetNextItem(list, -1, LVNI_SELECTED); }
 
-    /// Fonts for the window's DPI, a dark title bar when Windows is dark, and the size, in the
-    /// middle of the display, as the windows of HdrPrograms.cpp have them
+    /// Fonts for the window's DPI and the size, in the middle of the display, as the windows of
+    /// HdrPrograms.cpp have them (a light title bar, as the window is)
     void Begin(HWND dlg, int width, int height)
     {
         hwnd = dlg;
@@ -294,9 +291,6 @@ struct Window
         ncm.cbSize = sizeof(ncm);
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
         font = CreateFontIndirectW(&ncm.lfMessageFont);
-        BOOL dark = theme::IsSystemDark();
-        DWORD dark_attribute = winbuild::Current() >= winbuild::Win10_2004 ? 20 : 19;
-        DwmSetWindowAttribute(hwnd, dark_attribute, &dark, sizeof(dark));
         RECT rc = { 0, 0, Scale(width), Scale(height) };
         AdjustWindowRectExForDpi(&rc, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE, DWORD(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)),
                                  dpi);

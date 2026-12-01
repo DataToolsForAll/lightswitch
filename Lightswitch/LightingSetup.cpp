@@ -6,12 +6,8 @@
 #include "ResourceIds.h"
 #include "ScreenBackground.hpp"
 
-#include "Theme.hpp"
-#include "WinBuild.h"
-
 #include <commctrl.h>
 #include <commdlg.h>
-#include <dwmapi.h>
 #include <shellscalingapi.h>
 #include <windowsx.h>
 
@@ -437,9 +433,6 @@ void Show(HWND owner, lighting::Engine& engine)
         instance = nullptr;
         return;
     }
-    BOOL dark = theme::IsSystemDark();
-    DWORD dark_attribute = winbuild::Current() >= winbuild::Win10_2004 ? 20 : 19;
-    DwmSetWindowAttribute(hwnd, dark_attribute, &dark, sizeof(dark));
     ShowWindow(hwnd, SW_SHOWNORMAL);
 }
 
@@ -843,9 +836,6 @@ void Show(HWND owner, lighting::Engine& engine, const std::string& key, const st
         instance = nullptr;
         return;
     }
-    BOOL dark = theme::IsSystemDark();
-    DWORD dark_attribute = winbuild::Current() >= winbuild::Win10_2004 ? 20 : 19;
-    DwmSetWindowAttribute(hwnd, dark_attribute, &dark, sizeof(dark));
     ShowWindow(hwnd, SW_SHOWNORMAL);
 }
 
@@ -1273,10 +1263,6 @@ void Show(lighting::Engine& engine)
         instance = nullptr;
         return;
     }
-    BOOL dark = theme::IsSystemDark();
-    // DWMWA_USE_IMMERSIVE_DARK_MODE is 20 from Windows 10 20H1 (build 19041), 19 before
-    DWORD dark_attribute = winbuild::Current() >= winbuild::Win10_2004 ? 20 : 19;
-    DwmSetWindowAttribute(hwnd, dark_attribute, &dark, sizeof(dark));
     ShowWindow(hwnd, SW_SHOWNORMAL);
     SetForegroundWindow(hwnd);
 }

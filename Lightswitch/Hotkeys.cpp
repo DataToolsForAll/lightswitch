@@ -6,13 +6,10 @@
 #include "Modal.hpp"
 #include "ResourceIds.h"
 #include "Settings.hpp"
-#include "Theme.hpp"
-#include "WinBuild.h"
 #include "lighting/Lighting.hpp"
 #include "lighting/Log.hpp"
 
 #include <commctrl.h>
-#include <dwmapi.h>
 #include <shellscalingapi.h>
 
 #include <string>
@@ -437,10 +434,6 @@ void Show(HWND window)
     instance = &win;
     HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Hotkeys", style, x, y, w, h, nullptr, nullptr, g_module, nullptr);
     if (hwnd) {
-        BOOL dark = theme::IsSystemDark();
-        // DWMWA_USE_IMMERSIVE_DARK_MODE is 20 from Windows 10 20H1 (build 19041), 19 before
-        DWORD dark_attribute = winbuild::Current() >= winbuild::Win10_2004 ? 20 : 19;
-        DwmSetWindowAttribute(hwnd, dark_attribute, &dark, sizeof(dark));
         ShowWindow(hwnd, SW_SHOWNORMAL);
         SetForegroundWindow(hwnd);
         SetFocus(win.Box(0));
