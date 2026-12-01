@@ -165,6 +165,7 @@ std::optional<State> Drive(const Route& route, bool on, SwitchStep& step)
     step.sent = true;
     if (!SendSwitch(route, on, step))
         return std::nullopt;
+    step.taken = true;
     // Accepted is not the same as done: what counts is what the display reports afterwards
     return step.after = ReadState(route);
 }

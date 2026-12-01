@@ -144,7 +144,9 @@ bool HdrWatch::BeginSwitch(const char* origin, std::optional<bool> to)
                           Steps(steps, on).c_str());
         else
             hdrlog::Write("HDR: not switched (from %s): no display has HDR now", from.c_str());
-        bool moved = std::any_of(steps.begin(), steps.end(), [](const hdrctl::SwitchStep& s) { return s.after != s.before; });
+        // A display counts once Windows took its request, though it may still report the old state
+        // for a moment: only "every display was there already" leaves nothing to undo later
+        bool moved = std::any_of(steps.begin(), steps.end(), [](const hdrctl::SwitchStep& s) { return s.taken; });
         PostMessageW(window, done, !after ? kRefused : moved ? kMoved : kAlreadyThere, Pack(after.value_or(hdrctl::State::Unavailable)));
     }).detach();
     return true;

@@ -44,7 +44,8 @@ public:
     bool BeginSwitch(const char* origin, std::optional<bool> to = std::nullopt);
 
     /// The worker's result arrived (`done_message`). False when Windows did not switch;
-    /// `moved` (if given) says whether any display changed, rather than all being there already.
+    /// `moved` (if given) says whether Windows took the request for any display, rather than all
+    /// being there already.
     bool FinishSwitch(WPARAM wparam, LPARAM lparam, bool* moved = nullptr);
 
     /// Reads the state again; true when it differs from what was known
