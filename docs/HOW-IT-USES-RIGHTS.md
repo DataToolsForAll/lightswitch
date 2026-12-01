@@ -356,10 +356,10 @@ digits, spaces, `-`, `_` and `.`, so nothing can land outside the settings key. 
 Razer cache, the network measurements or the monitors that answered DDC/CI in it is refused. A
 Universal Screen picture that is not on this PC's own drives (a network share, a drive Windows
 reports as a network drive, or a device path) is left out of the import, which says so before
-it starts, so a settings file can't make Lightswitch open a file on another computer. Only after that, and after you confirm, does Lightswitch restart with
-`--import-settings` (see "What it starts"); the new copy checks the file again before it replaces
-the settings. The Razer cache, the network measurements and the monitors that answered DDC/CI on
-this PC are kept as they were.
+it starts, so a settings file can't make Lightswitch open a file on another computer. Only after
+that, and after you confirm, does Lightswitch restart with `--import-settings` (see "What it
+starts"); the new copy checks the file again before it replaces the settings. The Razer cache,
+the network measurements and the monitors that answered DDC/CI on this PC are kept as they were.
 
 Lightswitch also reads, but never writes, `%APPDATA%\Lightswitch\keys\AW2725QF.bin`, a file you
 may place there yourself (see [DEVICES.md](DEVICES.md)).

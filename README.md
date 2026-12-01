@@ -12,10 +12,10 @@ laptop screens and with monitors that have DDC/CI turned on, and lighting with t
 [Data Tools for All](https://datatoolsforall.com). [Download it](#download-and-install).
 
 <p>
-  <img src="docs/images/display-page-dark.png" width="300" alt="The Display page with HDR on: each monitor with its HDR tag, its role and its SDR content slider; Link displays and Redetect; the bottom bar with the HDR, Night light and Lighting switches">
-  <img src="docs/images/lighting-first-start-dark.png" width="300" alt="The Lighting page on first start: devices grouped by type, every switch off">
-  <img src="docs/images/screen-tab-dark.png" width="300" alt="The Screen tab: Off, Picture or Stats, the picture, background and stats page buttons, rotation, backlight and Reconnect">
-  <img src="docs/images/lighting-many-devices-light.png" width="300" alt="The Lighting page in light mode with many devices, a notice about Corsair iCUE and one about Windows Dynamic Lighting">
+  <img src="docs/images/display-page-dark.png" width="200" align="top" alt="The Display page with HDR on: each monitor with its HDR tag, its role and its SDR content slider; Link displays and Redetect; the bottom bar with the HDR, Night light and Lighting switches">
+  <img src="docs/images/lighting-first-start-dark.png" width="200" align="top" alt="The Lighting page on first start: devices grouped by type, every switch off">
+  <img src="docs/images/screen-tab-dark.png" width="200" align="top" alt="The Screen tab: Off, Picture or Stats, the picture, background and stats page buttons, rotation, backlight and Reconnect">
+  <img src="docs/images/lighting-many-devices-light.png" width="200" align="top" alt="The Lighting page in light mode with many devices, a notice about Corsair iCUE and one about Windows Dynamic Lighting">
 </p>
 
 <img src="docs/images/stats-page.jpg" width="900" alt="The stats page on the Lian Li Universal Screen, with sample readings: clock, CPU, graphics card, memory and network tiles">
@@ -36,9 +36,9 @@ The devices on the Lighting pictures are samples, and the stats page shows sampl
   ("Not adjustable: turn on DDC/CI in its menu", "Not adjustable while HDR is on", "Not
   adjustable: a virtual display"). Next to each display's name is a tag with its HDR state
   and, with more than one display, Primary or Secondary. **Link displays** at the foot of the
-  Display page sets all displays with one slider of each kind; with HDR on for some displays and off for others, SDR content sets
-  those with HDR on and Monitor backlight those with it off. **Redetect** looks for displays
-  again.
+  Display page sets all displays with one slider of each kind; with HDR on for some displays and
+  off for others, SDR content sets those with HDR on and Monitor backlight those with it off.
+  **Redetect** looks for displays again.
 - **Night light switch** in the flyout's bottom bar, for the Night light built into
   Windows. Windows has no documented way to switch it, so Lightswitch reads and writes the
   state Windows keeps in an undocumented registry value (CloudStore
