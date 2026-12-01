@@ -103,6 +103,7 @@ private:
     bool watching = false; ///< the brightness service is asked whether any display is on
     // ... or the session is ending: Windows asks whether it may, and the lights go out already
     bool session_ending = false;
+    bool nobody_there = false; ///< any of the above, as AwayChanged last saw it
     HPOWERNOTIFY display_state_notify = nullptr;
     std::wstring hdr_item_label; ///< the menu's HDR item as the resource has it
 
@@ -224,6 +225,10 @@ void Controller::AwayChanged()
                              monitors_off);
     if (lighting)
         lighting->SetAway(auto_dark && (away || monitors_off));
+    // Back, with the setting on or off: other programs set their devices up again then
+    bool now_gone = away || monitors_off;
+    if (std::exchange(nobody_there, now_gone) && !now_gone && lighting)
+        lighting->SomebodyBack();
 }
 
 /// The brightness service has looked at the displays: whether any of them is on has changed

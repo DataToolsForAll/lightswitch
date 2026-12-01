@@ -96,6 +96,10 @@ public:
     /// gets no lighting command until it is switched on too.
     void SetAllowed(const std::set<std::string>& usb_keys, const std::set<std::string>& device_ids);
     void Rescan();
+    /// Somebody is back (an unlock, a wake, the displays on): the devices on USB themselves (not
+    /// reached through a dock or receiver) get their frame now and every second for the next
+    /// three minutes, while Synapse sets them up again, however slow their frames have been
+    void Reassert();
 
 private:
     struct Impl;

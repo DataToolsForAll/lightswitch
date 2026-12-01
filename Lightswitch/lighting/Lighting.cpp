@@ -912,6 +912,7 @@ struct Engine::Impl
     std::string rescan_why;           // mutex
     uint64_t last_device_change = 0;  // mutex
     bool lianli_reconnect = false;    // mutex
+    bool razer_reassert = false;      // mutex; somebody is back (SomebodyBack)
     // The OpenRGB copy Lightswitch started itself (stopped again on quit)
     HANDLE orgb_child = nullptr;
     std::mutex child_mutex;
@@ -3311,10 +3312,13 @@ struct Engine::Impl
             bool was_dirty = std::exchange(dirty, false);
             bool changed = std::exchange(devices_changed, false);
             bool reopen_lianli = std::exchange(lianli_reconnect, false);
+            bool reassert = std::exchange(razer_reassert, false);
             bool switches = std::exchange(switches_changed, false);
             bool leave = leaving && !left_native;
             lock.unlock();
             uint64_t now = GetTickCount64();
+            if (reassert)
+                razer_direct_devs->Reassert();
             if (changed) {
                 razer_direct_devs->Rescan();
                 lamp_devs->Rescan();
@@ -3394,7 +3398,7 @@ struct Engine::Impl
             lock.lock();
             if (quit)
                 break;
-            cond.wait_for(lock, std::chrono::milliseconds(animating ? 33 : 1000), [this] { return quit || dirty; });
+            cond.wait_for(lock, std::chrono::milliseconds(animating ? 33 : 1000), [this] { return quit || dirty || razer_reassert; });
         }
         bool leave = leaving;
         lock.unlock();
@@ -4208,6 +4212,17 @@ bool Engine::ReconnectScreen()
         p->reconnecting = false;
     });
     return true;
+}
+
+void Engine::SomebodyBack()
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        if (impl->leaving)
+            return;
+        impl->razer_reassert = true;
+    }
+    impl->cond.notify_all();
 }
 
 void Engine::Resumed()

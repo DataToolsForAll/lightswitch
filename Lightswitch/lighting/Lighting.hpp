@@ -309,6 +309,10 @@ public:
     /// switch, until this is taken back. The master switch itself and what is stored are not
     /// touched.
     void SetAway(bool away);
+    /// Somebody is back (an unlock, a wake, the displays on, or a display on again), whether or
+    /// not the lights went dark meanwhile: Razer devices driven directly are painted again while
+    /// Synapse sets them up anew (razer_direct::Devices::Reassert)
+    void SomebodyBack();
     /**
      * The Windows session ends (signing out, shutting down) with the lights out: everything
      * that is switched on is driven dark, as with SetAway, and that stays its last state.
