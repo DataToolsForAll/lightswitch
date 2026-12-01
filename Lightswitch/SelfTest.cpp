@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* Self test / diagnostics mode.
  * "--selftest" (or an executable name containing "selftest"): writes a report of the displays,
  * brightness controls and lighting devices found, plus flyout previews, into the log folder

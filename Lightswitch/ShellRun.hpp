@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 #ifndef SHELLRUN_HPP_
 #define SHELLRUN_HPP_
 

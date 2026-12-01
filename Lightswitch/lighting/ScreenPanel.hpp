@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* What the Lian Li Universal Screen's LCD shows: a picture or animated GIF from a file, or a
  * page of system readings drawn by Lightswitch. Rendered on its own thread into the panel's
  * 480 x 1920 JPEG frames and handed to the Lian Li manager. */

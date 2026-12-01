@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* What else on the PC has a say in the lighting: vendor programs that hold devices, Windows'
  * own Dynamic Lighting, and hardware that only OpenRGB reaches. Everything here only looks
  * (process and service names, Windows' device list, the registry, the SMBIOS table): nothing

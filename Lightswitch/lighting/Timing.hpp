@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* Short, accurate pauses for pacing USB traffic.
  *
  * Sleep() and sleep_for() round up to the Windows timer tick: 15.6 ms by default, and a

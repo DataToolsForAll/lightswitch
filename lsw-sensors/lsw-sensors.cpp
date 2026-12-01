@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* lsw-sensors: the one part of Lightswitch that runs with administrator rights.
  *
  * It reads two things and publishes them in a 192-byte block that the tray program reads (layout:

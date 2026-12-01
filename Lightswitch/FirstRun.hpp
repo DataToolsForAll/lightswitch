@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+
 #ifndef FIRSTRUN_HPP_
 #define FIRSTRUN_HPP_
 

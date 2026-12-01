@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 #include "Scrub.hpp"
 
 #ifndef WIN32_LEAN_AND_MEAN

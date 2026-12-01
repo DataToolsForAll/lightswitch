@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* Where the Universal Screen's USB hub was last seen, and what is on that port now. Shared by the
  * sensor helper (lsw-sensors/screen-port.cpp) and the tray; both only read here. The memory is
  * written by the running helper alone (as SYSTEM, in screen-port.cpp), into a key under HKLM that

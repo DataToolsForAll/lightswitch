@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* Lian Li devices, driven directly (no L-Connect needed):
  *  - Strimer Wireless cables (and the wireless Universal Screen ring) through the
  *    SL V3 wireless dongle pair (TX 0416:8040, RX 0416:8041).

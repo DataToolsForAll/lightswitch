@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* Razer devices driven directly over USB HID. The report layout, CRC, status codes, command
  * classes and transaction ids are protocol facts as documented by OpenRazer
  * (https://github.com/openrazer/openrazer, GPL-2.0-or-later) and OpenRGB's Razer controller

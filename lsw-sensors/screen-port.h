@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* The sensor helper's one write that is not a sensor reading: resetting the USB port of this PC's
  * Lian Li Universal Screen when the screen drops off USB. See screen-port.cpp. */
 #pragma once

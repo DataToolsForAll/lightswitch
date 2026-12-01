@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 #include "PathTrust.h"
 
 #ifdef _WIN32_WINNT

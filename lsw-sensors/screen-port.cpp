@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* Resetting the Universal Screen's USB port: the sensor helper's one write that is not a sensor.
  *
  * What it does: when this PC's Lian Li Universal Screen has dropped off USB, it resets the one USB

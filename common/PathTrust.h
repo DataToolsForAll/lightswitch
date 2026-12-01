@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* Whether a file can be changed by anyone but the administrators of this PC, decided from the
  * permissions Windows actually enforces, not from where the path seems to be.
  *

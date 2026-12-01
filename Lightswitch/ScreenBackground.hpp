@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* Picking the part of a picture that becomes the Universal Screen's background: a window
  * showing the picture behind a frame with the screen's shape; drag to move, scroll to zoom. */
 

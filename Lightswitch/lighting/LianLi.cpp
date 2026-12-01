@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* Lightswitch - Lian Li devices.
  *
  * The SL V3 wireless dongle code (device list, RF framing and pacing, RGB upload, clock sync)

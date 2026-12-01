@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+
 #ifndef LIGHTINGPANEL_HPP_
 #define LIGHTINGPANEL_HPP_
 

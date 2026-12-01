@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* Shared drawing helpers for the flyout (Windows 11 style controls) */
 
 #ifndef FLYOUTUI_HPP_

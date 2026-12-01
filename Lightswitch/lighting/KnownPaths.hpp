@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* Where Windows keeps things, asked of Windows instead of assumed ("C:\Program Files" is wrong
  * when Windows lives on another drive or the folder was moved). */
 

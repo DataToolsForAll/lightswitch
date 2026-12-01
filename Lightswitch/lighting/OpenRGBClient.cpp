@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* Client for the OpenRGB SDK protocol, written from OpenRGB's protocol documentation
  * (Documentation/OpenRGBSDK.md, NetworkProtocol.h; https://gitlab.com/CalcProgrammer1/OpenRGB).
  *

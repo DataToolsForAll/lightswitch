@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* Unit tests for the pure parts that guard what leaves the PC and what comes in from outside:
  * the self-test report's scrubber (Lightswitch/Scrub.cpp) and the memory sensor block's
  * validation (common/MemorySensors.h). Run out\lightswitch-tests.exe; it prints each failure and

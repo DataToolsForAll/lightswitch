@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 #ifndef LIGHTING_OPENRGBCLIENT_HPP_
 #define LIGHTING_OPENRGBCLIENT_HPP_
 

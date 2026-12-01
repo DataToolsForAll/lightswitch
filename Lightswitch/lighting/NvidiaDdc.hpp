@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 #ifndef LIGHTING_NVIDIADDC_HPP_
 #define LIGHTING_NVIDIADDC_HPP_
 

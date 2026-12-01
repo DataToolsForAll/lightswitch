@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 // ddc-probe: reads DDC/CI brightness on every monitor through the Windows monitor API (with the
 // Win32 error of each failing call) and, on NVIDIA, through the driver's raw I2C route.
 // Read-only: it sends "Get VCP" requests and changes no monitor setting.

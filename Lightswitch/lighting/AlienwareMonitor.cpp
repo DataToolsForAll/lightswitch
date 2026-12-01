@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* Alienware monitor lighting.
  *
  * The AW3423DWF login (key table and key derivation, GenerateKey) and the 193-byte packet

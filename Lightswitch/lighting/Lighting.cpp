@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
 /* The lighting engine.
  *
  * Devices and zones are found at run time and filed under groups by the type their protocol
