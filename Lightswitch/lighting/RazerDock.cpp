@@ -516,9 +516,8 @@ struct Unit
          * early; every other device is talked to as before. The time below is only how long a
          * device that took the command has to fill in its answer. */
         r.crc = Crc(r);
-        // (only the Mouse Dock Pro's handles go this way, and the dock has no pace)
         if (const std::atomic<bool>* stop = CutStop(h))
-            return ExchangeCut(h, r, wait, response, attempts, *stop);
+            return ExchangeCut(h, r, wait, response, attempts, *stop, settle_ms);
         if (!HidD_SetFeature(h, &r, sizeof(r)))
             return -1;
         timing::Pause(settle_ms);
@@ -641,7 +640,8 @@ struct Unit
      * held reads (measured: 12.5% of commands had one with the read at once, 1.9% with it at
      * 5 ms). Once the unit is stopping (`stop`), no call is started and one that the quit
      * cancelled (see ~Unit) ends the exchange with -1 at once. */
-    static int ExchangeCut(HANDLE h, Report& r, bool wait, Report* response, int attempts, const std::atomic<bool>& stop)
+    static int ExchangeCut(HANDLE h, Report& r, bool wait, Report* response, int attempts, const std::atomic<bool>& stop,
+                           unsigned settle_ms)
     {
         auto quitting = [&] {
             SetLastError(ERROR_OPERATION_ABORTED);
@@ -666,6 +666,7 @@ struct Unit
         bool cancelled = false;
         if (!CutFeature(h, ioctl_hid_set_feature, r, event, nullptr, nullptr, cancelled))
             return finish(-1);
+        timing::Pause(settle_ms); // (a pace, as in Exchange)
         if (!wait)
             return finish(STATUS_SUCCESS);
         // (no timer to be had: the reads go uncut, as on any other device)
@@ -1512,9 +1513,13 @@ struct Unit
         /* A device with a pace (see Hint) gets each frame row's and the mode command's answer
          * waited for, and at least its pace after each: sent a millisecond apart, the frame was
          * most likely dropped by a device still busy with it, and only the mode command taken.
-         * One that never answers gets the pause alone. Every other device as before. */
+         * One that never answers gets the pause alone. Every other device as before. Its answer
+         * is looked for 100 ms after the pause (it needs about 31 ms), not the half second a
+         * relayed one gets: one that stops answering then costs a frame well under the second
+         * that counts as a slow frame, not a second per command. */
         const unsigned pace = d.pace_ms;
         bool wait = d.relayed || (pace && !d.profile.silent);
+        const int attempts = pace && !d.relayed ? 10 : 50;
         if (OneColour(d.profile.mode)) {
             // In RAM only (storage 0): nothing written to the device's flash, its own saved
             // effect comes back when Lightswitch lets go
@@ -1559,7 +1564,7 @@ struct Unit
                 f.args[first + c * 3 + 2] = uint8_t(rgb);
             }
             timing::Pause(1);
-            int st = Exchange(d.handle, f, wait, nullptr, 50, pace);
+            int st = Exchange(d.handle, f, wait, nullptr, attempts, pace);
             // (a paced device that doesn't answer in time is taken as one that never answers)
             if (st < 0 || (wait && st != STATUS_SUCCESS && (d.relayed || st != STATUS_NEW)))
                 return false;
@@ -1577,14 +1582,14 @@ struct Unit
             m.args[2] = 0x08;
         }
         if (d.mode_logged) {
-            int st = Exchange(d.handle, m, wait, nullptr, 50, pace);
+            int st = Exchange(d.handle, m, wait, nullptr, attempts, pace);
             return st == STATUS_SUCCESS || (!d.relayed && st == STATUS_NEW);
         }
         // First frame: read the device's verdict on the mode command and log it once. Silent
         // devices never fill in a status, so a missing answer only counts for relayed ones,
         // where it means the device is asleep.
         Report resp {};
-        int st = Exchange(d.handle, m, true, &resp, 50, pace);
+        int st = Exchange(d.handle, m, true, &resp, attempts, pace);
         d.mode_logged = true;
         hdrlog::Write("Razer direct: %ls %s the custom-mode command (status %d)", d.info.name.c_str(),
                       st == STATUS_SUCCESS ? "accepted" : st == STATUS_NEW ? "didn't answer" : "rejected", st);
