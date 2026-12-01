@@ -136,8 +136,10 @@ bool RestartThroughDesktop(const std::wstring& exe, const std::wstring& args, co
 }
 
 bool RunElevated(const std::wstring& exe, const std::wstring& params, const std::wstring& dir, bool wait, bool hidden, uint32_t wait_ms,
-                 unsigned long* exit_code)
+                 unsigned long* exit_code, unsigned long* start_error)
 {
+    if (start_error)
+        *start_error = 0;
     ComScope com;
     SHELLEXECUTEINFOW sei = { sizeof(sei) };
     sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS;
@@ -146,8 +148,11 @@ bool RunElevated(const std::wstring& exe, const std::wstring& params, const std:
     sei.lpParameters = params.empty() ? nullptr : params.c_str();
     sei.lpDirectory = dir.empty() ? nullptr : dir.c_str();
     sei.nShow = hidden ? SW_HIDE : SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&sei))
+    if (!ShellExecuteExW(&sei)) {
+        if (start_error)
+            *start_error = GetLastError();
         return false;
+    }
     HANDLE process = sei.hProcess;
     bool ok = true;
     if (process && wait) {

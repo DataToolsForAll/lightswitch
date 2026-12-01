@@ -215,37 +215,66 @@ static void VendorTests()
     found = Find({ { L"SignalRgb.exe", 9, true } }, { L"lconnectservice" });
     Check(found.size() == 2, "SignalRGB and L-Connect (a service name without case) are both found");
 
-    // The command line: tools by full path, the watcher stopped before the service it starts again
+    // The command line: tools by full path, the watcher stopped before the service it starts again,
+    // a process only by its id and while it is still the table's file in its session
     const std::wstring sys = L"C:\\Windows\\system32";
-    std::wstring cmd = StopCommand(sys, {}, { { lconnect, 1 }, { lconnect, 0 } });
+    std::wstring cmd = StopCommand(sys, {}, { { lconnect, 1, 4000 }, { lconnect, 0, 4001 } }, 1);
     std::wstring want = L"/d /c \""
                         L"\"C:\\Windows\\system32\\sc.exe\" stop \"LConnectServiceWatcher\" >nul & "
                         L"\"C:\\Windows\\system32\\timeout.exe\" /t 2 /nobreak >nul & "
                         L"\"C:\\Windows\\system32\\sc.exe\" stop \"LConnectService\" >nul & "
                         L"\"C:\\Windows\\system32\\timeout.exe\" /t 3 /nobreak >nul & "
-                        L"\"C:\\Windows\\system32\\taskkill.exe\" /F /IM \"L-Connect-Service-Watcher.exe\" /IM "
-                        L"\"L-Connect-Service.exe\" >nul 2>&1\"";
+                        L"\"C:\\Windows\\system32\\taskkill.exe\" /F /PID 4001 /FI \"IMAGENAME eq L-Connect-Service-Watcher.exe\" "
+                        L"/FI \"SESSION eq 0\" >nul 2>&1 & "
+                        L"\"C:\\Windows\\system32\\taskkill.exe\" /F /PID 4000 /FI \"IMAGENAME eq L-Connect-Service.exe\" "
+                        L"/FI \"SESSION eq 0\" >nul 2>&1\"";
     Check(cmd == want, "the services' command line", Narrow(cmd));
+    Check(cmd.find(L"/IM") == std::wstring::npos, "nothing is ended by its file name alone", Narrow(cmd));
+    // A service without a process: stopped, nothing ended
+    cmd = StopCommand(sys, {}, { { lconnect, 1, 0 } }, 1);
+    Check(cmd.find(L"taskkill") == std::wstring::npos && cmd.find(L"stop \"LConnectService\"") != std::wstring::npos,
+          "a service without a process is only stopped", Narrow(cmd));
     // A window with administrator rights: asked to close, ended 5 s later, before the services
-    cmd = StopCommand(sys, { { lconnect, 0 } }, { { lconnect, 1 } });
-    size_t ask = cmd.find(L"taskkill.exe\" /IM \"L-Connect 3.exe\""), end = cmd.find(L"taskkill.exe\" /F /IM \"L-Connect 3.exe\""),
+    cmd = StopCommand(sys, { { lconnect, 0, 77 } }, { { lconnect, 1, 4000 } }, 3);
+    size_t ask = cmd.find(L"taskkill.exe\" /PID 77 /FI \"IMAGENAME eq L-Connect 3.exe\" /FI \"SESSION eq 3\""),
+           end = cmd.find(L"taskkill.exe\" /F /PID 77 /FI \"IMAGENAME eq L-Connect 3.exe\" /FI \"SESSION eq 3\""),
            stop = cmd.find(L"stop \"LConnectService\"");
     Check(ask != std::wstring::npos && end != std::wstring::npos && stop != std::wstring::npos && ask < end && end < stop,
           "a window is asked, then ended, then the services stop", Narrow(cmd));
     Check(cmd.find(L"/t 5 /nobreak") != std::wstring::npos, "the window gets 5 s", Narrow(cmd));
-    // Only the table's names: a place outside it, or an odd folder, gives nothing at all
-    Check(StopCommand(sys, {}, { { table.size(), 0 } }).empty(), "a program outside the table gives no command line");
-    Check(StopCommand(sys, {}, { { lconnect, 9 } }).empty(), "a service outside the table gives no command line");
-    Check(StopCommand(sys, { { signalrgb, 9 } }, {}).empty(), "a window outside the table gives no command line");
-    Check(StopCommand(L"C:\\Win&dows", {}, { { lconnect, 0 } }).empty(), "a folder with '&' gives no command line");
-    Check(StopCommand(L"C:\\Windows\"", {}, { { lconnect, 0 } }).empty(), "a folder with a quote gives no command line");
-    Check(StopCommand(L"relative", {}, { { lconnect, 0 } }).empty(), "a folder without a drive gives no command line");
-    Check(StopCommand(sys, {}, {}).empty(), "nothing to do gives no command line");
+    // Only the table's names: a place outside it, a window without a process, or an odd folder
+    // gives nothing at all
+    Check(StopCommand(sys, {}, { { table.size(), 0, 1 } }, 1).empty(), "a program outside the table gives no command line");
+    Check(StopCommand(sys, {}, { { lconnect, 9, 1 } }, 1).empty(), "a service outside the table gives no command line");
+    Check(StopCommand(sys, { { signalrgb, 9, 1 } }, {}, 1).empty(), "a window outside the table gives no command line");
+    Check(StopCommand(sys, { { signalrgb, 0, 0 } }, {}, 1).empty(), "a window without a process id gives no command line");
+    Check(StopCommand(L"C:\\Win&dows", {}, { { lconnect, 0, 1 } }, 1).empty(), "a folder with '&' gives no command line");
+    Check(StopCommand(L"C:\\Windows\"", {}, { { lconnect, 0, 1 } }, 1).empty(), "a folder with a quote gives no command line");
+    Check(StopCommand(L"relative", {}, { { lconnect, 0, 1 } }, 1).empty(), "a folder without a drive gives no command line");
+    Check(StopCommand(L"C:x", {}, { { lconnect, 0, 1 } }, 1).empty(), "a drive-relative folder gives no command line");
+    Check(StopCommand(L"C:/Windows/system32/", {}, { { lconnect, 0, 1 } }, 1).empty(),
+          "a folder ending in '/' gives no command line");
+    Check(StopCommand(L"C:\\Windows\\system32\\", {}, { { lconnect, 0, 1 } }, 1).empty(),
+          "a folder ending in '\\' gives no command line");
+    Check(StopCommand(sys, {}, {}, 1).empty(), "nothing to do gives no command line");
     // Nothing is ever disabled or reconfigured
-    cmd = StopCommand(sys, { { lconnect, 0 } }, { { lconnect, 0 }, { lconnect, 1 } });
+    cmd = StopCommand(sys, { { lconnect, 0, 5 } }, { { lconnect, 0, 6 }, { lconnect, 1, 7 } }, 1);
     Check(cmd.find(L"config") == std::wstring::npos && cmd.find(L"disabled") == std::wstring::npos
               && cmd.find(L"delete") == std::wstring::npos,
           "the command line only stops and ends", Narrow(cmd));
+
+    // A program's own folder: below it, case aside, quoted or not; not beside it or climbing out
+    const std::wstring home = L"C:\\Program Files\\Lian-Li\\L-Connect 3";
+    Check(InFolder(L"C:\\Program Files\\Lian-Li\\L-Connect 3\\L-Connect 3.exe", home), "a file in its folder is in it");
+    Check(InFolder(L"\"c:\\program files\\lian-li\\l-connect 3\\L-Connect-Service.exe\"", home),
+          "a quoted path, another case, is in it");
+    Check(InFolder(L"\\\\?\\C:\\Program Files\\Lian-Li\\L-Connect 3\\x64\\a.exe", home), "a long-form path below it is in it");
+    Check(!InFolder(L"C:\\Users\\me\\Downloads\\L-Connect 3.exe", home), "a file elsewhere is not");
+    Check(!InFolder(L"C:\\Program Files\\Lian-Li\\L-Connect 3x\\L-Connect 3.exe", home), "a folder that only starts alike is not");
+    Check(!InFolder(L"C:\\Program Files\\Lian-Li\\L-Connect 3\\..\\..\\Temp\\L-Connect 3.exe", home),
+          "a path that climbs out is not");
+    Check(!InFolder(L"C:\\Program Files\\Lian-Li\\L-Connect 3\\L-Connect 3.exe", L""), "no folder known: nothing is in it");
+    Check(!InFolder(home, home), "the folder itself is not a file in it");
 }
 
 int main()

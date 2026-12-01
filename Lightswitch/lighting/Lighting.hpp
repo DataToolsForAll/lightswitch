@@ -165,6 +165,7 @@ struct Conflict
     /// it is open in this session
     std::wstring running;
     bool closable = false;      ///< "Close them" closes it (Engine::ClosePrograms)
+    size_t program = 0;         ///< its place in vendor_programs::Table()
     bool operator==(const Conflict&) const = default;
 };
 
@@ -340,8 +341,9 @@ public:
      * "Close them": closes what `plan` names (see ClosePrograms.hpp; the UI shows the plan and
      * asks first), then looks for every device again. Returns at once: the closing, Windows'
      * prompt and the wait for what comes back run on a thread of their own, and the status says
-     * how it went (Status::closing, close_result). False when a close is already under way or
-     * the plan is empty.
+     * how it went (Status::closing, close_result). An empty plan (what was in the way has gone
+     * meanwhile) looks for every device again and says so. False when a close is already under
+     * way.
      */
     bool ClosePrograms(close_programs::Plan plan);
     /// Opens Windows' Dynamic Lighting settings (Settings > Personalization > Dynamic Lighting)

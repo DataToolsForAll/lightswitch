@@ -18,9 +18,11 @@ void SelectZone(const std::string& zone_key, bool split);
 void Refresh();
 void Close();
 
-/// "Close them": shows what would be closed, as found now, and on a yes closes it
-/// (Engine::ClosePrograms). False when nothing was started.
-bool AskClosePrograms(HWND owner, lighting::Engine& engine);
+/// "Close them": shows what would be closed of the programs the status names (`program`: only
+/// that one, a place in vendor_programs::Table(); SIZE_MAX: every one), as found now, and on a
+/// yes closes it (Engine::ClosePrograms). One confirmation at a time; `owner` null puts it over
+/// Lighting setup when that is open. False when nothing was started.
+bool AskClosePrograms(HWND owner, lighting::Engine& engine, size_t program = SIZE_MAX);
 
 /// File dialog for the Universal Screen's picture or GIF; when one is chosen the screen
 /// switches to it. True when a file was chosen.

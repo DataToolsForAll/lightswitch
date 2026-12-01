@@ -3033,10 +3033,10 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, Callbac
             if (answer == IDOK && impl->lighting)
                 impl->lighting->InstallOpenRGB();
         };
-        panel_callbacks.close_programs = [this]() {
+        panel_callbacks.close_programs = [this](size_t program) {
             Hide();
             if (impl->lighting)
-                lighting_setup::AskClosePrograms(nullptr, *impl->lighting);
+                lighting_setup::AskClosePrograms(nullptr, *impl->lighting, program);
         };
         impl->panel = std::make_unique<LightingPanel>(*lighting, std::move(panel_callbacks));
     }

@@ -28,39 +28,42 @@ const std::vector<Program>& Table()
           L"Quit iCUE from its tray icon (or turn off its control of those devices), then press Rescan.",
           { L"iCUE.exe", L"Corsair.Service.exe", L"iCUEDevicePluginHost.exe" },
           { { L"CorsairService", L"CorsairService", nullptr }, { L"CorsairLLAService", L"CorsairLLAService", nullptr } }, nullptr,
-          { L"corsair" }, false, false, false, nullptr },
+          { L"corsair" }, false, false, false, nullptr, Home::None, nullptr },
         { L"ASUS Armoury Crate", L"ASUS motherboard, graphics card and memory lighting, and ROG devices",
           L"Turn its lighting (Aura Sync) off, or quit Armoury Crate and its LightingService, then press Rescan.",
           { L"ArmouryCrate.exe", L"ArmouryCrate.Service.exe", L"LightingService.exe", L"AuraWallpaperService.exe" },
           { { L"LightingService", L"LightingService", nullptr }, { L"ArmouryCrateService", L"ArmouryCrateService", nullptr } },
-          nullptr, { L"asus", L"rog ", L"aura" }, true, false, false, nullptr },
+          nullptr, { L"asus", L"rog ", L"aura" }, true, false, false, nullptr, Home::None, nullptr },
         { L"MSI Center / Mystic Light", L"MSI motherboard, graphics card and memory lighting",
           L"Remove or turn off Mystic Light in MSI Center (or quit it), then press Rescan.",
           { L"MSI Center.exe", L"MSI.CentralServer.exe", L"MysticLight.exe", L"MysticLight2.exe", L"LEDKeeper2.exe" },
           { { L"Mystic_Light_Service", L"Mystic_Light_Service", nullptr }, { L"MSI_Central_Service", L"MSI_Central_Service", nullptr },
             { L"MSI_Center_Service", L"MSI_Center_Service", nullptr } },
-          nullptr, { L"msi", L"mystic" }, true, false, false, nullptr },
+          nullptr, { L"msi", L"mystic" }, true, false, false, nullptr, Home::None, nullptr },
         { L"GIGABYTE Control Center / RGB Fusion", L"GIGABYTE and AORUS motherboard, graphics card and memory lighting",
           L"Turn off RGB Fusion in GIGABYTE Control Center (or quit it), then press Rescan.",
           { L"GCC.exe", L"GigabyteControlCenter.exe", L"RGBFusion.exe", L"RGBFusion2.exe", L"AorusEngine.exe" }, {}, nullptr,
-          { L"gigabyte", L"aorus" }, true, false, false, nullptr },
+          { L"gigabyte", L"aorus" }, true, false, false, nullptr, Home::None, nullptr },
         // (its file name isn't known for certain: any with "polychrome" in it)
         { L"ASRock Polychrome RGB", L"ASRock motherboard lighting", L"Quit Polychrome RGB, then press Rescan.", {}, {},
-          L"polychrome", { L"asrock" }, true, false, false, nullptr },
+          L"polychrome", { L"asrock" }, true, false, false, nullptr, Home::None, nullptr },
         { L"Razer Synapse", L"Razer keyboards, mice, mats and headsets",
           L"Synapse also repaints its devices; switch Razer to Synapse's Chroma SDK in Lighting setup, or quit Synapse.",
           { L"Razer Synapse 3.exe", L"Razer Synapse Service.exe", L"RazerAppEngine.exe", L"RzSynapse.exe", L"Razer Central.exe" },
-          { { L"Razer Synapse Service", L"Razer Synapse Service", nullptr } }, nullptr, { L"razer" }, false, false, false, nullptr },
+          { { L"Razer Synapse Service", L"Razer Synapse Service", nullptr } }, nullptr, { L"razer" }, false, false, false, nullptr,
+          Home::None, nullptr },
         { L"Logitech G HUB", L"Logitech keyboards, mice and headsets",
           L"Quit G HUB (or turn its lighting off for those devices), then press Rescan.",
           { L"lghub.exe", L"lghub_agent.exe", L"lghub_system_tray.exe" },
-          { { L"LGHUBUpdaterService", L"LGHUBUpdaterService", nullptr } }, nullptr, { L"logitech" }, false, false, false, nullptr },
+          { { L"LGHUBUpdaterService", L"LGHUBUpdaterService", nullptr } }, nullptr, { L"logitech" }, false, false, false, nullptr,
+          Home::None, nullptr },
         { L"SteelSeries GG", L"SteelSeries keyboards, mice and headsets",
           L"Quit SteelSeries GG (or its Engine/Prism lighting), then press Rescan.",
           { L"SteelSeriesGG.exe", L"SteelSeriesGGClient.exe", L"SteelSeriesEngine.exe", L"SteelSeriesPrism.exe" }, {}, nullptr,
-          { L"steelseries" }, false, false, false, nullptr },
+          { L"steelseries" }, false, false, false, nullptr, Home::None, nullptr },
         { L"NZXT CAM", L"NZXT coolers, fans, hubs and cases", L"Quit NZXT CAM, then press Rescan.",
-          { L"NZXT CAM.exe", L"NZXT.CAM.exe" }, {}, nullptr, { L"nzxt", L"kraken" }, false, false, false, nullptr },
+          { L"NZXT CAM.exe", L"NZXT.CAM.exe" }, {}, nullptr, { L"nzxt", L"kraken" }, false, false, false, nullptr, Home::None,
+          nullptr },
         /* L-Connect 3: its window, and two services that run whether the window is open or not
          * (the watcher starts the other again when it stops: stopped first) */
         { L"Lian Li L-Connect", L"Lian Li fans, Strimers and the Universal Screen", nullptr,
@@ -68,13 +71,14 @@ const std::vector<Program>& Table()
           { { L"LConnectServiceWatcher", L"L-Connect Service Watcher", L"L-Connect-Service-Watcher.exe" },
             { L"LConnectService", L"L-Connect Service", L"L-Connect-Service.exe" } },
           nullptr, { L"lian li", L"strimer", L"universal screen", L"uni fan" }, false, false, true,
-          L"Fans keep the speed they have now until L-Connect runs again." },
+          L"L-Connect's fan and pump curves stop with it: until it runs again, the fans don't follow them.", Home::ProgramFiles,
+          L"Lian-Li\\L-Connect 3" },
         { L"Alienware Command Center", L"Alienware monitor and PC lighting",
           L"Turn its lighting (AlienFX) off for those devices, or quit it, then press Rescan.",
           { L"AWCC.exe", L"AWCC.Background.Server.exe" }, { { L"AWCCService", L"AWCCService", nullptr } }, nullptr,
-          { L"alienware", L"aw3", L"aw2" }, false, false, false, nullptr },
+          { L"alienware", L"aw3", L"aw2" }, false, false, false, nullptr, Home::None, nullptr },
         { L"SignalRGB", L"any RGB device it supports", nullptr, { L"SignalRgb.exe", L"SignalRgbLauncher.exe" }, {}, nullptr, {}, false,
-          true, true, nullptr },
+          true, true, nullptr, Home::LocalAppData, L"VortxEngine" },
     };
     return table;
 }
@@ -127,44 +131,70 @@ bool Plain(const wchar_t* text)
     return true;
 }
 
-std::wstring StopCommand(const std::wstring& system_dir, const std::vector<Ref>& windows, const std::vector<Ref>& services)
+bool InFolder(std::wstring path, const std::wstring& folder)
 {
-    // The folder: a drive's path, nothing cmd.exe would read as more than a name
-    if (system_dir.size() < 3 || system_dir.size() > 200 || system_dir[1] != L':' || system_dir.back() == L'\\')
+    if (path.size() >= 2 && path.front() == L'"') {
+        size_t end = path.find(L'"', 1);
+        if (end == std::wstring::npos)
+            return false;
+        path = path.substr(1, end - 1);
+    }
+    // (Windows may give a path in its long form)
+    if (path.rfind(L"\\\\?\\", 0) == 0)
+        path.erase(0, 4);
+    if (folder.empty() || folder.back() == L'\\' || path.find(L"..") != std::wstring::npos || path.find(L'/') != std::wstring::npos)
+        return false;
+    std::wstring prefix = Lower(folder) + L"\\";
+    std::wstring p = Lower(path);
+    return p.size() > prefix.size() && p.compare(0, prefix.size(), prefix) == 0;
+}
+
+std::wstring StopCommand(const std::wstring& system_dir, const std::vector<Ref>& windows, const std::vector<Ref>& services,
+                         uint32_t session)
+{
+    // The folder: a drive's full path ("C:\..."), nothing cmd.exe would read as more than a name
+    if (system_dir.size() < 4 || system_dir.size() > 200 || system_dir[1] != L':' || system_dir[2] != L'\\'
+        || system_dir.back() == L'\\' || system_dir.back() == L'/')
         return {};
     for (wchar_t c : system_dir)
         if (c < 0x20 || c == L'"' || c == L'&' || c == L'|' || c == L'<' || c == L'>' || c == L'^' || c == L'%' || c == L'!')
             return {};
     const auto& table = Table();
     auto tool = [&](const wchar_t* exe) { return L"\"" + system_dir + L"\\" + exe + L"\""; };
-    auto quoted = [](const wchar_t* name) { return std::wstring(L"\"") + name + L"\""; };
+    // One process by its id, only while that id is still `exe` in `in_session`
+    auto process = [](uint32_t pid, const wchar_t* exe, uint32_t in_session) {
+        return L" /PID " + std::to_wstring(pid) + L" /FI \"IMAGENAME eq " + exe + L"\" /FI \"SESSION eq "
+            + std::to_wstring(in_session) + L"\"";
+    };
 
     std::vector<std::wstring> steps;
     // Windows: asked to close, then, 5 s later, ended
-    std::wstring images;
+    std::vector<std::wstring> asks, ends;
     for (const Ref& r : windows) {
-        if (r.program >= table.size() || r.index >= table[r.program].windows.size())
+        if (r.program >= table.size() || r.index >= table[r.program].windows.size() || r.pid == 0)
             return {};
         const wchar_t* exe = table[r.program].windows[r.index];
         if (!Plain(exe))
             return {};
-        images += L" /IM " + quoted(exe);
+        asks.push_back(tool(L"taskkill.exe") + process(r.pid, exe, session) + L" >nul 2>&1");
+        ends.push_back(tool(L"taskkill.exe") + L" /F" + process(r.pid, exe, session) + L" >nul 2>&1");
     }
-    if (!images.empty()) {
-        steps.push_back(tool(L"taskkill.exe") + images + L" >nul 2>&1");
+    if (!asks.empty()) {
+        steps.insert(steps.end(), asks.begin(), asks.end());
         steps.push_back(tool(L"timeout.exe") + L" /t 5 /nobreak >nul");
-        steps.push_back(tool(L"taskkill.exe") + L" /F" + images + L" >nul 2>&1");
+        steps.insert(steps.end(), ends.begin(), ends.end());
     }
     // Services in the table's order (a watcher before what it watches), a moment between two
-    std::wstring service_images;
+    std::vector<std::wstring> service_ends;
     bool stopped_one = false;
     for (size_t p = 0; p < table.size(); p++)
         for (size_t i = 0; i < table[p].services.size(); i++) {
-            bool wanted = false;
+            const Ref* wanted = nullptr;
             for (const Ref& r : services) {
                 if (r.program >= table.size() || r.index >= table[r.program].services.size())
                     return {};
-                wanted |= r.program == p && r.index == i;
+                if (r.program == p && r.index == i)
+                    wanted = &r;
             }
             if (!wanted)
                 continue;
@@ -174,15 +204,16 @@ std::wstring StopCommand(const std::wstring& system_dir, const std::vector<Ref>&
             // (so that a watcher is gone before what it watches stops)
             if (stopped_one)
                 steps.push_back(tool(L"timeout.exe") + L" /t 2 /nobreak >nul");
-            steps.push_back(tool(L"sc.exe") + L" stop " + quoted(s.name) + L" >nul");
+            steps.push_back(tool(L"sc.exe") + L" stop \"" + s.name + L"\" >nul");
             stopped_one = true;
-            if (s.image)
-                service_images += L" /IM " + quoted(s.image);
+            // (services run in session 0; one that has stopped has no process left to match)
+            if (s.image && wanted->pid)
+                service_ends.push_back(tool(L"taskkill.exe") + L" /F" + process(wanted->pid, s.image, 0) + L" >nul 2>&1");
         }
-    // A service that has not stopped by now is hung: its program is ended
-    if (!service_images.empty()) {
+    // A service whose process still runs 3 s after its stop is hung: that process is ended
+    if (!service_ends.empty()) {
         steps.push_back(tool(L"timeout.exe") + L" /t 3 /nobreak >nul");
-        steps.push_back(tool(L"taskkill.exe") + L" /F" + service_images + L" >nul 2>&1");
+        steps.insert(steps.end(), service_ends.begin(), service_ends.end());
     }
     if (steps.empty())
         return {};

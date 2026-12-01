@@ -32,7 +32,9 @@ public:
         std::function<void()> invalidate; ///< Needs repaint
         std::function<void()> open_setup; ///< "Lighting setup..." clicked
         std::function<void()> install_openrgb; ///< "Install OpenRGB" clicked (asks the user first)
-        std::function<void()> close_programs;  ///< "Close them" clicked (asks the user first)
+        /// "Close it"/"Close them" clicked on a program's notice (its place in
+        /// vendor_programs::Table(); asks the user first)
+        std::function<void(size_t program)> close_programs;
         /// "Scenes" clicked: show the scenes menu below this point (panel coordinates)
         std::function<void(float x, float y)> show_presets;
         /// A saved-colour slot was right-clicked: show its menu below this point (panel

@@ -3238,10 +3238,15 @@ struct Engine::Impl
             c.advice = app.advice;
             c.running = app.has_window ? L"is running" : L"runs as background services (no window to quit)";
             c.closable = app.closable;
+            c.program = app.program;
             if (app.closable) {
-                bool several = app.names.size() > 1;
-                c.advice = several ? L"Close them here: they start again when Windows restarts."
-                                   : L"Close it here: it starts again when Windows restarts.";
+                bool several = app.names.size() > 1, services = false;
+                for (const auto& f : app.found)
+                    services |= f.kind == vendor_programs::Kind::Service;
+                c.advice = std::wstring(several ? L"Close them here: " : L"Close it here: ")
+                    + (services ? L"Windows starts the background services again when it restarts."
+                       : several ? L"they stay closed until they are started again."
+                                 : L"it stays closed until it is started again.");
             } else if (!app.has_window) {
                 c.advice = L"Open " + app.name + L" and turn its control of those devices off, then press Rescan.";
             }
@@ -4290,7 +4295,16 @@ void Engine::RescanDevices()
 
 bool Engine::ClosePrograms(close_programs::Plan plan)
 {
-    if (plan.items.empty() || impl->closing.exchange(true))
+    if (plan.items.empty()) {
+        {
+            std::lock_guard lock(impl->mutex);
+            impl->close_result = L"Nothing was left to close.";
+            impl->close_result_at = GetTickCount64();
+        }
+        RescanDevices();
+        return true;
+    }
+    if (impl->closing.exchange(true))
         return false;
     // (the one before has ended: closing was false)
     if (impl->close_thread.joinable())

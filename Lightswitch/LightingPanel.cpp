@@ -677,9 +677,13 @@ float LightingPanel::Layout(float new_width)
         std::wstring text = c.app + L" " + c.running + L" and may hold " + c.holds + L". " + c.advice;
         if (!c.closable)
             AddNotice(y, text, true, Action::Rescan, L"Rescan");
-        else
+        else {
             AddNotice(y, text, true, status.closing ? Action::None : Action::ClosePrograms,
                       c.advice.rfind(L"Close it ", 0) == 0 ? L"Close it" : L"Close them");
+            // (the button closes this notice's program only)
+            if (!status.closing && !elements.empty() && elements.back().action == Action::ClosePrograms)
+                elements.back().index = int(c.program);
+        }
     }
     if (status.closing)
         AddNotice(y, L"Closing the other lighting programs…", false);
@@ -1417,7 +1421,7 @@ void LightingPanel::Activate(const Element& e)
         else if (e.action == Action::DynamicLightingSettings)
             lighting::Engine::OpenDynamicLightingSettings();
         else if (e.action == Action::ClosePrograms && callbacks.close_programs)
-            callbacks.close_programs();
+            callbacks.close_programs(size_t(e.index));
         Changed(false);
         break;
     case Kind::Link:

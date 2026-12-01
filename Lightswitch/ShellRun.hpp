@@ -11,9 +11,10 @@
  * rights, so it opens things the ordinary way, as the signed-in user. Two exceptions:
  *  - started elevated by someone ("Run as administrator"), it starts itself again through the
  *    desktop shell (Explorer, which runs as the plain user) and leaves: RestartThroughDesktop;
- *  - the two fixed jobs that need rights (the memory sensor helper's install/uninstall, an
- *    OpenRGB service restart) go through a UAC prompt for a program given by its full path,
- *    with fixed arguments: RunElevated.
+ *  - the fixed jobs that need rights (the memory sensor helper's install/uninstall, an OpenRGB
+ *    service restart, the Universal Screen's Reconnect, and "Close them" for a lighting
+ *    program's services) go through a UAC prompt for a program given by its full path, with
+ *    arguments Lightswitch makes: RunElevated.
  */
 namespace shell_run {
 
@@ -27,9 +28,10 @@ bool RestartThroughDesktop(const std::wstring& exe, const std::wstring& args, co
 
 /// Runs a program by its full path through a UAC prompt. With `wait`, waits up to `wait_ms` for
 /// it to finish and puts its exit code in `exit_code`. Returns whether it started (and, when
-/// waited for, finished in time).
+/// waited for, finished in time). `start_error` gets why it did not start (ERROR_CANCELLED: the
+/// prompt was answered No), 0 when it started.
 bool RunElevated(const std::wstring& exe, const std::wstring& params, const std::wstring& dir, bool wait, bool hidden,
-                 uint32_t wait_ms = 30000, unsigned long* exit_code = nullptr);
+                 uint32_t wait_ms = 30000, unsigned long* exit_code = nullptr, unsigned long* start_error = nullptr);
 
 } // namespace shell_run
 

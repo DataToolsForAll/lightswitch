@@ -16,6 +16,7 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -1353,19 +1354,30 @@ struct Window
 
 static Window* instance = nullptr;
 
-bool AskClosePrograms(HWND owner, lighting::Engine& engine)
+bool AskClosePrograms(HWND owner, lighting::Engine& engine, size_t program)
 {
-    // What runs now, not what ran when the button was shown
-    auto plan = close_programs::Make();
-    if (plan.items.empty()) {
-        engine.RescanDevices();
+    // One confirmation at a time (the flyout's notice and this window's button both ask)
+    static bool asking = false;
+    if (asking)
         return false;
-    }
+    auto st = engine.GetStatus();
+    if (st.closing)
+        return false; // (the status says so)
+    // What its notices name: every program shown that "Close them" closes, or the one notice's
+    std::set<size_t> programs;
+    for (const auto& c : st.conflicts)
+        if (c.closable && (program == SIZE_MAX || c.program == program))
+            programs.insert(c.program);
+    // What runs now, not what ran when the button was shown
+    auto plan = close_programs::Make(programs);
+    if (plan.items.empty())
+        return engine.ClosePrograms(std::move(plan)); // (says that nothing was left, and looks again)
     std::wstring instruction = L"Close " + plan.Programs() + L"?";
     std::wstring content = close_programs::ConfirmText(plan);
     TASKDIALOG_BUTTON buttons[] = { { IDOK, L"Close them" }, { IDCANCEL, L"Cancel" } };
     TASKDIALOGCONFIG cfg = { sizeof(cfg) };
-    cfg.hwndParent = owner;
+    // (over Lighting setup when it is open, whoever asked)
+    cfg.hwndParent = owner ? owner : instance ? instance->hwnd : nullptr;
     cfg.hInstance = g_module;
     cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
     cfg.pszWindowTitle = L"Lightswitch — Close other lighting programs";
@@ -1377,9 +1389,11 @@ bool AskClosePrograms(HWND owner, lighting::Engine& engine)
     cfg.nDefaultButton = IDCANCEL;
     int button = IDCANCEL;
     {
+        asking = true;
         modal::Scope dialog_loop;
         if (FAILED(TaskDialogIndirect(&cfg, &button, nullptr, nullptr)))
             button = IDCANCEL;
+        asking = false;
     }
     if (button != IDOK)
         return false;

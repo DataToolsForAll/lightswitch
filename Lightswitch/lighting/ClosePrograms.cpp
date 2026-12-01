@@ -7,12 +7,16 @@
 #include "Log.hpp"
 #include "../ShellRun.hpp"
 
+#include <shlobj.h>
+#include <wtsapi32.h>
+
 #include <algorithm>
 #include <set>
 
 namespace close_programs {
 
 using vendor_programs::Kind;
+using vendor_programs::Program;
 
 bool Plan::NeedsAdmin() const
 {
@@ -22,44 +26,258 @@ bool Plan::NeedsAdmin() const
     return false;
 }
 
-std::wstring Plan::Programs() const
+/// "a", "a and b", "a, b and c"
+static std::wstring Join(const std::vector<std::wstring>& names)
 {
-    std::vector<std::wstring> names;
-    for (const auto& i : items) {
-        std::wstring n = vendor_programs::Table()[i.program].name;
-        if (std::find(names.begin(), names.end(), n) == names.end())
-            names.push_back(n);
-    }
     std::wstring text;
     for (size_t i = 0; i < names.size(); i++)
         text += (i == 0 ? L"" : i + 1 == names.size() ? L" and " : L", ") + names[i];
     return text;
 }
 
-/// The user can end this process (it does not run with administrator rights)
-static bool UserCanEnd(uint32_t pid)
+/// Each name once, in the order first seen
+static std::vector<std::wstring> Once(const std::vector<std::wstring>& names)
 {
-    HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
-    if (!h)
-        return false;
-    CloseHandle(h);
-    return true;
+    std::vector<std::wstring> once;
+    for (const auto& n : names)
+        if (std::find(once.begin(), once.end(), n) == once.end())
+            once.push_back(n);
+    return once;
 }
 
-Plan Make()
+std::wstring Plan::Programs() const
+{
+    std::vector<std::wstring> names;
+    for (const auto& i : items)
+        names.push_back(vendor_programs::Table()[i.program].name);
+    return Join(Once(names));
+}
+
+namespace {
+
+/// The folder a program is installed in, by this PC's own known folders (empty: not known)
+std::wstring HomeFolder(const Program& program)
+{
+    if (!program.home || program.home_base == vendor_programs::Home::None)
+        return {};
+    PWSTR base = nullptr;
+    const KNOWNFOLDERID& id = program.home_base == vendor_programs::Home::ProgramFiles ? FOLDERID_ProgramFiles : FOLDERID_LocalAppData;
+    std::wstring folder;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, nullptr, &base)) && base)
+        folder = std::wstring(base) + L"\\" + program.home;
+    CoTaskMemFree(base);
+    return folder;
+}
+
+std::wstring FileName(const std::wstring& path)
+{
+    size_t slash = path.find_last_of(L'\\');
+    return slash == std::wstring::npos ? path : path.substr(slash + 1);
+}
+
+/// A process's full file path, for checking that a process id still is what was found
+std::wstring ImagePath(HANDLE process)
+{
+    wchar_t path[MAX_PATH * 2] = {};
+    DWORD size = DWORD(std::size(path));
+    if (!QueryFullProcessImageNameW(process, 0, path, &size))
+        return {};
+    return std::wstring(path, size);
+}
+
+/// The process runs as another account than this one, as far as Windows says without opening
+/// it (it gives no account for a process this one may not look into: that is not counted)
+bool OtherAccount(DWORD pid)
+{
+    bool other = false;
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return false;
+    alignas(TOKEN_USER) BYTE user[SECURITY_MAX_SID_SIZE + sizeof(TOKEN_USER)] = {};
+    DWORD size = 0;
+    bool have = GetTokenInformation(token, TokenUser, user, sizeof(user), &size);
+    CloseHandle(token);
+    if (!have)
+        return false;
+    PSID own = reinterpret_cast<TOKEN_USER*>(user)->User.Sid;
+    WTS_PROCESS_INFOW* list = nullptr;
+    DWORD count = 0;
+    if (WTSEnumerateProcessesW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &list, &count)) {
+        for (DWORD i = 0; i < count; i++)
+            if (list[i].ProcessId == pid && list[i].pUserSid)
+                other = !EqualSid(list[i].pUserSid, own);
+        WTSFreeMemory(list);
+    }
+    return other;
+}
+
+/// The signed-in account is an administrator: one whose rights UAC holds back (the prompt asks
+/// only for a yes), or one already running with them
+bool AdminUser()
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return true; // (not known: the prompt says what it needs)
+    TOKEN_ELEVATION_TYPE type = TokenElevationTypeDefault;
+    DWORD size = 0;
+    bool known = GetTokenInformation(token, TokenElevationType, &type, sizeof(type), &size);
+    CloseHandle(token);
+    if (known && type != TokenElevationTypeDefault)
+        return true; // (Limited: an administrator with UAC; Full: elevated)
+    // Not split by UAC: an administrator only when the Administrators group is in force
+    BYTE sid[SECURITY_MAX_SID_SIZE] = {};
+    DWORD sid_size = sizeof(sid);
+    BOOL member = FALSE;
+    if (!CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, sid, &sid_size) || !CheckTokenMembership(nullptr, sid, &member))
+        return true;
+    return member != FALSE;
+}
+
+/// What a window's process found earlier is now
+enum class Now
+{
+    Gone,     ///< it has ended (or its id belongs to some other program by now)
+    Mine,     ///< it is the program's, and this account can end it
+    Elevated, ///< it is the program's, and runs with administrator rights
+    NotIt,    ///< its id is a process that isn't the program's: another file, folder, session or account
+};
+
+/**
+ * Looks at the process `f` found: still that pid, the table's file in the program's own install
+ * folder, in this session, not another account's. When it is Mine and `handle` is given, a
+ * handle that can wait for it and end it is left there.
+ */
+Now Check(const Program& program, const vendor_programs::Found& f, HANDLE* handle = nullptr)
+{
+    bool can_end = true;
+    HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, f.pid);
+    if (!h && GetLastError() == ERROR_ACCESS_DENIED) {
+        can_end = false; // (a program with more rights than this one: it can only be looked at)
+        h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, f.pid);
+    }
+    if (!h)
+        return GetLastError() == ERROR_INVALID_PARAMETER ? Now::Gone : Now::NotIt;
+    DWORD code = 0, own = 0, session = ~0u;
+    Now now = Now::NotIt;
+    if (GetExitCodeProcess(h, &code) && code != STILL_ACTIVE) {
+        now = Now::Gone;
+    } else {
+        std::wstring path = ImagePath(h);
+        bool it = !path.empty() && _wcsicmp(FileName(path).c_str(), f.name.c_str()) == 0
+            && vendor_programs::InFolder(path, HomeFolder(program)) && ProcessIdToSessionId(GetCurrentProcessId(), &own)
+            && ProcessIdToSessionId(f.pid, &session) && session == own && !OtherAccount(f.pid);
+        now = !it ? Now::NotIt : can_end ? Now::Mine : Now::Elevated;
+    }
+    if (now == Now::Mine && handle)
+        *handle = h;
+    else
+        CloseHandle(h);
+    return now;
+}
+
+/// A service's state and process, by its short name (state 0: unknown)
+SERVICE_STATUS_PROCESS ServiceStatus(const wchar_t* name)
+{
+    SERVICE_STATUS_PROCESS status {};
+    if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {
+        if (SC_HANDLE svc = OpenServiceW(scm, name, SERVICE_QUERY_STATUS)) {
+            DWORD size = 0;
+            if (!QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<BYTE*>(&status), sizeof(status), &size))
+                status = {};
+            CloseServiceHandle(svc);
+        }
+        CloseServiceHandle(scm);
+    }
+    return status;
+}
+
+bool Running(DWORD state)
+{
+    return state != 0 && state != SERVICE_STOPPED;
+}
+
+/// The service is the program's: Windows starts it from the table's file in the program's own
+/// install folder (read from the service's configuration)
+bool ServiceFits(const Program& program, const vendor_programs::Service& s)
+{
+    if (!s.image)
+        return false;
+    bool fits = false;
+    if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {
+        if (SC_HANDLE svc = OpenServiceW(scm, s.name, SERVICE_QUERY_CONFIG)) {
+            DWORD needed = 0;
+            QueryServiceConfigW(svc, nullptr, 0, &needed);
+            std::vector<BYTE> buf(needed);
+            auto* config = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(buf.data());
+            if (needed && QueryServiceConfigW(svc, config, needed, &needed) && config->lpBinaryPathName) {
+                std::wstring path = config->lpBinaryPathName;
+                // (the file, without the quotes and any arguments after them)
+                if (!path.empty() && path.front() == L'"')
+                    path = path.substr(0, path.find(L'"', 1) + 1);
+                std::wstring file = FileName(path);
+                if (!file.empty() && file.back() == L'"')
+                    file.pop_back();
+                fits = vendor_programs::InFolder(path, HomeFolder(program)) && _wcsicmp(file.c_str(), s.image) == 0;
+            }
+            CloseServiceHandle(svc);
+        }
+        CloseServiceHandle(scm);
+    }
+    return fits;
+}
+
+/// Asks the process's top-level windows to close (a program in the notification area has a
+/// hidden one: it is asked too)
+struct Posted
+{
+    DWORD pid;
+    int count = 0;
+};
+
+BOOL CALLBACK CloseWindowsOf(HWND hwnd, LPARAM lparam)
+{
+    auto* p = reinterpret_cast<Posted*>(lparam);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == p->pid && !GetWindow(hwnd, GW_OWNER) && PostMessageW(hwnd, WM_CLOSE, 0, 0))
+        p->count++;
+    return TRUE;
+}
+
+} // namespace
+
+Plan Make(const std::set<size_t>& programs)
 {
     Plan plan;
+    plan.admin_user = AdminUser();
+    const auto& table = vendor_programs::Table();
     for (const auto& app : environment::FindVendorApps()) {
-        if (!app.closable)
+        if (!app.closable || !programs.count(app.program))
             continue;
+        const Program& program = table[app.program];
         for (const auto& f : app.found) {
-            // (a window found by a part of its name has no table name to give the elevated step)
+            // (a window found by a part of its name has no table name to check it by)
             if (f.kind == Kind::Window && f.index == SIZE_MAX)
                 continue;
             Item item;
             item.program = app.program;
             item.found = f;
-            item.needs_admin = f.kind == Kind::Service || !UserCanEnd(f.pid);
+            if (f.kind == Kind::Service) {
+                if (!ServiceFits(program, program.services[f.index])) {
+                    hdrlog::Write("Close: the service %ls is not started from %ls's own folder; left alone", program.services[f.index].name,
+                                  program.name);
+                    continue;
+                }
+                item.needs_admin = true;
+            } else {
+                Now now = Check(program, f);
+                if (now == Now::NotIt)
+                    hdrlog::Write("Close: %ls (pid %lu) is not %ls's own file; left alone", f.name.c_str(),
+                                  static_cast<unsigned long>(f.pid), program.name);
+                if (now == Now::Gone || now == Now::NotIt)
+                    continue;
+                item.needs_admin = now == Now::Elevated;
+            }
             plan.items.push_back(std::move(item));
         }
     }
@@ -68,238 +286,280 @@ Plan Make()
 
 std::wstring ConfirmText(const Plan& plan)
 {
-    std::wstring text = L"Lightswitch closes:\n";
+    const auto& table = vendor_programs::Table();
+    std::wstring list = L"Lightswitch closes:\n";
     std::set<size_t> programs;
     std::set<std::wstring> listed;
+    int services = 0;
+    bool windows = false, elevated_window = false;
     for (const auto& i : plan.items) {
+        bool service = i.found.kind == Kind::Service;
+        windows |= !service;
+        elevated_window |= !service && i.needs_admin;
+        programs.insert(i.program);
         // (several processes of one program file are one line)
         if (!listed.insert(i.found.name).second)
             continue;
-        text += L"\n    " + i.found.name
-            + (i.found.kind == Kind::Service ? L" (background service)"
-                   : i.needs_admin           ? L" (runs with administrator rights)"
-                                             : L"");
-        programs.insert(i.program);
+        services += service;
+        list += L"\n    " + i.found.name
+            + (service ? L" (background service)" : i.needs_admin ? L" (runs with administrator rights)" : L"");
     }
-    text += L"\n";
+    std::vector<std::wstring> paragraphs = { list };
+
+    // What else stops, for a program that does more than light
+    std::wstring also;
     for (size_t p : programs)
-        if (const wchar_t* also = vendor_programs::Table()[p].also)
-            text += L"\n" + std::wstring(also);
-    text += L"\n\nA program is asked to close and is ended if it has not within 5 seconds.";
-    if (plan.NeedsAdmin())
-        text += L" Closing the background services needs administrator rights: Windows asks once.";
-    text += L"\n\nNothing is uninstalled or turned off for good: they start again when Windows restarts. To keep a service from "
-            L"starting, set its Startup type to Manual in Windows' Services.";
-    return text;
-}
+        if (table[p].also)
+            also += (also.empty() ? L"" : L"\n") + std::wstring(table[p].also);
+    if (!also.empty())
+        paragraphs.push_back(also);
 
-namespace {
+    std::wstring how;
+    if (windows)
+        how = L"A program is asked to close, and ended if it has not closed within 5 seconds: what isn't saved in it by then is lost.";
+    if (services)
+        how += std::wstring(how.empty() ? L"" : L" ")
+            + L"A background service is stopped, and its process ended if it is still running 3 seconds later.";
+    paragraphs.push_back(how);
 
-/// A service's state, by its short name (0: unknown)
-DWORD ServiceState(const wchar_t* name)
-{
-    DWORD state = 0;
-    if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {
-        if (SC_HANDLE svc = OpenServiceW(scm, name, SERVICE_QUERY_STATUS)) {
-            SERVICE_STATUS s {};
-            if (QueryServiceStatus(svc, &s))
-                state = s.dwCurrentState;
-            CloseServiceHandle(svc);
-        }
-        CloseServiceHandle(scm);
+    if (plan.NeedsAdmin()) {
+        // (said of what is in the list: services, a program with those rights, or both)
+        std::wstring what = !services   ? L"A program that runs with administrator rights is closed with those rights"
+            : elevated_window           ? L"Stopping the background services, and closing a program that runs with administrator "
+                                          L"rights, needs those rights"
+            : services == 1             ? L"Stopping the background service needs administrator rights"
+                                        : L"Stopping the background services needs administrator rights";
+        paragraphs.push_back(what
+                             + (plan.admin_user ? std::wstring(L": Windows asks once.")
+                                                : std::wstring(L", which this account doesn't have: Windows asks once for an "
+                                                               L"administrator's password, and without it none of that is closed.")));
     }
-    return state;
-}
 
-bool Running(DWORD state)
-{
-    return state != 0 && state != SERVICE_STOPPED;
-}
+    std::wstring back = L"Nothing is uninstalled or turned off for good.";
+    if (services)
+        back += L" The services start again when Windows restarts; to keep one from starting, set its Startup type to Manual in "
+                L"Windows' Services.";
+    if (windows)
+        back += L" A program closed here stays closed until it is started again.";
+    paragraphs.push_back(back);
 
-/// The file name of a process, for checking that a process id still is what was found
-std::wstring ImageName(HANDLE process)
-{
-    wchar_t path[MAX_PATH * 2] = {};
-    DWORD size = DWORD(std::size(path));
-    if (!QueryFullProcessImageNameW(process, 0, path, &size))
-        return {};
-    std::wstring p(path, size);
-    size_t slash = p.find_last_of(L'\\');
-    return slash == std::wstring::npos ? p : p.substr(slash + 1);
-}
-
-struct Posted
-{
-    DWORD pid;
-    int count = 0;
-    bool denied = false;
-};
-
-/// Asks the process's top-level windows to close (a program in the notification area has a
-/// hidden one: it is asked too)
-BOOL CALLBACK CloseWindowsOf(HWND hwnd, LPARAM lparam)
-{
-    auto* p = reinterpret_cast<Posted*>(lparam);
-    DWORD pid = 0;
-    GetWindowThreadProcessId(hwnd, &pid);
-    if (pid == p->pid && !GetWindow(hwnd, GW_OWNER)) {
-        if (PostMessageW(hwnd, WM_CLOSE, 0, 0))
-            p->count++;
-        else if (GetLastError() == ERROR_ACCESS_DENIED)
-            p->denied = true; // (a window of a program with more rights than this one)
-    }
-    return TRUE;
-}
-
-std::wstring List(std::vector<std::wstring> names)
-{
-    // (several processes of one program file are named once)
-    for (size_t i = 0; i < names.size(); i++)
-        for (size_t j = names.size(); j-- > i + 1;)
-            if (names[j] == names[i])
-                names.erase(names.begin() + std::ptrdiff_t(j));
     std::wstring text;
-    for (size_t i = 0; i < names.size(); i++)
-        text += (i == 0 ? L"" : i + 1 == names.size() ? L" and " : L", ") + names[i];
+    for (const auto& p : paragraphs)
+        text += (text.empty() ? L"" : L"\n\n") + p;
     return text;
 }
-
-} // namespace
 
 std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait)
 {
     const auto& table = vendor_programs::Table();
-    std::vector<std::wstring> closed, refused, not_stopped, came_back;
-    std::vector<vendor_programs::Ref> elevated_windows, services;
-    std::vector<const Item*> elevated_items;
+    // Named as the user knows them: a window by its program's name, a service by the name
+    // Windows' Services list shows
+    auto label = [&table](const Item& i) {
+        return i.found.kind == Kind::Service ? i.found.name : std::wstring(table[i.program].name);
+    };
+    // (kept: the elevated step did not close it; failed: it could not be closed otherwise)
+    std::vector<const Item*> closed, kept, failed, not_stopped, came_back;
 
-    // 1. Windows the user can end: asked to close, ended after 5 s
+    // 1. Windows this account can end: asked to close, ended after 5 s
     struct Open
     {
         const Item* item;
         HANDLE process;
     };
     std::vector<Open> open;
+    std::vector<const Item*> elevated;
     for (const auto& i : plan.items) {
         if (i.found.kind != Kind::Window)
             continue;
-        if (!i.needs_admin) {
-            HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, i.found.pid);
-            if (h && _wcsicmp(ImageName(h).c_str(), i.found.name.c_str()) != 0) {
-                CloseHandle(h); // (the id belongs to another program by now: the one found has gone)
-                closed.push_back(i.found.name);
-                continue;
-            }
-            if (h) {
-                Posted posted { i.found.pid };
-                EnumWindows(CloseWindowsOf, reinterpret_cast<LPARAM>(&posted));
-                hdrlog::Write("Close: asked %ls (pid %lu) to close (%d windows)", i.found.name.c_str(),
-                              static_cast<unsigned long>(i.found.pid), posted.count);
-                open.push_back({ &i, h });
-                continue;
-            }
-            if (GetLastError() == ERROR_INVALID_PARAMETER) {
-                closed.push_back(i.found.name); // (gone already)
-                continue;
-            }
+        HANDLE h = nullptr;
+        Now now = Check(table[i.program], i.found, &h);
+        if (now == Now::Gone || now == Now::NotIt) {
+            closed.push_back(&i); // (the one found has gone: its id may belong to another program by now)
+        } else if (now == Now::Elevated) {
+            elevated.push_back(&i);
+        } else {
+            Posted posted { i.found.pid };
+            EnumWindows(CloseWindowsOf, reinterpret_cast<LPARAM>(&posted));
+            hdrlog::Write("Close: asked %ls (pid %lu) to close (%d windows)", i.found.name.c_str(),
+                          static_cast<unsigned long>(i.found.pid), posted.count);
+            open.push_back({ &i, h });
         }
-        // It runs with administrator rights: the elevated step closes it
-        elevated_windows.push_back({ i.program, i.found.index });
-        elevated_items.push_back(&i);
     }
+    bool quitting = false;
     for (unsigned waited = 0; waited < 5000 && !open.empty(); waited += 100) {
         bool all = true;
         for (const auto& o : open)
             all &= WaitForSingleObject(o.process, 0) == WAIT_OBJECT_0;
-        if (all || !wait(100))
+        if (all)
             break;
+        if (!wait(100)) {
+            quitting = true;
+            break;
+        }
     }
     for (const auto& o : open) {
+        const auto& name = o.item->found.name;
         if (WaitForSingleObject(o.process, 0) == WAIT_OBJECT_0) {
-            hdrlog::Write("Close: %ls closed", o.item->found.name.c_str());
+            hdrlog::Write("Close: %ls closed", name.c_str());
+            closed.push_back(o.item);
+        } else if (quitting) {
+            // (asked to close, perhaps showing a question about unsaved work: not ended for that)
+            hdrlog::Write("Close: %ls has not closed yet; left as it is, as Lightswitch is quitting", name.c_str());
+        } else if (TerminateProcess(o.process, 1)) {
+            hdrlog::Write("Close: %ls did not close in 5 s; ended", name.c_str());
+            closed.push_back(o.item);
         } else {
-            bool ended = TerminateProcess(o.process, 1) != FALSE;
-            hdrlog::Write("Close: %ls did not close in 5 s; %s", o.item->found.name.c_str(), ended ? "ended" : "could not be ended");
-            if (!ended) {
-                refused.push_back(o.item->found.name);
-                CloseHandle(o.process);
-                continue;
-            }
+            hdrlog::Write("Close: %ls did not close in 5 s and could not be ended", name.c_str());
+            failed.push_back(o.item);
         }
-        closed.push_back(o.item->found.name);
         CloseHandle(o.process);
     }
+    if (quitting)
+        return L"Lightswitch quit before the programs were closed.";
 
-    // 2. Services, and windows with administrator rights: one prompt, Windows' own tools
-    for (const auto& i : plan.items)
-        if (i.found.kind == Kind::Service) {
-            services.push_back({ i.program, i.found.index });
+    // 2. Services, and windows with administrator rights: one prompt, Windows' own tools. Only
+    //    what still runs, and still is what was found, is handed to it.
+    std::vector<vendor_programs::Ref> elevated_windows, services;
+    std::vector<const Item*> elevated_items;
+    for (const Item* i : elevated)
+        elevated_items.push_back(i);
+    for (const auto& i : plan.items) {
+        if (i.found.kind != Kind::Service)
+            continue;
+        const Program& program = table[i.program];
+        const auto& s = program.services[i.found.index];
+        SERVICE_STATUS_PROCESS status = ServiceStatus(s.name);
+        if (!Running(status.dwCurrentState)) {
+            closed.push_back(&i); // (stopped since it was listed)
+        } else if (!ServiceFits(program, s)) {
+            hdrlog::Write("Close: the service %ls is not started from %ls's own folder any more; left alone", s.name, program.name);
+            failed.push_back(&i);
+        } else {
+            services.push_back({ i.program, i.found.index, status.dwProcessId });
             elevated_items.push_back(&i);
         }
+    }
+    enum class Asked
+    {
+        Nothing, Done, Refused, Failed, TimedOut, NoCommand
+    } asked = Asked::Nothing;
+    unsigned long start_error = 0;
     if (!elevated_items.empty()) {
+        for (const Item* i : elevated)
+            elevated_windows.push_back({ i->program, i->found.index, i->found.pid });
         wchar_t sys[MAX_PATH] = {};
         UINT n = GetSystemDirectoryW(sys, MAX_PATH);
         std::wstring dir = n && n < MAX_PATH ? std::wstring(sys, n) : std::wstring();
-        std::wstring params = vendor_programs::StopCommand(dir, elevated_windows, services);
-        bool ok = false;
-        if (!params.empty()) {
+        DWORD session = 0;
+        ProcessIdToSessionId(GetCurrentProcessId(), &session);
+        std::wstring params = vendor_programs::StopCommand(dir, elevated_windows, services, session);
+        if (params.empty()) {
+            asked = Asked::NoCommand;
+        } else {
             hdrlog::Write("Close: asking for administrator rights to stop %zu services and close %zu programs", services.size(),
                           elevated_windows.size());
             unsigned long code = ~0ul;
-            ok = shell_run::RunElevated(dir + L"\\cmd.exe", params, dir, true, true, 60000, &code);
-            hdrlog::Write("Close: the elevated step %s", ok ? "finished" : "was refused or did not finish");
+            bool finished = shell_run::RunElevated(dir + L"\\cmd.exe", params, dir, true, true, 60000, &code, &start_error);
+            asked = finished               ? Asked::Done
+                : start_error == ERROR_CANCELLED ? Asked::Refused
+                : start_error                ? Asked::Failed
+                                             : Asked::TimedOut;
+            hdrlog::Write("Close: the elevated step %s (error %lu)",
+                          asked == Asked::Done      ? "finished"
+                          : asked == Asked::Refused ? "was refused at Windows' prompt"
+                          : asked == Asked::Failed  ? "could not be started"
+                                                    : "did not finish within a minute",
+                          start_error);
         }
         for (const Item* i : elevated_items) {
+            bool gone;
             if (i->found.kind == Kind::Window) {
-                if (ok)
-                    closed.push_back(i->found.name);
-                else
-                    refused.push_back(i->found.name);
-                continue;
+                Now now = Check(table[i->program], i->found);
+                gone = now == Now::Gone || now == Now::NotIt;
+            } else {
+                const wchar_t* name = table[i->program].services[i->found.index].name;
+                gone = !Running(ServiceStatus(name).dwCurrentState);
+                hdrlog::Write("Close: %ls is %s", name, gone ? "stopped" : "still running");
             }
-            const wchar_t* name = table[i->program].services[i->found.index].name;
-            DWORD state = ServiceState(name);
-            hdrlog::Write("Close: %ls is %s", name, Running(state) ? "still running" : "stopped");
-            if (!Running(state))
-                closed.push_back(i->found.name);
-            else if (ok)
-                not_stopped.push_back(i->found.name);
+            if (gone)
+                closed.push_back(i);
+            else if (asked == Asked::Done && i->found.kind == Kind::Service)
+                not_stopped.push_back(i);
+            else if (asked == Asked::NoCommand || asked == Asked::Done)
+                failed.push_back(i);
             else
-                refused.push_back(i->found.name);
+                kept.push_back(i);
         }
     }
 
     // 3. Whether anything starts again by itself (a watcher, Windows' recovery, a program's own
     //    restarter): looked at for 10 s, and said, not fought
     for (unsigned waited = 0; waited < 10000 && wait(1000); waited += 1000) {}
-    for (const auto& i : plan.items) {
-        if (std::find(closed.begin(), closed.end(), i.found.name) == closed.end())
-            continue;
+    std::vector<vendor_programs::Process> processes = environment::RunningProcesses();
+    for (auto it = closed.begin(); it != closed.end();) {
+        const Item& i = **it;
         bool back = false;
         if (i.found.kind == Kind::Service) {
-            back = Running(ServiceState(table[i.program].services[i.found.index].name));
+            back = Running(ServiceStatus(table[i.program].services[i.found.index].name).dwCurrentState);
         } else {
-            for (const auto& p : environment::RunningProcesses())
+            for (const auto& p : processes)
                 back |= p.own_session && _wcsicmp(p.exe.c_str(), i.found.name.c_str()) == 0;
         }
         if (back) {
             hdrlog::Write("Close: %ls started again by itself", i.found.name.c_str());
-            came_back.push_back(i.found.name);
-            closed.erase(std::find(closed.begin(), closed.end(), i.found.name));
+            came_back.push_back(&i);
+            it = closed.erase(it);
+        } else {
+            ++it;
         }
     }
 
+    // The status line: each thing once, by the name the user knows; one or several decided after that
+    auto names = [&label](const std::vector<const Item*>& items) {
+        std::vector<std::wstring> n;
+        for (const Item* i : items)
+            n.push_back(label(*i));
+        return Once(n);
+    };
+    auto names_of = [&label](const std::vector<const Item*>& items, Kind kind) {
+        std::vector<std::wstring> n;
+        for (const Item* i : items)
+            if (i->found.kind == kind)
+                n.push_back(label(*i));
+        return Once(n);
+    };
+    std::vector<std::wstring> kept_names = names(kept), failed_names = names(failed), back_names = names(came_back),
+                              stuck_names = names(not_stopped);
+    std::vector<std::wstring> closed_windows = names_of(closed, Kind::Window), stopped = names_of(closed, Kind::Service);
+    // (a program counts as closed only when none of its windows came back or kept running)
+    for (const auto* other : { &kept_names, &failed_names, &back_names })
+        for (const auto& n : *other)
+            closed_windows.erase(std::remove(closed_windows.begin(), closed_windows.end(), n), closed_windows.end());
     std::wstring text;
     auto add = [&text](const std::wstring& sentence) { text += (text.empty() ? L"" : L" ") + sentence; };
-    if (!closed.empty())
-        add(L"Closed until Windows restarts: " + List(closed) + L".");
-    if (!refused.empty())
-        add(L"Windows' prompt was not answered with Yes, so " + List(refused) + (refused.size() == 1 ? L" runs on." : L" run on."));
-    if (!not_stopped.empty())
-        add(List(not_stopped) + L" did not stop: restart Windows, or stop " + (not_stopped.size() == 1 ? L"it" : L"them")
+    if (!closed_windows.empty())
+        add(L"Closed: " + Join(closed_windows) + (closed_windows.size() == 1 ? L"; it stays closed until it is started again."
+                                                                              : L"; they stay closed until they are started again."));
+    if (!stopped.empty())
+        add(L"Stopped until Windows restarts: " + Join(stopped) + L".");
+    if (!kept_names.empty()) {
+        std::wstring who = Join(kept_names), runs = kept_names.size() == 1 ? L" keeps running." : L" keep running.";
+        if (asked == Asked::Refused)
+            add(L"Windows' prompt was not answered with Yes, so " + who + runs);
+        else if (asked == Asked::Failed)
+            add(L"Windows did not start the step that needs administrator rights (error " + std::to_wstring(start_error) + L"), so "
+                + who + runs);
+        else
+            add(L"The step with administrator rights did not finish within a minute, and " + who
+                + (kept_names.size() == 1 ? L" is still running." : L" are still running."));
+    }
+    if (!failed_names.empty())
+        add(Join(failed_names) + L" could not be closed: see the log.");
+    if (!stuck_names.empty())
+        add(Join(stuck_names) + L" did not stop: restart Windows, or stop " + (stuck_names.size() == 1 ? L"it" : L"them")
             + L" in Windows' Services.");
-    if (!came_back.empty())
-        add(List(came_back) + (came_back.size() == 1 ? L" started again by itself." : L" started again by themselves."));
+    if (!back_names.empty())
+        add(Join(back_names) + (back_names.size() == 1 ? L" started again by itself." : L" started again by themselves."));
     if (text.empty())
         text = L"Nothing was left to close.";
     return text;
