@@ -120,8 +120,8 @@ std::wstring KeyName(WORD key)
 }
 
 //---------------------------------------------------------------------------------------------
-// The Hotkeys window: one row per action (name, hotkey box, Clear, a note); every change is
-// tried with Windows and stored at once
+// The Hotkeys window: one row per action (name, hotkey box, Clear), and a note under the rows
+// when a shortcut can't be had; every change is tried with Windows and stored at once
 
 const wchar_t class_name[] = L"LightswitchHotkeys";
 
@@ -129,7 +129,8 @@ enum
 {
     ID_INTRO = 500,
     ID_CLOSE,
-    ID_ROWS = 600, ///< + 4 * row + one of the Part values
+    ID_NOTE,
+    ID_ROWS = 600, ///< + kParts * row + one of the Part values
 };
 
 enum Part
@@ -137,12 +138,12 @@ enum Part
     kLabel,
     kBox,
     kClear,
-    kNote,
+    kParts,
 };
 
 int RowId(int row, Part part)
 {
-    return ID_ROWS + 4 * row + part;
+    return ID_ROWS + kParts * row + part;
 }
 
 struct Window
@@ -152,6 +153,7 @@ struct Window
     HFONT font = nullptr;
     UINT dpi = 96;
     window_parts::Row field; ///< a row: label, box and Clear, their text on one line
+    int note_row = -1;       ///< the row the note is about (-1: none)
     bool filling = false;
     WORD keys[kCount] = {};
 
@@ -174,7 +176,14 @@ struct Window
         filling = false;
     }
 
-    void Note(int row, const std::wstring& text) { SetDlgItemTextW(hwnd, RowId(row, kNote), text.c_str()); }
+    /// The note under the rows, about row `row` (empty: that row's note goes)
+    void Note(int row, const std::wstring& text)
+    {
+        if (text.empty() && note_row != row)
+            return;
+        note_row = text.empty() ? -1 : row;
+        SetDlgItemTextW(hwnd, ID_NOTE, text.empty() ? L"" : (std::wstring(kActions[row].label) + L": " + text).c_str());
+    }
 
     void Create()
     {
@@ -191,38 +200,76 @@ struct Window
             Child(L"STATIC", kActions[i].label, SS_CENTERIMAGE, RowId(i, kLabel));
             Child(HOTKEY_CLASSW, L"", WS_TABSTOP, RowId(i, kBox), WS_EX_CLIENTEDGE);
             Child(WC_BUTTONW, L"Clear", BS_PUSHBUTTON | WS_TABSTOP, RowId(i, kClear));
-            Child(L"STATIC", L"", 0, RowId(i, kNote));
             keys[i] = Load(i);
             Put(i, keys[i]);
         }
+        Child(L"STATIC", L"", SS_NOPREFIX, ID_NOTE);
         Child(WC_BUTTONW, L"Close", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_CLOSE);
+    }
+
+    /// The rows' width: what the window is wide (with its margins)
+    int ContentWidth() const { return Scale(130) + Scale(8) + Scale(180) + Scale(8) + Scale(70); }
+    int ClientWidth() const { return ContentWidth() + 2 * Scale(12); }
+
+    /// `lines` lines of the window's text, or the height `text` takes wrapped to the rows' width
+    int TextHeight(const wchar_t* text, int lines = 0) const
+    {
+        HDC dc = GetDC(hwnd);
+        HGDIOBJ old = SelectObject(dc, font);
+        int h = 0;
+        if (lines) {
+            TEXTMETRICW tm {};
+            GetTextMetricsW(dc, &tm);
+            h = lines * int(tm.tmHeight);
+        } else {
+            RECT rc = { 0, 0, ContentWidth(), 0 };
+            DrawTextW(dc, text, -1, &rc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+            h = int(rc.bottom);
+        }
+        SelectObject(dc, old);
+        ReleaseDC(hwnd, dc);
+        return h;
+    }
+
+    /// Where Layout puts things: the rows' top, the note's top, Close's top, and the client height
+    struct Places
+    {
+        int intro_h, rows, note, close, height;
+    };
+    Places Measure() const
+    {
+        Places at {};
+        int m = Scale(12), gap = Scale(8), fh = field.height ? field.height : Scale(26);
+        wchar_t intro[512] = {};
+        GetDlgItemTextW(hwnd, ID_INTRO, intro, int(std::size(intro)));
+        at.intro_h = TextHeight(intro);
+        at.rows = m + at.intro_h + Scale(12);
+        at.note = at.rows + kCount * fh + (kCount - 1) * Scale(10) + gap;
+        at.close = at.note + TextHeight(nullptr, 2) + gap; // (a note takes two lines at most)
+        at.height = at.close + Scale(26) + m;
+        return at;
     }
 
     void Layout()
     {
         RECT rc;
         GetClientRect(hwnd, &rc);
-        int w = rc.right, m = Scale(12), row = Scale(26), pitch = Scale(36), gap = Scale(8);
-        MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, Scale(36), TRUE);
-        int y = m + Scale(46);
+        int w = rc.right, m = Scale(12), row = Scale(26), gap = Scale(8);
+        Places at = Measure();
+        MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, at.intro_h, TRUE);
+        int y = at.rows;
         int label_w = Scale(130), box_w = Scale(180), clear_w = Scale(70), fh = field.height ? field.height : row;
-        for (int i = 0; i < kCount; i++, y += pitch) {
+        for (int i = 0; i < kCount; i++, y += fh + Scale(10)) {
             int x = m;
             MoveWindow(GetDlgItem(hwnd, RowId(i, kLabel)), x, y, label_w, fh, TRUE);
             x += label_w + gap;
             MoveWindow(Box(i), x, y + field.drop, box_w, fh - field.drop, TRUE);
             x += box_w + gap;
             MoveWindow(GetDlgItem(hwnd, RowId(i, kClear)), x, y, clear_w, fh, TRUE);
-            x += clear_w + gap;
-            // Two lines fit beside the row
-            MoveWindow(GetDlgItem(hwnd, RowId(i, kNote)), x, y - Scale(2), w - m - x, pitch - Scale(4), TRUE);
         }
-        y += gap;
-        MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - Scale(90), y, Scale(90), row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_NOTE), m, at.note, w - 2 * m, at.close - gap - at.note, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - Scale(90), at.close, Scale(90), row, TRUE);
     }
-
-    /// The client height Layout needs
-    int ClientHeight() const { return Scale(12) + Scale(46) + kCount * Scale(36) + Scale(8) + Scale(26) + Scale(12); }
 
     /// Why `key` can't be the shortcut for row `row`, or empty
     std::wstring Problem(int row, WORD key) const
@@ -279,8 +326,8 @@ struct Window
     void OnCommand(int id, int code)
     {
         if (id >= ID_ROWS && id < RowId(kCount, kLabel)) {
-            int row = (id - ID_ROWS) / 4;
-            Part part = Part((id - ID_ROWS) % 4);
+            int row = (id - ID_ROWS) / kParts;
+            Part part = Part((id - ID_ROWS) % kParts);
             if (part == kBox && code == EN_CHANGE && !filling)
                 Changed(row);
             else if (part == kClear && code == BN_CLICKED)
@@ -426,17 +473,21 @@ void Show(HWND window)
 
     Window win;
     win.dpi = dpi;
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT frame = { 0, 0, MulDiv(680, dpi, 96), win.ClientHeight() };
-    AdjustWindowRectExForDpi(&frame, style, FALSE, 0, dpi);
-    int w = frame.right - frame.left, h = frame.bottom - frame.top;
-    int x = (mi.rcWork.left + mi.rcWork.right - w) / 2, y = (mi.rcWork.top + mi.rcWork.bottom - h) / 2;
+    // The frame of the other settings windows (no minimise or maximise box), as wide as the rows
+    // and as tall as what it holds, which is measured once its font is made
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
 
     // Pressing a shortcut in the window assigns it, so none may be carried out meanwhile
     UnregisterAll(window);
     instance = &win;
-    HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Hotkeys", style, x, y, w, h, nullptr, nullptr, g_module, nullptr);
+    HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Hotkeys", style, mi.rcWork.left, mi.rcWork.top, win.ClientWidth(),
+                                MulDiv(400, dpi, 96), nullptr, nullptr, g_module, nullptr);
     if (hwnd) {
+        RECT frame = { 0, 0, win.ClientWidth(), win.Measure().height };
+        AdjustWindowRectExForDpi(&frame, style, FALSE, 0, dpi);
+        int w = frame.right - frame.left, h = frame.bottom - frame.top;
+        SetWindowPos(hwnd, nullptr, (mi.rcWork.left + mi.rcWork.right - w) / 2, (mi.rcWork.top + mi.rcWork.bottom - h) / 2, w, h,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
         ShowWindow(hwnd, SW_SHOWNORMAL);
         SetForegroundWindow(hwnd);
         SetFocus(win.Box(0));

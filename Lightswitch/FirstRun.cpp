@@ -4,6 +4,7 @@
 #include "AppIds.h"
 #include "ResourceIds.h"
 #include "Settings.hpp"
+#include "WindowParts.hpp"
 #include "lighting/Lighting.hpp"
 #include "lighting/Log.hpp"
 
@@ -66,6 +67,12 @@ void Show(HWND owner, bool first_time, lighting::Engine* engine, std::function<v
     cfg.pszVerificationText = autostart_text.c_str();
     cfg.pszFooter = L"This guide stays in the icon's menu as “Quick guide…”. The diagnostics log is there too.";
     cfg.cxWidth = 0;
+    // The program's icon in the title bar, as the settings windows have it
+    cfg.pfCallback = [](HWND hwnd, UINT note, WPARAM, LPARAM, LONG_PTR) -> HRESULT {
+        if (note == TDN_CREATED)
+            window_parts::ShowProgramIcon(hwnd);
+        return S_OK;
+    };
     bool autostart_before = settings::StartsAtSignIn();
     if (autostart_before)
         cfg.dwFlags |= TDF_VERIFICATION_FLAG_CHECKED;

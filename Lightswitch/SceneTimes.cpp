@@ -6,6 +6,7 @@
 #include "AppIds.h"
 #include "Modal.hpp"
 #include "Settings.hpp"
+#include "WindowParts.hpp"
 #include "lighting/Log.hpp"
 
 #include <algorithm>
@@ -231,7 +232,8 @@ INT_PTR RunDialog(HWND owner, const wchar_t* title, DLGPROC proc, void* param)
             t.push_back(WORD(*s));
         t.push_back(0);
     };
-    dword(DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU);
+    // (no modal frame: the title bar shows the program's icon, as the other settings windows' do)
+    dword(DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU);
     dword(0);
     t.push_back(0); // no items
     t.push_back(0), t.push_back(0), t.push_back(200), t.push_back(100); // sized in WM_INITDIALOG
@@ -281,11 +283,12 @@ struct Window
 
     int Selected() const { return ListView_GetNextItem(list, -1, LVNI_SELECTED); }
 
-    /// Fonts for the window's DPI and the size, in the middle of the display, as the windows of
-    /// HdrPrograms.cpp have them (a light title bar, as the window is)
+    /// Fonts for the window's DPI, the program's icon and the size, in the middle of the display,
+    /// as the windows of HdrPrograms.cpp have them (a light title bar, as the window is)
     void Begin(HWND dlg, int width, int height)
     {
         hwnd = dlg;
+        window_parts::ShowProgramIcon(hwnd);
         dpi = GetDpiForWindow(hwnd);
         NONCLIENTMETRICSW ncm {};
         ncm.cbSize = sizeof(ncm);

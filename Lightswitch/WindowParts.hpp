@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lightswitch contributors
 //
-// What the settings windows share so they look like one program's: one height for a row of
-// fields, so its text sits on one line.
+// What the settings windows share so they look like one program's: the program's icon in the
+// title bar, and one height for a row of fields, so its text sits on one line.
 
 #ifndef WINDOWPARTS_HPP_
 #define WINDOWPARTS_HPP_
 
 #include "WinSdk.h"
+
+#include "ResourceIds.h"
 
 #include <commctrl.h>
 
@@ -61,6 +63,23 @@ inline Row Measure(HWND parent, HFONT font)
     int centred_top = (row.height - int(tm.tmHeight)) / 2;                       // where a label's does
     row.drop = std::clamp(centred_top - edit_top, 0, row.height / 4);
     return row;
+}
+
+/**
+ * The program's icon in the title bar and on the taskbar, as the windows with a class of their own
+ * have it. A dialog with a modal frame (a task dialog has one) is drawn without an icon: that
+ * frame goes, for the thin one the other settings windows have.
+ */
+inline void ShowProgramIcon(HWND hwnd)
+{
+    LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex & WS_EX_DLGMODALFRAME) {
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & ~LONG_PTR(WS_EX_DLGMODALFRAME));
+        SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+    HICON icon = LoadIconW(g_module, MAKEINTRESOURCEW(ICO_PROGRAM)); // (shared: not destroyed)
+    SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(icon));
+    SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(icon));
 }
 
 } // namespace window_parts

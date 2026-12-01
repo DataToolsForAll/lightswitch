@@ -2,6 +2,7 @@
 #include "Presets.hpp"
 
 #include "Modal.hpp"
+#include "WindowParts.hpp"
 
 #include <commctrl.h>
 
@@ -39,6 +40,7 @@ INT_PTR CALLBACK PromptProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_INITDIALOG:
         {
             SetWindowLongPtrW(dlg, DWLP_USER, lParam);
+            window_parts::ShowProgramIcon(dlg);
             auto* p = reinterpret_cast<Prompt*>(lParam);
             SetDlgItemTextW(dlg, id_text, p->text.c_str());
             SetDlgItemTextW(dlg, id_edit, p->value.c_str());
@@ -96,7 +98,8 @@ bool AskName(HWND owner, const std::wstring& title, const std::wstring& text, st
 {
     TemplateWriter t;
     // DLGTEMPLATE
-    t.Dword(DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU);
+    // (no modal frame: the title bar shows the program's icon, as the settings windows' do)
+    t.Dword(DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU);
     t.Dword(0);
     t.Word(4); // items
     t.Word(0), t.Word(0), t.Word(240), t.Word(78);
