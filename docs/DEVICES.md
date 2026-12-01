@@ -186,11 +186,15 @@ better.
   the dock's answers less often, and does not read its brightness (it always reads 0). Brightness
   is set without saving it to the device. When a device is switched off, Lightswitch stops
   sending and Synapse takes over again. As an alternative, Lighting setup can switch Razer to
-  Synapse's Chroma SDK, where Synapse decides which devices show the colours.
+  Synapse's Chroma SDK, where Synapse decides which devices show the colours. Lightswitch never
+  closes Synapse: it also keeps the buttons' assignments, DPI and macros, and the Chroma SDK
+  route needs its services.
 - **Lian Li SL V3 wireless receiver** and the Strimer Wireless cables and other wireless devices
   paired to it (one receiver pair per PC). The **Lian Li Universal Screen** 8.8 inch: its LED
-  ring and its LCD, over USB. Lian Li L-Connect must not be running. The LCD can drop off USB
-  while the ring stays: it then goes on showing its last picture. Lightswitch says so on the
+  ring and its LCD, over USB. L-Connect's window must not be open. Its two background services
+  (L-Connect Service and L-Connect Service Watcher) run with the window closed too; in a test the
+  receiver opened with them running. When Lightswitch names them, **Close them** stops them
+  until Windows restarts. The LCD can drop off USB while the ring stays: it then goes on showing its last picture. Lightswitch says so on the
   Screen tab ("Not on USB: try Reconnect"). **Reconnect**, on the Screen tab (and **Reconnect
   the screen** in Lighting setup), restarts the USB hub inside the screen: its LCD and ring go
   off the bus and come back, as when the cable is unplugged and plugged in again. Windows asks for
@@ -254,25 +258,50 @@ listed, with a note. Switch on only one of the two.
 
 Only one program can drive a lighting device at a time. When Lightswitch sees one of these
 programs running, and it has found a device that program may hold, it names the program on the
-Lighting page and says what to do. It never closes them.
+Lighting page and in Lighting setup, says whether a window of it is open or only its background
+services run (Windows services, which have no window to quit), and says what to do.
 
-| Program | May hold | What to do |
-|---|---|---|
-| Corsair iCUE | Corsair devices, memory and coolers | Quit iCUE from its tray icon, or turn off its control of those devices, then Rescan |
-| ASUS Armoury Crate | ASUS motherboard, graphics card and memory lighting, ROG devices | Turn off its lighting (Aura Sync), or quit Armoury Crate and its LightingService, then Rescan |
-| MSI Center / Mystic Light | MSI motherboard, graphics card and memory lighting | Remove or turn off Mystic Light in MSI Center, or quit it, then Rescan |
-| GIGABYTE Control Center / RGB Fusion | Gigabyte and Aorus motherboard, graphics card and memory lighting | Turn off RGB Fusion, or quit Control Center, then Rescan |
-| ASRock Polychrome RGB | ASRock motherboard lighting | Quit it, then Rescan |
-| Razer Synapse | Razer keyboards, mice, mats and headsets | Can stay running: Lightswitch drives Razer devices itself. If a device keeps going back to Synapse's effect, turn its lighting off in Synapse |
-| Logitech G HUB | Logitech keyboards, mice and headsets | Quit G HUB, or turn its lighting off for those devices, then Rescan |
-| SteelSeries GG | SteelSeries keyboards, mice and headsets | Quit SteelSeries GG (or its Engine/Prism lighting), then Rescan |
-| NZXT CAM | NZXT coolers, fans, hubs and cases | Quit NZXT CAM, then Rescan |
-| Lian Li L-Connect | Lian Li fans, Strimers and the Universal Screen | Quit L-Connect (it keeps the wireless receiver and the screen to itself), then Rescan |
-| Alienware Command Center | Alienware monitor and PC lighting | Turn its lighting (AlienFX) off for those devices, or quit it, then Rescan |
-| SignalRGB | Any device it supports | Quit SignalRGB, or remove the devices from it, then Rescan |
+For a program that does nothing but lighting, the notice and Lighting setup have a **Close
+them** button. It first shows exactly what it will close, found again at that moment, and what
+else stops while it is closed. Then:
 
-Lightswitch finds these by their process and service names. A program that runs under another
-name is not detected, and the Lighting page cannot warn about it.
+- The program's windows in your session are asked to close and are ended if they have not
+  within 5 seconds, as Task Manager's End task does.
+- Its Windows services, and a window of it that runs with administrator rights, are stopped by
+  Windows' own `sc.exe` and `taskkill.exe` in `cmd.exe`, with one UAC prompt for all of them. A
+  service that starts the others again when they stop (a watcher) is stopped first. A service
+  still running 3 seconds after the last stop has its program file ended. The command line holds
+  only names built into Lightswitch (see
+  [How Lightswitch uses administrator rights](HOW-IT-USES-RIGHTS.md#what-it-starts)).
+- Nothing is uninstalled, disabled or reconfigured: the programs start again when Windows
+  restarts. To keep a service from starting, set its Startup type to Manual in Windows'
+  Services.
+- Afterwards Lightswitch looks for every device again, and the status says what was closed,
+  whether the UAC prompt was refused, and whether something did not stop or started again by
+  itself within 10 seconds. It does not try again.
+
+| Program | May hold | **Close them** | What to do otherwise |
+|---|---|---|---|
+| Corsair iCUE | Corsair devices, memory and coolers | No: it also runs fan curves, pump settings and macros | Quit iCUE from its tray icon, or turn off its control of those devices, then Rescan |
+| ASUS Armoury Crate | ASUS motherboard, graphics card and memory lighting, ROG devices | No: it also keeps fan profiles and performance modes | Turn off its lighting (Aura Sync), or quit Armoury Crate and its LightingService, then Rescan |
+| MSI Center / Mystic Light | MSI motherboard, graphics card and memory lighting | No: it also keeps fan and performance settings | Remove or turn off Mystic Light in MSI Center, or quit it, then Rescan |
+| GIGABYTE Control Center / RGB Fusion | Gigabyte and Aorus motherboard, graphics card and memory lighting | No: it also keeps fan settings | Turn off RGB Fusion, or quit Control Center, then Rescan |
+| ASRock Polychrome RGB | ASRock motherboard lighting | No: it is found only by a part of its file name | Quit it, then Rescan |
+| Razer Synapse | Razer keyboards, mice, mats and headsets | No: it also keeps button assignments, DPI and macros, and the Chroma SDK route needs its services | Lightswitch's own Razer driver works beside it, so it is named only when the devices' lock has been held for 10 s or more in Chroma SDK mode. Synapse also repaints its devices; switch Razer to Synapse's Chroma SDK in Lighting setup, or quit Synapse |
+| Logitech G HUB | Logitech keyboards, mice and headsets | No: it also keeps profiles, DPI and macros | Quit G HUB, or turn its lighting off for those devices, then Rescan |
+| SteelSeries GG | SteelSeries keyboards, mice and headsets | No: it also keeps profiles and macros | Quit SteelSeries GG (or its Engine/Prism lighting), then Rescan |
+| NZXT CAM | NZXT coolers, fans, hubs and cases | No: it also runs fan and pump curves | Quit NZXT CAM, then Rescan |
+| Lian Li L-Connect | Lian Li fans, Strimers and the Universal Screen | Yes: its windows (`L-Connect 3.exe` and its editors) and its two services, L-Connect Service Watcher first, then L-Connect Service. Fans keep the speed they have until L-Connect runs again | **Close them** |
+| Alienware Command Center | Alienware monitor and PC lighting | No: it also keeps thermal and power profiles, and its key file is what the AW2725QF needs | Turn its lighting (AlienFX) off for those devices, or quit it, then Rescan |
+| SignalRGB | Any device it supports | Yes: `SignalRgb.exe` and `SignalRgbLauncher.exe` | **Close them** |
+
+When only a program's background services run, the advice for one that is not closed is to
+open the program and turn its control of those devices off, then Rescan.
+
+Lightswitch finds these by the whole file names of their programs and the names of their
+Windows services, compared without regard to case (ASRock Polychrome only by a part of its file
+name); a program file counts as a window only in your own Windows session. A program that runs
+under another name is not detected, and the Lighting page cannot warn about it.
 
 ## Reading a self-test report
 
@@ -301,7 +330,7 @@ The report has these parts, top to bottom:
      Lian Li: Released
      Windows Dynamic Lighting: off
      Vendor lighting programs running:
-       - Razer Synapse (found as razerappengine.exe): may hold Razer keyboards, mice, mats and headsets
+       - Razer Synapse (found as RazerAppEngine.exe; a window; advice only): may hold Razer keyboards, mice, mats and headsets
      Devices found: 14
      - ENE DRAM
          backend: OpenRGB | type: DRAM | group: Memory | id: ffd54f87

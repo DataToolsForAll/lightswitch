@@ -150,10 +150,13 @@ The last two open **Lighting setup** at that zone (**Split into parts…** with 
 open). The link at the bottom of the page opens it too, and so does the gear's menu. It lists
 every device and zone with its switch, LED count, connection and notes, and has the buttons to
 switch a zone on or off, identify it, use the group's colour, set its LED count (**Set**) and
-split it (**Split…**), a tick box **Drive Razer devices directly (not through Synapse's Chroma
-SDK)**, and the buttons **Rescan**, **Restart OpenRGB** (**Start OpenRGB** when Lightswitch has
-none to restart), **Open the log**, **Run the self-test** and, while a Universal Screen is on
-USB, **Reconnect the screen**.
+split it (**Split…**), and the buttons **Rescan**, **Open the log** and **Run the self-test**.
+What only some PCs have is shown only on those: a status line for OpenRGB, Razer and Lian Li
+where they are there, the tick box **Drive Razer devices directly (not through Synapse’s Chroma
+SDK)** with a Razer device, **Restart OpenRGB** (**Start OpenRGB** when Lightswitch has none to
+restart) with OpenRGB installed, **Close them…** while a lighting program it can close is in
+the way (see [Device support comes from OpenRGB](#device-support-comes-from-openrgb)), and
+**Reconnect the screen** while a Universal Screen is on USB.
 
 If OpenRGB stops answering, a **Restart OpenRGB** button also appears at the foot of the
 Lighting page. A restart says how far it is: closing, starting again, "Initializing" with the
@@ -347,7 +350,15 @@ limits apply:
 - If a vendor program (Corsair iCUE, ASUS Armoury Crate, MSI Center, Gigabyte Control Center,
   Razer Synapse, Logitech G HUB, SteelSeries GG, NZXT CAM, Lian Li L-Connect, SignalRGB and
   others) is running, it fights Lightswitch for the device. This is the most common reason that
-  "it doesn't work". Lightswitch names the program on the Lighting page when it sees one.
+  "it doesn't work". Lightswitch names the program on the Lighting page when it sees one, and
+  says whether a window of it is open or only its background services run (Windows services,
+  which have no window to quit). For a program that does nothing but lighting (Lian Li L-Connect,
+  SignalRGB), the notice and Lighting setup have **Close them**: it lists what it will close,
+  asks the program's windows to close (and ends them after 5 seconds), and stops its services
+  with one UAC prompt. Nothing is uninstalled or switched off for good: they start again when
+  Windows restarts. A program that also keeps your buttons, fan curves or profiles (Synapse,
+  iCUE, Armoury Crate, G HUB and others) is not closed; the notice says what to do instead. The
+  list is in [docs/DEVICES.md](docs/DEVICES.md#programs-that-get-in-the-way).
 
 What is not supported, and the other limits, are under [Known limits](#known-limits).
 
@@ -378,6 +389,8 @@ not in Lightswitch, report it [here](../../issues/new/choose).
   Center, or from `%APPDATA%\Lightswitch\keys\AW2725QF.bin` if you copy it there. Without it,
   the monitor is listed with no switch.
 - **Smart lights** (Nanoleaf, Govee, WLED, Philips Hue and similar) are not supported.
+- Windows refuses an HDR switch (error 5, access denied) while the lock screen or a screen saver
+  is showing.
 - **One program per device.** Only one program can drive a device at a time. Switch a device on
   in Lightswitch or in its vendor program, not both.
 - **One Lian Li wireless receiver.** A second SL V3 receiver pair is ignored.
@@ -425,6 +438,10 @@ starts itself again as you. Sign-in start is a plain per-user entry.
   it.
 - **Reconnect** for the Universal Screen asks for rights each time you press it, for Windows'
   own `pnputil.exe`, which restarts the screen's USB hub.
+- **Close them** asks for rights each time you confirm it and a program's Windows services (or
+  a window of it that runs with administrator rights) are to be closed, for Windows' own
+  `cmd.exe` with `sc.exe`, `timeout.exe` and `taskkill.exe`. The command line holds only names
+  built into Lightswitch, and stops services without disabling them.
 - Installing and uninstalling need rights (one UAC prompt each). The uninstaller leaves your
   settings and log in place and tells you where they are.
 

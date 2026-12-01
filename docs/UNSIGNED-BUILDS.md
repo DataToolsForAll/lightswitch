@@ -8,11 +8,13 @@ not have one yet.
 
 - **Windows SmartScreen warns** when you start the installer ("Windows protected your PC",
   publisher unknown). Choosing "More info" and then "Run anyway" starts it.
-- **The UAC prompts say "Unknown publisher".** Lightswitch shows a UAC prompt in four places
+- **The UAC prompts say "Unknown publisher".** Lightswitch shows a UAC prompt in five places
   only: the installer and uninstaller, ticking or unticking **Memory temperatures and CPU fan**
   (the prompt is for `lsw-sensors.exe`), **Restart OpenRGB** when OpenRGB runs as a service
-  (the prompt is for Windows' own `cmd.exe`), and **Reconnect** or **Reconnect the screen** for
-  the Lian Li Universal Screen (the prompt is for Windows' own `pnputil.exe`). It never asks at
+  (the prompt is for Windows' own `cmd.exe`), **Reconnect** or **Reconnect the screen** for
+  the Lian Li Universal Screen (the prompt is for Windows' own `pnputil.exe`), and **Close
+  them** when a lighting program it closes runs as Windows services (the prompt is for Windows'
+  own `cmd.exe`). It never asks at
   start-up or at sign-in. A prompt for `Lightswitch.exe` itself is never Lightswitch's: the
   tray program never asks for administrator rights. Decline such a prompt.
 - **You cannot tell from Windows that a file is the one this project built.** Download only from

@@ -18,7 +18,8 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
 - **`lsw`, a command-line tool**: `lsw hdr on`, `off`, `toggle` and `status [-m short|long|exitcode]`
   (`hdr` may be left out). `on` and `off` exit with 1 when a display that can do HDR did not end
   up in the requested state. When a switch does not take, it says why on stderr, display by
-  display.
+  display, and that Windows refuses an HDR switch (error 5, access denied) while the lock screen
+  or a screen saver is showing.
 - **Brightness slider for every display**: built-in screens through Windows, external
   monitors through DDC/CI (with NVIDIA's I2C route as a fallback). Each display shows only the
   slider that changes its brightness now (**SDR content** while HDR is on, **Monitor backlight**
@@ -62,11 +63,17 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
   - A zone's **…** button identifies it, sets its number of LEDs, or splits a header that chains
     several fans into a row per fan.
   - **Lighting setup** lists every device and zone, with its switch, LED count, connection and
-    notes, and has Rescan, Restart OpenRGB, the log and the self-test.
+    notes, and has Rescan, the log and the self-test. Its status lines, the Razer option and
+    the OpenRGB button are there only on a PC that has those devices or OpenRGB, and the first
+    start's guide names no maker.
   - Tooltips explain the controls in the flyout that have only an icon.
 - **Help when something is in the way**: the Lighting page names a vendor lighting program that
-  may be holding a device (iCUE, Armoury Crate, MSI Center, Synapse, G HUB and others) and says
-  what to do. It says when Windows Dynamic Lighting is driving a device.
+  may be holding a device (iCUE, Armoury Crate, MSI Center, Synapse, G HUB and others), says
+  whether a window of it is open or only its background services run, and says what to do. For
+  Lian Li L-Connect and SignalRGB, **Close them** closes the program after showing what it will
+  close: its windows as you, its Windows services with one UAC prompt for Windows' own tools,
+  until Windows restarts (nothing is disabled). It says when Windows Dynamic Lighting is driving
+  a device.
 - **OpenRGB without its window**: Lightswitch connects to a running OpenRGB server, or starts an
   installed OpenRGB in the background. If hardware needs OpenRGB and it is missing, the
   Lighting page offers to install it with winget. When OpenRGB stops answering, a Restart
@@ -119,4 +126,5 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
 - **Check your download** against `SHA256SUMS.txt`, one of this release's files. In PowerShell:
   `Get-FileHash .\Lightswitch-0.9.0-Setup.exe`.
 - **One program per device.** Lian Li L-Connect, SignalRGB and similar programs, or anything
-  else that drives the same devices, must not run at the same time as Lightswitch.
+  else that drives the same devices, must not run at the same time as Lightswitch. **Close
+  them** closes L-Connect and SignalRGB for you.
