@@ -12,6 +12,7 @@
 #include "DisplayHdr.h"
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -46,12 +47,13 @@ public:
     void ListChanged();
 
     /**
-     * The timer. True when HDR is to be flipped now (from the state given); the caller then
-     * starts the switch and reports how it went to SwitchFinished.
+     * The timer. The state HDR is to be switched to now (true: on), judged from the state
+     * given; the caller then starts the switch and reports how it went to SwitchFinished.
      */
-    bool OnTimer(hdrctl::State hdr, bool switching);
+    std::optional<bool> OnTimer(hdrctl::State hdr, bool switching);
 
-    /// A switch has ended (any switch: only one this asked for counts)
+    /// A switch has ended (any switch: only one this asked for counts). `switched` false: no
+    /// display changed, whether Windows refused or every display was there already.
     void SwitchFinished(bool switched);
 
     /// The user used the HDR switch: what it does now is the user's choice

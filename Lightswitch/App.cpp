@@ -111,8 +111,9 @@ private:
     void SessionEnds(LPARAM how);
 
     // HDR
-    /// `by_user` false: HDR for programs asks for it
-    bool ToggleHdr(bool by_user = true);
+    /// `origin` names what asked, for the log; `by_user` false: HDR for programs asks for it,
+    /// with `to` the state it wants (else the switch flips)
+    bool ToggleHdr(const char* origin, bool by_user = true, std::optional<bool> to = std::nullopt);
     void HdrChanged();
     void HdrSwitchDone(WPARAM wparam, LPARAM lparam);
 
@@ -232,7 +233,7 @@ void Controller::MonitorsChecked()
 void Controller::BuildFlyout()
 {
     Flyout::Callbacks on;
-    on.toggle_hdr = [this] { ToggleHdr(); };
+    on.toggle_hdr = [this] { ToggleHdr("the flyout"); };
     on.show_menu = [this](HWND owner, POINT at) { SettingsMenu(owner, at); };
     on.show_presets = [this](HWND owner, POINT at) { PresetsMenu(owner, at); };
     // The flyout may be destroyed by what these do, so they arrive as commands, later
@@ -297,9 +298,9 @@ void Controller::SessionEnds(LPARAM how)
 //---------------------------------------------------------------------------------------------
 // HDR
 
-bool Controller::ToggleHdr(bool by_user)
+bool Controller::ToggleHdr(const char* origin, bool by_user, std::optional<bool> to)
 {
-    if (!hdr.BeginSwitch())
+    if (!hdr.BeginSwitch(origin, to))
         return false;
     // A switch by hand while a listed program runs is the user's choice, not one to undo later
     if (by_user)
@@ -323,8 +324,10 @@ void Controller::HdrChanged()
 
 void Controller::HdrSwitchDone(WPARAM wparam, LPARAM lparam)
 {
-    bool switched = hdr.FinishSwitch(wparam, lparam);
-    hdr_for_programs.SwitchFinished(switched);
+    bool moved = false;
+    bool switched = hdr.FinishSwitch(wparam, lparam, &moved);
+    // A switch that found every display there already changed nothing that is to be undone later
+    hdr_for_programs.SwitchFinished(switched && moved);
     if (!switched)
         tray.Notify(ui_text::View(TXT_PRODUCT), ui_text::View(TXT_HDR_SWITCH_FAILED), NIIF_ERROR);
     RefreshTooltip();
@@ -576,7 +579,7 @@ void Controller::Command(UINT id)
     };
     switch (id) {
     case CMD_HDR:
-        ToggleHdr();
+        ToggleHdr("the menu");
         break;
     case CMD_SIGN_IN_START:
         settings::SetStartAtSignIn(!settings::StartsAtSignIn());
@@ -719,7 +722,7 @@ void Controller::HotkeyPressed(hotkeys::Action action)
     using hotkeys::Action;
     if (action == Action::HdrOnOff) {
         hdrlog::Write("Hotkeys: %s", hotkeys::LogName(action));
-        ToggleHdr();
+        ToggleHdr("the hotkey");
         return;
     }
     if (!lighting)
@@ -893,7 +896,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             break;
         case WM_MBUTTONUP:
             // Middle click switches HDR straight away
-            ToggleHdr();
+            ToggleHdr("a middle click on the tray icon");
             break;
         default:
             break;
@@ -1037,8 +1040,10 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         }
         switch (wparam) {
         case kTimerHdrPrograms:
-            // Switched the same way as the "Use HDR" command, so the flyout and tooltip follow
-            if (hdr_for_programs.OnTimer(hdr.Current(), hdr.Switching()) && !ToggleHdr(false))
+            // Switched the same way as the "Use HDR" command, so the flyout and tooltip follow, but
+            // to the state wanted rather than a flip of one that may be a poll old
+            if (std::optional<bool> to = hdr_for_programs.OnTimer(hdr.Current(), hdr.Switching());
+                to && !ToggleHdr("HDR for programs", false, *to))
                 hdr_for_programs.SwitchFinished(false);
             break;
         case kTimerSceneTimes:

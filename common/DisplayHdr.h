@@ -80,9 +80,6 @@ struct SwitchStep
  */
 std::optional<State> SwitchAll(bool on, std::vector<SwitchStep>* steps = nullptr);
 
-/// Off when anything is on, otherwise on; Unavailable (without trying) when no display has HDR
-std::optional<State> Flip(std::vector<SwitchStep>* steps = nullptr);
-
 /// The active displays, with names and states, in DisplayConfig's order. `complete` (if given)
 /// is false when Windows could not be asked, or did not name every display it listed: then an
 /// empty or short list says nothing about what is connected.

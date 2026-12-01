@@ -273,16 +273,6 @@ std::optional<State> SwitchAll(bool on, std::vector<SwitchStep>* steps)
     return greatest;
 }
 
-std::optional<State> Flip(std::vector<SwitchStep>* steps)
-{
-    switch (SystemState()) {
-    case State::On: return SwitchAll(false, steps);
-    case State::Off: return SwitchAll(true, steps);
-    case State::Unavailable: break;
-    }
-    return State::Unavailable;
-}
-
 std::vector<Screen> ListScreens(bool* complete)
 {
     std::vector<Screen> screens;

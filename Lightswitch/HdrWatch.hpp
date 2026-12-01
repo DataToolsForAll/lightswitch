@@ -12,6 +12,7 @@
 #include "DisplayHdr.h"
 
 #include <atomic>
+#include <optional>
 
 class HdrWatch
 {
@@ -35,13 +36,16 @@ public:
     bool Switching() const { return switching; }
 
     /**
-     * Flips HDR on a worker thread (the request can take a second or two). False, and nothing
-     * started, when no display has HDR or a switch is already under way (a double click).
+     * Switches HDR on a worker thread (the request can take a second or two): to `to`, or
+     * without it off when any display is on and on otherwise. False, and nothing started, when
+     * no display has HDR or a switch is already under way (a double click). `origin` names
+     * what asked, for the log ("the flyout"); the request and its result are logged.
      */
-    bool BeginSwitch();
+    bool BeginSwitch(const char* origin, std::optional<bool> to = std::nullopt);
 
-    /// The worker's result arrived (`done_message`). False when Windows did not switch.
-    bool FinishSwitch(WPARAM wparam, LPARAM lparam);
+    /// The worker's result arrived (`done_message`). False when Windows did not switch;
+    /// `moved` (if given) says whether any display changed, rather than all being there already.
+    bool FinishSwitch(WPARAM wparam, LPARAM lparam, bool* moved = nullptr);
 
     /// Reads the state again; true when it differs from what was known
     bool Refresh();

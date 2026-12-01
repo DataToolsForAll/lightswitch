@@ -141,11 +141,11 @@ void Watcher::UpdateTimer()
         KillTimer(wiring.window, wiring.timer);
 }
 
-bool Watcher::OnTimer(hdrctl::State hdr, bool switching)
+std::optional<bool> Watcher::OnTimer(hdrctl::State hdr, bool switching)
 {
     // A switch under way (from here or from the user) is left to finish; the next look decides
     if (switching)
-        return false;
+        return std::nullopt;
     std::wstring seen;
     if (!names.empty())
         ForEachProcess([&](DWORD, const wchar_t* file) {
@@ -160,7 +160,7 @@ bool Watcher::OnTimer(hdrctl::State hdr, bool switching)
         running = seen;
         // HDR that is on already, or that no display can show, is not this one's business
         if (!appeared || hdr != hdrctl::State::Off)
-            return false;
+            return std::nullopt;
         hdrlog::Write("HDR for programs: %ls is running; switching HDR on", running.c_str());
         switched_on = true;
         own_switch = true;
@@ -168,7 +168,7 @@ bool Watcher::OnTimer(hdrctl::State hdr, bool switching)
         return true;
     }
     if (running.empty())
-        return false;
+        return std::nullopt;
 
     // The last listed program has ended
     std::wstring ended = std::move(running);
@@ -177,15 +177,15 @@ bool Watcher::OnTimer(hdrctl::State hdr, bool switching)
     switched_on = false;
     UpdateTimer();
     if (!ours)
-        return false;
+        return std::nullopt;
     if (hdr == hdrctl::State::On) {
         hdrlog::Write("HDR for programs: %ls has ended; switching HDR off again", ended.c_str());
         own_switch = true;
-        return true;
+        return false;
     }
     if (hdr == hdrctl::State::Off)
         hdrlog::Write("HDR for programs: %ls has ended; HDR was switched off by hand meanwhile and is left off", ended.c_str());
-    return false;
+    return std::nullopt;
 }
 
 void Watcher::SwitchFinished(bool switched)

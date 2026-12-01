@@ -3,7 +3,12 @@
 
 #include "HdrWatch.hpp"
 
+#include "lighting/Log.hpp"
+
+#include <algorithm>
+#include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -14,8 +19,12 @@ constexpr UINT kSettleMs = 500;
 constexpr unsigned kSettleReadsAfterSwitch = 6;
 constexpr unsigned kSettleReadsAfterDisplayChange = 10;
 
-/// How the worker's result travels in the done message: wParam is 1 when Windows switched,
-/// lParam the state afterwards
+/// How the worker's result travels in the done message: wParam is one of these, lParam the
+/// state afterwards
+constexpr WPARAM kRefused = 0;      ///< Windows switched no display
+constexpr WPARAM kMoved = 1;        ///< a display changed
+constexpr WPARAM kAlreadyThere = 2; ///< every display with HDR was in that state already
+
 LPARAM Pack(hdrctl::State state)
 {
     return LPARAM(state);
@@ -28,6 +37,62 @@ hdrctl::State Unpack(LPARAM value)
     case LPARAM(hdrctl::State::Off): return hdrctl::State::Off;
     default: return hdrctl::State::Unavailable;
     }
+}
+
+const char* Word(hdrctl::State state)
+{
+    switch (state) {
+    case hdrctl::State::On: return "on";
+    case hdrctl::State::Off: return "off";
+    case hdrctl::State::Unavailable: break;
+    }
+    return "no HDR";
+}
+
+std::string Utf8(const std::wstring& text)
+{
+    char utf8[512] = {};
+    WideCharToMultiByte(CP_UTF8, 0, text.c_str(), int(text.size()), utf8, int(sizeof(utf8)) - 1, nullptr, nullptr);
+    return utf8;
+}
+
+/// Windows' error as its number and its own words for it: "5 (Access is denied)"
+std::string ErrorText(long error)
+{
+    std::string text = std::to_string(error);
+    wchar_t words[256] = {};
+    DWORD n = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, DWORD(error), 0, words,
+                             DWORD(std::size(words)), nullptr);
+    while (n > 0 && (words[n - 1] == L'\r' || words[n - 1] == L'\n' || words[n - 1] == L' ' || words[n - 1] == L'.'))
+        words[--n] = 0;
+    if (n > 0)
+        text += " (" + Utf8(words) + ")";
+    return text;
+}
+
+/// What the switch did on each display, for the log:
+/// "AW3225QF off -> on; iPad: refused by Windows, error 5 (Access is denied)"
+std::string Steps(const std::vector<hdrctl::SwitchStep>& steps, bool on)
+{
+    hdrctl::State wanted = on ? hdrctl::State::On : hdrctl::State::Off;
+    std::string text;
+    for (const auto& step : steps) {
+        std::string part = Utf8(step.name);
+        if (step.before == hdrctl::State::Unavailable)
+            part += ": no HDR";
+        else if (!step.sent)
+            part += std::string(": ") + Word(step.before) + " already";
+        else if (step.colour_error)
+            part += ": refused by Windows, error " + ErrorText(step.error) + ", then " + ErrorText(step.colour_error);
+        else if (step.error && step.after != wanted)
+            part += ": refused by Windows, error " + ErrorText(step.error);
+        else if (step.after == wanted)
+            part += std::string(" ") + Word(step.before) + " -> " + Word(step.after);
+        else
+            part += std::string(": Windows took the request, but it is still ") + Word(step.after);
+        text += (text.empty() ? "" : "; ") + part;
+    }
+    return text.empty() ? "no display" : text;
 }
 
 } // namespace
@@ -45,32 +110,52 @@ HdrWatch::~HdrWatch()
     KillTimer(wiring.window, wiring.settle_timer);
 }
 
-bool HdrWatch::BeginSwitch()
+bool HdrWatch::BeginSwitch(const char* origin, std::optional<bool> to)
 {
-    if (state == hdrctl::State::Unavailable)
+    if (state == hdrctl::State::Unavailable) {
+        hdrlog::Write("HDR: not switched (from %s): no display has HDR", origin);
         return false;
-    if (switching.exchange(true))
+    }
+    if (switching.exchange(true)) {
+        hdrlog::Write("HDR: not switched (from %s): a switch is under way", origin);
         return false;
+    }
+    // The way the worker will go, unless the state changes before it reads it (its line says)
+    hdrlog::Write("HDR: switching %s (from %s)", to.value_or(state != hdrctl::State::On) ? "on" : "off", origin);
     HWND window = wiring.window;
     UINT done = wiring.done_message;
-    std::thread([window, done] {
+    std::string from = origin;
+    std::thread([window, done, from, to] {
         SetThreadDescription(GetCurrentThread(), L"Lightswitch HDR switch");
         // A colour mode change makes Windows put the mouse pointer in the middle of the
         // screen. Where it was is noted first and given back afterwards.
         POINT pointer {};
         bool know_pointer = GetCursorPos(&pointer) != FALSE;
-        std::optional<hdrctl::State> after = hdrctl::Flip();
+        // Without a target: off when any display is on, otherwise on, as they are now
+        hdrctl::State now = hdrctl::SystemState();
+        bool on = to.value_or(now != hdrctl::State::On);
+        std::vector<hdrctl::SwitchStep> steps;
+        bool tried = to || now != hdrctl::State::Unavailable;
+        std::optional<hdrctl::State> after = tried ? hdrctl::SwitchAll(on, &steps) : hdrctl::State::Unavailable;
         if (know_pointer)
             SetCursorPos(pointer.x, pointer.y);
-        PostMessageW(window, done, after ? 1 : 0, Pack(after.value_or(hdrctl::State::Unavailable)));
+        if (tried)
+            hdrlog::Write("HDR: %s %s (from %s): %s", after ? "switched" : "not switched", on ? "on" : "off", from.c_str(),
+                          Steps(steps, on).c_str());
+        else
+            hdrlog::Write("HDR: not switched (from %s): no display has HDR now", from.c_str());
+        bool moved = std::any_of(steps.begin(), steps.end(), [](const hdrctl::SwitchStep& s) { return s.after != s.before; });
+        PostMessageW(window, done, !after ? kRefused : moved ? kMoved : kAlreadyThere, Pack(after.value_or(hdrctl::State::Unavailable)));
     }).detach();
     return true;
 }
 
-bool HdrWatch::FinishSwitch(WPARAM wparam, LPARAM lparam)
+bool HdrWatch::FinishSwitch(WPARAM wparam, LPARAM lparam, bool* moved)
 {
     switching = false;
-    bool switched = wparam != 0;
+    bool switched = wparam != kRefused;
+    if (moved)
+        *moved = wparam == kMoved;
     // When Windows refused, the displays are asked what they are doing instead
     state = switched ? Unpack(lparam) : hdrctl::SystemState();
     // The state just reported may still be the one before the switch: look again shortly
