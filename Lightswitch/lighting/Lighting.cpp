@@ -926,6 +926,10 @@ struct Engine::Impl
     lianli::Presence lianli_presence;
     std::wstring screen_hub;               // the hub inside the Universal Screen, by device instance id (mutex)
     std::atomic<uint64_t> screen_reconnect_until { 0 }; // its hub is being restarted: the ring and LCD are let go meanwhile
+    /* The restart runs on a thread of its own: it waits a moment and then for Windows' consent
+     * prompt, which the window that asked must not wait for. One at a time. */
+    std::thread reconnect_thread;
+    std::atomic<bool> reconnecting { false };
     uint64_t lcd_dropped_since = 0;        // the Universal Screen's LCD is off USB while its ring is on (lighting thread)
     bool lcd_dropped_said = false;         // ... for half a minute: logged, and the screen's status says so
     std::string screen_missing_said;       // the whole screen is off USB: what was logged about it (lighting thread)
@@ -3461,6 +3465,8 @@ Engine::~Engine()
     };
     join(impl->thread, "lighting");
     join(impl->orgb_thread, "OpenRGB");
+    // (one still at Windows' consent prompt is left behind too: the prompt can't be called off)
+    join(impl->reconnect_thread, "screen reconnect");
     if (left_behind)
         (void)impl.release();
 }
@@ -4138,6 +4144,13 @@ std::string Engine::EndSession(DWORD ms)
 
 bool Engine::ReconnectScreen()
 {
+    if (impl->reconnecting.exchange(true)) {
+        hdrlog::Write("Screen: a restart of the Universal Screen's USB hub is already under way");
+        return false;
+    }
+    // (the one before has ended: reconnecting was false)
+    if (impl->reconnect_thread.joinable())
+        impl->reconnect_thread.join();
     std::wstring hub;
     {
         std::lock_guard lock(impl->mutex);
@@ -4151,6 +4164,7 @@ bool Engine::ReconnectScreen()
     UINT n = GetSystemDirectoryW(sys, MAX_PATH);
     if (!plain || !n || n >= MAX_PATH) {
         hdrlog::Write("Screen: no hub of a Universal Screen to restart");
+        impl->reconnecting = false;
         return false;
     }
     // Let go of the ring and the LCD first, and give their threads a moment to close them
@@ -4160,20 +4174,31 @@ bool Engine::ReconnectScreen()
         impl->dirty = true;
     }
     impl->cond.notify_all();
-    Sleep(1200);
-    /* Windows' own device tool, by its full path, restarts the hub: its ports go down and come
-     * up, and what is on them is found again. Needs administrator rights: Windows asks. */
-    std::wstring dir = sys;
-    bool ok = shell_run::RunElevated(dir + L"\\pnputil.exe", L"/restart-device \"" + hub + L"\"", dir, false, true);
-    hdrlog::Write("Screen: restart of the Universal Screen's USB hub %s", ok ? "started" : "not started (cancelled?)");
-    {
-        std::lock_guard lock(impl->mutex);
-        // (a moment for the hub to stop and start before the ring and the LCD are opened again)
-        impl->screen_reconnect_until = ok ? GetTickCount64() + 6000 : 0;
-        impl->dirty = true;
-    }
-    impl->cond.notify_all();
-    return ok;
+    Impl* p = impl.get();
+    impl->reconnect_thread = std::thread([p, hub, dir = std::wstring(sys)]() {
+        SetThreadDescription(GetCurrentThread(), L"Lightswitch screen reconnect");
+        bool quitting = false;
+        {
+            std::unique_lock lock(p->mutex);
+            quitting = p->cond.wait_for(lock, std::chrono::milliseconds(1200), [p] { return p->quit; });
+        }
+        bool ok = false;
+        if (!quitting) {
+            /* Windows' own device tool, by its full path, restarts the hub: its ports go down and
+             * come up, and what is on them is found again. Needs administrator rights: Windows asks. */
+            ok = shell_run::RunElevated(dir + L"\\pnputil.exe", L"/restart-device \"" + hub + L"\"", dir, false, true);
+            hdrlog::Write("Screen: restart of the Universal Screen's USB hub %s", ok ? "started" : "not started (cancelled?)");
+        }
+        {
+            std::lock_guard lock(p->mutex);
+            // (a moment for the hub to stop and start before the ring and the LCD are opened again)
+            p->screen_reconnect_until = ok ? GetTickCount64() + 6000 : 0;
+            p->dirty = true;
+        }
+        p->cond.notify_all();
+        p->reconnecting = false;
+    });
+    return true;
 }
 
 void Engine::Resumed()

@@ -296,8 +296,9 @@ public:
      * The Universal Screen is frozen or gone from USB: restart the USB hub inside it, which
      * takes its LCD and ring off the bus and puts them back, as unplugging its cable does for
      * the data side (whether the screen also loses power for a moment depends on the hub).
-     * Needs administrator rights: Windows asks. False when there is no screen to restart or
-     * the user said no.
+     * Needs administrator rights: Windows asks. Returns at once: the restart and the prompt
+     * run on a thread of their own, and the log says how it went. False when there is no
+     * screen to restart or a restart is already under way.
      */
     bool ReconnectScreen();
     /// Nobody is looking (the PC is locked, asleep, its displays are off, no display is on, or
