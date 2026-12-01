@@ -4,7 +4,8 @@ Builds the program from source and makes the two release files:
   <Product>-<version>-Setup.exe     the installer (per-machine, Program Files)
   <Product>-<version>-portable.zip  the same program to unzip anywhere (without the memory
                                     sensor helper, so no memory temperatures)
-Both carry the licence, the third-party notices and the credits.
+Both carry the licence, the third-party notices, the credits and a short README.txt that
+points to the project.
 
 <version> is the VERSION file's number. When the tree is not exactly on the tag v<VERSION>, or
 has uncommitted changes, "-dev" is added to the file names (the programs' own version resources
@@ -134,7 +135,7 @@ Write-Host "$product $name"
 # Stage the files that ship
 $stage = Join-Path $BuildDir 'stage'
 if ($PackageOnly) {
-    foreach ($file in $exe, $cli, $helper, 'libusb-1.0.dll', 'LICENSE.txt') {
+    foreach ($file in $exe, $cli, $helper, 'libusb-1.0.dll', 'LICENSE.txt', 'README.txt') {
         if (-not (Test-Path -LiteralPath (Join-Path $stage $file))) { throw "$file is missing from $stage (run -StageOnly first)" }
     }
 } else {
@@ -144,9 +145,12 @@ if ($PackageOnly) {
         Copy-Item -LiteralPath (Join-Path $BuildDir $file) -Destination $stage
     }
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
-    foreach ($file in 'THIRD-PARTY-NOTICES.txt', 'CREDITS.md', 'README.md') {
+    foreach ($file in 'THIRD-PARTY-NOTICES.txt', 'CREDITS.md') {
         Copy-Item -LiteralPath (Join-Path $repo $file) -Destination $stage
     }
+    # A plain text that says what this is and where the project and its documents are (the
+    # repository's README.md would have links and pictures that lead nowhere next to the files)
+    Copy-Item -LiteralPath (Join-Path $repo 'installer\README.txt') -Destination $stage
 }
 if ($StageOnly) {
     Write-Host "Staged in $stage"

@@ -124,16 +124,19 @@ The results, in `out\dist`:
 - `Lightswitch-<version>-Setup.exe`: the installer. It installs for all users under Program
   Files (one UAC prompt), upgrades in place, and has an uninstaller.
 - `Lightswitch-<version>-portable.zip`: `Lightswitch.exe`, `lsw.exe`, `libusb-1.0.dll`,
-  `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, `CREDITS.md` and `README.md`. Not
-  `lsw-sensors.exe`: the helper runs with administrator rights, so it ships only in the
-  installer, whose folder only administrators can change.
+  `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, `CREDITS.md` and `README.txt`, all at the top of
+  the zip. Not `lsw-sensors.exe`: the helper runs with administrator rights, so it ships only in
+  the installer, whose folder only administrators can change.
 
-`LICENSE.txt`, `THIRD-PARTY-NOTICES.txt` and `CREDITS.md` belong with every copy you pass on.
+`README.txt` (from `installer/README.txt`) says in plain text what Lightswitch is, where the
+project and its documents are, and how to remove it; the installer puts it in the install
+folder too. `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt` and `CREDITS.md` belong with every copy you
+pass on.
 
 To make only the installer by hand, put `Lightswitch.exe`, `lsw.exe`, `lsw-sensors.exe`,
-`libusb-1.0.dll`, `LICENSE.txt` (a copy of `LICENSE`), `THIRD-PARTY-NOTICES.txt` and
-`CREDITS.md` in `out\stage`, then run from the repository root (with full paths: `makensis`
-resolves them from the script's folder):
+`libusb-1.0.dll`, `LICENSE.txt` (a copy of `LICENSE`), `THIRD-PARTY-NOTICES.txt`, `CREDITS.md`
+and `README.txt` (a copy of `installer/README.txt`) in `out\stage`, then run from the
+repository root (with full paths: `makensis` resolves them from the script's folder):
 
 ```powershell
 makensis /DVERSION=0.9.0 /DVERSION4=0.9.0.0 "/DSTAGE=$PWD\out\stage" "/DSRC=$PWD" "/DOUTFILE=$PWD\out\Lightswitch-0.9.0-Setup.exe" installer\Lightswitch.nsi
@@ -174,7 +177,7 @@ change them.
 | `lsw-sensors/` | The sensor helper (administrator rights; reads the memory modules' temperatures and the ITE sensor chip's fans and temperatures, and resets the one USB port the Universal Screen sits on when the screen drops off USB, on a capped schedule; nothing else) |
 | `common/` | HDR switching and shared Windows set-up, used by the programs. `AppIds.h` holds every name the program leaves on a PC; `PathTrust.*` is the permission check; `MemorySensors.h` the helper's output; `ScreenPortMemory.h` the helper's note of the screen's port |
 | `ext/` | Third-party code, each with its own licence: libusb, tinyuz, HDiffPatch's libdivsufsort |
-| `installer/` | The NSIS script |
+| `installer/` | The NSIS script, and the `README.txt` that ships with every copy |
 | `build/` | The CMake toolchain file and version logic |
 | `tools/` | The release script. `tools/diagnostics/` has read-only helpers for bug reports |
 
