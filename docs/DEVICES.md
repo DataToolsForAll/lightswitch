@@ -227,10 +227,12 @@ better.
   program adds, also where it reports HDMI; a tablet used as a screen through such a program
   counts too), when Windows still lists it with no monitor behind it (a monitor switched off
   with its own button often looks like that), or when a monitor that has answered DDC/CI before
-  (in this run or an earlier one: Lightswitch remembers which do) has stopped answering. The
-  lights come back as soon as a monitor answers again or a new display appears. A monitor never
-  seen answering DDC/CI cannot be told apart from one that is on, so while one of those is
-  connected the lights stay on.
+  (in this run or an earlier one: Lightswitch remembers which do) has stopped answering. When
+  Lightswitch starts, or the PC is unlocked or wakes, while Windows' list of displays holds only
+  virtual displays or displays with no monitor behind them, the lights stay dark from the
+  outset, without waiting for the looks. The lights come back as soon as a monitor answers again
+  or a new display appears. A monitor never seen answering DDC/CI cannot be told apart from one
+  that is on, so while one of those is connected the lights stay on.
 - Signing out or shutting down: the lights go dark when Windows tells Lightswitch to close,
   before the other programs, and are left dark instead of being handed back to their own
   software. They stay so for as long as each device and its software keep them (OpenRGB's
