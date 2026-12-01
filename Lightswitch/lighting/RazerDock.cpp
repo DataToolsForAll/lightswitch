@@ -1597,13 +1597,14 @@ struct Unit
             Report b = Make(d, 0x0F, 0x84, 0x03);
             b.args[0] = 0x01;
             b.args[1] = 0x00;
-            return Transact(d.handle, b, true, &br);
+            return Exchange(d.handle, b, true, &br);
         };
         // Checked again every half minute: the log gets the first reading and every time it had
         // to be turned up
         bool first = !std::exchange(d.brightness_logged, true);
         Report br {};
-        if (read(br)) {
+        int read_status = read(br);
+        if (read_status == STATUS_SUCCESS) {
             const bool dark = br.args[2] == 0;
             if (!dark) {
                 d.brightness_seen = true;
@@ -1628,7 +1629,7 @@ struct Unit
                  * again every half minute, and the log says so once until it reads a level again. */
                 timing::Pause(2);
                 Report again {};
-                bool still_dark = !ok || (read(again) && again.args[2] == 0);
+                bool still_dark = !ok || (read(again) == STATUS_SUCCESS && again.args[2] == 0);
                 if (still_dark && !d.brightness_seen) {
                     d.brightness_unreadable = true; // no second try every half minute
                     if (ok)
@@ -1641,12 +1642,23 @@ struct Unit
                 }
             }
         } else {
-            // Refused (the Basilisk has brightness per LED only): don't ask every half minute. No
-            // answer at all is a device asleep, asked again next time.
-            if (br.status != STATUS_NEW)
+            /* Refused (the Basilisk has brightness per LED only): not asked every half minute.
+             * Without an answer of its own, a device on USB is asked again next time: it was busy
+             * with another program's commands, whose answers were all that came back (Synapse
+             * sets a device up as it appears; the keyboard's check was once off for the rest of
+             * the run that way), or it is a wireless mouse on its own receiver that timed out
+             * (asleep). One reached through a dock that said it is busy or timed out isn't (each
+             * read goes over the radio and holds the dock while it waits); one that said nothing
+             * at all is asleep, and is asked again. */
+            bool refused = read_status == STATUS_FAILURE || read_status == STATUS_UNSUPPORTED;
+            if (refused || (d.relayed && br.status != STATUS_NEW))
                 d.brightness_unreadable = true;
             if (first)
-                hdrlog::Write("Razer direct: %ls brightness read refused (status %u)", d.info.name.c_str(), br.status);
+                hdrlog::Write("Razer direct: %ls brightness read %s (status %d)", d.info.name.c_str(),
+                              refused                   ? "refused"
+                              : d.brightness_unreadable ? "not answered; not asked again"
+                                                        : "not answered; asked again with every check",
+                              read_status);
         }
         timing::Pause(2);
     }
