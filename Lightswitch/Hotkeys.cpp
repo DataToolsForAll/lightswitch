@@ -176,13 +176,24 @@ struct Window
         filling = false;
     }
 
-    /// The note under the rows, about row `row` (empty: that row's note goes)
+    /// The note under the rows, about row `row`; empty: the note goes, whichever row it was about.
+    /// The window grows by the note's lines while it shows, and shrinks again when it goes.
     void Note(int row, const std::wstring& text)
     {
-        if (text.empty() && note_row != row)
+        if (text.empty() && note_row < 0)
             return;
         note_row = text.empty() ? -1 : row;
         SetDlgItemTextW(hwnd, ID_NOTE, text.empty() ? L"" : (std::wstring(kActions[row].label) + L": " + text).c_str());
+        Fit();
+    }
+
+    /// The window's height to what it holds now, its top left corner kept
+    void Fit()
+    {
+        RECT frame = { 0, 0, ClientWidth(), Measure().height };
+        AdjustWindowRectExForDpi(&frame, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE, 0, dpi);
+        SetWindowPos(hwnd, nullptr, 0, 0, frame.right - frame.left, frame.bottom - frame.top,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     void Create()
@@ -211,42 +222,41 @@ struct Window
     int ContentWidth() const { return Scale(130) + Scale(8) + Scale(180) + Scale(8) + Scale(70); }
     int ClientWidth() const { return ContentWidth() + 2 * Scale(12); }
 
-    /// `lines` lines of the window's text, or the height `text` takes wrapped to the rows' width
-    int TextHeight(const wchar_t* text, int lines = 0) const
+    /// The height `text` takes wrapped to the rows' width
+    int TextHeight(const wchar_t* text) const
     {
         HDC dc = GetDC(hwnd);
         HGDIOBJ old = SelectObject(dc, font);
-        int h = 0;
-        if (lines) {
-            TEXTMETRICW tm {};
-            GetTextMetricsW(dc, &tm);
-            h = lines * int(tm.tmHeight);
-        } else {
-            RECT rc = { 0, 0, ContentWidth(), 0 };
-            DrawTextW(dc, text, -1, &rc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
-            h = int(rc.bottom);
-        }
+        RECT rc = { 0, 0, ContentWidth(), 0 };
+        DrawTextW(dc, text, -1, &rc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+        int h = int(rc.bottom);
         SelectObject(dc, old);
         ReleaseDC(hwnd, dc);
         return h;
     }
 
-    /// Where Layout puts things: the rows' top, the note's top, Close's top, and the client height
+    /// The height of every row and button: the field's, so Clear and Close are alike
+    int RowHeight() const { return field.height ? field.height : Scale(26); }
+
+    /// Where Layout puts things: the rows' top, the note's top and height, Close's top, and the
+    /// client height. Without a note Close follows the rows; a note goes between them.
     struct Places
     {
-        int intro_h, rows, note, close, height;
+        int intro_h, rows, note, note_h, close, height;
     };
     Places Measure() const
     {
         Places at {};
-        int m = Scale(12), gap = Scale(8), fh = field.height ? field.height : Scale(26);
-        wchar_t intro[512] = {};
+        int m = Scale(12), fh = RowHeight();
+        wchar_t intro[512] = {}, note[512] = {};
         GetDlgItemTextW(hwnd, ID_INTRO, intro, int(std::size(intro)));
+        GetDlgItemTextW(hwnd, ID_NOTE, note, int(std::size(note)));
         at.intro_h = TextHeight(intro);
-        at.rows = m + at.intro_h + Scale(12);
-        at.note = at.rows + kCount * fh + (kCount - 1) * Scale(10) + gap;
-        at.close = at.note + TextHeight(nullptr, 2) + gap; // (a note takes two lines at most)
-        at.height = at.close + Scale(26) + m;
+        at.rows = m + at.intro_h + m;
+        at.note = at.rows + kCount * fh + (kCount - 1) * Scale(10) + m;
+        at.note_h = note[0] ? TextHeight(note) : 0;
+        at.close = note[0] ? at.note + at.note_h + m : at.note;
+        at.height = at.close + fh + m;
         return at;
     }
 
@@ -254,11 +264,11 @@ struct Window
     {
         RECT rc;
         GetClientRect(hwnd, &rc);
-        int w = rc.right, m = Scale(12), row = Scale(26), gap = Scale(8);
+        int w = rc.right, m = Scale(12), gap = Scale(8), fh = RowHeight();
         Places at = Measure();
         MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, at.intro_h, TRUE);
         int y = at.rows;
-        int label_w = Scale(130), box_w = Scale(180), clear_w = Scale(70), fh = field.height ? field.height : row;
+        int label_w = Scale(130), box_w = Scale(180), clear_w = Scale(70);
         for (int i = 0; i < kCount; i++, y += fh + Scale(10)) {
             int x = m;
             MoveWindow(GetDlgItem(hwnd, RowId(i, kLabel)), x, y, label_w, fh, TRUE);
@@ -267,8 +277,8 @@ struct Window
             x += box_w + gap;
             MoveWindow(GetDlgItem(hwnd, RowId(i, kClear)), x, y, clear_w, fh, TRUE);
         }
-        MoveWindow(GetDlgItem(hwnd, ID_NOTE), m, at.note, w - 2 * m, at.close - gap - at.note, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - Scale(90), at.close, Scale(90), row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_NOTE), m, at.note, w - 2 * m, at.note_h, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - Scale(90), at.close, Scale(90), fh, TRUE);
     }
 
     /// Why `key` can't be the shortcut for row `row`, or empty
@@ -293,7 +303,8 @@ struct Window
     {
         WORD key = WORD(SendMessageW(Box(row), HKM_GETHOTKEY, 0, 0));
         if (key == keys[row]) {
-            Note(row, L"");
+            if (note_row == row)
+                Note(row, L"");
             return;
         }
         if (!LOBYTE(key)) {
@@ -303,6 +314,7 @@ struct Window
                 Put(row, keys[row]);
             return;
         }
+        // A note goes once a shortcut is taken, also one about another row
         std::wstring problem = Problem(row, key);
         Note(row, problem);
         if (!problem.empty()) {
