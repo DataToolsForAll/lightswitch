@@ -285,7 +285,7 @@ struct Window
     std::wstring Problem(int row, WORD key) const
     {
         if (!Allowed(key))
-            return L"Add Ctrl or Alt: without them the key is needed for typing.";
+            return L"Add Ctrl or Alt; without them the key is needed for typing.";
         for (int i = 0; i < kCount; i++)
             if (i != row && keys[i] == key)
                 return std::wstring(L"Already the shortcut for ") + kActions[i].label + L".";
