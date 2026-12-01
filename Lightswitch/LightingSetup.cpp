@@ -5,6 +5,7 @@
 
 #include "ResourceIds.h"
 #include "ScreenBackground.hpp"
+#include "WindowParts.hpp"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -72,6 +73,7 @@ struct Window
     HFONT font = nullptr;
     HBRUSH swatch = nullptr;
     UINT dpi = 96;
+    window_parts::Row field; ///< a row with a drop-down list
     bool filling = false;
     /// Every part in the list's order; the ticked ones are shown
     std::vector<std::pair<screen::StatsTile, bool>> parts;
@@ -171,6 +173,7 @@ struct Window
               L"What the Universal Screen’s stats page shows, in this order (left to right when the screen is "
               L"horizontal, top to bottom when it is vertical). Tick a part to show it. Changes show at once.",
               0, ID_INTRO);
+        field = window_parts::Measure(hwnd, font);
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER | WS_TABSTOP,
                      ID_TILES, WS_EX_CLIENTEDGE);
         ListView_SetExtendedListViewStyle(list, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
@@ -213,19 +216,22 @@ struct Window
         MoveWindow(GetDlgItem(hwnd, ID_UP), w - m - Scale(100), y, Scale(100), row, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_DOWN), w - m - Scale(100), y + row + gap, Scale(100), row, TRUE);
         y += list_h + gap * 2;
+        // A label and its drop-down list, and the button beside one, are one height: their text
+        // on one line
+        int fh = field.height ? field.height : row;
         int label_w = Scale(96), field_x = m + label_w + gap, field_w = w - field_x - m;
-        MoveWindow(GetDlgItem(hwnd, ID_LABEL_TEMP), m, y, label_w, row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_LABEL_TEMP), m, y, label_w, fh, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_TEMP), field_x, y, field_w, Scale(200), TRUE);
-        y += row + gap;
-        MoveWindow(GetDlgItem(hwnd, ID_LABEL_CLOCK), m, y, label_w, row, TRUE);
+        y += fh + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_LABEL_CLOCK), m, y, label_w, fh, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_CLOCK), field_x, y, field_w, Scale(200), TRUE);
-        y += row + gap;
-        MoveWindow(GetDlgItem(hwnd, ID_LABEL_COLOUR), m, y, label_w, row, TRUE);
+        y += fh + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_LABEL_COLOUR), m, y, label_w, fh, TRUE);
         int combo_w = field_w - Scale(80) - Scale(30) - 2 * gap;
         MoveWindow(GetDlgItem(hwnd, ID_COLOUR_MODE), field_x, y, combo_w, Scale(200), TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_SWATCH), field_x + combo_w + gap, y + Scale(2), Scale(30), row - Scale(4), TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_COLOUR_PICK), w - m - Scale(80), y, Scale(80), row, TRUE);
-        y += row + gap * 2;
+        MoveWindow(GetDlgItem(hwnd, ID_SWATCH), field_x + combo_w + gap, y + Scale(2), Scale(30), fh - Scale(4), TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_COLOUR_PICK), w - m - Scale(80), y, Scale(80), fh, TRUE);
+        y += fh + gap * 2;
         MoveWindow(GetDlgItem(hwnd, ID_DONE), w - m - Scale(90), y, Scale(90), row, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_DEFAULT), w - m - Scale(188), y, Scale(90), row, TRUE);
     }
@@ -474,6 +480,7 @@ struct Window
     lighting::Engine* engine = nullptr;
     HFONT font = nullptr;
     UINT dpi = 96;
+    window_parts::Row field; ///< a row with a field
     bool filling = false;
     std::string key;        ///< the whole zone
     std::wstring name;
@@ -573,6 +580,7 @@ struct Window
               L"with its own switch and colour, under the group chosen for it. Identify lights every part in a different "
               L"colour, so the order shows.";
         Child(L"STATIC", intro.c_str(), 0, ID_INTRO);
+        field = window_parts::Measure(hwnd, font);
         Child(L"STATIC", L"Parts of", SS_CENTERIMAGE, ID_EVEN_LABEL);
         // (a fan has 12 LEDs, most often; a zone of 12 or fewer starts as two halves)
         unsigned each = leds > 12 ? 12 : std::max(1u, leds / 2);
@@ -617,37 +625,39 @@ struct Window
         RECT rc;
         GetClientRect(hwnd, &rc);
         int w = rc.right, h = rc.bottom, m = Scale(12), row = Scale(26), gap = Scale(8);
+        // The rows with fields: labels, fields and buttons one height, their text on one line
+        int fh = field.height ? field.height : row, drop = field.drop;
         MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, Scale(68), TRUE);
         int y = m + Scale(74);
         int x = m;
-        MoveWindow(GetDlgItem(hwnd, ID_EVEN_LABEL), x, y, Scale(52), row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_EVEN_LABEL), x, y, Scale(52), fh, TRUE);
         x += Scale(54);
-        MoveWindow(GetDlgItem(hwnd, ID_EVEN), x, y, Scale(50), row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_EVEN), x, y + drop, Scale(50), fh - drop, TRUE);
         x += Scale(56);
-        MoveWindow(GetDlgItem(hwnd, ID_EVEN_LABEL2), x, y, Scale(64), row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_EVEN_LABEL2), x, y, Scale(64), fh, TRUE);
         x += Scale(70);
-        MoveWindow(GetDlgItem(hwnd, ID_EVEN_APPLY), x, y, Scale(100), row, TRUE);
-        y += row + gap;
-        int bottom = row * 3 + Scale(34) + gap * 5;
+        MoveWindow(GetDlgItem(hwnd, ID_EVEN_APPLY), x, y, Scale(100), fh, TRUE);
+        y += fh + gap;
+        int bottom = row * 2 + fh + Scale(34) + gap * 5;
         int list_h = std::max(Scale(80), h - y - bottom);
         MoveWindow(list, m, y, w - 2 * m, list_h, TRUE);
         y += list_h + gap;
         // The selected part: name, LED count, group
         x = m;
-        MoveWindow(GetDlgItem(hwnd, ID_NAME_LABEL), x, y, Scale(42), row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_NAME_LABEL), x, y, Scale(42), fh, TRUE);
         x += Scale(44);
         int group_w = Scale(132), leds_w = Scale(48);
         int name_w = w - m - x - Scale(40) - leds_w - Scale(46) - group_w - 2 * gap;
-        MoveWindow(GetDlgItem(hwnd, ID_NAME), x, y, name_w, row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_NAME), x, y + drop, name_w, fh - drop, TRUE);
         x += name_w + gap;
-        MoveWindow(GetDlgItem(hwnd, ID_LEDS_LABEL), x, y, Scale(38), row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_LEDS_LABEL), x, y, Scale(38), fh, TRUE);
         x += Scale(40);
-        MoveWindow(GetDlgItem(hwnd, ID_PART_LEDS), x, y, leds_w, row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_PART_LEDS), x, y + drop, leds_w, fh - drop, TRUE);
         x += leds_w + gap;
-        MoveWindow(GetDlgItem(hwnd, ID_GROUP_LABEL), x, y, Scale(44), row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_GROUP_LABEL), x, y, Scale(44), fh, TRUE);
         x += Scale(46);
         MoveWindow(GetDlgItem(hwnd, ID_GROUP), x, y, w - m - x, Scale(300), TRUE);
-        y += row + gap;
+        y += fh + gap;
         MoveWindow(GetDlgItem(hwnd, ID_ADD), m, y, Scale(90), row, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_REMOVE), m + Scale(98), y, Scale(90), row, TRUE);
         y += row + gap;
@@ -869,6 +879,7 @@ struct Window
     UINT dpi = 96;
     int leds_label_w = 0; ///< "LEDs:" as wide as its text, so the gap after it is the row's gap
     int status_h = 0;     ///< the status lines' height as last laid out
+    window_parts::Row field; ///< the zone row: it has a field
 
     int Scale(int v) const { return MulDiv(v, dpi, 96); }
     int Selected() const { return ListView_GetNextItem(list, -1, LVNI_SELECTED); }
@@ -1059,6 +1070,7 @@ struct Window
               L"that chains several fans can be split into a row per fan. When a device is missing or behaves oddly: "
               L"Rescan, restart OpenRGB, and attach the self-test’s report when you ask for help.",
               0, ID_INTRO);
+        field = window_parts::Measure(hwnd, font);
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, ID_LIST, WS_EX_CLIENTEDGE);
         ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
         const wchar_t* headers[] = { L"Device", L"Zone", L"Switch", L"LEDs", L"Connection and type", L"Notes" };
@@ -1121,14 +1133,17 @@ struct Window
         int list_top = m + Scale(56);
         // The status lines get the room they need; the list what is left (at least a few rows)
         status_h = StatusHeight(w - 2 * m);
-        int fixed = row * 3 + gap * 5;
+        // (the zone row: its label, field and buttons one height, their text on one line)
+        int fh = field.height ? field.height : row;
+        int fixed = row * 2 + fh + gap * 5;
         int list_h = std::max(Scale(100), h - list_top - fixed - status_h);
         MoveWindow(list, m, list_top, w - 2 * m, list_h, TRUE);
         int y = list_top + list_h + gap;
         // The selected zone's buttons, its LED count, and Split
         int x = m;
+        int height = fh;
         auto place = [&](HWND child, int width, int after) {
-            MoveWindow(child, x, y, width, row, TRUE);
+            MoveWindow(child, x, y, width, height, TRUE);
             x += width + after;
         };
         place(GetDlgItem(hwnd, ID_SWITCH), Scale(100), gap);
@@ -1137,11 +1152,13 @@ struct Window
         // (a button is drawn a pixel inside its rectangle, an edit to its edge: one pixel more
         // beside the edit keeps what shows of the gaps equal)
         place(GetDlgItem(hwnd, ID_LABEL_LEDS), leds_label_w, gap + 1);
-        place(leds, Scale(64), gap + 1);
+        MoveWindow(leds, x, y + field.drop, Scale(64), height - field.drop, TRUE);
+        x += Scale(64) + gap + 1;
         SendMessageW(spin, UDM_SETBUDDY, reinterpret_cast<WPARAM>(leds), 0);
         place(GetDlgItem(hwnd, ID_APPLY_LEDS), Scale(50), group_gap);
         place(GetDlgItem(hwnd, ID_SPLIT), Scale(80), 0);
-        y += row + gap;
+        y += fh + gap;
+        height = row;
         MoveWindow(status, m, y, w - 2 * m, status_h, TRUE);
         y += status_h + gap;
         // The Razer option on a line of its own; under it what repairs things, and Close

@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+//
+// What the settings windows share so they look like one program's: one height for a row of
+// fields, so its text sits on one line.
+
+#ifndef WINDOWPARTS_HPP_
+#define WINDOWPARTS_HPP_
+
+#include "WinSdk.h"
+
+#include <commctrl.h>
+
+#include <algorithm>
+
+namespace window_parts {
+
+/// A row with a field in it (see Measure)
+struct Row
+{
+    int height = 0; ///< of everything in the row
+    int drop = 0;   ///< how much lower an edit or a hotkey box starts (and so is shorter)
+};
+
+/**
+ * The row for a one-line field in `font`. Its height is the one Windows gives a drop-down list,
+ * which can't be changed; a label (SS_CENTERIMAGE) and a button of that height centre their text
+ * on the drop-down list's line. An edit and a hotkey box draw their text a fixed distance under
+ * their top edge instead, a pixel or so above that line: they start `drop` lower, so their text
+ * is on it too, and end where the row ends (their top border is the faint one).
+ */
+inline Row Measure(HWND parent, HFONT font)
+{
+    Row row;
+    HWND combo = CreateWindowExW(WS_EX_NOPARENTNOTIFY, WC_COMBOBOXW, L"", WS_CHILD | CBS_DROPDOWNLIST, 0, 0, 100, 200, parent,
+                                 nullptr, g_module, nullptr);
+    if (!combo)
+        return row;
+    SendMessageW(combo, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+    RECT rc {};
+    GetWindowRect(combo, &rc);
+    DestroyWindow(combo);
+    row.height = rc.bottom - rc.top;
+    HWND edit = CreateWindowExW(WS_EX_NOPARENTNOTIFY | WS_EX_CLIENTEDGE, WC_EDITW, L"", WS_CHILD, 0, 0, 100, row.height, parent,
+                                nullptr, g_module, nullptr);
+    if (!edit)
+        return row;
+    SendMessageW(edit, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+    HDC dc = GetDC(edit);
+    HGDIOBJ old = SelectObject(dc, font);
+    TEXTMETRICW tm {};
+    GetTextMetricsW(dc, &tm);
+    SelectObject(dc, old);
+    ReleaseDC(edit, dc);
+    RECT window {}, client {}, text {};
+    GetWindowRect(edit, &window);
+    GetClientRect(edit, &client);
+    SendMessageW(edit, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&text));
+    DestroyWindow(edit);
+    int edit_top = ((window.bottom - window.top) - client.bottom) / 2 + text.top; // where its text starts
+    int centred_top = (row.height - int(tm.tmHeight)) / 2;                       // where a label's does
+    row.drop = std::clamp(centred_top - edit_top, 0, row.height / 4);
+    return row;
+}
+
+} // namespace window_parts
+
+#endif // WINDOWPARTS_HPP_

@@ -6,6 +6,7 @@
 #include "Modal.hpp"
 #include "ResourceIds.h"
 #include "Settings.hpp"
+#include "WindowParts.hpp"
 #include "lighting/Lighting.hpp"
 #include "lighting/Log.hpp"
 
@@ -150,6 +151,7 @@ struct Window
     HWND focus = nullptr; ///< where the focus goes back to when the window is activated again
     HFONT font = nullptr;
     UINT dpi = 96;
+    window_parts::Row field; ///< a row: label, box and Clear, their text on one line
     bool filling = false;
     WORD keys[kCount] = {};
 
@@ -183,6 +185,7 @@ struct Window
               L"Click a box and press the keys. Use Ctrl or Alt with a key; F13 to F24 also work on their own. "
               L"The shortcuts work in every program while Lightswitch runs.",
               0, ID_INTRO);
+        field = window_parts::Measure(hwnd, font);
         // Created in tab order: each row's box, then its Clear button
         for (int i = 0; i < kCount; i++) {
             Child(L"STATIC", kActions[i].label, SS_CENTERIMAGE, RowId(i, kLabel));
@@ -202,14 +205,14 @@ struct Window
         int w = rc.right, m = Scale(12), row = Scale(26), pitch = Scale(36), gap = Scale(8);
         MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, Scale(36), TRUE);
         int y = m + Scale(46);
-        int label_w = Scale(130), box_w = Scale(180), clear_w = Scale(70);
+        int label_w = Scale(130), box_w = Scale(180), clear_w = Scale(70), fh = field.height ? field.height : row;
         for (int i = 0; i < kCount; i++, y += pitch) {
             int x = m;
-            MoveWindow(GetDlgItem(hwnd, RowId(i, kLabel)), x, y, label_w, row, TRUE);
+            MoveWindow(GetDlgItem(hwnd, RowId(i, kLabel)), x, y, label_w, fh, TRUE);
             x += label_w + gap;
-            MoveWindow(Box(i), x, y, box_w, row, TRUE);
+            MoveWindow(Box(i), x, y + field.drop, box_w, fh - field.drop, TRUE);
             x += box_w + gap;
-            MoveWindow(GetDlgItem(hwnd, RowId(i, kClear)), x, y, clear_w, row, TRUE);
+            MoveWindow(GetDlgItem(hwnd, RowId(i, kClear)), x, y, clear_w, fh, TRUE);
             x += clear_w + gap;
             // Two lines fit beside the row
             MoveWindow(GetDlgItem(hwnd, RowId(i, kNote)), x, y - Scale(2), w - m - x, pitch - Scale(4), TRUE);

@@ -43,6 +43,7 @@ add_executable(Lightswitch
                ShellRun.cpp
                Theme.hpp
                Theme.cpp
+               WindowParts.hpp
                lighting/Lighting.hpp
                lighting/Lighting.cpp
                lighting/Environment.hpp
