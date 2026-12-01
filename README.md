@@ -259,19 +259,10 @@ troubleshooting**, and **Quit Lightswitch**.
 
 ### Settings
 
-- **Monitor backlight while HDR is on** is off at first. Most monitors ignore their backlight
-  setting in HDR mode, so while HDR is on only the SDR content slider is shown. Tick this for a
-  monitor that does act on it: its Monitor backlight slider is then shown in HDR too, under SDR
-  content. A monitor that is then seen to ignore it loses that slider again.
-- **Lights out when locked or asleep** is on at first; what it does is described under
-  [What it does](#what-it-does). A monitor that has never answered DDC/CI cannot be told apart
-  from one that is on, so while one is connected the lights stay on when the displays go off.
-  How a display counts as off, and what happens at sign-out and shut-down, is in
-  [docs/DEVICES.md](docs/DEVICES.md).
-- **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next
-  scene, previous scene, lighting brighter, lighting dimmer (in steps of 10). None is set at
-  first. A shortcut needs Ctrl or Alt; F13 to F24 also work alone. A shortcut that another
-  program uses already is refused. They work in every program while Lightswitch runs.
+In the order of the settings menu. **Lighting setup…** is described under
+[The Lighting page](#the-lighting-page), **Stats page…** under
+[The stats page](#the-stats-page).
+
 - **HDR for programs…** is a list of programs, by file name. Add one from its open window
   (**Add a running program…**) or by its file (**Add a file…**). While one of them runs, HDR
   is switched on. When the last of them has ended, HDR goes back off, unless you switched HDR
@@ -279,6 +270,25 @@ troubleshooting**, and **Quit Lightswitch**.
 - **Scenes by time…** sets times of day at which a scene comes on, for example 07:00 Day and
   22:30 Night. Each comes on once when its time is reached, also when the PC was asleep or off
   at that moment. What you change by hand afterwards stays until the next time.
+- **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next
+  scene, previous scene, lighting brighter, lighting dimmer (in steps of 10). None is set at
+  first. A shortcut needs Ctrl or Alt; F13 to F24 also work alone. A shortcut that another
+  program uses already is refused. They work in every program while Lightswitch runs.
+- **Start when signing in** is off at first (the guide shown on first start offers it too).
+  It starts Lightswitch when you sign in to Windows, for your account only.
+- **Lights out when locked or asleep** is on at first; what it does is described under
+  [What it does](#what-it-does). A monitor that has never answered DDC/CI cannot be told apart
+  from one that is on, so while one is connected the lights stay on when the displays go off.
+  How a display counts as off, and what happens at sign-out and shut-down, is in
+  [docs/DEVICES.md](docs/DEVICES.md).
+- **Monitor backlight while HDR is on** is off at first. Most monitors ignore their backlight
+  setting in HDR mode, so while HDR is on only the SDR content slider is shown. Tick this for a
+  monitor that does act on it: its Monitor backlight slider is then shown in HDR too, under SDR
+  content. A monitor that is then seen to ignore it loses that slider again.
+- **Memory temperatures and CPU fan** is off at first and comes only with the installer: it
+  brings the memory temperatures, and the CPU temperature and fan speeds from the mainboard, to
+  the stats page, and resets the Universal Screen's USB port when the screen drops off USB. See
+  [Administrator rights](#administrator-rights).
 - **Export settings…** writes everything Lightswitch stores for you to one text file: the
   switches, colours, scenes, hotkeys, the HDR for programs list, the scenes by time and the
   other options. **Import settings…** reads such a file, replaces the current settings with it
