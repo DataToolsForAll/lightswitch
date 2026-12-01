@@ -569,12 +569,14 @@ struct Window
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
         font = CreateFontIndirectW(&ncm.lfMessageFont);
         std::wstring intro = name + L" has " + std::to_wstring(leds)
-            + L" LEDs. Divide them into parts in chain order, starting at the header. Each part becomes a row of its own, "
+            + L" LEDs. Divide them into parts in chain order, starting at its first LED. Each part becomes a row of its own, "
               L"with its own switch and colour, under the group chosen for it. Identify lights every part in a different "
               L"colour, so the order shows.";
         Child(L"STATIC", intro.c_str(), 0, ID_INTRO);
         Child(L"STATIC", L"Parts of", SS_CENTERIMAGE, ID_EVEN_LABEL);
-        HWND even = Child(WC_EDITW, L"12", ES_NUMBER | WS_TABSTOP, ID_EVEN, WS_EX_CLIENTEDGE);
+        // (a fan has 12 LEDs, most often; a zone of 12 or fewer starts as two halves)
+        unsigned each = leds > 12 ? 12 : std::max(1u, leds / 2);
+        HWND even = Child(WC_EDITW, std::to_wstring(each).c_str(), ES_NUMBER | WS_TABSTOP, ID_EVEN, WS_EX_CLIENTEDGE);
         SendMessageW(even, EM_SETLIMITTEXT, 4, 0);
         Child(L"STATIC", L"LEDs each", SS_CENTERIMAGE, ID_EVEN_LABEL2);
         Child(WC_BUTTONW, L"Split evenly", BS_PUSHBUTTON | WS_TABSTOP, ID_EVEN_APPLY);
@@ -674,8 +676,9 @@ struct Window
             return;
         }
         size_t count = std::min<size_t>(leds / each, lighting::max_split_parts);
-        // (most fans have a dozen LEDs or two; a longer run is more likely a strip)
-        const wchar_t* base = each <= 24 ? L"Fan " : L"Part ";
+        // (most fans have a dozen LEDs or two; a longer run is more likely a strip, and a zone that
+        // isn't a fan header has parts)
+        const wchar_t* base = group == lighting::Group::FansStrips && each <= 24 ? L"Fan " : L"Part ";
         parts.clear();
         for (size_t i = 0; i < count; i++)
             parts.push_back({ base + std::to_wstring(i + 1), each, group });
@@ -864,9 +867,45 @@ struct Window
     std::vector<Row> rows;
     std::vector<lighting::DeviceView> shown; ///< what the list was filled from
     UINT dpi = 96;
+    int leds_label_w = 0; ///< "LEDs:" as wide as its text, so the gap after it is the row's gap
+    int status_h = 0;     ///< the status lines' height as last laid out
 
     int Scale(int v) const { return MulDiv(v, dpi, 96); }
     int Selected() const { return ListView_GetNextItem(list, -1, LVNI_SELECTED); }
+
+    /* The rows of buttons, left to right (at 96 DPI). Buttons that belong together are `gap`
+     * apart, groups twice that. The repair buttons and Close share the bottom row, so the window
+     * is never narrower than that row (see MinClientWidth). */
+    static constexpr int kGap = 8, kGroupGap = 16, kMargin = 12, kCloseW = 110;
+    static constexpr int kRepairW[] = { 90, 130, 110, 130, 160 }; // Rescan, Start OpenRGB, Open the log, self-test, Reconnect
+
+    /// The client width the bottom row needs at `dpi`: the repair buttons, a group's gap, Close
+    /// (each scaled as LayoutChildren scales it)
+    static int MinClientWidth(UINT dpi)
+    {
+        auto scale = [dpi](int v) { return MulDiv(v, int(dpi), 96); };
+        int w = 2 * scale(kMargin) + scale(kGroupGap) + scale(kCloseW);
+        for (size_t i = 0; i < std::size(kRepairW); i++)
+            w += scale(kRepairW[i]) + (i ? scale(kGap) : 0);
+        return w;
+    }
+
+    /// The height the status lines take at `width`, every line whole (a vendor program that holds
+    /// devices adds a line each, and a long one wraps)
+    int StatusHeight(int width) const
+    {
+        int len = GetWindowTextLengthW(status);
+        std::wstring text(size_t(len) + 1, L'\0');
+        GetWindowTextW(status, text.data(), len + 1);
+        text.resize(size_t(len));
+        HDC dc = GetDC(status);
+        HGDIOBJ old = SelectObject(dc, font);
+        RECT rc = { 0, 0, std::max(width, 1), 0 };
+        DrawTextW(dc, text.c_str(), -1, &rc, DT_CALCRECT | DT_WORDBREAK | DT_EXPANDTABS | DT_NOPREFIX);
+        SelectObject(dc, old);
+        ReleaseDC(status, dc);
+        return int(rc.bottom);
+    }
     const Row* SelectedRow() const
     {
         int i = Selected();
@@ -963,6 +1002,8 @@ struct Window
         for (const auto& c : st.conflicts)
             text += L"\r\n" + c.app + L" is running: " + c.advice;
         SetWindowTextW(status, text.c_str());
+        if (RECT rc; GetClientRect(hwnd, &rc) && StatusHeight(rc.right - 2 * Scale(kMargin)) != status_h)
+            LayoutChildren();
         // (only where there is a Universal Screen)
         HWND reconnect = GetDlgItem(hwnd, ID_RECONNECT_SCREEN);
         ShowWindow(reconnect, st.screen_can_reconnect ? SW_SHOW : SW_HIDE);
@@ -1042,13 +1083,22 @@ struct Window
         Child(WC_BUTTONW, L"Switch on", BS_PUSHBUTTON | WS_TABSTOP, ID_SWITCH);
         Child(WC_BUTTONW, L"Identify", BS_PUSHBUTTON | WS_TABSTOP, ID_IDENTIFY);
         Child(WC_BUTTONW, L"Use the group’s colour", BS_PUSHBUTTON | WS_TABSTOP, ID_OWN_COLOUR);
-        Child(L"STATIC", L"LEDs:", SS_CENTERIMAGE, ID_LABEL_LEDS);
+        HWND leds_label = Child(L"STATIC", L"LEDs:", SS_CENTERIMAGE, ID_LABEL_LEDS);
+        {
+            HDC dc = GetDC(leds_label);
+            HGDIOBJ old = SelectObject(dc, font);
+            SIZE size {};
+            GetTextExtentPoint32W(dc, L"LEDs:", 5, &size);
+            SelectObject(dc, old);
+            ReleaseDC(leds_label, dc);
+            leds_label_w = size.cx + 1;
+        }
         leds = Child(WC_EDITW, L"", ES_NUMBER | WS_TABSTOP, ID_LEDS, WS_EX_CLIENTEDGE);
         spin = Child(UPDOWN_CLASSW, L"", UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_ARROWKEYS | UDS_NOTHOUSANDS, ID_SPIN);
         SendMessageW(spin, UDM_SETBUDDY, reinterpret_cast<WPARAM>(leds), 0);
         Child(WC_BUTTONW, L"Set", BS_PUSHBUTTON | WS_TABSTOP, ID_APPLY_LEDS);
         Child(WC_BUTTONW, L"Split…", BS_PUSHBUTTON | WS_TABSTOP, ID_SPLIT);
-        status = Child(L"STATIC", L"", 0, ID_STATUS);
+        status = Child(L"STATIC", L"", SS_NOPREFIX, ID_STATUS);
         Child(WC_BUTTONW, L"Start OpenRGB", BS_PUSHBUTTON | WS_TABSTOP, ID_START_OPENRGB);
         HWND razer_box = Child(WC_BUTTONW, L"Drive Razer devices directly (not through Synapse's Chroma SDK)",
                                BS_AUTOCHECKBOX | WS_TABSTOP, ID_RAZER_OPENRGB);
@@ -1066,46 +1116,42 @@ struct Window
         RECT rc;
         GetClientRect(hwnd, &rc);
         int w = rc.right, h = rc.bottom;
-        int m = Scale(12), row = Scale(26), gap = Scale(8);
+        int m = Scale(kMargin), row = Scale(26), gap = Scale(kGap), group_gap = Scale(kGroupGap);
         MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, Scale(52), TRUE);
         int list_top = m + Scale(56);
-        int status_h = Scale(92);
-        int bottom_area = row * 3 + status_h + gap * 5;
-        MoveWindow(list, m, list_top, w - 2 * m, h - list_top - bottom_area, TRUE);
-        int y = h - bottom_area + gap;
+        // The status lines get the room they need; the list what is left (at least a few rows)
+        status_h = StatusHeight(w - 2 * m);
+        int fixed = row * 3 + gap * 5;
+        int list_h = std::max(Scale(100), h - list_top - fixed - status_h);
+        MoveWindow(list, m, list_top, w - 2 * m, list_h, TRUE);
+        int y = list_top + list_h + gap;
+        // The selected zone's buttons, its LED count, and Split
         int x = m;
-        MoveWindow(GetDlgItem(hwnd, ID_SWITCH), x, y, Scale(100), row, TRUE);
-        x += Scale(108);
-        MoveWindow(GetDlgItem(hwnd, ID_IDENTIFY), x, y, Scale(80), row, TRUE);
-        x += Scale(88);
-        MoveWindow(GetDlgItem(hwnd, ID_OWN_COLOUR), x, y, Scale(150), row, TRUE);
-        x += Scale(162);
-        MoveWindow(GetDlgItem(hwnd, ID_LABEL_LEDS), x, y, Scale(38), row, TRUE);
-        x += Scale(40);
-        MoveWindow(leds, x, y, Scale(64), row, TRUE);
+        auto place = [&](HWND child, int width, int after) {
+            MoveWindow(child, x, y, width, row, TRUE);
+            x += width + after;
+        };
+        place(GetDlgItem(hwnd, ID_SWITCH), Scale(100), gap);
+        place(GetDlgItem(hwnd, ID_IDENTIFY), Scale(80), gap);
+        place(GetDlgItem(hwnd, ID_OWN_COLOUR), Scale(150), group_gap);
+        // (a button is drawn a pixel inside its rectangle, an edit to its edge: one pixel more
+        // beside the edit keeps what shows of the gaps equal)
+        place(GetDlgItem(hwnd, ID_LABEL_LEDS), leds_label_w, gap + 1);
+        place(leds, Scale(64), gap + 1);
         SendMessageW(spin, UDM_SETBUDDY, reinterpret_cast<WPARAM>(leds), 0);
-        x += Scale(70);
-        MoveWindow(GetDlgItem(hwnd, ID_APPLY_LEDS), x, y, Scale(50), row, TRUE);
-        x += Scale(62);
-        MoveWindow(GetDlgItem(hwnd, ID_SPLIT), x, y, Scale(80), row, TRUE);
+        place(GetDlgItem(hwnd, ID_APPLY_LEDS), Scale(50), group_gap);
+        place(GetDlgItem(hwnd, ID_SPLIT), Scale(80), 0);
         y += row + gap;
         MoveWindow(status, m, y, w - 2 * m, status_h, TRUE);
         y += status_h + gap;
         // The Razer option on a line of its own; under it what repairs things, and Close
         MoveWindow(GetDlgItem(hwnd, ID_RAZER_OPENRGB), m, y, w - 2 * m, row, TRUE);
         y += row + gap;
-        int bw = Scale(110);
+        const int repair[] = { ID_REFRESH, ID_START_OPENRGB, ID_OPEN_LOG, ID_SELFTEST, ID_RECONNECT_SCREEN };
         x = m;
-        MoveWindow(GetDlgItem(hwnd, ID_REFRESH), x, y, Scale(90), row, TRUE);
-        x += Scale(90) + gap;
-        MoveWindow(GetDlgItem(hwnd, ID_START_OPENRGB), x, y, Scale(130), row, TRUE);
-        x += Scale(130) + gap;
-        MoveWindow(GetDlgItem(hwnd, ID_OPEN_LOG), x, y, Scale(110), row, TRUE);
-        x += Scale(110) + gap;
-        MoveWindow(GetDlgItem(hwnd, ID_SELFTEST), x, y, Scale(130), row, TRUE);
-        x += Scale(130) + gap;
-        MoveWindow(GetDlgItem(hwnd, ID_RECONNECT_SCREEN), x, y, Scale(160), row, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - bw, y, bw, row, TRUE);
+        for (size_t i = 0; i < std::size(repair); i++)
+            place(GetDlgItem(hwnd, repair[i]), Scale(kRepairW[i]), gap);
+        MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - Scale(kCloseW), y, Scale(kCloseW), row, TRUE);
     }
 
     void OnCommand(int id, int code)
@@ -1193,7 +1239,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
             UINT dpi = GetDpiForWindow(hwnd);
-            mmi->ptMinTrackSize = { MulDiv(760, dpi, 96), MulDiv(540, dpi, 96) };
+            // Tall enough for a few rows of the list and every status line
+            int client_h = w && w->status_h ? MulDiv(12 + 56 + 100 + 26 * 3 + 8 * 5, dpi, 96) + w->status_h : 0;
+            RECT frame = { 0, 0, Window::MinClientWidth(dpi), client_h };
+            AdjustWindowRectExForDpi(&frame, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE,
+                                     DWORD(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)), dpi);
+            mmi->ptMinTrackSize = { frame.right - frame.left, std::max<int>(frame.bottom - frame.top, MulDiv(540, dpi, 96)) };
         }
         return 0;
     case WM_COMMAND:
