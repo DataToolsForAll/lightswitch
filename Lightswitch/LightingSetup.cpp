@@ -206,7 +206,9 @@ struct Window
         Load();
     }
 
-    void Layout()
+    /// Puts everything in its place; returns the client height the content needs (its bottom
+    /// margin as wide as the side margins)
+    int Layout()
     {
         RECT rc;
         GetClientRect(hwnd, &rc);
@@ -236,6 +238,19 @@ struct Window
         y += fh + gap * 2;
         MoveWindow(GetDlgItem(hwnd, ID_DONE), w - m - Scale(90), y, Scale(90), fh, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_DEFAULT), w - m - Scale(188), y, Scale(90), fh, TRUE);
+        return y + fh + m;
+    }
+
+    /// The window as tall as its content (the height it was created with is only a first guess)
+    void FitHeight()
+    {
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        RECT want = { 0, 0, rc.right, Layout() };
+        AdjustWindowRectExForDpi(&want, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE,
+                                 DWORD(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)), dpi);
+        SetWindowPos(hwnd, nullptr, 0, 0, want.right - want.left, want.bottom - want.top,
+                     SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     void Move(int delta)
@@ -362,7 +377,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_CREATE:
         w->hwnd = hwnd;
         w->Create();
-        w->Layout();
+        w->FitHeight();
         return 0;
     case WM_SIZE:
         if (w)
