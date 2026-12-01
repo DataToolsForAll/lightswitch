@@ -18,8 +18,8 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
 - **`lsw`, a command-line tool**: `lsw hdr on`, `off`, `toggle` and `status [-m short|long|exitcode]`
   (`hdr` may be left out). `on` and `off` exit with 1 when a display that can do HDR did not end
   up in the requested state. When a switch does not take, it says why on stderr, display by
-  display, and that Windows refuses an HDR switch (error 5, access denied) while the lock screen
-  or a screen saver is showing.
+  display, and for error 5 (access denied) that Windows refuses an HDR switch while the lock
+  screen or a screen saver is showing, the usual cause.
 - **Brightness slider for every display**: built-in screens through Windows, external
   monitors through DDC/CI (with NVIDIA's I2C route as a fallback). Each display shows only the
   slider that changes its brightness now (**SDR content** while HDR is on, **Monitor backlight**
@@ -71,8 +71,9 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
   may be holding a device (iCUE, Armoury Crate, MSI Center, Synapse, G HUB and others), says
   whether a window of it is open or only its background services run, and says what to do. For
   Lian Li L-Connect and SignalRGB, **Close them** closes the program after showing what it will
-  close: its windows as you, its Windows services with one UAC prompt for Windows' own tools,
-  until Windows restarts (nothing is disabled). It says when Windows Dynamic Lighting is driving
+  close and what else stops with it: its windows as you, its Windows services with one UAC
+  prompt for Windows' own tools, until Windows restarts (nothing is disabled). Only the program's
+  own files, in its install folder and your session, are closed, each by its process id. It says when Windows Dynamic Lighting is driving
   a device.
 - **OpenRGB without its window**: Lightswitch connects to a running OpenRGB server, or starts an
   installed OpenRGB in the background. If hardware needs OpenRGB and it is missing, the

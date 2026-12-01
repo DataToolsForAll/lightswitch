@@ -194,8 +194,8 @@ better.
   ring and its LCD, over USB. L-Connect's window must not be open. Its two background services
   (L-Connect Service and L-Connect Service Watcher) run with the window closed too; in a test the
   receiver opened with them running. When Lightswitch names them, **Close them** stops them
-  until Windows restarts. The LCD can drop off USB while the ring stays: it then goes on showing its last picture. Lightswitch says so on the
-  Screen tab ("Not on USB: try Reconnect"). **Reconnect**, on the Screen tab (and **Reconnect
+  until Windows restarts. The LCD can drop off USB while the ring stays: it then goes on showing
+  its last picture. Lightswitch says so on the Screen tab ("Not on USB: try Reconnect"). **Reconnect**, on the Screen tab (and **Reconnect
   the screen** in Lighting setup), restarts the USB hub inside the screen: its LCD and ring go
   off the bus and come back, as when the cable is unplugged and plugged in again. Windows asks for
   administrator rights for it. Whether the screen also loses power for a moment depends on
@@ -261,21 +261,27 @@ programs running, and it has found a device that program may hold, it names the 
 Lighting page and in Lighting setup, says whether a window of it is open or only its background
 services run (Windows services, which have no window to quit), and says what to do.
 
-For a program that does nothing but lighting, the notice and Lighting setup have a **Close
-them** button. It first shows exactly what it will close, found again at that moment, and what
-else stops while it is closed. Then:
+For a program that keeps the devices to itself with no setting to let go of them, the notice
+and Lighting setup have a **Close them** button (on the Lighting page, each notice's button
+closes that notice's program only). It first shows exactly what it will close, found again at
+that moment, what else stops while it is closed, and whether it needs administrator rights.
+Only the program's own files count: a process whose file is in the program's install folder, in
+your session, and a service that Windows starts from that folder. Then:
 
 - The program's windows in your session are asked to close and are ended if they have not
-  within 5 seconds, as Task Manager's End task does.
+  within 5 seconds, as Task Manager's End task does. What isn't saved in them by then is lost.
+  When Lightswitch quits meanwhile, a window asked to close is left as it is.
 - Its Windows services, and a window of it that runs with administrator rights, are stopped by
-  Windows' own `sc.exe` and `taskkill.exe` in `cmd.exe`, with one UAC prompt for all of them. A
-  service that starts the others again when they stop (a watcher) is stopped first. A service
-  still running 3 seconds after the last stop has its program file ended. The command line holds
-  only names built into Lightswitch (see
+  Windows' own `sc.exe` and `taskkill.exe` in `cmd.exe`, with one UAC prompt for all of them (on
+  an account that is not an administrator, it asks for an administrator's password). A service
+  that starts the others again when they stop (a watcher) is stopped first. A service's process
+  still running 3 seconds after the last stop is ended. Each process is named by its id, and only
+  while that id is still the program's file; the command line holds only names built into
+  Lightswitch and those ids (see
   [How Lightswitch uses administrator rights](HOW-IT-USES-RIGHTS.md#what-it-starts)).
-- Nothing is uninstalled, disabled or reconfigured: the programs start again when Windows
-  restarts. To keep a service from starting, set its Startup type to Manual in Windows'
-  Services.
+- Nothing is uninstalled, disabled or reconfigured: the services start again when Windows
+  restarts, and a program when it is started again. To keep a service from starting, set its
+  Startup type to Manual in Windows' Services.
 - Afterwards Lightswitch looks for every device again, and the status says what was closed,
   whether the UAC prompt was refused, and whether something did not stop or started again by
   itself within 10 seconds. It does not try again.
@@ -287,11 +293,11 @@ else stops while it is closed. Then:
 | MSI Center / Mystic Light | MSI motherboard, graphics card and memory lighting | No: it also keeps fan and performance settings | Remove or turn off Mystic Light in MSI Center, or quit it, then Rescan |
 | GIGABYTE Control Center / RGB Fusion | Gigabyte and Aorus motherboard, graphics card and memory lighting | No: it also keeps fan settings | Turn off RGB Fusion, or quit Control Center, then Rescan |
 | ASRock Polychrome RGB | ASRock motherboard lighting | No: it is found only by a part of its file name | Quit it, then Rescan |
-| Razer Synapse | Razer keyboards, mice, mats and headsets | No: it also keeps button assignments, DPI and macros, and the Chroma SDK route needs its services | Lightswitch's own Razer driver works beside it, so it is named only when the devices' lock has been held for 10 s or more in Chroma SDK mode. Synapse also repaints its devices; switch Razer to Synapse's Chroma SDK in Lighting setup, or quit Synapse |
+| Razer Synapse | Razer keyboards, mice, mats and headsets | No: it also keeps button assignments, DPI and macros, and the Chroma SDK route needs its services | Lightswitch's own Razer driver works beside it, so it is named only in Chroma SDK mode, when the devices' lock has been held for 10 s or more: quit Synapse and start it again, or tick **Drive Razer devices directly** in Lighting setup |
 | Logitech G HUB | Logitech keyboards, mice and headsets | No: it also keeps profiles, DPI and macros | Quit G HUB, or turn its lighting off for those devices, then Rescan |
 | SteelSeries GG | SteelSeries keyboards, mice and headsets | No: it also keeps profiles and macros | Quit SteelSeries GG (or its Engine/Prism lighting), then Rescan |
 | NZXT CAM | NZXT coolers, fans, hubs and cases | No: it also runs fan and pump curves | Quit NZXT CAM, then Rescan |
-| Lian Li L-Connect | Lian Li fans, Strimers and the Universal Screen | Yes: its windows (`L-Connect 3.exe` and its editors) and its two services, L-Connect Service Watcher first, then L-Connect Service. Fans keep the speed they have until L-Connect runs again | **Close them** |
+| Lian Li L-Connect | Lian Li fans, Strimers and the Universal Screen | Yes, as it keeps the wireless receiver and the screen to itself: its windows (`L-Connect 3.exe` and its editors) and its two services, L-Connect Service Watcher first, then L-Connect Service. L-Connect's fan and pump curves stop with it: until it runs again, the fans don't follow them | **Close them** |
 | Alienware Command Center | Alienware monitor and PC lighting | No: it also keeps thermal and power profiles, and its key file is what the AW2725QF needs | Turn its lighting (AlienFX) off for those devices, or quit it, then Rescan |
 | SignalRGB | Any device it supports | Yes: `SignalRgb.exe` and `SignalRgbLauncher.exe` | **Close them** |
 

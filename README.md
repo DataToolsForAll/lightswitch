@@ -352,13 +352,15 @@ limits apply:
   others) is running, it fights Lightswitch for the device. This is the most common reason that
   "it doesn't work". Lightswitch names the program on the Lighting page when it sees one, and
   says whether a window of it is open or only its background services run (Windows services,
-  which have no window to quit). For a program that does nothing but lighting (Lian Li L-Connect,
-  SignalRGB), the notice and Lighting setup have **Close them**: it lists what it will close,
-  asks the program's windows to close (and ends them after 5 seconds), and stops its services
-  with one UAC prompt. Nothing is uninstalled or switched off for good: they start again when
-  Windows restarts. A program that also keeps your buttons, fan curves or profiles (Synapse,
-  iCUE, Armoury Crate, G HUB and others) is not closed; the notice says what to do instead. The
-  list is in [docs/DEVICES.md](docs/DEVICES.md#programs-that-get-in-the-way).
+  which have no window to quit). For a program that keeps the devices to itself with no setting
+  to let go of them (Lian Li L-Connect, SignalRGB), the notice and Lighting setup have **Close
+  them**: it lists what it will close and what else stops with it (L-Connect's fan and pump
+  curves), asks the program's windows to close (and ends them after 5 seconds), and stops its
+  services with one UAC prompt. Nothing is uninstalled or switched off for good: the services
+  start again when Windows restarts, a program when it is started again. A program where you can
+  turn its lighting off, and that also keeps your buttons, fan curves or profiles (Synapse, iCUE,
+  Armoury Crate, G HUB and others), is not closed; the notice says what to do instead. The list
+  is in [docs/DEVICES.md](docs/DEVICES.md#programs-that-get-in-the-way).
 
 What is not supported, and the other limits, are under [Known limits](#known-limits).
 
@@ -441,7 +443,9 @@ starts itself again as you. Sign-in start is a plain per-user entry.
 - **Close them** asks for rights each time you confirm it and a program's Windows services (or
   a window of it that runs with administrator rights) are to be closed, for Windows' own
   `cmd.exe` with `sc.exe`, `timeout.exe` and `taskkill.exe`. The command line holds only names
-  built into Lightswitch, and stops services without disabling them.
+  built into Lightswitch and the ids of the processes found, ends each process by its id, and
+  stops services without disabling them. On an account that is not an administrator, Windows
+  asks for an administrator's password.
 - Installing and uninstalling need rights (one UAC prompt each). The uninstaller leaves your
   settings and log in place and tells you where they are.
 
