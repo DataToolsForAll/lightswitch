@@ -131,19 +131,26 @@ struct Hint
     unsigned rows, cols;
     Mode mode;
     bool receiver; ///< the mouse's wireless dongle (HyperSpeed), not the mouse on its cable
+    /// Milliseconds the device needs per command (0: none). A frame row and the mode command
+    /// each wait for the answer, and at least this long, before the next command (see Send).
+    unsigned pace_ms;
 };
 static const Hint hints[] = {
-    { 0x028D, L"BlackWidow V4 Pro", Kind::Keyboard, 0x1F, 0, 3, 8, 23, Mode::Matrix, false },
-    { 0x02C4, L"Pro Type Ergo", Kind::Keyboard, 0x1F, 0, 3, 1, 1, Mode::Static, false },
-    { 0x0C05, L"Strider Chroma", Kind::Mousepad, 0x3F, 0, 0, 1, 19, Mode::Matrix, false },
-    { 0x00A4, L"Mouse Dock Pro", Kind::Accessory, 0xFF, 0, 0, 1, 9, Mode::Matrix, false },
-    { 0x054A, L"Leviathan V2 X", Kind::Accessory, 0x1F, 7, 0, 1, 14, Mode::Matrix, false },
-    { 0x00AA, L"Basilisk V3 Pro", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, false },
-    { 0x00AB, L"Basilisk V3 Pro", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, true },
-    { 0x00CC, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, false },
-    { 0x00CD, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, true },
-    { 0x00D6, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, false },
-    { 0x00D7, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, true },
+    { 0x028D, L"BlackWidow V4 Pro", Kind::Keyboard, 0x1F, 0, 3, 8, 23, Mode::Matrix, false, 0 },
+    { 0x02C4, L"Pro Type Ergo", Kind::Keyboard, 0x1F, 0, 3, 1, 1, Mode::Static, false, 0 },
+    { 0x0C05, L"Strider Chroma", Kind::Mousepad, 0x3F, 0, 0, 1, 19, Mode::Matrix, false, 0 },
+    { 0x00A4, L"Mouse Dock Pro", Kind::Accessory, 0xFF, 0, 0, 1, 9, Mode::Matrix, false, 0 },
+    /* The Leviathan V2 X talks on feature report 7, which its descriptor declares constant (so
+     * Windows lists no report id for it; see Connect). It has not finished a command 0.6 ms
+     * after it and needs about 31 ms for one, hence its pace. Transaction id 1F is OpenRGB's;
+     * the OpenRazer patches for it use 3F. */
+    { 0x054A, L"Leviathan V2 X", Kind::Accessory, 0x1F, 7, 0, 1, 14, Mode::Matrix, false, 35 },
+    { 0x00AA, L"Basilisk V3 Pro", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, false, 0 },
+    { 0x00AB, L"Basilisk V3 Pro", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, true, 0 },
+    { 0x00CC, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, false, 0 },
+    { 0x00CD, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, true, 0 },
+    { 0x00D6, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, false, 0 },
+    { 0x00D7, L"Basilisk V3 Pro 35K", Kind::Mouse, 0x1F, 0, 0, 1, 13, Mode::Matrix, true, 0 },
 };
 
 static const Hint* FindHint(uint16_t pid)
@@ -289,6 +296,7 @@ struct Dev
     std::wstring path;
     Profile profile;
     bool relayed = false;     // through a receiver: wait for the relayed answer
+    unsigned pace_ms = 0;     // its hint's pace (see Hint)
     std::vector<uint32_t> wanted, sent;
     clock::time_point retry_after {};
     clock::time_point slow_logged {}; // when a slow frame for it was last logged
@@ -492,7 +500,9 @@ struct Unit
 
     /// Send one command; with `wait` the answer is polled for. Returns the status byte the
     /// device filled in (STATUS_NEW when it never answered), or -1 when Windows refused.
-    static int Exchange(HANDLE h, Report& r, bool wait, Report* response = nullptr, int attempts = 50)
+    /// `settle_ms`: how long the device needs for a command (its pace): nothing is asked or
+    /// sent on the handle until that long after the command went out.
+    static int Exchange(HANDLE h, Report& r, bool wait, Report* response = nullptr, int attempts = 50, unsigned settle_ms = 0)
     {
         /* HidD_SetFeature and HidD_GetFeature are one USB control transfer each, and they return
          * only when the device has taken it. Windows sends a device one transfer at a time, and
@@ -506,10 +516,12 @@ struct Unit
          * early; every other device is talked to as before. The time below is only how long a
          * device that took the command has to fill in its answer. */
         r.crc = Crc(r);
+        // (only the Mouse Dock Pro's handles go this way, and the dock has no pace)
         if (const std::atomic<bool>* stop = CutStop(h))
             return ExchangeCut(h, r, wait, response, attempts, *stop);
         if (!HidD_SetFeature(h, &r, sizeof(r)))
             return -1;
+        timing::Pause(settle_ms);
         if (!wait)
             return STATUS_SUCCESS;
         /* How long the answer may take: 10 ms per "attempt". The attempts were once 2 ms sleeps,
@@ -958,6 +970,13 @@ struct Unit
                 rids.push_back(0);
             if (p.report_id >= 0 && std::find(rids.begin(), rids.end(), uint8_t(p.report_id)) != rids.end())
                 std::swap(rids.front(), *std::find(rids.begin(), rids.end(), uint8_t(p.report_id)));
+            /* A report the descriptor declares constant (the Leviathan V2 X's report 7) gets no
+             * report id in Windows' list, though the device answers on it: the report id the
+             * profile expects (its hint's, or the one remembered) is tried first on its
+             * interface all the same, so such a device is found and probed like any other */
+            if (p.report_id > 0 && c->iface == p.iface
+                && std::find(rids.begin(), rids.end(), uint8_t(p.report_id)) == rids.end())
+                rids.insert(rids.begin(), uint8_t(p.report_id));
             HANDLE h = Open(c->path, &stop);
             wchar_t note[96];
             swprintf(note, 96, L"%sinterface %d (usage %02X/%02X, %zu report ids): ", tried.empty() ? L"" : L"; ", c->iface,
@@ -1190,6 +1209,7 @@ struct Unit
             Dev d;
             d.info.id = id;
             d.info.pid = f.pid;
+            d.pace_ms = hint ? hint->pace_ms : 0;
             if (!f.product.empty())
                 d.info.name = f.product;
             else if (hint)
@@ -1415,6 +1435,7 @@ struct Unit
                 md.handle = mh;
                 md.path = d.path;
                 md.relayed = true;
+                md.pace_ms = ch ? ch->pace_ms : 0;
                 bool remembered = LoadProfile(pid, md.profile);
                 /* The dock's own transaction id reaches the dock, not what is paired with it: on
                  * the Mouse Dock Pro FF is the dock and 1F the Basilisk (asked for their serial
@@ -1488,7 +1509,12 @@ struct Unit
             d.mode_logged = true;
             return true; // nothing to retry
         }
-        bool wait = d.relayed;
+        /* A device with a pace (see Hint) gets each frame row's and the mode command's answer
+         * waited for, and at least its pace after each: sent a millisecond apart, the frame was
+         * most likely dropped by a device still busy with it, and only the mode command taken.
+         * One that never answers gets the pause alone. Every other device as before. */
+        const unsigned pace = d.pace_ms;
+        bool wait = d.relayed || (pace && !d.profile.silent);
         if (OneColour(d.profile.mode)) {
             // In RAM only (storage 0): nothing written to the device's flash, its own saved
             // effect comes back when Lightswitch lets go
@@ -1533,8 +1559,9 @@ struct Unit
                 f.args[first + c * 3 + 2] = uint8_t(rgb);
             }
             timing::Pause(1);
-            int st = Exchange(d.handle, f, wait);
-            if (st < 0 || (wait && st != STATUS_SUCCESS))
+            int st = Exchange(d.handle, f, wait, nullptr, 50, pace);
+            // (a paced device that doesn't answer in time is taken as one that never answers)
+            if (st < 0 || (wait && st != STATUS_SUCCESS && (d.relayed || st != STATUS_NEW)))
                 return false;
         }
         timing::Pause(1);
@@ -1549,13 +1576,15 @@ struct Unit
             m.args[1] = 0x00;
             m.args[2] = 0x08;
         }
-        if (d.mode_logged)
-            return Exchange(d.handle, m, wait) == STATUS_SUCCESS;
+        if (d.mode_logged) {
+            int st = Exchange(d.handle, m, wait, nullptr, 50, pace);
+            return st == STATUS_SUCCESS || (!d.relayed && st == STATUS_NEW);
+        }
         // First frame: read the device's verdict on the mode command and log it once. Silent
         // devices never fill in a status, so a missing answer only counts for relayed ones,
         // where it means the device is asleep.
         Report resp {};
-        int st = Exchange(d.handle, m, true, &resp);
+        int st = Exchange(d.handle, m, true, &resp, 50, pace);
         d.mode_logged = true;
         hdrlog::Write("Razer direct: %ls %s the custom-mode command (status %d)", d.info.name.c_str(),
                       st == STATUS_SUCCESS ? "accepted" : st == STATUS_NEW ? "didn't answer" : "rejected", st);
