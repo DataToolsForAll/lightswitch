@@ -18,7 +18,9 @@ laptop screens and with monitors that have DDC/CI turned on, and lighting with t
   <img src="docs/images/lighting-many-devices-light.png" width="300" alt="The Lighting page in light mode with many devices, a notice about Corsair iCUE and one about Windows Dynamic Lighting">
 </p>
 
-<img src="docs/images/stats-page.jpg" width="900" alt="The stats page on the Lian Li Universal Screen, with made-up readings: clock, CPU, graphics card, memory and network tiles">
+<img src="docs/images/stats-page.jpg" width="900" alt="The stats page on the Lian Li Universal Screen, with sample readings: clock, CPU, graphics card, memory and network tiles">
+
+The devices on the Lighting pictures are samples, and the stats page shows sample readings.
 
 ## What it does
 
@@ -75,15 +77,17 @@ laptop screens and with monitors that have DDC/CI turned on, and lighting with t
 
 ## Download and install
 
-Get the latest version from the [Releases page](../../releases/latest). There are two files:
+Get the latest version from the [Releases page](../../releases/latest). There are two files,
+plus `SHA256SUMS.txt` with their checksums:
 
 - **`Lightswitch-0.9.0-Setup.exe`**, the installer. It installs for all users under Program
   Files and asks for administrator rights once (a UAC prompt) to do that. It upgrades an
   earlier version in place and adds an uninstaller to Settings > Apps.
 - **`Lightswitch-0.9.0-portable.zip`**. Unzip it anywhere and run `Lightswitch.exe`. Nothing is
-  installed. Everything works except what the sensor helper (`lsw-sensors.exe`) reads: memory
-  temperatures, and the CPU temperature, fan and pump speeds from the mainboard. The helper comes
-  only with the installer (see [Administrator rights](#administrator-rights)).
+  installed. Everything works except what the sensor helper (`lsw-sensors.exe`) does: memory
+  temperatures, the CPU temperature, fan and pump speeds from the mainboard, and resetting the
+  Universal Screen's USB port by itself when the screen drops off USB. The helper comes only
+  with the installer (see [Administrator rights](#administrator-rights)).
 
 You need 64-bit Windows 10 version 1803 or newer, or Windows 11.
 
@@ -107,9 +111,10 @@ it is off.
 
 - **Click** the icon to open the flyout. The **Display** page has the brightness sliders,
   Link displays and Redetect. The **Lighting** page lists the lighting devices that were found.
-  A **Screen** tab appears once a Lian Li Universal Screen has been seen on this PC, and stays
-  when the screen is switched off or unplugged. The bar at the bottom has the HDR, Night light and Lighting switches, a button for Windows' display
-  settings and the gear, which opens the settings menu.
+  A **Screen** tab appears once a Lian Li Universal Screen has been seen on this PC (see
+  [The Screen tab](#the-screen-tab)). The bar at the bottom has the HDR, Night light and
+  Lighting switches, a button for Windows' display settings and the gear, which opens the
+  settings menu.
 - **Middle-click** switches HDR on or off.
 - **Right-click** opens the menu.
 
@@ -121,17 +126,7 @@ sign in, and that box is not ticked.
 Hold the pointer over a control that has only an icon (the colour dot of a group or zone, a
 saved-colour slot, the gear) and a tooltip says what it does.
 
-## Remove it
-
-- **Installed copy:** Settings > Apps > Installed apps > Lightswitch > Uninstall (one UAC
-  prompt). It removes the program, its shortcuts, the sensor helper's scheduled task and its
-  note of where the screen's port is, and the sign-in entry of the account that runs the
-  uninstaller. It leaves your settings and log; to remove them too, delete the registry key
-  `HKEY_CURRENT_USER\Software\Lightswitch` and the folder `%LOCALAPPDATA%\Lightswitch`, for
-  each account that used it.
-- **Portable copy:** quit Lightswitch from its menu and delete the folder. If you ticked
-  **Start when signing in**, untick it first (Settings menu), or the sign-in entry stays. Your
-  settings and log stay as above.
+## Using Lightswitch
 
 ### The Lighting page
 
@@ -152,11 +147,11 @@ button, or the menu key with it in focus, opens the same menu):
   with its own switch and colour.
 
 The last two open **Lighting setup** at that zone. The link at the bottom of the page opens it
-too, and so does the gear's menu. It lists every device and zone with its switch, LED count, connection and
-notes, and has the buttons to switch a zone on or off, identify it, use the group's colour,
-set its LED count (**Set**) and split it (**Split…**), a tick box **Drive Razer devices directly
-(not through Synapse's Chroma SDK)**, and the buttons **Rescan**, **Restart OpenRGB**
-(**Start OpenRGB** when none is running), **Open the log**, **Run the self-test** and
+too, and so does the gear's menu. It lists every device and zone with its switch, LED count,
+connection and notes, and has the buttons to switch a zone on or off, identify it, use the
+group's colour, set its LED count (**Set**) and split it (**Split…**), a tick box **Drive Razer
+devices directly (not through Synapse's Chroma SDK)**, and the buttons **Rescan**, **Restart
+OpenRGB** (**Start OpenRGB** when none is running), **Open the log**, **Run the self-test** and
 **Reconnect the screen**.
 
 If OpenRGB stops answering, a **Restart OpenRGB** button also appears at the foot of the
@@ -281,11 +276,17 @@ troubleshooting**, and **Quit Lightswitch**.
 - **Scenes by time…** sets times of day at which a scene comes on, for example 07:00 Day and
   22:30 Night. Each comes on once when its time is reached, also when the PC was asleep or off
   at that moment. What you change by hand afterwards stays until the next time.
-- **Export settings…** writes everything Lightswitch stores for you to one text file.
-  **Import settings…** reads such a file, replaces the current settings with it and restarts
-  Lightswitch. Not in the file: what this PC's Razer devices answered when they were first
-  asked (it is learned again), what the network tile measured on this PC (its fastest speeds
-  and today's traffic), sign-in start, and the Alienware AW2725QF key file.
+- **Export settings…** writes everything Lightswitch stores for you to one text file: the
+  switches, colours, scenes, hotkeys, the HDR for programs list, the scenes by time and the
+  other options. **Import settings…** reads such a file, replaces the current settings with it
+  and restarts Lightswitch. Not in the file: what this PC's Razer devices answered when they
+  were first asked (it is learned again), what the network tile measured on this PC (its
+  fastest speeds and today's traffic), which monitors have answered DDC/CI (also learned
+  again), sign-in start, the Memory temperatures and CPU fan setting (it is the whole PC's),
+  the Alienware AW2725QF key file and the log. Import checks the whole file before anything
+  changes: a file that was cut short is refused (its last line counts what it holds), and so is
+  one that names a Universal Screen picture anywhere but on a drive of this PC, such as a
+  network share.
 
 ## What it works with
 
@@ -335,16 +336,7 @@ limits apply:
   others) is running, it fights Lightswitch for the device. This is the most common reason that
   "it doesn't work". Lightswitch names the program on the Lighting page when it sees one.
 
-### Not supported, and known limits
-
-- **Alienware AW2725QF:** its lighting needs a key file that comes with Alienware Command
-  Center. Lightswitch does not ship it. It reads the file from an installed Alienware Command
-  Center, or from `%APPDATA%\Lightswitch\keys\AW2725QF.bin` if you copy it there. Without it,
-  the monitor is listed with no switch.
-- **Smart lights** (Nanoleaf, Govee, WLED, Philips Hue and similar) are not supported.
-- **One program per device.** Only one program can drive a device at a time. Switch a device on
-  in Lightswitch or in its vendor program, not both.
-- **One Lian Li wireless receiver.** A second SL V3 receiver pair is ignored.
+What is not supported, and the other limits, are under [Known limits](#known-limits).
 
 ## Device support comes from OpenRGB
 
@@ -368,6 +360,14 @@ not in Lightswitch, report it [here](../../issues/new/choose).
 
 ## Known limits
 
+- **Alienware AW2725QF:** its lighting needs a key file that comes with Alienware Command
+  Center. Lightswitch does not ship it. It reads the file from an installed Alienware Command
+  Center, or from `%APPDATA%\Lightswitch\keys\AW2725QF.bin` if you copy it there. Without it,
+  the monitor is listed with no switch.
+- **Smart lights** (Nanoleaf, Govee, WLED, Philips Hue and similar) are not supported.
+- **One program per device.** Only one program can drive a device at a time. Switch a device on
+  in Lightswitch or in its vendor program, not both.
+- **One Lian Li wireless receiver.** A second SL V3 receiver pair is ignored.
 - Only the 8.8 inch Lian Li Universal Screen is supported as a display; other Lian Li screens
   have not been tried.
 - No fan or pump speed control, no per-key lighting editor, no music or screen-reactive effects.
@@ -375,6 +375,9 @@ not in Lightswitch, report it [here](../../issues/new/choose).
 - Lightswitch leaves devices that Windows Dynamic Lighting is using to Windows. Turn Dynamic
   Lighting off for a device if you want Lightswitch to drive it.
 - English only. Screen readers see only the window title, not the controls in the flyout.
+- The settings windows (Lighting setup, Hotkeys, HDR for programs, Scenes by time, Stats page)
+  keep the text size of the monitor they opened on. Dragged to a monitor with another scale,
+  they look too small or too large there; close the window and open it again on that monitor.
 - Memory temperatures on the stats page work only for DDR5 on AMD chipsets, and need
   [PawnIO](https://pawnio.eu) (a separate driver for hardware access) and OpenRGB installed, and
   the installed version of Lightswitch.
@@ -394,17 +397,20 @@ starts itself again as you. Sign-in start is a plain per-user entry.
   Universal Screen's stats page. Reading the memory sensors and the mainboard's sensor chip
   needs administrator rights, so it is done by a small separate helper, `lsw-sensors.exe`, that
   reads those; it never sets a fan's speed. The helper also resets the Lian Li Universal
-  Screen's USB port when the screen drops off USB (see [The Screen tab](#the-screen-tab)): it finds
+  Screen's USB port when the screen drops off USB (see
+  [If the screen freezes or is not found](#if-the-screen-freezes-or-is-not-found)): it finds
   that one port itself in Windows' device list, next to the screen's own USB hub (or, once
   Windows' entries for the screen are uninstalled, where it last saw that hub), and resets
-  nothing else. It is off by default and
-  comes only with the installer. Ticking it in the menu shows one UAC prompt, which installs a
-  scheduled task that starts the helper at sign-in; unticking it removes the task (one prompt).
+  nothing else. It is off by default and comes only with the installer. Ticking it in the menu
+  shows one UAC prompt, which installs a scheduled task that starts the helper at sign-in;
+  unticking it removes the task (one prompt).
   Lightswitch itself only reads what the helper publishes and sends it nothing.
   `lsw-sensors.exe look`, run in a command prompt without administrator rights, prints which
   port the helper would reset right now and why, and changes nothing.
 - Restarting OpenRGB when OpenRGB runs as a Windows service asks for rights each time you press
   it.
+- **Reconnect** for the Universal Screen asks for rights each time you press it, for Windows'
+  own `pnputil.exe`, which restarts the screen's USB hub.
 - Installing and uninstalling need rights (one UAC prompt each). The uninstaller leaves your
   settings and log in place and tells you where they are.
 
@@ -444,6 +450,18 @@ changes.
    not needed). Say what you expected and what happened.
 
 [docs/DEVICES.md](docs/DEVICES.md#reading-a-self-test-report) explains what the report contains.
+
+## Remove it
+
+- **Installed copy:** Settings > Apps > Installed apps > Lightswitch > Uninstall (one UAC
+  prompt). It removes the program, its shortcuts, the sensor helper's scheduled task and its
+  note of where the screen's port is, and the sign-in entry of the account that runs the
+  uninstaller. It leaves your settings and log; to remove them too, delete the registry key
+  `HKEY_CURRENT_USER\Software\Lightswitch` and the folder `%LOCALAPPDATA%\Lightswitch`, for
+  each account that used it.
+- **Portable copy:** quit Lightswitch from its menu and delete the folder. If you ticked
+  **Start when signing in**, untick it first (Settings menu), or the sign-in entry stays. Your
+  settings and log stay as above.
 
 ## Credits
 
