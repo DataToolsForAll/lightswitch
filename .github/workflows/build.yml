@@ -144,12 +144,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      # Its output "version" is the parameter the signing requests pass to SignPath, whose
+      # artifact configurations require every signed file to carry that product version
       - name: Check the tag against VERSION
+        id: tag
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
           if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match VERSION ($version)" }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Build the installer and the portable zip
         if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING != 'true'
@@ -211,6 +215,8 @@ jobs:
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 3000
           output-artifact-directory: out/release/signed-executables
+          parameters: |
+            version: "${{ steps.tag.outputs.version }}"
 
       - name: Put the signed executables in place and make the installer and the zip
         if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
@@ -248,6 +254,8 @@ jobs:
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 3000
           output-artifact-directory: out/signed-installer
+          parameters: |
+            version: "${{ steps.tag.outputs.version }}"
 
       - name: Put the signed installer in place and write the checksums
         if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'

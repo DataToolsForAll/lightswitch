@@ -17,8 +17,8 @@ release's notes.
   from version X on are signed.", and add the same line to the README's "Code signing policy"
   section:
 
-  Free code signing provided by [SignPath.io](https://signpath.io), certificate by
-  [SignPath Foundation](https://signpath.org).
+  Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
+  [SignPath Foundation](https://signpath.org/).
 -->
 
 ## Team roles
@@ -27,7 +27,7 @@ release's notes.
 |---|---|---|
 | Authors | The owner of the GitHub organization [`DataToolsForAll`](https://github.com/DataToolsForAll), [Data Tools for All](https://datatoolsforall.com) | may change the source in this repository directly |
 | Reviewers | The owner of the GitHub organization [`DataToolsForAll`](https://github.com/DataToolsForAll), [Data Tools for All](https://datatoolsforall.com) | review every change from anyone else (pull requests) before it is merged |
-| Approvers | The owner of the GitHub organization [`DataToolsForAll`](https://github.com/DataToolsForAll), [Data Tools for All](https://datatoolsforall.com) | approve each signing request, one per release, by hand |
+| Approvers | The owner of the GitHub organization [`DataToolsForAll`](https://github.com/DataToolsForAll), [Data Tools for All](https://datatoolsforall.com) | approve each signing request, two per release (the executables, then the installer), by hand |
 
 Every team member signs in to GitHub and to SignPath with multi-factor authentication.
 
@@ -53,7 +53,8 @@ portable zip as a file (the executables inside it are signed).
 
 ## Privacy
 
-This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+This program will not transfer any information to other networked systems unless specifically
+requested by the user or the person installing or operating it.
 
 What was checked in the source to say so (version 0.9.0):
 
@@ -70,6 +71,10 @@ What was checked in the source to say so (version 0.9.0):
 - The command-line tool (`lsw.exe`) and the memory sensor helper (`lsw-sensors.exe`) open no
   network connections at all.
 
+OpenRGB (which Lightswitch can install with winget and talks to on this PC), PawnIO (a driver
+the user installs for the sensor helper) and Windows' package manager (winget) are separate
+programs with their own privacy policies.
+
 ## For maintainers: turning signing on
 
 The workflow's signing steps do nothing until the repository **variables**
@@ -78,7 +83,7 @@ optional):
 
 | Repository variable | Value |
 |---|---|
-| `SIGNPATH_ORGANIZATION_ID` | the organisation id from SignPath |
+| `SIGNPATH_ORGANIZATION_ID` | the organization id from SignPath |
 | `SIGNPATH_PROJECT_SLUG` | the project's slug on SignPath |
 | `SIGNPATH_SIGNING_POLICY_SLUG` | optional; default `release-signing` |
 | `SIGNPATH_EXECUTABLES_CONFIGURATION` | optional; artifact configuration for the executables, default `executables` |
@@ -86,24 +91,45 @@ optional):
 
 and the repository **secret** `SIGNPATH_API_TOKEN` holds the CI user's API token (it is only
 referenced in the workflow, never written into it). Both artifacts arrive at SignPath as the zip
-files GitHub makes of them. Artifact configurations that match what the workflow sends:
+files GitHub makes of them. Artifact configurations that match what the workflow sends; each
+signed file must carry the product name "Lightswitch" and the version the workflow passes as the
+parameter `version` (the number in `VERSION`, taken from the tag), so a request for any other
+file or version is refused:
 
 ```xml
 <!-- "executables" -->
 <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
   <zip-file>
-    <pe-file path="Lightswitch.exe"><authenticode-sign /></pe-file>
-    <pe-file path="lsw.exe"><authenticode-sign /></pe-file>
-    <pe-file path="lsw-sensors.exe"><authenticode-sign /></pe-file>
+    <pe-file path="Lightswitch.exe" product-name="Lightswitch" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+    <pe-file path="lsw.exe" product-name="Lightswitch" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+    <pe-file path="lsw-sensors.exe" product-name="Lightswitch" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
   </zip-file>
 </artifact-configuration>
 
 <!-- "installer" -->
 <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
   <zip-file>
-    <pe-file path="Lightswitch-*-Setup.exe"><authenticode-sign /></pe-file>
+    <pe-file path="Lightswitch-${version}-Setup.exe" product-name="Lightswitch" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
   </zip-file>
 </artifact-configuration>
 ```
+
+Each `path` must match exactly one file, so an extra executable in an upload makes the request
+fail. The product name and version are those of the files' version resources
+(`build/VersionInfo.rc.in`, `installer/Lightswitch.nsi`).
 
 Check these against SignPath's documentation when setting the project up.
