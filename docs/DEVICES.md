@@ -78,9 +78,13 @@ Brightness has a slider per display:
   HDR is on. "Monitor backlight" is the monitor's own setting and is shown while HDR is off.
   Most monitors ignore it in HDR mode, so with HDR on it is left out, unless "Monitor
   backlight while HDR is on" is ticked in Settings; then it is shown under SDR content, until
-  the monitor is seen to ignore it. A display with no slider that works says why ("Not
-  adjustable: turn on DDC/CI in its menu", or "Not adjustable: a virtual display" for a
-  streaming program's display).
+  the monitor is seen to ignore it. Windows tells other programs nothing when the SDR content
+  brightness changes, and a Chromium-based program reads it again only when it is clicked or
+  hears of a change to the screen's work area. So once the SDR content slider has rested for a
+  fifth of a second (and up to four times a second while it is dragged), Lightswitch sends all
+  windows that work area message, with nothing about the work area changed. A display with no
+  slider that works says why ("Not adjustable: turn on DDC/CI in its menu", or "Not
+  adjustable: a virtual display" for a streaming program's display).
 - With HDR off the backlight is the slider that works, and 100 is all the monitor gives in
   its SDR mode. That is often less bright than SDR content at 100 with HDR on (480 nits), so
   the same picture can look darker with HDR off.

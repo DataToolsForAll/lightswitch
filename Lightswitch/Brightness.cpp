@@ -5,6 +5,7 @@
 
 #include "lighting/NvidiaDdc.hpp"
 #include "lighting/Log.hpp"
+#include "SdrNotice.hpp"
 #include "Theme.hpp"
 #include "WinBuild.h"
 
@@ -326,6 +327,9 @@ struct Service::Worker
 
     /// A look (Probe) found something the flyout shows changed: a brightness, a control back
     bool shown_changed = false;
+
+    /// Windows took an SDR content brightness write (see SdrNotice.hpp)
+    bool sdr_written = false;
 
     // Whether any display counts as on (see Judge)
     int dark_rounds = 0;
@@ -1061,6 +1065,7 @@ struct Service::Worker
                     why = "refused by Windows";
                     if (ok) {
                         d.nits = nits;
+                        sdr_written = true;
                     } else if (!d.sdr_write_failed) {
                         d.sdr_write_failed = true;
                         hdrlog::Write("Brightness: %ls: Windows refused the SDR content brightness request (build %lu); "
@@ -1492,6 +1497,20 @@ void Service::ThreadFunc()
     std::map<Kind, LinkedSet> linked_sets;
     static constexpr auto linked_hold = std::chrono::seconds(45);
 
+    /* An SDR content brightness change is announced to every program as a work area setting
+     * change, once the slider rests (see SdrNotice.hpp). SendNotifyMessage hands it to other
+     * threads' windows without waiting for them, so a hung window holds up nothing here; no
+     * window is activated by it. */
+    SdrNotice sdr_notice;
+    bool sdr_notice_said = false;
+    auto announce_sdr = [&]() {
+        if (!std::exchange(sdr_notice_said, true))
+            hdrlog::Write("Brightness: SDR content brightness changes are announced to all programs as a work area change "
+                          "once the slider rests (Windows announces none, and a Chromium-based program reads the level "
+                          "again only on such a message or when it is clicked)");
+        SendNotifyMessageW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETWORKAREA, 0);
+    };
+
     for (;;) {
         std::unique_lock lock(mutex);
         auto wake = [&]() {
@@ -1505,6 +1524,8 @@ void Service::ThreadFunc()
         // (the writes of a slider let go are said in the log a moment later)
         if (auto say_at = worker->SayWrittenAt(); say_at && (!deadline || *say_at < *deadline))
             deadline = say_at;
+        if (auto notice_at = sdr_notice.DueAt(); notice_at && (!deadline || *notice_at < *deadline))
+            deadline = notice_at;
         if (deadline) {
             if (!cond.wait_until(lock, *deadline, wake)) {
                 timed_out = true;
@@ -1587,6 +1608,8 @@ void Service::ThreadFunc()
             }
         }
         worker->SayWritten();
+        if (sdr_notice.Take(clock::now()))
+            announce_sdr();
         // A look (or the log's moment) alone that changed nothing to be seen tells nobody
         bool shown_changed = std::exchange(worker->shown_changed, false);
         if (timed_out && !redetect && !refresh && sets.empty() && set_all.empty() && !presence_changed && !shown_changed)
@@ -1631,6 +1654,8 @@ void Service::ThreadFunc()
             if (sets.size() > 1)
                 PublishState(worker->BuildState());
         }
+        if (std::exchange(worker->sdr_written, false))
+            sdr_notice.Written(clock::now());
 
         PublishState(worker->BuildState());
     }

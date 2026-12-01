@@ -17,6 +17,7 @@ add_executable(Lightswitch
                Lightswitch.manifest
                Brightness.hpp
                Brightness.cpp
+               SdrNotice.hpp
                Flyout.hpp
                Flyout.cpp
                FlyoutUI.hpp
@@ -44,6 +45,7 @@ add_executable(Lightswitch
                Theme.hpp
                Theme.cpp
                WindowParts.hpp
+               WorkArea.hpp
                lighting/Lighting.hpp
                lighting/Lighting.cpp
                lighting/Environment.hpp
