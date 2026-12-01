@@ -680,10 +680,13 @@ void Controller::Command(UINT id)
         bool first_time = !settings::GetGuideShown();
         settings::SetGuideShown();
         modal::Scope guide_loop;
-        first_run::Show(window, first_time, lighting.get(), [this] {
-            if (lighting)
-                lighting_setup::Show(*lighting);
-        });
+        first_run::Show(
+            window, first_time, lighting.get(),
+            [this] {
+                if (lighting)
+                    lighting_setup::Show(*lighting);
+            },
+            HasScreen());
         break;
     }
     case CMD_HOTKEYS:
@@ -848,9 +851,11 @@ void Controller::MemoryTemperaturesDone(bool wanted, unsigned long exit_code)
     hdrlog::Write("Memory temperatures and CPU fan: the helper's %s ended with %lu; now %s", wanted ? "install" : "uninstall", exit_code,
                   now_on ? "on" : "off");
     if (wanted == now_on) {
-        Balloon(now_on ? L"Memory temperatures and CPU fan are on. They appear on the stats page within a few seconds. The sensor "
-                         L"helper also resets the Universal Screen's USB port when the screen drops off USB."
-                       : L"Memory temperatures and CPU fan are off; the sensor helper and its task are removed.");
+        // (the stats page and the port reset are the Universal Screen's: said only where there is one)
+        Balloon(!now_on      ? L"Memory temperatures and CPU fan are off; the sensor helper and its task are removed."
+                : HasScreen() ? L"Memory temperatures and CPU fan are on. They appear on the stats page within a few seconds. The "
+                                L"sensor helper also resets the Universal Screen's USB port when the screen drops off USB."
+                              : L"Memory temperatures and CPU fan are on.");
         return;
     }
     const wchar_t* reason = L"They need administrator rights, which were not given.";

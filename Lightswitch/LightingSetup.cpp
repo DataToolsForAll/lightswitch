@@ -898,6 +898,11 @@ struct Window
     UINT dpi = 96;
     int leds_label_w = 0; ///< "LEDs:" as wide as its text, so the gap after it is the row's gap
     int razer_box_w = 0;  ///< the Razer option as wide as its box and text, so "Close them" can follow it
+    /* What this PC has decides what is shown: the Razer option with a Razer device, "Close them"
+     * with a program it closes in the way, the OpenRGB button with OpenRGB, Reconnect with a
+     * Universal Screen. The row of the Razer option and "Close them" goes when neither is there. */
+    bool show_razer = true, show_close = false, show_openrgb = true, show_reconnect = false;
+    bool OptionRow() const { return show_razer || show_close; }
     int status_h = 0;     ///< the status lines' height as last laid out
     window_parts::Row field; ///< the zone row: it has a field
 
@@ -928,8 +933,8 @@ struct Window
     /// (see LayoutChildren), with the status lines as tall as at `width`
     int NeededClientHeight(int width) const
     {
-        int m = Scale(kMargin);
-        return m + Scale(56) + Scale(100) + RowHeight() * 3 + Scale(kGap) * 4 + m + StatusHeight(width - 2 * m);
+        int m = Scale(kMargin), rows = OptionRow() ? 3 : 2;
+        return m + Scale(56) + Scale(100) + RowHeight() * rows + Scale(kGap) * (rows + 1) + m + StatusHeight(width - 2 * m);
     }
 
     /// The smallest client height: the status lines wrap most at the smallest width, so the window
@@ -1036,13 +1041,40 @@ struct Window
         UpdateControls();
     }
 
+    static std::wstring TextOf(HWND h)
+    {
+        int len = GetWindowTextLengthW(h);
+        std::wstring text(size_t(len) + 1, L'\0');
+        GetWindowTextW(h, text.data(), len + 1);
+        text.resize(size_t(len));
+        return text;
+    }
+
+    /// The words above the list: the LED counts only where a zone has one to set, OpenRGB only
+    /// where it is installed
+    static std::wstring IntroText(const lighting::Status& st)
+    {
+        bool openrgb = st.openrgb_installed || st.openrgb_connected || st.openrgb_service;
+        return std::wstring(L"Every lighting device and zone found. Nothing is written to a device until it is switched on, here or "
+                            L"on the Lighting page. ")
+            + (st.resizable_zones ? L"An addressable header needs the number of LEDs on it (most fans: 12 each), and one that "
+                                    L"chains several fans can be split into a row per fan. "
+                                  : L"")
+            + L"When a device is missing or behaves oddly: Rescan, " + (openrgb ? L"restart OpenRGB, " : L"")
+            + L"and attach the self-test’s report when you ask for help.";
+    }
+
     void UpdateStatus()
     {
         auto st = engine->GetStatus();
-        std::wstring text = std::wstring(L"Lighting control: ") + (st.master ? L"on" : L"off (what is switched on is dark)")
-            + L"\r\nOpenRGB: " + st.openrgb_status
-            + (st.openrgb_ours ? L" (started by Lightswitch, stopped when it quits)" : L"") + L"\r\nRazer: " + st.razer_status
-            + L"\r\nLian Li: " + st.lianli_status;
+        // A line for each kind of lighting this PC has: none for a maker or a program that isn't here
+        std::wstring text = std::wstring(L"Lighting control: ") + (st.master ? L"on" : L"off (what is switched on is dark)");
+        if (st.openrgb_installed || st.openrgb_connected || st.openrgb_service || st.openrgb_hint)
+            text += L"\r\nOpenRGB: " + st.openrgb_status + (st.openrgb_ours ? L" (started by Lightswitch, stopped when it quits)" : L"");
+        if (st.razer_present)
+            text += L"\r\nRazer: " + st.razer_status;
+        if (st.lianli_present)
+            text += L"\r\nLian Li: " + st.lianli_status;
         if (!st.screen_status.empty())
             text += L"\r\nUniversal Screen LCD: " + st.screen_status;
         for (const auto& c : st.conflicts)
@@ -1052,16 +1084,29 @@ struct Window
         else if (!st.close_result.empty())
             text += L"\r\n" + st.close_result;
         SetWindowTextW(status, text.c_str());
-        if (RECT rc; GetClientRect(hwnd, &rc) && StatusHeight(rc.right - 2 * Scale(kMargin)) != status_h)
+        std::wstring intro = IntroText(st);
+        if (TextOf(GetDlgItem(hwnd, ID_INTRO)) != intro)
+            SetDlgItemTextW(hwnd, ID_INTRO, intro.c_str());
+        bool razer = st.razer_present, closer = st.can_close || st.closing;
+        bool openrgb = st.openrgb_installed || st.openrgb_connected || st.openrgb_service;
+        bool moved = razer != show_razer || closer != show_close || openrgb != show_openrgb
+            || st.screen_can_reconnect != show_reconnect;
+        show_razer = razer;
+        show_close = closer;
+        show_openrgb = openrgb;
+        show_reconnect = st.screen_can_reconnect;
+        if (RECT rc; GetClientRect(hwnd, &rc) && (moved || StatusHeight(rc.right - 2 * Scale(kMargin)) != status_h))
             LayoutChildren();
+        ShowWindow(GetDlgItem(hwnd, ID_RAZER_OPENRGB), show_razer ? SW_SHOW : SW_HIDE);
+        ShowWindow(GetDlgItem(hwnd, ID_START_OPENRGB), show_openrgb ? SW_SHOW : SW_HIDE);
         // "Close them": while a program it closes is in the way, and while it works
         HWND close_programs = GetDlgItem(hwnd, ID_CLOSE_PROGRAMS);
-        ShowWindow(close_programs, st.can_close || st.closing ? SW_SHOW : SW_HIDE);
+        ShowWindow(close_programs, show_close ? SW_SHOW : SW_HIDE);
         EnableWindow(close_programs, !st.closing);
         SetWindowTextW(close_programs, st.closing ? L"Closing…" : L"Close them…");
         // (only where there is a Universal Screen)
         HWND reconnect = GetDlgItem(hwnd, ID_RECONNECT_SCREEN);
-        ShowWindow(reconnect, st.screen_can_reconnect ? SW_SHOW : SW_HIDE);
+        ShowWindow(reconnect, show_reconnect ? SW_SHOW : SW_HIDE);
         EnableWindow(reconnect, !st.screen_reconnecting);
         SetWindowTextW(reconnect, st.screen_reconnecting ? L"Reconnecting…" : L"Reconnect the screen");
         HWND start = GetDlgItem(hwnd, ID_START_OPENRGB);
@@ -1108,12 +1153,7 @@ struct Window
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
         font = CreateFontIndirectW(&ncm.lfMessageFont);
 
-        Child(L"STATIC",
-              L"Every lighting device and zone found. Nothing is written to a device until it is switched on, here or "
-              L"on the Lighting page. An addressable header needs the number of LEDs on it (most fans: 12 each), and one "
-              L"that chains several fans can be split into a row per fan. When a device is missing or behaves oddly: "
-              L"Rescan, restart OpenRGB, and attach the self-test’s report when you ask for help.",
-              0, ID_INTRO);
+        Child(L"STATIC", IntroText(engine->GetStatus()).c_str(), 0, ID_INTRO);
         field = window_parts::Measure(hwnd, font);
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, ID_LIST, WS_EX_CLIENTEDGE);
         ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
@@ -1156,7 +1196,7 @@ struct Window
         Child(WC_BUTTONW, L"Split…", BS_PUSHBUTTON | WS_TABSTOP, ID_SPLIT);
         status = Child(L"STATIC", L"", SS_NOPREFIX, ID_STATUS);
         Child(WC_BUTTONW, L"Start OpenRGB", BS_PUSHBUTTON | WS_TABSTOP, ID_START_OPENRGB);
-        HWND razer_box = Child(WC_BUTTONW, L"Drive Razer devices directly (not through Synapse's Chroma SDK)",
+        HWND razer_box = Child(WC_BUTTONW, L"Drive Razer devices directly (not through Synapse’s Chroma SDK)",
                                BS_AUTOCHECKBOX | WS_TABSTOP, ID_RAZER_OPENRGB);
         Button_SetCheck(razer_box, engine->GetRazerViaOpenRGB() ? BST_CHECKED : BST_UNCHECKED);
         {
@@ -1195,9 +1235,11 @@ struct Window
         // The status lines get the room they need; the list what is left (at least a few rows)
         status_h = StatusHeight(w - 2 * m);
         // Every row under the list is one height: the zone row (its label, field and buttons, their
-        // text on one line), the Razer option and the bottom row of buttons
+        // text on one line), the Razer option and "Close them" (when either is there) and the bottom
+        // row of buttons
         int fh = RowHeight();
-        int fixed = fh * 3 + gap * 4 + m;
+        int rows = OptionRow() ? 3 : 2;
+        int fixed = fh * rows + gap * (rows + 1) + m;
         int list_h = std::max(Scale(100), h - list_top - fixed - status_h);
         MoveWindow(list, m, list_top, w - 2 * m, list_h, TRUE);
         int y = list_top + list_h + gap;
@@ -1223,13 +1265,19 @@ struct Window
         MoveWindow(status, m, y, w - 2 * m, status_h, TRUE);
         y += status_h + gap;
         // The Razer option and "Close them" on a line of their own; under it what repairs things, and Close
-        MoveWindow(GetDlgItem(hwnd, ID_RAZER_OPENRGB), m, y, razer_box_w, fh, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_CLOSE_PROGRAMS), m + razer_box_w + group_gap, y, Scale(kCloseProgramsW), fh, TRUE);
-        y += fh + gap;
+        if (OptionRow()) {
+            MoveWindow(GetDlgItem(hwnd, ID_RAZER_OPENRGB), m, y, razer_box_w, fh, TRUE);
+            MoveWindow(GetDlgItem(hwnd, ID_CLOSE_PROGRAMS), show_razer ? m + razer_box_w + group_gap : m, y, Scale(kCloseProgramsW),
+                       fh, TRUE);
+            y += fh + gap;
+        }
+        // (the buttons that are there, side by side)
         const int repair[] = { ID_REFRESH, ID_START_OPENRGB, ID_OPEN_LOG, ID_SELFTEST, ID_RECONNECT_SCREEN };
+        const bool shown[] = { true, show_openrgb, true, true, show_reconnect };
         x = m;
         for (size_t i = 0; i < std::size(repair); i++)
-            place(GetDlgItem(hwnd, repair[i]), Scale(kRepairW[i]), gap);
+            if (shown[i])
+                place(GetDlgItem(hwnd, repair[i]), Scale(kRepairW[i]), gap);
         MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - Scale(kCloseW), y, Scale(kCloseW), fh, TRUE);
     }
 

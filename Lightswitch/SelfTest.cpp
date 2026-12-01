@@ -538,9 +538,11 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     flyout.PreviewLightingExpanded(true);
     ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-open-dark.png").c_str(), 144, true);
     ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-open-light.png").c_str(), 144, false);
-    // Made-up PCs: a first start elsewhere, a crowded one, an empty one
+    // Made-up PCs: a first start elsewhere, a crowded one, an empty one (only the crowded one has
+    // a Universal Screen, and with it the Screen tab)
     const wchar_t* names[] = { L"demo-first-start", L"demo-twenty-devices", L"demo-nothing-found" };
     for (int i = 0; i < 3; i++) {
+        flyout.PreviewScreenSection(i == 1 ? Flyout::PreviewScreen::On : Flyout::PreviewScreen::Absent);
         lighting_engine.SetPreviewStatus(DemoStatus(i));
         flyout.PreviewLightingExpanded(false);
         flyout.OnLightingChanged();
@@ -555,6 +557,7 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     // OpenRGB has stopped answering: "Restart OpenRGB" in its row above the bottom bar
     {
         auto st = DemoStatus(1);
+        flyout.PreviewScreenSection();
         st.openrgb_installed = st.openrgb_connected = st.openrgb_unresponsive = st.openrgb_service = true;
         lighting_engine.SetPreviewStatus(st);
         flyout.PreviewLightingExpanded(false);

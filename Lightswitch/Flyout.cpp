@@ -3181,7 +3181,9 @@ bool Flyout::RenderPreview(const wchar_t* path, UINT dpi, bool dark, HMENU menu)
 void Flyout::PreviewScreenSection(PreviewScreen state)
 {
     impl->preview_screen = true;
-    impl->show_screen = true;
+    impl->show_screen = state != PreviewScreen::Absent;
+    if (!impl->show_screen && impl->tab == 2)
+        impl->tab = 0;
     impl->screen_on_usb = state == PreviewScreen::On || state == PreviewScreen::Off;
     // (Reconnect has the screen's hub to restart whenever that hub is there: on USB, or its LCD dropped off it)
     impl->screen_can_reconnect = impl->screen_on_usb || state == PreviewScreen::LcdDropped;

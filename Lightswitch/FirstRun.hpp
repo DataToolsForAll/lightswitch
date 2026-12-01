@@ -21,7 +21,9 @@ namespace first_run {
  * off, a button turns it on (`engine` may be null: then there's no such button);
  * `open_setup` is called when the user chooses to open Lighting setup.
  */
-void Show(HWND owner, bool first_time, lighting::Engine* engine, std::function<void()> open_setup);
+/// `has_screen`: this PC has a Universal Screen (the guide says what the memory temperatures are
+/// for only then).
+void Show(HWND owner, bool first_time, lighting::Engine* engine, std::function<void()> open_setup, bool has_screen);
 
 } // namespace first_run
 

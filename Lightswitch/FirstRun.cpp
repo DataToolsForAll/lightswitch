@@ -22,7 +22,7 @@ enum
     BTN_CLOSE = 102,
 };
 
-void Show(HWND owner, bool first_time, lighting::Engine* engine, std::function<void()> open_setup)
+void Show(HWND owner, bool first_time, lighting::Engine* engine, std::function<void()> open_setup, bool has_screen)
 {
     const std::wstring name = app_ids::product;
     const bool lighting_off = engine && !engine->OutputsEnabled();
@@ -33,15 +33,16 @@ void Show(HWND owner, bool first_time, lighting::Engine* engine, std::function<v
           L"•  Lighting is left exactly as it is until you switch it on. The flyout's Lighting page lists the devices "
           L"found, grouped by what they are, each with its own switch: "
         + name
-        + L" drives only what you switch on. It reaches devices that support Windows Dynamic Lighting, the Razer, "
-          L"Lian Li and Alienware devices it knows, and, when OpenRGB is installed, what OpenRGB supports "
-          L"(motherboard, memory, graphics card, fans and strips).\n"
+        + L" drives only what you switch on. It reaches devices that support Windows Dynamic Lighting, the lighting "
+          L"hardware it has its own drivers for, and, when OpenRGB is installed, what OpenRGB supports (motherboard, "
+          L"memory, graphics card, fans and strips). The Lighting page lists what was found on this PC.\n"
           L"•  The lights go dark while the PC is locked, asleep or its displays are off. The menu's Settings can "
           L"switch that off, and has hotkeys, scenes by time of day, and HDR for chosen programs.\n"
           L"•  Quitting hands the devices back to their own software.\n\n"
         + name
-        + L" never runs with administrator rights. The optional memory temperatures and CPU fan speed (in the menu, for "
-          L"the Lian Li Universal Screen) use a small separate helper that asks for them once.";
+        + L" never runs with administrator rights. The optional memory temperatures and CPU fan speed (in the menu"
+        + (has_screen ? L", for the Lian Li Universal Screen's stats page" : L"")
+        + L") use a small separate helper that asks for them once.";
     const std::wstring title = first_time ? L"Welcome to " + name : name + L" in short";
     const std::wstring autostart_text = L"Start " + name + L" when I sign in";
 
