@@ -143,7 +143,8 @@ dropped. LED counts and layouts are taken from OpenRGB.
 controller. Choose **Split into parts…** from its **…** button on the Lighting page, or select
 it in Lighting setup and choose **Split…**, to divide its LEDs into parts in
 chain order, starting at the header: type the LEDs per fan and choose **Split evenly**, or
-add parts one by one with a name, an LED count and a group. Each part becomes a row of its own
+add parts one by one (**Add part**) with a name, an LED count and a group, then choose
+**Apply**. Each part becomes a row of its own
 with its own switch and colour, under the group chosen for it; LEDs left over after the last
 part form a part named Rest. **Identify** lights every part in a different colour, so the order
 along the chain shows. **One row again** undoes the split. A part that is switched off is dark
