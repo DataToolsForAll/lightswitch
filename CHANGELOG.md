@@ -82,8 +82,8 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
   brighter or dimmer. None is set at first.
 - **Export and import of the settings** as one text file, with the HDR for programs list and
   the scenes by time. An import checks the whole file before anything changes: a file cut short
-  is refused (its last line counts what it holds), and so is a picture anywhere but on a drive
-  of this PC.
+  is refused (its last line counts what it holds), and a Universal Screen picture on a network
+  share, a network drive or a device is left out, which the import says before it starts.
 - **Alienware AW2725QF**: supported when Alienware Command Center is installed, or when you copy
   its key file into the settings folder. Lightswitch ships no key.
 - **Never runs with administrator rights.** The tray program refuses them (started elevated,

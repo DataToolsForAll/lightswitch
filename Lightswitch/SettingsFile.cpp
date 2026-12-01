@@ -32,8 +32,12 @@
 // Importing reads a file someone else may have made, so it is checked whole before anything is
 // written: sizes and counts are capped, only the four value types above are taken, and a key
 // part may only be letters, digits, space, "-", "_" and "." (not "." or ".." alone), so nothing
-// can land outside the settings key. A picture the program opens later must be named by a path
-// on a drive of this PC: a network path would make it reach out to another computer.
+// can land outside the settings key. A picture the program opens later is taken only when its
+// path is on a drive of this PC that Windows does not report as a network drive, with no
+// network or device path ("\\server\...", "\\.\...", "C:\nul"): such a path would make it reach
+// out to another computer or a device. Any other picture is left out of the import, which says
+// so; the rest of the file is still taken, so a user's own export with a picture on a network
+// share can be brought back.
 
 #include "SettingsFile.hpp"
 
@@ -117,6 +121,8 @@ struct Contents
 {
     std::vector<Key> keys;
     size_t values = 0;
+    /// Import: the pictures not on this PC's own drives, which are not taken (see LocalPath)
+    std::vector<std::wstring> pictures_left_out;
 };
 
 bool SameText(std::wstring_view a, std::wstring_view b)
@@ -624,14 +630,57 @@ std::optional<Counts> ParseEndLine(std::string_view line)
     return c;
 }
 
-/// A path that names a file on a drive of this PC ("C:\..."), or no path; not a network share
-/// or a device ("\\server\...", "\\?\UNC\...", "\\.\...")
+/// "C:\..." or "C:/..."
+bool DrivePath(std::wstring_view path)
+{
+    return path.size() >= 3 && ((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')) && path[1] == L':'
+        && (path[2] == L'\\' || path[2] == L'/');
+}
+
+/// A path that names a file on a drive of this PC ("C:\...", also "\\?\C:\..."), or no path. Not
+/// a network share or a device ("\\server\...", "\\?\UNC\...", "\\.\..."), nor a name Windows
+/// takes for a device ("C:\nul" is "\\.\nul" to it), nor a drive that Windows reports as a
+/// network drive at the time of the import.
 bool LocalPath(std::wstring_view path)
 {
     if (path.empty())
         return true;
-    return path.size() >= 3 && ((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')) && path[1] == L':'
-        && (path[2] == L'\\' || path[2] == L'/');
+    if (path.starts_with(L"\\\\?\\") && DrivePath(path.substr(4)))
+        path.remove_prefix(4);
+    if (!DrivePath(path))
+        return false;
+    std::wstring name(path);
+    DWORD size = GetFullPathNameW(name.c_str(), 0, nullptr, nullptr);
+    if (size == 0)
+        return false;
+    std::wstring full(size, L'\0');
+    DWORD length = GetFullPathNameW(name.c_str(), size, full.data(), nullptr);
+    if (length == 0 || length >= size)
+        return false;
+    full.resize(length);
+    if (!DrivePath(full))
+        return false;
+    wchar_t root[] = { full[0], L':', L'\\', L'\0' };
+    return GetDriveTypeW(root) != DRIVE_REMOTE;
+}
+
+/// A path from a file as a message may show it: control characters, line and paragraph breaks
+/// and text direction marks replaced, and at most 100 characters
+std::wstring Shown(std::wstring_view path)
+{
+    constexpr size_t kMost = 100;
+    size_t take = std::min(path.size(), kMost);
+    if (take < path.size() && IS_HIGH_SURROGATE(path[take - 1]))
+        take--; // not half a character
+    std::wstring shown;
+    for (wchar_t c : path.substr(0, take)) {
+        bool odd = c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x200E || c == 0x200F || (c >= 0x2028 && c <= 0x202E)
+            || (c >= 0x2066 && c <= 0x2069);
+        shown += odd ? L'\xFFFD' : c;
+    }
+    if (take < path.size())
+        shown += L'…';
+    return shown;
 }
 
 bool IsPicture(const std::wstring& key, const Value& v)
@@ -651,6 +700,7 @@ std::optional<Contents> Parse(std::string_view text, std::wstring& problem)
     std::optional<Counts> counted; // by the end line
     int format = 0;
     size_t number = 0;
+    size_t listed = 0; // values in the file, those left out too
     while (!text.empty()) {
         size_t end = text.find('\n');
         std::string_view line = text.substr(0, end);
@@ -705,14 +755,15 @@ std::optional<Contents> Parse(std::string_view text, std::wstring& problem)
             problem = BadLine(number);
             return std::nullopt;
         }
-        if (contents.values >= kMaxValues) {
+        if (listed >= kMaxValues) {
             problem = kTooMany;
             return std::nullopt;
         }
+        listed++;
+        // Counted by the end line all the same, but not taken
         if (value->type == REG_SZ && IsPicture(contents.keys.back().path, *value) && !LocalPath(TextOf(*value))) {
-            problem = L"Line " + std::to_wstring(number) + L" of that file names a picture that is not on a drive of this PC ("
-                + TextOf(*value) + L"). A settings file may only name pictures on this PC.";
-            return std::nullopt;
+            contents.pictures_left_out.push_back(TextOf(*value));
+            continue;
         }
         contents.keys.back().values.push_back(std::move(*value));
         contents.values++;
@@ -725,11 +776,11 @@ std::optional<Contents> Parse(std::string_view text, std::wstring& problem)
         problem = kNoEnd;
         return std::nullopt;
     }
-    if (counted && (counted->keys != contents.keys.size() || counted->values != contents.values)) {
+    if (counted && (counted->keys != contents.keys.size() || counted->values != listed)) {
         auto count = [](size_t n, const wchar_t* one, const wchar_t* more) { return std::to_wstring(n) + (n == 1 ? one : more); };
         problem = L"That file is not whole, or was changed: its last line counts " + count(counted->keys, L" key", L" keys")
             + L" and " + count(counted->values, L" value", L" values") + L", but it holds "
-            + count(contents.keys.size(), L" key", L" keys") + L" and " + count(contents.values, L" value", L" values") + L".";
+            + count(contents.keys.size(), L" key", L" keys") + L" and " + count(listed, L" value", L" values") + L".";
         return std::nullopt;
     }
     return contents;
@@ -900,7 +951,13 @@ bool Import(HWND owner)
         return false;
     }
     std::wstring name = file + ofn.nFileOffset;
-    if (Tell(owner, L"Replace the current settings with the ones in “" + name + L"”?\n\nLightswitch restarts to use them.",
+    std::wstring left_out;
+    for (const std::wstring& picture : contents->pictures_left_out)
+        left_out += L"\n\nThe picture “" + Shown(picture)
+            + L"” is not on a drive of this PC, so it is left out. You can choose it again after the import.";
+    if (Tell(owner,
+             L"Replace the current settings with the ones in “" + name + L"”?" + left_out
+                 + L"\n\nLightswitch restarts to use them.",
              kImportTitle, MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2)
         != IDOK)
         return false;
@@ -913,8 +970,8 @@ bool Import(HWND owner)
         Tell(owner, L"Lightswitch could not restart, so the settings were not imported.", kImportTitle, MB_OK | MB_ICONWARNING);
         return false;
     }
-    hdrlog::Write("Settings: import checked (%zu keys, %zu values); restarting to write it", contents->keys.size(),
-                  contents->values);
+    hdrlog::Write("Settings: import checked (%zu keys, %zu values, %zu pictures not on this PC left out); restarting to write it",
+                  contents->keys.size(), contents->values, contents->pictures_left_out.size());
     return true;
 }
 
@@ -941,8 +998,8 @@ void ImportAtStart(const std::wstring& file)
         return;
     }
     bool ok = Replace(*contents);
-    hdrlog::Write("Settings: imported %zu keys and %zu values%s", contents->keys.size(), contents->values,
-                  ok ? "" : "; some could not be written");
+    hdrlog::Write("Settings: imported %zu keys and %zu values (%zu pictures not on this PC left out)%s", contents->keys.size(),
+                  contents->values, contents->pictures_left_out.size(), ok ? "" : "; some could not be written");
     if (!ok)
         Tell(nullptr, L"Some of the settings could not be stored, so Lightswitch may start with its defaults for those.",
              kImportTitle, MB_OK | MB_ICONWARNING);

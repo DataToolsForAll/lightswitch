@@ -285,9 +285,9 @@ troubleshooting**, and **Quit Lightswitch**.
   fastest speeds and today's traffic), which monitors have answered DDC/CI (also learned
   again), sign-in start, the Memory temperatures and CPU fan setting (it is the whole PC's),
   the Alienware AW2725QF key file and the log. Import checks the whole file before anything
-  changes: a file that was cut short is refused (its last line counts what it holds), and so is
-  one that names a Universal Screen picture anywhere but on a drive of this PC, such as a
-  network share.
+  changes: a file that was cut short is refused (its last line counts what it holds), and a
+  Universal Screen picture on a network share, a network drive or a device is left out (the
+  import says so before it starts; you can choose the picture again afterwards).
 
 ## What it works with
 

@@ -350,12 +350,13 @@ entry, the Memory temperatures and CPU fan setting in HKLM, the AW2725QF key fil
 **Import settings…** reads only the file you pick. Before anything changes, the whole file is
 checked: it must be a file on disk of at most 4 MB, start with Lightswitch's header and a format
 version this version knows, hold only numbers, text, lists of text and binary values, end with
-the line that counts its keys and values (a file cut short is refused), name the Universal
-Screen's pictures only by paths on this PC's own drives (never a network share or a device path),
-stay within fixed limits on the number of keys and values and their sizes, and name only keys
-made of letters, digits, spaces, `-`, `_` and `.`, so nothing can land outside the settings key.
-A file with the Razer cache, the network measurements or the monitors that answered DDC/CI in it
-is refused. Only after that, and after you confirm, does Lightswitch restart with
+the line that counts its keys and values (a file cut short is refused), stay within fixed
+limits on the number of keys and values and their sizes, and name only keys made of letters,
+digits, spaces, `-`, `_` and `.`, so nothing can land outside the settings key. A file with the
+Razer cache, the network measurements or the monitors that answered DDC/CI in it is refused. A
+Universal Screen picture that is not on this PC's own drives (a network share, a drive Windows
+reports as a network drive, or a device path) is left out of the import, which says so before
+it starts, so a settings file can't make Lightswitch open a file on another computer. Only after that, and after you confirm, does Lightswitch restart with
 `--import-settings` (see "What it starts"); the new copy checks the file again before it replaces
 the settings. The Razer cache, the network measurements and the monitors that answered DDC/CI on
 this PC are kept as they were.
