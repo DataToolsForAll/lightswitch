@@ -83,3 +83,5 @@
 #define TXT_REDETECT                  346
 #define TXT_NIGHT_LIGHT               347
 #define TXT_LIGHTING                  348
+#define TXT_VIRTUAL                   349
+#define TXT_VIRTUAL_ALL               350

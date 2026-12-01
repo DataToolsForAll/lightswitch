@@ -648,17 +648,22 @@ struct Flyout::Impl
 
     /* Why displays have no slider at all: with HDR on, SDR content is all there is (Windows
      * refused it, or the monitor's backlight is not written in HDR); with it off, a monitor has
-     * its backlight once DDC/CI is on in its own menu; a built-in panel without Windows'
-     * brightness can't be set. `all`: the linked view's line, for every display. */
+     * its backlight once DDC/CI is on in its own menu, while a virtual display (a streaming or
+     * remote one) has no backlight at all; a built-in panel without Windows' brightness can't
+     * be set. `all`: the linked view's line, for every display. */
     static std::wstring NoControlNote(const std::vector<brightness::DisplayState>& displays, bool all)
     {
         bool hdr_on = std::any_of(displays.begin(), displays.end(),
                                   [](const brightness::DisplayState& s) { return s.hdr_state == hdrctl::State::On && !s.internal; });
-        bool external = std::any_of(displays.begin(), displays.end(), [](const brightness::DisplayState& s) { return !s.internal; });
+        bool monitor = std::any_of(displays.begin(), displays.end(),
+                                   [](const brightness::DisplayState& s) { return !s.internal && !s.virtual_display; });
+        bool virtual_only = std::all_of(displays.begin(), displays.end(), [](const brightness::DisplayState& s) { return s.virtual_display; });
         if (hdr_on)
             return ui_text::Get(TXT_FIXED_HDR_ON);
-        if (external)
+        if (monitor)
             return ui_text::Get(all ? TXT_DDC_OFF_ALL : TXT_DDC_OFF);
+        if (virtual_only && !displays.empty())
+            return ui_text::Get(all ? TXT_VIRTUAL_ALL : TXT_VIRTUAL);
         return ui_text::Get(TXT_FIXED);
     }
 

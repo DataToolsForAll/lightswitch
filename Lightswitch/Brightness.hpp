@@ -59,6 +59,8 @@ struct DisplayState
     /// Display name
     std::wstring name;
     bool internal = false;
+    /// No screen at all (a streaming or remote display; see hdrctl::Screen): no backlight to set
+    bool virtual_display = false;
     /// The primary display (MONITORINFOF_PRIMARY: the one at the desktop's origin)
     bool primary = false;
     /// This display's own HDR state (Unavailable: it can't do HDR)

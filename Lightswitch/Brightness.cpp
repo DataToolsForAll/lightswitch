@@ -1305,6 +1305,7 @@ struct Service::Worker
             s.key = d.key;
             s.name = d.info.name;
             s.internal = d.info.internal;
+            s.virtual_display = d.info.virtual_display;
             s.primary = d.primary;
             s.hdr_state = d.info.state;
             s.backlight.method = GetMethod(d, Kind::Backlight);

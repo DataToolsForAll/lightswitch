@@ -72,6 +72,8 @@ BEGIN
     TXT_FIXED_HDR_ON            "Not adjustable while HDR is on"
     TXT_DDC_OFF                 "Not adjustable: turn on DDC/CI in its menu"
     TXT_DDC_OFF_ALL             "Not adjustable: turn on DDC/CI in the monitors' menus"
+    TXT_VIRTUAL                 "Not adjustable: a virtual display"
+    TXT_VIRTUAL_ALL             "Not adjustable: virtual displays"
     TXT_DETECTING               "Detecting displays…"
     TXT_NO_DISPLAYS             "No adjustable displays found"
     TXT_HDR_LABEL               "HDR"
