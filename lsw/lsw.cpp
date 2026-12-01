@@ -121,9 +121,11 @@ int Refuse(const std::string& why)
 int Explain(int result, const char* what, const std::vector<hdrctl::SwitchStep>& steps, hdrctl::State wanted)
 {
     std::string why;
+    bool access_denied = false;
     for (const hdrctl::SwitchStep& step : steps) {
         if (step.after == wanted)
             continue;
+        access_denied |= step.sent && (step.error == long(ERROR_ACCESS_DENIED) || step.colour_error == long(ERROR_ACCESS_DENIED));
         std::string part = ToUtf8(step.name) + ": ";
         if (step.before == hdrctl::State::Unavailable)
             part += "no HDR";
@@ -143,6 +145,9 @@ int Explain(int result, const char* what, const std::vector<hdrctl::SwitchStep>&
         why = "Windows reports it unchanged";
     else if (why.empty())
         why = steps.empty() && hdrctl::ListScreens().empty() ? "Windows reports no display" : "No display has HDR";
+    // (the one refusal with a known cause)
+    if (access_denied)
+        why += ". Windows refuses an HDR switch (error 5, access denied) while the lock screen or a screen saver is showing";
     std::fprintf(stderr, "lsw: %s. %s\n", what, why.c_str());
     return result;
 }
