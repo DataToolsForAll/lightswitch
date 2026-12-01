@@ -68,12 +68,13 @@ The result is in `out`:
 
 - `Lightswitch.exe`, the tray program
 - `lsw.exe`, the command-line tool
-- `lsw-sensors.exe`, the sensor helper (memory temperatures and CPU fan): the only part that runs with administrator
-  rights (see [HOW-IT-USES-RIGHTS.md](HOW-IT-USES-RIGHTS.md)). It is its own target
-  (`lsw-sensors/`) and uses nothing of the tray program: only `common/PathTrust.cpp` (the
-  permission check) and `common/MemorySensors.h` (the layout of what it publishes).
-  `lsw-sensors/screen-port.cpp` is its reset of the Universal Screen's USB port. Only the
-  installer ships it.
+- `lsw-sensors.exe`, the sensor helper (memory temperatures and CPU fan, and the reset of the
+  Universal Screen's USB port): the only part that runs with administrator rights (see
+  [HOW-IT-USES-RIGHTS.md](HOW-IT-USES-RIGHTS.md)). It is its own target (`lsw-sensors/`) and
+  uses nothing of the tray program: only `common/PathTrust.cpp` (the permission check),
+  `common/MemorySensors.h` (the layout of what it publishes) and `common/ScreenPortMemory.h`
+  (its note of where the screen's port is). `lsw-sensors/screen-port.cpp` is its reset of the
+  Universal Screen's USB port. Only the installer ships it.
 - `libusb-1.0.dll`, needed by `Lightswitch.exe` (keep it in the same folder)
 
 The build has no warnings. Please keep it that way.
@@ -170,8 +171,8 @@ change them.
 | `Lightswitch/` | The tray program: tray icon, flyout, brightness, settings, autostart, presets, self-test |
 | `Lightswitch/lighting/` | The lighting engine and its drivers (OpenRGB client, Razer, Lian Li, Alienware, Windows Dynamic Lighting) and the Universal Screen's stats page |
 | `lsw/` | The command-line tool |
-| `lsw-sensors/` | The sensor helper (administrator rights; reads the memory modules' temperatures and the ITE sensor chip's fan tachometers, and nothing else) |
-| `common/` | HDR switching and shared Windows set-up, used by the programs. `AppIds.h` holds every name the program leaves on a PC; `PathTrust.*` is the permission check; `MemorySensors.h` the helper's output |
+| `lsw-sensors/` | The sensor helper (administrator rights; reads the memory modules' temperatures and the ITE sensor chip's fans and temperatures, and resets the one USB port the Universal Screen sits on when the screen drops off USB, on a capped schedule; nothing else) |
+| `common/` | HDR switching and shared Windows set-up, used by the programs. `AppIds.h` holds every name the program leaves on a PC; `PathTrust.*` is the permission check; `MemorySensors.h` the helper's output; `ScreenPortMemory.h` the helper's note of the screen's port |
 | `ext/` | Third-party code, each with its own licence: libusb, tinyuz, HDiffPatch's libdivsufsort |
 | `installer/` | The NSIS script |
 | `build/` | The CMake toolchain file and version logic |

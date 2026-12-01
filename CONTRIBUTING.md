@@ -68,7 +68,9 @@ These rules protect people's hardware. A pull request that breaks one of them ca
   never send anything to a device or change a setting.
 - **The tray program never gets administrator rights.** Do not add a way for it to ask for
   them. Anything that truly needs them belongs in `lsw-sensors.exe`, which takes no input and
-  does one fixed job; discuss it first.
+  does two fixed jobs: it reads the memory and mainboard sensors, and it resets the one USB port
+  the Universal Screen sits on when the screen drops off USB, at most 27 times in a day. Discuss
+  it first.
 
 ## Where protocol knowledge comes from
 

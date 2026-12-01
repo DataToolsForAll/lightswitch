@@ -9,12 +9,16 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
 ### What it does
 
 - **HDR switch** in the tray: click the icon and use the switch, or middle-click the icon.
+  Each switch the tray program makes goes into the log, with what asked for it (the flyout, the
+  menu, a middle click, a hotkey or HDR for programs) and what each display did, with Windows'
+  error when it refused.
 - **HDR for programs**: a list of programs by file name. While one of them runs, HDR is on;
   when the last has ended, HDR goes back off, unless you switched it yourself in between or it
   was on already.
 - **`lsw`, a command-line tool**: `lsw hdr on`, `off`, `toggle` and `status [-m short|long|exitcode]`
   (`hdr` may be left out). `on` and `off` exit with 1 when a display that can do HDR did not end
-  up in the requested state.
+  up in the requested state. When a switch does not take, it says why on stderr, display by
+  display.
 - **Brightness slider for every display**: built-in screens through Windows, external
   monitors through DDC/CI (with NVIDIA's I2C route as a fallback). Each display shows only the
   slider that changes its brightness now (**SDR content** while HDR is on, **Monitor backlight**
@@ -76,15 +80,19 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
   When the whole screen is off USB, the log says once what Windows shows where it was.
 - **Hotkeys** for lighting on or off, HDR on or off, next and previous scene, and lighting
   brighter or dimmer. None is set at first.
-- **Export and import of the settings** as one text file, checked whole before anything changes.
+- **Export and import of the settings** as one text file, with the HDR for programs list and
+  the scenes by time. An import checks the whole file before anything changes: a file cut short
+  is refused (its last line counts what it holds), and so is a picture anywhere but on a drive
+  of this PC.
 - **Alienware AW2725QF**: supported when Alienware Command Center is installed, or when you copy
   its key file into the settings folder. Lightswitch ships no key.
 - **Never runs with administrator rights.** The tray program refuses them (started elevated,
   it starts itself again as you). The optional Memory temperatures and CPU fan come from a small
-  separate helper, `lsw-sensors.exe`, that only reads the memory modules' sensors and the fan
+  separate helper, `lsw-sensors.exe`, that reads the memory modules' sensors and the fan
   counters, fan control values and temperature inputs of the mainboard's ITE sensor chip (it
-  never sets a fan's speed); it is installed only
-  by the installer, switched on and off with one UAC prompt, and started by a scheduled task.
+  never sets a fan's speed), and that resets the Universal Screen's one USB port when the
+  screen drops off USB (see above); it is installed only by the installer, switched on and off
+  with one UAC prompt, and started by a scheduled task.
   Before anything gets administrator rights, its file and folders are checked to be
   changeable by administrators only, from their real permissions.
 - **Read-only self-test** (Help and troubleshooting > Run the self-test) that writes a report
@@ -100,6 +108,8 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
 
 ### Good to know
 
+- **Which file:** `Lightswitch-0.9.0-Setup.exe` installs for all users (one UAC prompt);
+  `Lightswitch-0.9.0-portable.zip` runs from any folder, without the sensor helper.
 - **This build is not code-signed yet.** Windows SmartScreen will show "Windows protected your
   PC" when you first run the installer or the program: choose **More info**, then **Run
   anyway**. What that means is in
