@@ -343,7 +343,9 @@ monitors), the sign-in entry, the Memory temperatures and
 CPU fan setting in HKLM, the AW2725QF key file or the log. **Import settings…** reads only the file you
 pick. Before anything changes, the whole file is checked: it must be a file on disk of at most
 4 MB, start with Lightswitch's header and a format version this version knows, hold only
-numbers, text, lists of text and binary values, stay within fixed limits on the number of keys and values and
+numbers, text, lists of text and binary values, end with the line that counts its keys and
+values (a file cut short is refused), name the Universal Screen's pictures only by paths on this
+PC's own drives (never a network share or a device path), stay within fixed limits on the number of keys and values and
 their sizes, and name only keys made of letters, digits, spaces, `-`, `_` and `.`, so nothing
 can land outside the settings key. A file with the Razer cache or the network measurements in it
 is refused. Only after that, and after you confirm, does Lightswitch restart with

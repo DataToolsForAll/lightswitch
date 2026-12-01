@@ -24,10 +24,14 @@
 // % = [ ] \, is written %XX: a line then has no spaces, and no character inside a field can be
 // taken for the end of one. Empty lines are allowed; nothing else is.
 //
+// The last line counts what came before it, so a file cut short is known for one:
+//   End of the settings: 7 keys, 76 values
+//
 // Importing reads a file someone else may have made, so it is checked whole before anything is
 // written: sizes and counts are capped, only the four value types above are taken, and a key
 // part may only be letters, digits, space, "-", "_" and "." (not "." or ".." alone), so nothing
-// can land outside the settings key.
+// can land outside the settings key. A picture the program opens later must be named by a path
+// on a drive of this PC: a network path would make it reach out to another computer.
 
 #include "SettingsFile.hpp"
 
@@ -84,6 +88,12 @@ constexpr wchar_t kTooBig[] = L"That file is too big to be a Lightswitch setting
 constexpr wchar_t kNotOurs[] = L"That file is not a Lightswitch settings file.";
 constexpr wchar_t kNewer[] = L"That file was made by a newer version of Lightswitch, so this version can't read it.";
 constexpr wchar_t kTooMany[] = L"That file holds more settings than Lightswitch ever stores.";
+constexpr wchar_t kNoEnd[] = L"That file is not whole: its last line, which counts the settings in it, is missing.";
+
+constexpr char kEnd[] = "End of the settings: ";
+
+/// Values the program later opens as files: [key path, value name]
+constexpr const wchar_t* kPictures[][2] = { { L"Lighting", L"ScreenPicture" }, { L"Lighting", L"ScreenBackground" } };
 
 struct Value
 {
@@ -416,6 +426,7 @@ std::string Text(const Contents& contents)
             t += "\r\n";
         }
     }
+    t += kEnd + std::to_string(contents.keys.size()) + " keys, " + std::to_string(contents.values) + " values\r\n";
     return t;
 }
 
@@ -578,12 +589,59 @@ std::optional<Value> ParseValueLine(std::string_view line)
     return v;
 }
 
+struct Counts
+{
+    size_t keys = 0, values = 0;
+};
+
+/// "End of the settings: 7 keys, 76 values", or nothing when it isn't one
+std::optional<Counts> ParseEndLine(std::string_view line)
+{
+    auto number = [&line](size_t& n) {
+        size_t digits = 0;
+        n = 0;
+        while (digits < line.size() && line[digits] >= '0' && line[digits] <= '9' && digits < 9)
+            n = n * 10 + size_t(line[digits++] - '0');
+        line.remove_prefix(digits);
+        return digits > 0;
+    };
+    auto word = [&line](std::string_view w) {
+        if (line.substr(0, w.size()) != w)
+            return false;
+        line.remove_prefix(w.size());
+        return true;
+    };
+    Counts c;
+    if (!word(kEnd) || !number(c.keys) || !word(" keys, ") || !number(c.values) || !word(" values") || !line.empty())
+        return std::nullopt;
+    return c;
+}
+
+/// A path that names a file on a drive of this PC ("C:\..."), or no path; not a network share
+/// or a device ("\\server\...", "\\?\UNC\...", "\\.\...")
+bool LocalPath(std::wstring_view path)
+{
+    if (path.empty())
+        return true;
+    return path.size() >= 3 && ((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z')) && path[1] == L':'
+        && (path[2] == L'\\' || path[2] == L'/');
+}
+
+bool IsPicture(const std::wstring& key, const Value& v)
+{
+    for (const auto& picture : kPictures)
+        if (SameText(key, picture[0]) && SameText(v.name, picture[1]))
+            return true;
+    return false;
+}
+
 std::optional<Contents> Parse(std::string_view text, std::wstring& problem)
 {
     if (text.substr(0, 3) == "\xEF\xBB\xBF")
         text.remove_prefix(3); // a byte order mark, as some editors add
     Contents contents;
     std::set<std::wstring, NoCase> names; // of the values of the key read now
+    std::optional<Counts> counted; // by the end line
     size_t number = 0;
     while (!text.empty()) {
         size_t end = text.find('\n');
@@ -599,6 +657,18 @@ std::optional<Contents> Parse(std::string_view text, std::wstring& problem)
         }
         if (line.empty())
             continue;
+        if (counted) {
+            problem = BadLine(number); // nothing after the last line
+            return std::nullopt;
+        }
+        if (line.starts_with(kEnd)) {
+            counted = ParseEndLine(line);
+            if (!counted) {
+                problem = BadLine(number);
+                return std::nullopt;
+            }
+            continue;
+        }
         if (line.front() == '[') {
             std::optional<std::wstring> path = ParseKeyLine(line);
             if (!path) {
@@ -631,11 +701,26 @@ std::optional<Contents> Parse(std::string_view text, std::wstring& problem)
             problem = kTooMany;
             return std::nullopt;
         }
+        if (value->type == REG_SZ && IsPicture(contents.keys.back().path, *value) && !LocalPath(TextOf(*value))) {
+            problem = L"Line " + std::to_wstring(number) + L" of that file names a picture that is not on a drive of this PC ("
+                + TextOf(*value) + L"). A settings file may only name pictures on this PC.";
+            return std::nullopt;
+        }
         contents.keys.back().values.push_back(std::move(*value));
         contents.values++;
     }
     if (number == 0) {
         problem = kNotOurs;
+        return std::nullopt;
+    }
+    if (!counted) {
+        problem = kNoEnd;
+        return std::nullopt;
+    }
+    if (counted->keys != contents.keys.size() || counted->values != contents.values) {
+        problem = L"That file is not whole, or was changed: its last line counts " + std::to_wstring(counted->keys) + L" keys and "
+            + std::to_wstring(counted->values) + L" values, but it holds " + std::to_wstring(contents.keys.size()) + L" keys and "
+            + std::to_wstring(contents.values) + L" values.";
         return std::nullopt;
     }
     return contents;
