@@ -210,18 +210,17 @@ struct Window
     {
         RECT rc;
         GetClientRect(hwnd, &rc);
-        int w = rc.right, m = Scale(12), row = Scale(26), gap = Scale(8);
+        int w = rc.right, m = Scale(12), gap = Scale(8);
+        // A label and its drop-down list, and every button, are one height: their text on one line
+        int fh = field.height ? field.height : Scale(26);
         MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, Scale(50), TRUE);
         int y = m + Scale(56);
         int list_w = w - 2 * m - Scale(108), list_h = Scale(116);
         MoveWindow(list, m, y, list_w, list_h, TRUE);
         ListView_SetColumnWidth(list, 0, list_w - Scale(8));
-        MoveWindow(GetDlgItem(hwnd, ID_UP), w - m - Scale(100), y, Scale(100), row, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_DOWN), w - m - Scale(100), y + row + gap, Scale(100), row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_UP), w - m - Scale(100), y, Scale(100), fh, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_DOWN), w - m - Scale(100), y + fh + gap, Scale(100), fh, TRUE);
         y += list_h + gap * 2;
-        // A label and its drop-down list, and the button beside one, are one height: their text
-        // on one line
-        int fh = field.height ? field.height : row;
         int label_w = Scale(96), field_x = m + label_w + gap, field_w = w - field_x - m;
         MoveWindow(GetDlgItem(hwnd, ID_LABEL_TEMP), m, y, label_w, fh, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_TEMP), field_x, y, field_w, Scale(200), TRUE);
@@ -235,8 +234,8 @@ struct Window
         MoveWindow(GetDlgItem(hwnd, ID_SWATCH), field_x + combo_w + gap, y + Scale(2), Scale(30), fh - Scale(4), TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_COLOUR_PICK), w - m - Scale(80), y, Scale(80), fh, TRUE);
         y += fh + gap * 2;
-        MoveWindow(GetDlgItem(hwnd, ID_DONE), w - m - Scale(90), y, Scale(90), row, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_DEFAULT), w - m - Scale(188), y, Scale(90), row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_DONE), w - m - Scale(90), y, Scale(90), fh, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_DEFAULT), w - m - Scale(188), y, Scale(90), fh, TRUE);
     }
 
     void Move(int delta)
@@ -627,9 +626,9 @@ struct Window
     {
         RECT rc;
         GetClientRect(hwnd, &rc);
-        int w = rc.right, h = rc.bottom, m = Scale(12), row = Scale(26), gap = Scale(8);
-        // The rows with fields: labels, fields and buttons one height, their text on one line
-        int fh = field.height ? field.height : row, drop = field.drop;
+        int w = rc.right, h = rc.bottom, m = Scale(12), gap = Scale(8);
+        // Labels, fields and every button one height, their text on one line
+        int fh = field.height ? field.height : Scale(26), drop = field.drop;
         MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, Scale(68), TRUE);
         int y = m + Scale(74);
         int x = m;
@@ -641,7 +640,8 @@ struct Window
         x += Scale(70);
         MoveWindow(GetDlgItem(hwnd, ID_EVEN_APPLY), x, y, Scale(100), fh, TRUE);
         y += fh + gap;
-        int bottom = row * 2 + fh + Scale(34) + gap * 5;
+        // Under the list: the part's row, Add and Remove, the sum, the last row and the margin
+        int bottom = fh * 3 + Scale(34) + gap * 4 + m;
         int list_h = std::max(Scale(80), h - y - bottom);
         MoveWindow(list, m, y, w - 2 * m, list_h, TRUE);
         y += list_h + gap;
@@ -661,16 +661,16 @@ struct Window
         x += Scale(46);
         MoveWindow(GetDlgItem(hwnd, ID_GROUP), x, y, w - m - x, Scale(300), TRUE);
         y += fh + gap;
-        MoveWindow(GetDlgItem(hwnd, ID_ADD), m, y, Scale(90), row, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_REMOVE), m + Scale(98), y, Scale(90), row, TRUE);
-        y += row + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_ADD), m, y, Scale(90), fh, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_REMOVE), m + Scale(98), y, Scale(90), fh, TRUE);
+        y += fh + gap;
         MoveWindow(GetDlgItem(hwnd, ID_SUM), m, y, w - 2 * m, Scale(34), TRUE);
         y += Scale(34) + gap;
         int bw = Scale(84);
-        MoveWindow(GetDlgItem(hwnd, ID_WHOLE), m, y, Scale(110), row, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_DONE), w - m - bw, y, bw, row, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_APPLY), w - m - 2 * bw - gap, y, bw, row, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_IDENTIFY), w - m - 3 * bw - 2 * gap, y, bw, row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_WHOLE), m, y, Scale(110), fh, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_DONE), w - m - bw, y, bw, fh, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_APPLY), w - m - 2 * bw - gap, y, bw, fh, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_IDENTIFY), w - m - 3 * bw - 2 * gap, y, bw, fh, TRUE);
     }
 
     void Apply()
@@ -904,6 +904,16 @@ struct Window
         return w;
     }
 
+    /// The height of every row under the list and of every button: the zone row's, which has a field
+    int RowHeight() const { return field.height ? field.height : Scale(26); }
+
+    /// The client height that holds the list's few rows, every status line and the rows under them
+    /// (see LayoutChildren)
+    int MinClientHeight() const
+    {
+        return Scale(kMargin) + Scale(56) + Scale(100) + RowHeight() * 3 + Scale(kGap) * 4 + Scale(kMargin) + status_h;
+    }
+
     /// The height the status lines take at `width`, every line whole (a vendor program that holds
     /// devices adds a line each, and a long one wraps)
     int StatusHeight(int width) const
@@ -1131,14 +1141,15 @@ struct Window
         RECT rc;
         GetClientRect(hwnd, &rc);
         int w = rc.right, h = rc.bottom;
-        int m = Scale(kMargin), row = Scale(26), gap = Scale(kGap), group_gap = Scale(kGroupGap);
+        int m = Scale(kMargin), gap = Scale(kGap), group_gap = Scale(kGroupGap);
         MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, Scale(52), TRUE);
         int list_top = m + Scale(56);
         // The status lines get the room they need; the list what is left (at least a few rows)
         status_h = StatusHeight(w - 2 * m);
-        // (the zone row: its label, field and buttons one height, their text on one line)
-        int fh = field.height ? field.height : row;
-        int fixed = row * 2 + fh + gap * 5;
+        // Every row under the list is one height: the zone row (its label, field and buttons, their
+        // text on one line), the Razer option and the bottom row of buttons
+        int fh = RowHeight();
+        int fixed = fh * 3 + gap * 4 + m;
         int list_h = std::max(Scale(100), h - list_top - fixed - status_h);
         MoveWindow(list, m, list_top, w - 2 * m, list_h, TRUE);
         int y = list_top + list_h + gap;
@@ -1161,17 +1172,16 @@ struct Window
         place(GetDlgItem(hwnd, ID_APPLY_LEDS), Scale(50), group_gap);
         place(GetDlgItem(hwnd, ID_SPLIT), Scale(80), 0);
         y += fh + gap;
-        height = row;
         MoveWindow(status, m, y, w - 2 * m, status_h, TRUE);
         y += status_h + gap;
         // The Razer option on a line of its own; under it what repairs things, and Close
-        MoveWindow(GetDlgItem(hwnd, ID_RAZER_OPENRGB), m, y, w - 2 * m, row, TRUE);
-        y += row + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_RAZER_OPENRGB), m, y, w - 2 * m, fh, TRUE);
+        y += fh + gap;
         const int repair[] = { ID_REFRESH, ID_START_OPENRGB, ID_OPEN_LOG, ID_SELFTEST, ID_RECONNECT_SCREEN };
         x = m;
         for (size_t i = 0; i < std::size(repair); i++)
             place(GetDlgItem(hwnd, repair[i]), Scale(kRepairW[i]), gap);
-        MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - Scale(kCloseW), y, Scale(kCloseW), row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - Scale(kCloseW), y, Scale(kCloseW), fh, TRUE);
     }
 
     void OnCommand(int id, int code)
@@ -1260,7 +1270,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
             UINT dpi = GetDpiForWindow(hwnd);
             // Tall enough for a few rows of the list and every status line
-            int client_h = w && w->status_h ? MulDiv(12 + 56 + 100 + 26 * 3 + 8 * 5, dpi, 96) + w->status_h : 0;
+            int client_h = w && w->status_h ? w->MinClientHeight() : 0;
             RECT frame = { 0, 0, Window::MinClientWidth(dpi), client_h };
             AdjustWindowRectExForDpi(&frame, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE,
                                      DWORD(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)), dpi);
