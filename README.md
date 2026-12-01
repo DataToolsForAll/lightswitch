@@ -473,9 +473,9 @@ changes.
   uninstaller. It leaves your settings and log; to remove them too, delete the registry key
   `HKEY_CURRENT_USER\Software\Lightswitch` and the folder `%LOCALAPPDATA%\Lightswitch`, for
   each account that used it.
-- **Portable copy:** quit Lightswitch from its menu and delete the folder. If you ticked
-  **Start when signing in**, untick it first (Settings menu), or the sign-in entry stays. Your
-  settings and log stay as above.
+- **Portable copy:** if you ticked **Start when signing in**, untick it in the Settings menu
+  (otherwise the sign-in entry stays), then quit Lightswitch from its menu and delete the
+  folder. Your settings and log stay as above.
 
 ## Credits
 
