@@ -3166,7 +3166,11 @@ struct Engine::Impl
         st.master = master;
         if (razer_via_openrgb)
             st.razer_status = L"driven by Lightswitch's own driver";
-        if (!razer_via_openrgb && GetTickCount64() >= next_razer_lock_check) {
+        if (razer_via_openrgb) {
+            // (Synapse's lock is not in the way of the devices driven directly)
+            razer_lock_busy_count = 0;
+            razer_lock_was_stuck = false;
+        } else if (GetTickCount64() >= next_razer_lock_check) {
             next_razer_lock_check = GetTickCount64() + 5000;
             bool busy = RazerChroma::DeviceLockBusy();
             razer_lock_busy_count = busy ? razer_lock_busy_count + 1 : 0;
