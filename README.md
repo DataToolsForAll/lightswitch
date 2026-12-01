@@ -34,10 +34,9 @@ The devices on the Lighting pictures are samples, and the stats page shows sampl
   brightness Windows gives SDR pictures in HDR), **Monitor backlight** while it is off. When HDR
   switches, the sliders change with it. A display with no slider that works says why instead
   ("Not adjustable: turn on DDC/CI in its menu", "Not adjustable while HDR is on", "Not
-  adjustable: a virtual display"). Each
-  display's name has a tag with its HDR state, and with more than one display, whether it is
-  the primary display. **Link displays** at the foot of the Display page sets all displays with
-  one slider of each kind; with HDR on for some displays and off for others, SDR content sets
+  adjustable: a virtual display"). Next to each display's name is a tag with its HDR state
+  and, with more than one display, Primary or Secondary. **Link displays** at the foot of the
+  Display page sets all displays with one slider of each kind; with HDR on for some displays and off for others, SDR content sets
   those with HDR on and Monitor backlight those with it off. **Redetect** looks for displays
   again.
 - **Night light switch** in the flyout's bottom bar, for the Night light built into
@@ -147,13 +146,14 @@ button, or the menu key with it in focus, opens the same menu):
 - **Split into parts…**, to divide a header that chains several fans into a row per fan, each
   with its own switch and colour.
 
-The last two open **Lighting setup** at that zone. The link at the bottom of the page opens it
-too, and so does the gear's menu. It lists every device and zone with its switch, LED count,
-connection and notes, and has the buttons to switch a zone on or off, identify it, use the
-group's colour, set its LED count (**Set**) and split it (**Split…**), a tick box **Drive Razer
-devices directly (not through Synapse's Chroma SDK)**, and the buttons **Rescan**, **Restart
-OpenRGB** (**Start OpenRGB** when none is running), **Open the log**, **Run the self-test** and
-**Reconnect the screen**.
+The last two open **Lighting setup** at that zone (**Split into parts…** with its Split window
+open). The link at the bottom of the page opens it too, and so does the gear's menu. It lists
+every device and zone with its switch, LED count, connection and notes, and has the buttons to
+switch a zone on or off, identify it, use the group's colour, set its LED count (**Set**) and
+split it (**Split…**), a tick box **Drive Razer devices directly (not through Synapse's Chroma
+SDK)**, and the buttons **Rescan**, **Restart OpenRGB** (**Start OpenRGB** when Lightswitch has
+none to restart), **Open the log**, **Run the self-test** and, while a Universal Screen is on
+USB, **Reconnect the screen**.
 
 If OpenRGB stops answering, a **Restart OpenRGB** button also appears at the foot of the
 Lighting page. A restart says how far it is: closing, starting again, "Initializing" with the
