@@ -303,12 +303,22 @@ jobs:
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#v}"
-          # the lines between the '## <version>' heading and the next '## ' heading
+          # the lines between the '## <version>' heading and the next '## ' heading; then the
+          # lines of each paragraph and list item joined into one, since GitHub shows every line
+          # break in a release's notes (headings, code blocks, tables and blank lines stay)
           awk -v v="$version" '
             $0 == "## " v || index($0, "## " v " ") == 1 { found = 1; next }
             found && /^## / { exit }
             found { print }
-          ' CHANGELOG.md > notes.md
+          ' CHANGELOG.md | awk '
+            function flush() { if (buf != "") print buf; buf = "" }
+            /^```/ { flush(); print; fence = !fence; next }
+            fence { print; next }
+            /^[ \t]*$/ || /^#/ || /^---[ \t]*$/ || /^\|/ { flush(); print; next }
+            /^ *([-*+]|[0-9]+\.) / { flush(); buf = $0; next }
+            { line = $0; sub(/^ +/, "", line); if (buf == "") buf = $0; else buf = buf " " line }
+            END { flush() }
+          ' > notes.md
           test -s notes.md || { echo "CHANGELOG.md has no section for $version"; exit 1; }
           {
             echo
