@@ -64,6 +64,7 @@ State SystemState();
 struct SwitchStep
 {
     std::wstring name;                 ///< as ListScreens names it
+    OutputRef id;                      ///< as ListScreens gives it (two displays can share a name)
     State before = State::Unavailable;
     State after = State::Unavailable;  ///< as the display reports it afterwards
     bool sent = false;                 ///< a request went to Windows (the display was not there already)

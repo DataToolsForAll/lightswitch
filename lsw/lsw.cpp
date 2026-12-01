@@ -135,7 +135,13 @@ int Explain(int result, const char* what, const std::vector<hdrctl::SwitchStep>&
             part += "refused by Windows (error " + std::to_string(step.error) + ")";
         why += (why.empty() ? "" : "; ") + part;
     }
-    if (why.empty())
+    // Every display with HDR showed the wanted state when it was switched, yet the PC's state
+    // read afterwards is still the old one
+    bool has_hdr = std::any_of(steps.begin(), steps.end(),
+                               [](const hdrctl::SwitchStep& s) { return s.before != hdrctl::State::Unavailable; });
+    if (why.empty() && has_hdr)
+        why = "Windows reports it unchanged";
+    else if (why.empty())
         why = steps.empty() && hdrctl::ListScreens().empty() ? "Windows reports no display" : "No display has HDR";
     std::fprintf(stderr, "lsw: %s. %s\n", what, why.c_str());
     return result;
@@ -153,7 +159,7 @@ int TurnAll(bool on)
         if (screen.state != hdrctl::State::Unavailable && screen.state != wanted) {
             // What the displays report now, which can be later than the switch's own reading
             for (hdrctl::SwitchStep& step : steps)
-                if (step.name == screen.name)
+                if (step.id == screen.id)
                     step.after = screen.state;
             return Explain(kNotAll, on ? "HDR is not on everywhere" : "HDR is not off everywhere", steps, wanted);
         }

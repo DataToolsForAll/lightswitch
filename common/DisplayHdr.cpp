@@ -266,6 +266,7 @@ std::optional<State> SwitchAll(bool on, std::vector<SwitchStep>* steps)
         if (steps) {
             auto screen = std::find_if(named.begin(), named.end(), [&](const Screen& s) { return s.id == route.Ref(); });
             step.name = screen != named.end() ? screen->name : L"Display";
+            step.id = route.Ref();
             steps->push_back(std::move(step));
         }
     }
