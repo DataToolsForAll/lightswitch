@@ -388,9 +388,10 @@ not in Lightswitch, report it [here](../../issues/new/choose).
 - Lightswitch leaves devices that Windows Dynamic Lighting is using to Windows. Turn Dynamic
   Lighting off for a device if you want Lightswitch to drive it.
 - English only. Screen readers see only the window title, not the controls in the flyout.
-- The settings windows (Lighting setup, Hotkeys, HDR for programs, Scenes by time, Stats page)
-  keep the text size of the monitor they opened on. Dragged to a monitor with another scale,
-  they look too small or too large there; close the window and open it again on that monitor.
+- The settings windows (Lighting setup and its Split window, Hotkeys, HDR for programs, Scenes
+  by time, Stats page, Screen background) keep the text size of the monitor they opened on.
+  Dragged to a monitor with another scale, they look too small or too large there; close the
+  window and open it again on that monitor.
 - Memory temperatures on the stats page work only for DDR5 on AMD chipsets, and need
   [PawnIO](https://pawnio.eu) (a separate driver for hardware access) and OpenRGB installed, and
   the installed version of Lightswitch.
