@@ -66,6 +66,14 @@
   in that folder and removed the real installation's entry in Settings > Apps, its sensor
   helper task and its settings in HKLM, so the real installation could then be neither
   upgraded nor uninstalled from Settings > Apps.
+- **The uninstaller removes the sensor helper's task also when the helper's file is gone, and
+  checks that it is gone.** In 0.9.1, when `lsw-sensors.exe` was missing (taken by antivirus,
+  say), the task was left registered, starting a missing file as SYSTEM at every sign-in; after
+  a reinstall into the same folder it started the new helper without Memory temperatures and
+  CPU fan being switched on, and a later upgrade could stop on the helper's file in use. Now
+  Windows' own `schtasks` looks for the task and removes it in every case. When it cannot,
+  the uninstaller says so, removes nothing else and stays in Settings > Apps so that it can be
+  run again; a silent uninstall ends with exit code 7.
 
 ## 0.9.1 (beta) - 2026-12-05
 

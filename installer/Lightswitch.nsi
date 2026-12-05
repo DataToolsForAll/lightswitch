@@ -31,7 +31,8 @@
 ; 2 the folder was refused, 5 Lightswitch was still running and could not be closed, 6 installed,
 ; but the sensor helper that was on before could not be installed again (Memory temperatures and
 ; CPU fan stay off until it is switched on again in the menu). The uninstaller: 0 removed, 1
-; cancelled, 2 it is not the registered installation's (nothing was done), 5 as above.
+; cancelled, 2 it is not the registered installation's (nothing was done), 5 as above, 7 the
+; sensor helper's task could not be removed (nothing was removed; it can be run again).
 
 Unicode true
 ManifestDPIAware true
@@ -561,20 +562,29 @@ Section "Uninstall"
   ; install does; without that record the task is left to Windows' own tool and no file from
   ; this folder is started.
   ${If} ${FileExists} "$INSTDIR\${HELPER}"
-    ${If} $Registered = 1
-      ClearErrors
-      ExecWait '"$INSTDIR\${HELPER}" uninstall' $0
-      ; When the helper could not remove its task, Windows' own tool tries: a task left behind
-      ; would start a file that is gone at every sign-in
-      ${If} ${Errors}
-      ${OrIf} $0 <> 0
-        nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "Lightswitch memory sensors" /F'
-        Pop $0
-      ${EndIf}
-    ${Else}
-      nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "Lightswitch memory sensors" /F'
-      Pop $0
+  ${AndIf} $Registered = 1
+    ExecWait '"$INSTDIR\${HELPER}" uninstall' $0
+  ${EndIf}
+  ; Whatever that did, and also when the helper's file is gone (antivirus may have taken it),
+  ; Windows' own tool looks for the task and removes it. A task left behind starts its file as
+  ; SYSTEM at every sign-in, and a later install into this folder would put that file back.
+  ; (schtasks /Query: 0 when the task is there; "error" when schtasks could not be started.)
+  nsExec::Exec '"$SYSDIR\schtasks.exe" /Query /TN "Lightswitch memory sensors"'
+  Pop $0
+  ${If} $0 == 0
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "Lightswitch memory sensors" /F'
+    Pop $0
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /Query /TN "Lightswitch memory sensors"'
+    Pop $0
+    ; Still there: nothing is removed, so the installation stays registered and this uninstall
+    ; can be run again
+    ${If} $0 == 0
+      MessageBox MB_OK|MB_ICONEXCLAMATION "The sensor helper's scheduled task (Lightswitch memory sensors) could not be removed, so ${NAME} was not uninstalled: its files and its entry in Settings > Apps are kept.$\r$\n$\r$\nRun the uninstall again. If it fails again, remove the task in a command prompt run as administrator with$\r$\n  schtasks /Delete /TN $\"Lightswitch memory sensors$\" /F$\r$\nand then uninstall." /SD IDOK
+      SetErrorLevel 7
+      Abort
     ${EndIf}
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\${HELPER}"
     StrCpy $R1 "$INSTDIR\${HELPER}"
     Call un.WaitWritable
   ${EndIf}
