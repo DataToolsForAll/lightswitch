@@ -2640,7 +2640,11 @@ struct Engine::Impl
                                   "be unplugged and plugged in again");
             }
         }
-        dynamic_lighting = environment::GetDynamicLighting();
+        {
+            auto dl = environment::GetDynamicLighting(); // (read on other threads under the mutex)
+            std::lock_guard lock(mutex);
+            dynamic_lighting = dl;
+        }
         bool direct = razer_via_openrgb;
         std::vector<DeviceView> list;
 
@@ -2937,8 +2941,13 @@ struct Engine::Impl
         lianli->SetEnabled(drive_outputs && dongle, drive_outputs && ring && !screen_held, drive_outputs && lcd && !screen_held);
         // Synapse's SDK session: in SDK mode for the Razer devices; in direct mode it is kept
         // open while Razer devices are driven, so Synapse stands back (Synapse 4 paints nothing
-        // through its broken SDK proxy while a Chroma app is registered)
-        bool want_session = drive_outputs && (sdk || !razer_allowed.empty());
+        // through its broken SDK proxy while a Chroma app is registered); a Razer device driven
+        // as a LampArray needs it as much
+        bool razer_lamp = false;
+        if (razer_via_openrgb && !lamp_allowed.empty())
+            for (const auto& l : lamp_devs->Get())
+                razer_lamp |= l.vid == 0x1532 && !l.claimed && lamp_allowed.count(l.id);
+        bool want_session = drive_outputs && (sdk || !razer_allowed.empty() || razer_lamp);
         if (!want_session && sdk_session) {
             razer->RequestShutdown();
             hdrlog::Write("Razer: Chroma SDK session closed (no Razer device switched on)");
