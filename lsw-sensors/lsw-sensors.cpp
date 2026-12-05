@@ -633,6 +633,8 @@ public:
             }
             if (pawn && !modules.empty())
                 ReadAll();
+            else if (mem_status != memsensors::Status::BusBusy)
+                PublishMemory(mem_status, false); // a state, kept fresh like the fans' below
             // Then the fans, on their own PawnIO handle and their own bus: either works without the other
             now = GetTickCount64();
             if (!fan_pawn && !fan_given_up && now >= next_fan_init) {
