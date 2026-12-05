@@ -4404,10 +4404,12 @@ bool Engine::ReconnectScreen()
         impl->reconnecting = false;
         return false;
     }
-    // Let go of the ring and the LCD first, and give their threads a moment to close them
+    /* Let go of the ring and the LCD first, and give their threads a moment to close them. They
+     * stay let go until the restart has started (or was refused), however long Windows' prompt
+     * takes: the thread below sets when they are opened again. */
     {
         std::lock_guard lock(impl->mutex);
-        impl->screen_reconnect_until = GetTickCount64() + 20000;
+        impl->screen_reconnect_until = UINT64_MAX;
         impl->dirty = true;
     }
     impl->cond.notify_all();
