@@ -73,6 +73,11 @@ const std::vector<Program>& Table()
           nullptr, { L"lian li", L"strimer", L"universal screen", L"uni fan" }, false, false, true,
           L"L-Connect's fan and pump curves stop with it: until it runs again, the fans don't follow them.", Home::ProgramFiles,
           L"Lian-Li\\L-Connect 3" },
+        /* Other L-Connect versions, whose file names aren't known for certain: any with "l-connect "
+         * in it, as advice only (never closed), and not next to L-Connect 3 found above */
+        { L"Lian Li L-Connect", L"Lian Li fans, Strimers and the Universal Screen", L"Quit L-Connect, then press Rescan.", {}, {},
+          L"l-connect ", { L"lian li", L"strimer", L"universal screen", L"uni fan" }, false, false, false, nullptr, Home::None,
+          nullptr },
         { L"Alienware Command Center", L"Alienware monitor and PC lighting",
           L"Turn its lighting (AlienFX) off for those devices, or quit it, then press Rescan.",
           { L"AWCC.exe", L"AWCC.Background.Server.exe" }, { { L"AWCCService", L"AWCCService", nullptr } }, nullptr,
@@ -114,7 +119,11 @@ std::vector<Match> Find(const std::vector<Process>& processes, const std::vector
                     m.found.push_back({ Kind::Service, i, program.services[i].display, 0 });
                     break;
                 }
-        if (!m.found.empty())
+        // (a program found already under the same name, by another of its entries, is said once)
+        bool again = false;
+        for (const auto& r : result)
+            again |= std::wstring(table[r.program].name) == program.name;
+        if (!m.found.empty() && !again)
             result.push_back(std::move(m));
     }
     return result;
