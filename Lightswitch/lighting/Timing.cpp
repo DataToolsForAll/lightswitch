@@ -25,14 +25,25 @@ static double NowUs()
     return t.QuadPart * 1e6 / qpc_frequency.QuadPart;
 }
 
+/// A thread's timer, closed when the thread ends (a device's thread ends when it is unplugged)
+struct ThreadTimerHandle
+{
+    HANDLE h;
+    ~ThreadTimerHandle()
+    {
+        if (h)
+            CloseHandle(h);
+    }
+};
+
 /// One timer per thread: high resolution where Windows has it (10 1803 and later)
 static HANDLE ThreadTimer()
 {
-    static thread_local HANDLE timer = [] {
+    static thread_local ThreadTimerHandle timer { [] {
         HANDLE t = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
         return t ? t : CreateWaitableTimerW(nullptr, TRUE, nullptr);
-    }();
-    return timer;
+    }() };
+    return timer.h;
 }
 
 static void TimerWaitUs(double us)
