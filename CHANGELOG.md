@@ -25,6 +25,10 @@
   Such an OpenRGB is now not started again until its OpenRGB.exe changes (updated, or another
   copy found); the log and the Lighting page say to update it or start its server yourself (a
   server you start is still used).
+- **An OpenRGB server that can be reached from the network is pointed out.** When Lightswitch
+  connects to an OpenRGB server it did not start, and that server listens on all networks (port
+  6742 on 0.0.0.0 or ::), the log and the Lighting page say so, and that OpenRGB's SDK server
+  host setting decides it. The server is still used; its settings are not changed.
 
 ## 0.9.0 (beta) - 2026-12-05
 

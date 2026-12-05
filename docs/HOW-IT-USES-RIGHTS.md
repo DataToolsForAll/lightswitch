@@ -310,7 +310,10 @@ programs can write, such as Downloads.
   "Lightswitch", reads the device list and sends modes and colours to the devices you switched
   on. Anything on that port is treated as untrusted: packet sizes, string lengths and the
   numbers of devices, zones, modes, colours and LEDs are capped, every read has a deadline, and
-  a server that sends too much is disconnected rather than allowed to exhaust memory.
+  a server that sends too much is disconnected rather than allowed to exhaust memory. For a
+  server Lightswitch did not start, Windows' list of listening TCP ports is read once per
+  connection (nothing is changed); if the server listens on all networks, the log and the
+  Lighting page say so.
 - Nothing else. There is no update check, no telemetry and no crash upload.
 
 The OpenRGB install that you can start from the Lighting page is done by winget, which

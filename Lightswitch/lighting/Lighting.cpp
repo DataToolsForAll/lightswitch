@@ -36,6 +36,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
+#include <winsock2.h>
+#include <iphlpapi.h>
 
 #include <algorithm>
 #include <array>
@@ -69,6 +71,8 @@ static constexpr DWORD scheme_version = 2;
 static constexpr size_t max_switches = 4096;
 /// Values an earlier run left in a switch key are read only this far (once: see LoadSwitches)
 static constexpr DWORD max_switch_scan = 65536;
+/// OpenRGB's server port (OpenRGB's own default), on this PC
+static constexpr uint16_t openrgb_port = 6742;
 
 /* A device key with the part Windows makes up from the USB port path left out ("*" in its
  * place), or "" when the key has no such part. Windows names a USB device it has no serial
@@ -917,6 +921,7 @@ struct Engine::Impl
     std::map<std::string, std::pair<int, orgb::Mode>> orgb_original; // device -> mode it had before us
     std::map<std::string, std::string> orgb_mode_sent; // device -> built-in mode settings last sent
     std::atomic<bool> orgb_connected { false }, orgb_unresponsive { false };
+    std::atomic<bool> orgb_all_networks { false }; // the server connected to listens on every network
     std::atomic<bool> orgb_losing { false }; // devices are going missing from OpenRGB's list
     std::atomic<size_t> orgb_count { 0 };
     std::thread orgb_thread;
@@ -2081,14 +2086,26 @@ struct Engine::Impl
                 orgb_usb_ids.clear();
             }
             CheckOurOpenRGBEndedAtOnce();
+            orgb_all_networks = false;
             if (now >= next_connect) {
                 // (with OpenRGB nowhere, not installed, a service or running, once a minute is enough;
                 // Rescan and switching Lighting on still try at once)
                 bool nowhere = FindOpenRGB().empty() && !OpenRGBServiceExists() && !ProcessRunning(L"OpenRGB.exe");
                 next_connect = now + (nowhere ? 60000 : 4000);
-                if (openrgb.Connect("127.0.0.1", 6742, 300)) {
+                if (openrgb.Connect("127.0.0.1", openrgb_port, 300)) {
                     last_connect_tick = now;
                     hdrlog::Write("OpenRGB: connected (after %d failed attempts)", connect_failures);
+                    /* A server Lightswitch did not start with "--server-host 127.0.0.1" may listen on
+                     * every network: said, and still used (OpenRGB's own setting decides it) */
+                    if (!OurOpenRGBRunning()) {
+                        int any = ListeningOnAllNetworks(openrgb_port);
+                        orgb_all_networks = any != 0;
+                        if (any)
+                            hdrlog::Write("OpenRGB: this server listens on all networks (port %u on %s), so it can be reached "
+                                          "from the network; OpenRGB's SDK server host setting (or its --server-host "
+                                          "option) decides that. Lightswitch still uses it",
+                                          unsigned(openrgb_port), any == 3 ? "0.0.0.0 and ::" : any == 1 ? "0.0.0.0" : "::");
+                    }
                     connect_failures = 0;
                     orgb_peak = 0;
                     orgb_short_since = orgb_rescan_at = orgb_unresponsive_since = 0;
@@ -2493,6 +2510,40 @@ struct Engine::Impl
     {
         std::lock_guard lock(child_mutex);
         return orgb_child && WaitForSingleObject(orgb_child, 0) == WAIT_TIMEOUT;
+    }
+
+    /* Whether something listens on this TCP port on every network: 1 on 0.0.0.0, 2 on ::, 3 on
+     * both, 0 on neither. Read from Windows' table of listening ports; nothing is changed. */
+    static int ListeningOnAllNetworks(uint16_t port)
+    {
+        int any = 0;
+        for (ULONG family : { ULONG(AF_INET), ULONG(AF_INET6) }) {
+            std::vector<BYTE> table;
+            DWORD size = 0, r = ERROR_INSUFFICIENT_BUFFER;
+            for (int tries = 0; tries < 3 && r == ERROR_INSUFFICIENT_BUFFER; tries++) {
+                table.resize(size + 1024); // (room for a few more that start meanwhile)
+                size = DWORD(table.size());
+                r = GetExtendedTcpTable(table.data(), &size, FALSE, family, TCP_TABLE_OWNER_PID_LISTENER, 0);
+            }
+            if (r != NO_ERROR)
+                continue;
+            // (ports in network byte order)
+            auto local_port = [](DWORD p) { return uint16_t(((p & 0xFF) << 8) | ((p >> 8) & 0xFF)); };
+            if (family == AF_INET) {
+                auto t = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(table.data());
+                for (DWORD i = 0; i < t->dwNumEntries; i++)
+                    if (local_port(t->table[i].dwLocalPort) == port && t->table[i].dwLocalAddr == 0)
+                        any |= 1;
+            } else {
+                static const UCHAR unspecified[16] = {};
+                auto t = reinterpret_cast<const MIB_TCP6TABLE_OWNER_PID*>(table.data());
+                for (DWORD i = 0; i < t->dwNumEntries; i++)
+                    if (local_port(t->table[i].dwLocalPort) == port
+                        && memcmp(t->table[i].ucLocalAddr, unspecified, sizeof(unspecified)) == 0)
+                        any |= 2;
+            }
+        }
+        return any;
     }
 
     /* OpenRGB.exe, where Lightswitch may start it: only a copy in a folder normal users can't
@@ -3276,6 +3327,7 @@ struct Engine::Impl
         st.openrgb_ours = OurOpenRGBRunning();
         st.openrgb_autostarting = !auto_started || st.openrgb_ours;
         st.openrgb_too_old = OpenRGBTooOld();
+        st.openrgb_all_networks = orgb_connected && orgb_all_networks;
         /* A restart, step by step, so the user isn't left guessing: OpenRGB has to be seen to go
          * down first (right after the request it still answers), then to come back, and then its
          * device list has to stop moving: OpenRGB finds its devices one after the other, and for

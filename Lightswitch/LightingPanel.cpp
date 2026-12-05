@@ -685,6 +685,11 @@ float LightingPanel::Layout(float new_width)
                               : L"OpenRGB is installed but not running. It reaches the motherboard, memory and more.",
                   false, starting ? Action::None : Action::StartOpenRGB, L"Start OpenRGB");
     }
+    if (status.openrgb_all_networks)
+        AddNotice(y,
+                  L"This OpenRGB server can be reached from the network: it listens on all networks, not this PC "
+                  L"only. OpenRGB's SDK server host setting decides that; Lightswitch still uses it.",
+                  true);
     /* (the advice ends in "then press Rescan": the button is right there; for a program
      * "Close them" closes, the button closes it) */
     for (const auto& c : status.conflicts) {

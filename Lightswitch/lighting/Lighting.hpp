@@ -189,6 +189,8 @@ struct Status
     /// only, so it is not started again until its OpenRGB.exe changes (one the user starts is
     /// still used)
     bool openrgb_too_old = false;
+    /// The OpenRGB server connected to (one Lightswitch did not start) listens on every network
+    bool openrgb_all_networks = false;
     /// Lighting hardware that OpenRGB may reach was found and OpenRGB isn't installed
     bool openrgb_hint = false;
     std::wstring openrgb_hint_text;
