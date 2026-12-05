@@ -138,6 +138,8 @@ private:
     uint64_t last_id_poll = 0;
     /// A protocol 6 description we couldn't read: use protocol 5 from the next connection on
     bool force_protocol5 = false;
+    /// The last connect had no protocol version reply (said once in the log until one comes)
+    bool version_unanswered = false;
 
     bool SendPacket(uint32_t device, uint32_t id, const void* data, uint32_t size);
     /// `deadline`: GetTickCount64() by which the whole read must be done (0: none beyond SO_RCVTIMEO)

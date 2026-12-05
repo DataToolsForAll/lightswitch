@@ -127,7 +127,9 @@ bool Client::Connect(const char* host, uint16_t port, int timeout_ms)
     const char client_name[] = "Lightswitch";
     SendPacket(0, PKT_SET_CLIENT_NAME, client_name, sizeof(client_name));
 
-    // Negotiate protocol version. Servers with protocol 0 don't answer at all.
+    /* Negotiate protocol version. Every OpenRGB from 0.6 on answers; with no answer in time (a
+     * busy server, or another program on the port) the connection is dropped and tried afresh,
+     * since OpenRGB 1.0 drops the colours of a client taken for protocol 0 without a word. */
     protocol = 0;
     ids.clear();
     last_id_poll = 0;
@@ -142,8 +144,13 @@ bool Client::Connect(const char* host, uint16_t port, int timeout_ms)
         memcpy(&server_version, reply.data(), 4);
         protocol = server_version < version ? server_version : version;
         hdrlog::Write("OpenRGB: server protocol %u, using %u", server_version, protocol);
+        version_unanswered = false;
     } else {
-        hdrlog::Write("OpenRGB: no protocol version reply (assuming 0), connected=%d", IsConnected());
+        if (!std::exchange(version_unanswered, true))
+            hdrlog::Write("OpenRGB: no protocol version reply within 1 s (connected=%d); tried again on the next connect",
+                          IsConnected());
+        Disconnect();
+        return false;
     }
     if (!IsConnected())
         return false;
