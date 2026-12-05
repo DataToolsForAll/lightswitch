@@ -443,7 +443,9 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
   Nothing per-user decides anything the installer does.
 - At the end, the installer's last page starts Lightswitch (**Start Lightswitch now**) through
   Explorer, so the program runs as you, not with the installer's rights. A silent install
-  (`/S`) shows no pages and starts nothing.
+  (`/S`) shows no pages. A silent upgrade starts Lightswitch again only if it
+  closed it, the same way through Explorer, and never when the installer runs as SYSTEM or in
+  session 0 (an install by a management tool starts nothing).
 - The uninstaller asks a running Lightswitch to quit (it hands devices back first), runs
   `lsw-sensors.exe uninstall` (and, when that fails, `schtasks.exe /Delete` for the helper's
   task) only when it runs from the installed version's folder, and otherwise only

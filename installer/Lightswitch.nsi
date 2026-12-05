@@ -12,7 +12,8 @@
 ;
 ; What runs with this installer's rights, and what it never does:
 ;  - Lightswitch.exe is never run from here with administrator rights (it refuses them); the
-;    finish page starts it through Explorer, as the signed-in user.
+;    finish page starts it through Explorer, as the signed-in user. A silent run starts it the
+;    same way only when it closed a running copy, and never as SYSTEM or in session 0.
 ;  - lsw-sensors.exe (the helper) is run with its fixed verbs only: "uninstall" before its file is
 ;    replaced or removed, and "install" again after an upgrade when it was installed before
 ;    (decided from HKLM, which only administrators can write; never from anything per-user).
@@ -122,6 +123,9 @@ FunctionEnd
 !insertmacro IsRunning ""
 !insertmacro IsRunning "un."
 
+; Set to 1 when AskToQuit has asked a running copy to quit (a silent upgrade starts it again)
+Var AskedToQuit
+
 ; Asks the copies of the installed Lightswitch.exe in this session to quit: only windows of its
 ; class whose process runs exactly that file
 !macro AskToQuit un
@@ -140,6 +144,7 @@ Function ${un}AskToQuit
       System::Call 'kernel32::CloseHandle(p r6)'
       ${If} $7 == "$INSTDIR\${EXE}"
         System::Call 'user32::PostMessageW(p r3, i 0x111, p ${CMD_QUIT}, p 0)'
+        StrCpy $AskedToQuit 1
       ${EndIf}
     ${EndIf}
     Goto next
@@ -321,6 +326,35 @@ Function LaunchAsDesktopUser
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\${EXE}"'
 FunctionEnd
 
+; $0 = 1 when this installer runs as SYSTEM or in session 0 (a management tool's install, with no
+; signed-in user's desktop to start the program on), or when that can't be told
+Function InServiceContext
+  StrCpy $0 1
+  System::Call 'kernel32::GetCurrentProcessId() i.r1'
+  System::Call 'kernel32::ProcessIdToSessionId(i r1, *i .r2) i.r3'
+  ${If} $3 = 0
+  ${OrIf} $2 = 0
+    Return
+  ${EndIf}
+  ; TOKEN_QUERY; TokenUser, whose first member points at the account's SID; WinLocalSystemSid
+  System::Call 'advapi32::OpenProcessToken(p -1, i 8, *p .r4) i.r3'
+  ${If} $3 = 0
+    Return
+  ${EndIf}
+  System::Alloc 256
+  Pop $5
+  System::Call 'advapi32::GetTokenInformation(p r4, i 1, p r5, i 256, *i .r6) i.r3'
+  System::Call 'kernel32::CloseHandle(p r4)'
+  ${If} $3 <> 0
+    System::Call '*$5(p .r6)'
+    System::Call 'advapi32::IsWellKnownSid(p r6, i 22) i.r3'
+    ${If} $3 = 0
+      StrCpy $0 0
+    ${EndIf}
+  ${EndIf}
+  System::Free $5
+FunctionEnd
+
 Section "${NAME} (required)" SEC_MAIN
   SectionIn RO
   Call InProgramFiles
@@ -404,6 +438,16 @@ Section "${NAME} (required)" SEC_MAIN
       SetErrorLevel 6
     ${Else}
       DetailPrint "Sensor helper (Memory temperatures and CPU fan) installed again"
+    ${EndIf}
+  ${EndIf}
+
+  ; A silent upgrade (winget's) that closed a running copy starts it again, as the signed-in
+  ; user, as the finish page would. Not for a management tool's install (SYSTEM, session 0).
+  ${If} ${Silent}
+  ${AndIf} $AskedToQuit == 1
+    Call InServiceContext
+    ${If} $0 = 0
+      Call LaunchAsDesktopUser
     ${EndIf}
   ${EndIf}
 SectionEnd
