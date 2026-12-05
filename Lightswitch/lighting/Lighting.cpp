@@ -1544,6 +1544,7 @@ struct Engine::Impl
             if (dark || held.count(zone)) {
                 Look off;
                 off.brightness = 0;
+                off.color = 0x000000; // a built-in mode without a brightness shows black, not the default white
                 off.effect = Effect::Off;
                 return off;
             }
@@ -1787,7 +1788,7 @@ struct Engine::Impl
         if ((m.flags & orgb::MODE_FLAG_HAS_MODE_SPECIFIC_COLOR) && m.colors.size() < m.colors_min && m.colors_min <= 64)
             m.colors.resize(m.colors_min);
         if ((m.flags & orgb::MODE_FLAG_HAS_MODE_SPECIFIC_COLOR) && !m.colors.empty()) {
-            uint32_t rgb = look.color;
+            uint32_t rgb = look.effect == Effect::Off ? 0 : look.color;
             uint32_t c = orgb::MakeColor(uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb));
             for (auto& col : m.colors)
                 col = c;

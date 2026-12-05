@@ -167,7 +167,8 @@ A zone or part that is switched off while other zones of the same controller sta
 black once. A controller that is switched off altogether gets back the mode it had; when that
 mode is the direct one, which shows whatever was sent last, the zones Lightswitch lit are
 darkened first. On quit, the last colours stay. A controller without direct control is set to
-its own mode at brightness 0 where that mode has a brightness; where it has none, it stays lit.
+its own mode at brightness 0 where that mode has a brightness; where it has none, its colours are
+set to black, which darkens a mode that shows its colour; an effect with colours of its own stays lit.
 
 A device with a mode called "Direct" or "Custom" is driven LED by LED with Lightswitch's own
 effects. Other devices get their built-in modes. When you switch a device off, or quit,
