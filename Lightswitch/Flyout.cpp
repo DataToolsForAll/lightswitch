@@ -1048,7 +1048,8 @@ struct Flyout::Impl
         bool layout_changed = !std::equal(new_items.begin(), new_items.end(), items.begin(), items.end(), [](const Item& a, const Item& b) {
             return a.first == b.first && a.note == b.note && a.displays.empty() == b.displays.empty();
         });
-        // A drag follows its display, not its position in the list (displays come and go)
+        // A drag follows its display, not its position in the list (displays come and go); a
+        // slider that has become a note (no usable control left) ends it
         bool had_drag = dragging >= 0 && dragging < static_cast<int>(items.size());
         std::wstring drag_key = had_drag ? items[dragging].key : std::wstring();
         bool drag_all = had_drag && items[dragging].all;
@@ -1058,7 +1059,7 @@ struct Flyout::Impl
         if (had_drag) {
             dragging = -1;
             for (size_t i = 0; i < items.size(); i++)
-                if (items[i].key == drag_key && items[i].all == drag_all && items[i].kind == drag_kind)
+                if (items[i].key == drag_key && items[i].all == drag_all && items[i].kind == drag_kind && !items[i].note)
                     dragging = static_cast<int>(i);
             if (dragging < 0) {
                 pressed = {};
@@ -3164,6 +3165,9 @@ void Flyout::Hide()
     if (GetCapture() == hwnd)
         ReleaseCapture();
     ShowWindow(hwnd, SW_HIDE);
+    // Nothing to animate while hidden; showing starts the timer again
+    KillTimer(hwnd, TIMER_ANIMATE);
+    impl->timer_running = false;
     impl->night_watch.reset();
     last_hide_time = GetTickCount64();
 }
