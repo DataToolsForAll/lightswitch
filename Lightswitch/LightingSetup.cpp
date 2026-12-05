@@ -255,6 +255,18 @@ struct Window
                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
+    /// Moved to a monitor with another scale: the font and the rows at that scale, the window
+    /// where Windows puts it and as tall as its content there
+    void Rescale(UINT new_dpi, const RECT& suggested)
+    {
+        dpi = new_dpi;
+        font = window_parts::Refont(hwnd, font, dpi);
+        field = window_parts::Measure(hwnd, font);
+        SetWindowPos(hwnd, nullptr, suggested.left, suggested.top, suggested.right - suggested.left,
+                     suggested.bottom - suggested.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        FitHeight();
+    }
+
     void Move(int delta)
     {
         int sel = ListView_GetNextItem(list, -1, LVNI_SELECTED);
@@ -384,6 +396,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_SIZE:
         if (w)
             w->Layout();
+        return 0;
+    case WM_DPICHANGED:
+        if (w)
+            w->Rescale(HIWORD(wParam), *reinterpret_cast<const RECT*>(lParam));
         return 0;
     case DM_GETDEFID: // (Enter, see TakesDialogKeys)
         return MAKELRESULT(ID_DONE, DC_HASDEFID);
