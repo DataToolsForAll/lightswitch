@@ -419,8 +419,6 @@ not in Lightswitch, report it [here](../../issues/new/choose).
 - Lightswitch leaves devices that Windows Dynamic Lighting is using to Windows. Turn Dynamic
   Lighting off for a device if you want Lightswitch to drive it.
 - English only. Screen readers see only the window title, not the controls in the flyout.
-  Lighting setup, its Split window and the Stats page window do not follow Tab, Escape and
-  Enter yet.
 - The settings windows (Lighting setup and its Split window, Hotkeys, HDR for programs, Scenes
   by time, Stats page, Screen background) keep the text size of the monitor they opened on.
   Dragged to a monitor with another scale, they look too small or too large there; close the

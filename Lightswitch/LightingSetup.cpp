@@ -385,6 +385,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         if (w)
             w->Layout();
         return 0;
+    case DM_GETDEFID: // (Enter, see TakesDialogKeys)
+        return MAKELRESULT(ID_DONE, DC_HASDEFID);
     case WM_COMMAND:
         if (w)
             w->OnCommand(LOWORD(wParam), HIWORD(wParam));
@@ -802,6 +804,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         if (w)
             w->Layout();
         return 0;
+    case DM_GETDEFID: // (Enter, see TakesDialogKeys)
+        return MAKELRESULT(ID_APPLY, DC_HASDEFID);
     case WM_GETMINMAXINFO:
         {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
@@ -1413,6 +1417,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         if (w)
             w->LayoutChildren();
         return 0;
+    case DM_GETDEFID: // (Enter, see TakesDialogKeys)
+        return MAKELRESULT(ID_CLOSE, DC_HASDEFID);
     case WM_GETMINMAXINFO:
         {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
@@ -1588,6 +1594,15 @@ void Close()
 {
     if (instance)
         DestroyWindow(instance->hwnd);
+}
+
+bool TakesDialogKeys(HWND window)
+{
+    wchar_t name[64] = {};
+    if (!GetClassNameW(window, name, int(std::size(name))))
+        return false;
+    return wcscmp(name, class_name) == 0 || wcscmp(name, stats_options::class_name) == 0
+           || wcscmp(name, split_dialog::class_name) == 0;
 }
 
 } // namespace lighting_setup

@@ -17,6 +17,9 @@ void SelectZone(const std::string& zone_key, bool split);
 /// Engine status changed; refresh the window if it's open
 void Refresh();
 void Close();
+/// Lighting setup, its Split window or the Stats page window: Tab, Escape and Enter work there
+/// as in a dialog (the main message loop passes their keys to IsDialogMessage)
+bool TakesDialogKeys(HWND window);
 
 /// "Close them": shows what would be closed of the programs the status names (`program`: only
 /// that one, a place in vendor_programs::Table(); SIZE_MAX: every one), as found now, and on a
