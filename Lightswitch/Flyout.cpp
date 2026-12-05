@@ -2581,12 +2581,24 @@ struct Flyout::Impl
         auto& item = items[index];
         value = std::clamp(value, 0, 100);
         item.last_user_change = steady_clock::now();
+        /* The slider being dragged has its thumb and fill where the mouse is in the very paint
+         * that follows, as its number has: the animation timer that would move them comes only
+         * when no mouse move and no paint is waiting, so under a real mouse they trailed the
+         * number and stood still during a quick flick. The wheel and the arrow keys still glide. */
+        bool dragged = dragging == static_cast<int>(index);
         // (linked displays at different values: a click on the value the slider shows still sets them all)
-        if (item.value == value && item.has_value && !item.values_differ)
+        if (item.value == value && item.has_value && !item.values_differ) {
+            if (dragged && item.shown_value != static_cast<float>(value)) {
+                item.shown_value = static_cast<float>(value);
+                Invalidate();
+            }
             return;
+        }
         item.value = value;
         item.has_value = true;
         item.values_differ = false;
+        if (dragged)
+            item.shown_value = static_cast<float>(value);
         if (item.all)
             service.SetBrightnessAll(item.kind, value);
         else
