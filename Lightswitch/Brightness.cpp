@@ -1763,8 +1763,12 @@ void Service::ThreadFunc()
             bool ok = worker->Apply(target.first, target.second, percent, missed.contains(target));
             if (auto it = linked_sets.find(target.second); it != linked_sets.end() && ok)
                 it->second.waiting.erase(target.first);
-            // Publish after each change, gives quicker feedback with multiple slow displays
-            if (sets.size() > 1)
+            /* Publish after each slow change (DDC/CI or WMI, up to a fraction of a second each),
+             * for quicker feedback with several slow displays. Not after an SDR content write:
+             * it takes milliseconds, and a state with one display new and another still old
+             * would mark a linked slider being dragged as differing, so the next mouse move on
+             * the same value wrote both displays again and a real new value waited behind it. */
+            if (sets.size() > 1 && target.second == Kind::Backlight)
                 PublishState(worker->BuildState());
         }
         if (std::exchange(worker->sdr_written, false))
