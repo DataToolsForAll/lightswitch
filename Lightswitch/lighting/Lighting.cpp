@@ -3347,6 +3347,10 @@ struct Engine::Impl
             } else if (!app.has_window) {
                 c.advice = L"Open " + app.name + L" and turn its control of those devices off, then press Rescan.";
             }
+            /* Synapse is expected next to Lightswitch's own Razer driver, and is the way in through
+             * its Chroma SDK: only said when the devices' lock is stuck (in the notice and on the rows) */
+            bool synapse = app.name == L"Razer Synapse";
+            bool quiet = synapse && !razer_lock_was_stuck;
             for (auto& d : st.devices) {
                 std::wstring text = Lower(d.name + L" " + Widen(vendor_of.count(d.key) ? vendor_of.at(d.key) : std::string()));
                 bool match = app.everything;
@@ -3357,17 +3361,13 @@ struct Engine::Impl
                     match = true;
                 if (match) {
                     c.relevant = true;
-                    if (d.vendor_app.empty())
+                    if (!quiet && d.vendor_app.empty())
                         d.vendor_app = app.name;
                 }
             }
-            /* Synapse is expected next to Lightswitch's own Razer driver, and is the way in through
-             * its Chroma SDK: only said when the devices' lock is stuck */
-            bool synapse = app.name == L"Razer Synapse";
             if (synapse && !razer_via_openrgb)
                 c.advice = L"The Razer devices' lock has been held for 10 s or more: quit Synapse and start it again, or tick "
                            L"“Drive Razer devices directly” in Lighting setup.";
-            bool quiet = synapse && !razer_lock_was_stuck;
             if (c.relevant && !quiet) {
                 st.can_close |= c.closable;
                 st.conflicts.push_back(std::move(c));
