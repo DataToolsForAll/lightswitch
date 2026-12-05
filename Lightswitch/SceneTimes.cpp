@@ -289,6 +289,10 @@ struct Window
     {
         hwnd = dlg;
         window_parts::ShowProgramIcon(hwnd);
+        // On a move to a monitor with another scale the window rescales itself (Rescale), with
+        // its own font: the dialog manager, which would resize it and give every control the
+        // dialog's font, is kept out of it
+        SetDialogDpiChangeBehavior(hwnd, DDC_DISABLE_ALL, DDC_DISABLE_ALL);
         dpi = GetDpiForWindow(hwnd);
         NONCLIENTMETRICSW ncm {};
         ncm.cbSize = sizeof(ncm);
@@ -370,6 +374,17 @@ struct Window
 
         MoveWindow(GetDlgItem(hwnd, ID_NOTE), m, close_y, w - 3 * m - bw, row, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - bw, close_y, bw, row, TRUE);
+    }
+
+    /// Moved to a monitor with another scale: the font at that scale for every control, the window
+    /// where Windows puts it, laid out there
+    void Rescale(UINT new_dpi, const RECT& suggested)
+    {
+        dpi = new_dpi;
+        font = window_parts::Refont(hwnd, font, dpi);
+        SetWindowPos(hwnd, nullptr, suggested.left, suggested.top, suggested.right - suggested.left,
+                     suggested.bottom - suggested.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        Layout();
     }
 
     void FillList(int select)
@@ -465,6 +480,10 @@ INT_PTR CALLBACK WindowProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_SIZE:
         if (w && w->list)
             w->Layout();
+        return TRUE;
+    case WM_DPICHANGED:
+        if (w && w->list)
+            w->Rescale(HIWORD(wParam), *reinterpret_cast<const RECT*>(lParam));
         return TRUE;
     case WM_COMMAND:
         if (!w)
