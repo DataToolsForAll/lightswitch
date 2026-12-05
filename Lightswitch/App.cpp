@@ -1018,6 +1018,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
     case WM_WTSSESSION_CHANGE:
         if (wparam == WTS_SESSION_LOCK || wparam == WTS_SESSION_UNLOCK) {
             session_locked = wparam == WTS_SESSION_LOCK;
+            hdr_for_programs.SessionLocked(session_locked);
             AwayChanged();
         }
         return 0;

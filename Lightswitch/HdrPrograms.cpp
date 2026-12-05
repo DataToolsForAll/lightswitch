@@ -41,6 +41,13 @@ bool Listed(const std::vector<std::wstring>& names, const wchar_t* file)
     return std::any_of(names.begin(), names.end(), [file](const std::wstring& n) { return _wcsicmp(n.c_str(), file) == 0; });
 }
 
+/// A screen saver shows (Windows refuses to switch HDR then, as on the lock screen)
+bool ScreenSaverRuns()
+{
+    BOOL runs = FALSE;
+    return SystemParametersInfoW(SPI_GETSCREENSAVERRUNNING, 0, &runs, 0) && runs;
+}
+
 /// Calls `each` with the id and file name of every running process, until it returns false
 template <typename F>
 void ForEachProcess(F each)
@@ -128,7 +135,7 @@ void Watcher::ListChanged()
 /// that HDR was switched on for may have been taken off the list while it ran)
 void Watcher::UpdateTimer()
 {
-    bool wanted = !names.empty() || switched_on;
+    bool wanted = !names.empty() || switched_on || off_owed;
     if (!wanted)
         running.clear();
     if (wanted == ticking)
@@ -166,8 +173,19 @@ std::optional<bool> Watcher::OnTimer(hdrctl::State hdr, bool switching)
         UpdateTimer();
         return true;
     }
-    if (running.empty())
-        return std::nullopt;
+    if (running.empty()) {
+        // The switch back off that Windows refused (it does while the lock screen or a screen
+        // saver shows) is tried again once the PC is in use, unless HDR is off by now
+        if (!off_owed || locked || ScreenSaverRuns())
+            return std::nullopt;
+        off_owed = false;
+        UpdateTimer();
+        if (hdr != hdrctl::State::On)
+            return std::nullopt;
+        hdrlog::Write("HDR for programs: switching HDR off again, as Windows refused it before");
+        own_switch = undoing = retrying = true;
+        return false;
+    }
 
     // The last listed program has ended
     std::wstring ended = std::move(running);
@@ -179,7 +197,7 @@ std::optional<bool> Watcher::OnTimer(hdrctl::State hdr, bool switching)
         return std::nullopt;
     if (hdr == hdrctl::State::On) {
         hdrlog::Write("HDR for programs: %ls has ended; switching HDR off again", ended.c_str());
-        own_switch = true;
+        own_switch = undoing = true;
         return false;
     }
     if (hdr == hdrctl::State::Off)
@@ -192,6 +210,13 @@ void Watcher::SwitchFinished(bool switched)
     if (!own_switch)
         return;
     own_switch = false;
+    bool undo = undoing, retry = retrying;
+    undoing = retrying = false;
+    // The switch back off refused: tried again later, once more if the PC was in use already
+    if (undo && !switched && (!retry || locked || ScreenSaverRuns())) {
+        off_owed = true;
+        UpdateTimer();
+    }
     // Windows refused: HDR is as it was, and there is nothing to undo later
     if (!switched && switched_on) {
         switched_on = false;
@@ -201,11 +226,20 @@ void Watcher::SwitchFinished(bool switched)
 
 void Watcher::UserSwitched()
 {
+    if (off_owed) {
+        off_owed = false;
+        UpdateTimer();
+    }
     if (!switched_on)
         return;
     switched_on = false;
     hdrlog::Write("HDR for programs: HDR was switched by hand while %ls ran; it is left as it is", running.c_str());
     UpdateTimer();
+}
+
+void Watcher::SessionLocked(bool locked_)
+{
+    locked = locked_;
 }
 
 //---------------------------------------------------------------------------------------------

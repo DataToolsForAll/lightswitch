@@ -59,12 +59,19 @@ public:
     /// The user used the HDR switch: what it does now is the user's choice
     void UserSwitched();
 
+    /// The session was locked or unlocked
+    void SessionLocked(bool locked);
+
 private:
     Wiring wiring;
     std::vector<std::wstring> names;
     std::wstring running;      ///< the listed program last seen running; empty while none runs
     bool switched_on = false;  ///< HDR was switched on here, for `running`
     bool own_switch = false;   ///< a switch asked for here is under way
+    bool undoing = false;      ///< that switch is the one back off
+    bool retrying = false;     ///< ... tried once more after Windows refused it
+    bool off_owed = false;     ///< Windows refused the switch back off: it is tried again
+    bool locked = false;       ///< the session is locked
     bool ticking = false;
 
     void UpdateTimer();
