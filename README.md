@@ -393,10 +393,21 @@ not in Lightswitch, report it [here](../../issues/new/choose).
   Center, or from `%APPDATA%\Lightswitch\keys\AW2725QF.bin` if you copy it there. Without it,
   the monitor is listed with no switch.
 - **Smart lights** (Nanoleaf, Govee, WLED, Philips Hue and similar) are not supported.
-- Windows refuses an HDR switch (error 5, access denied) while the lock screen or a screen saver
-  is showing.
+- Windows refuses an HDR switch (error 5, access denied), usually while the lock screen or a
+  screen saver is showing.
 - **One program per device.** Only one program can drive a device at a time. Switch a device on
   in Lightswitch or in its vendor program, not both.
+- **Close them** has not been tried on a PC with Lian Li L-Connect or SignalRGB running. If the
+  program is still there afterwards, quit it yourself.
+- Lighting is meant for one signed-in user at a time. With two users signed in and both running
+  Lightswitch, each copy writes to the same devices.
+- A monitor that answered DDC/CI before and no longer does (DDC/CI switched off in its menu, or
+  a KVM switch, dock or adapter that does not pass it on) is taken to be switched off, so the
+  lights can go out while you use the PC. Turn DDC/CI back on in the monitor's menu, or switch
+  **Lights out when locked or asleep** off.
+- Lightswitch does not run on an administrator account with User Account Control switched off,
+  or on Windows' built-in Administrator account. Every program there has administrator rights,
+  and Lightswitch never runs with them: it shows a message and leaves.
 - **One Lian Li wireless receiver.** A second SL V3 receiver pair is ignored.
 - Only the 8.8 inch Lian Li Universal Screen is supported as a display; other Lian Li screens
   have not been tried.
@@ -405,6 +416,8 @@ not in Lightswitch, report it [here](../../issues/new/choose).
 - Lightswitch leaves devices that Windows Dynamic Lighting is using to Windows. Turn Dynamic
   Lighting off for a device if you want Lightswitch to drive it.
 - English only. Screen readers see only the window title, not the controls in the flyout.
+  Lighting setup, its Split window and the Stats page window do not follow Tab, Escape and
+  Enter yet.
 - The settings windows (Lighting setup and its Split window, Hotkeys, HDR for programs, Scenes
   by time, Stats page, Screen background) keep the text size of the monitor they opened on.
   Dragged to a monitor with another scale, they look too small or too large there; close the
