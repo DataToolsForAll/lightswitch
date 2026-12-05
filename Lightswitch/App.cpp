@@ -364,7 +364,10 @@ void Controller::HdrSwitchDone(WPARAM wparam, LPARAM lparam)
     hdr_for_programs.SwitchFinished(switched && moved);
     if (!switched)
         tray.Notify(ui_text::View(TXT_PRODUCT), ui_text::View(TXT_HDR_SWITCH_FAILED), NIIF_ERROR);
+    // The state read after the switch is the one the later checks compare with: the icon
+    // follows it here, as they would see no change to show
     RefreshTooltip();
+    tray.SetHdrOn(hdr.Current() == hdrctl::State::On);
     if (flyout)
         flyout->SetHdrState(hdr.Current(), false);
     if (brightness)
