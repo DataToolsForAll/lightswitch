@@ -673,9 +673,13 @@ float LightingPanel::Layout(float new_width)
     else if (status.openrgb_unresponsive)
         AddNotice(y, L"OpenRGB stopped responding. Restart it with the button below.", true);
     else if (status.openrgb_installed && !status.openrgb_connected && !status.openrgb_service)
-        AddNotice(y, status.master ? L"Starting OpenRGB, which reaches the motherboard, memory and more…"
-                                   : L"OpenRGB is installed but not running. It reaches the motherboard, memory and more.",
-                  false, status.master ? Action::None : Action::StartOpenRGB, L"Start OpenRGB");
+    {
+        // (Lightswitch starts it once; a copy that ended since is started with the button)
+        bool starting = status.master && status.openrgb_autostarting;
+        AddNotice(y, starting ? L"Starting OpenRGB, which reaches the motherboard, memory and more…"
+                              : L"OpenRGB is installed but not running. It reaches the motherboard, memory and more.",
+                  false, starting ? Action::None : Action::StartOpenRGB, L"Start OpenRGB");
+    }
     /* (the advice ends in "then press Rescan": the button is right there; for a program
      * "Close them" closes, the button closes it) */
     for (const auto& c : status.conflicts) {

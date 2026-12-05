@@ -183,6 +183,8 @@ struct Status
     /// are still to come, 2 it gave up
     int screen_port_reset = 0;
     bool openrgb_ours = false;          ///< Lightswitch started it (and stops it on quit)
+    /// Lightswitch is about to start it, or has started it and it is coming up (it starts it once)
+    bool openrgb_autostarting = false;
     /// Lighting hardware that OpenRGB may reach was found and OpenRGB isn't installed
     bool openrgb_hint = false;
     std::wstring openrgb_hint_text;

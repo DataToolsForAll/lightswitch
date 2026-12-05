@@ -127,7 +127,8 @@ were checked against OpenRGB 0.9 to 1.1.
   connects to it.
 - If OpenRGB is installed under Program Files and not running, Lightswitch starts it with
   `--server` (no window, no tray icon) as the signed-in user once you switch lighting on, and
-  stops that copy when it quits. OpenRGB installed anywhere else is never started.
+  stops that copy when it quits. It does so once a run: if that copy ends, the Lighting page
+  offers **Start OpenRGB**. OpenRGB installed anywhere else is never started.
   That copy gets `--server-host 127.0.0.1` too, so it listens on this PC only. An OpenRGB too
   old for that option ends at once; it is then started with `--server` alone, and the log
   says so.

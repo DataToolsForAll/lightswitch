@@ -909,7 +909,7 @@ struct Engine::Impl
     uint64_t last_connect_tick = 0;
     uint64_t next_connect = 0;
     int connect_failures = 0;
-    bool auto_started = false;
+    std::atomic<bool> auto_started { false };
     uint64_t last_controller_refresh = 0;
     size_t orgb_peak = 0;
     uint64_t orgb_short_since = 0, orgb_rescan_at = 0, orgb_unresponsive_since = 0, next_auto_restart = 0;
@@ -3170,6 +3170,7 @@ struct Engine::Impl
         st.openrgb_service = OpenRGBServiceExists();
         st.openrgb_unresponsive = orgb_unresponsive;
         st.openrgb_ours = OurOpenRGBRunning();
+        st.openrgb_autostarting = !auto_started || st.openrgb_ours;
         /* A restart, step by step, so the user isn't left guessing: OpenRGB has to be seen to go
          * down first (right after the request it still answers), then to come back, and then its
          * device list has to stop moving: OpenRGB finds its devices one after the other, and for
@@ -3178,7 +3179,8 @@ struct Engine::Impl
          * the restart, much longer below that (a slow device can follow ten seconds after the
          * one before it). One that stays up for 20 s was not restarted after all (a
          * copy the user started is only reconnected to); one that is not back and settled after
-         * two minutes has failed. */
+         * two minutes has failed. When no device was known before the restart, none is a count
+         * that can stand still too (OpenRGB may find nothing on this PC). */
         constexpr uint64_t settle_ms = 3000, settle_short_ms = 20000, shown_ms = 10000;
         bool restarting, saw_down, failed;
         uint64_t ended;
@@ -3194,7 +3196,7 @@ struct Engine::Impl
             std::lock_guard lock(mutex);
             if (openrgb_restarting) {
                 uint64_t tick = GetTickCount64();
-                bool up = st.openrgb_connected && count > 0 && !st.openrgb_unresponsive;
+                bool up = st.openrgb_connected && !st.openrgb_unresponsive && (count > 0 || restart_expected == 0);
                 uint64_t age = tick - restart_started;
                 if (!st.openrgb_connected || !process)
                     restart_saw_down = true;
