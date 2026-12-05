@@ -134,7 +134,7 @@ struct Picker
 
     void EnsureTarget()
     {
-        if (rt)
+        if (rt || !d2d)
             return;
         RECT rc;
         GetClientRect(hwnd, &rc);
@@ -150,7 +150,8 @@ struct Picker
             rt->CreateBitmapFromWicBitmap(source, nullptr, &bitmap);
     }
 
-    void Paint()
+    /// `again`: the second try, after the target was lost (see the end)
+    void Paint(bool again = false)
     {
         EnsureTarget();
         if (!rt)
@@ -167,15 +168,19 @@ struct Picker
             ID2D1SolidColorBrush* shade = nullptr;
             rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 0.6f), &shade);
             float W = float(v.right), H = float(v.bottom);
-            rt->FillRectangle(D2D1::RectF(0, 0, W, f.top), shade);
-            rt->FillRectangle(D2D1::RectF(0, f.bottom, W, H), shade);
-            rt->FillRectangle(D2D1::RectF(0, f.top, f.left, f.bottom), shade);
-            rt->FillRectangle(D2D1::RectF(f.right, f.top, W, f.bottom), shade);
-            shade->Release();
+            if (shade) {
+                rt->FillRectangle(D2D1::RectF(0, 0, W, f.top), shade);
+                rt->FillRectangle(D2D1::RectF(0, f.bottom, W, H), shade);
+                rt->FillRectangle(D2D1::RectF(0, f.top, f.left, f.bottom), shade);
+                rt->FillRectangle(D2D1::RectF(f.right, f.top, W, f.bottom), shade);
+                shade->Release();
+            }
             ID2D1SolidColorBrush* line = nullptr;
             rt->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 0.9f), &line);
-            rt->DrawRectangle(f, line, 2.f);
-            line->Release();
+            if (line) {
+                rt->DrawRectangle(f, line, 2.f);
+                line->Release();
+            }
             rt->PopAxisAlignedClip();
         }
         // The strip with the buttons
@@ -183,14 +188,20 @@ struct Picker
         rt->CreateSolidColorBrush(D2D1::ColorF(0.13f, 0.14f, 0.16f), &bar);
         RECT rc;
         GetClientRect(hwnd, &rc);
-        rt->FillRectangle(D2D1::RectF(0, float(v.bottom), float(rc.right), float(rc.bottom)), bar);
-        bar->Release();
+        if (bar) {
+            rt->FillRectangle(D2D1::RectF(0, float(v.bottom), float(rc.right), float(rc.bottom)), bar);
+            bar->Release();
+        }
         if (rt->EndDraw() == D2DERR_RECREATE_TARGET) {
             if (bitmap)
                 bitmap->Release();
             bitmap = nullptr;
             rt->Release();
             rt = nullptr;
+            // Made again and drawn at once, so the window is not left blank; once only, so a
+            // device that stays lost cannot keep it drawing
+            if (!again)
+                Paint(true);
         }
     }
 

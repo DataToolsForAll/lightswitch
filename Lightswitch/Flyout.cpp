@@ -452,6 +452,9 @@ struct Flyout::Impl
         render_target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         D2D1_COLOR_F black = D2D1::ColorF(0, 0, 0, 1);
         render_target->CreateSolidColorBrush(&black, nullptr, &brush);
+        // Without its brush the target is let go too, so the next paint makes both again
+        if (!brush)
+            DiscardDeviceResources();
     }
 
     void DiscardDeviceResources()
@@ -2303,7 +2306,8 @@ struct Flyout::Impl
         }
     }
 
-    void Render()
+    /// `again`: the second try, after the target was lost (see the end)
+    void Render(bool again = false)
     {
         CreateDeviceResources();
         if (!render_target || !brush)
@@ -2312,8 +2316,13 @@ struct Flyout::Impl
         render_target->BeginDraw();
         Draw();
         HRESULT hr = render_target->EndDraw();
-        if (hr == D2DERR_RECREATE_TARGET)
+        if (hr == D2DERR_RECREATE_TARGET) {
             DiscardDeviceResources();
+            // Made again and drawn at once, so the flyout is not left blank; once only, so a
+            // device that stays lost cannot keep it drawing
+            if (!again)
+                Render(true);
+        }
     }
 
     /// Draws into a new bitmap of w x h pixels at the preview's DPI (testing/screenshots); null
