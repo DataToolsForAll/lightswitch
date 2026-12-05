@@ -26,6 +26,9 @@ LICENSE.txt              the licence: GNU General Public License, version 3
 THIRD-PARTY-NOTICES.txt  the licences of the parts that come from other projects
 CREDITS.md               whose work Lightswitch builds on
 
+Portable copy: extract all the files to one folder first. Lightswitch.exe does not start from
+inside the zip, or copied out on its own.
+
 Removing it
 -----------
 
