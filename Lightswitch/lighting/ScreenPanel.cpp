@@ -759,7 +759,8 @@ struct CpuClockMeter
 
 /* The CPU's temperature, from the first source that has one: the sensor helper's reading of the
  * mainboard's sensor chip (this program's own source), MSI Afterburner, then LibreHardwareMonitor
- * or Open Hardware Monitor. The source taken is logged once, and again when it changes. */
+ * or Open Hardware Monitor. The source taken is logged once, and again when it changes. The other
+ * sources are callables, asked only when every source before them has no value. */
 struct CpuTemperatureSource
 {
     int last = -1; // 0 helper, 1 Afterburner, 2 monitoring program, 3 none
@@ -767,7 +768,8 @@ struct CpuTemperatureSource
     int helper_value = -1;
     uint64_t helper_tick = 0;
 
-    int Pick(int helper, int afterburner_value, int external_value, const wchar_t* external_name)
+    template <class Afterburner, class External, class ExternalName>
+    int Pick(int helper, Afterburner afterburner_reading, External external_reading, ExternalName external_name)
     {
         // One missed helper reading doesn't switch the source: its last good value stands for as
         // long as the helper's own block would (memsensors::stale_ms)
@@ -780,6 +782,8 @@ struct CpuTemperatureSource
         } else {
             helper_value = -1;
         }
+        int afterburner_value = helper > 0 ? -1 : afterburner_reading();
+        int external_value = helper > 0 || afterburner_value >= 0 ? -1 : external_reading();
         int which = helper > 0 ? 0 : afterburner_value >= 0 ? 1 : external_value >= 0 ? 2 : 3;
         int t = which == 0 ? helper : which == 1 ? afterburner_value : which == 2 ? external_value : -1;
         if (which != last) {
@@ -790,9 +794,10 @@ struct CpuTemperatureSource
                 hdrlog::Write("Screen: CPU temperature from the sensor helper (the mainboard's sensor chip; %d degrees)", t);
             else if (which == 1)
                 hdrlog::Write("Screen: CPU temperature from MSI Afterburner (%d degrees)", t);
-            else if (which == 2)
-                hdrlog::Write("Screen: CPU temperature from %ls (%d degrees)",
-                              external_name && external_name[0] ? external_name : L"a monitoring program", t);
+            else if (which == 2) {
+                const wchar_t* name = external_name();
+                hdrlog::Write("Screen: CPU temperature from %ls (%d degrees)", name && name[0] ? name : L"a monitoring program", t);
+            }
             else
                 hdrlog::Write("Screen: CPU temperature: no source has one");
         }
@@ -1336,26 +1341,31 @@ struct MemorySensorReader
 
     /* The CPU fan's speed: the helper's, when it is fresh and says something; else `fallback`
      * (the monitoring program's). A CPU fan header that reads 0 while the monitoring program has
-     * a speed gives way to it too: the cooler may be wired to another header. */
-    int CpuFanRpm(int fallback)
+     * a speed gives way to it too: the cooler may be wired to another header. `fallback` is a
+     * callable, asked only when the helper's speed is not above 0 (as are those below, only when
+     * the helper has no value). */
+    template <class Fallback> int CpuFanRpm(Fallback fallback)
     {
         int rpm = Fans().CpuRpm();
-        if (rpm < 0 || (rpm == 0 && fallback > 0))
-            return fallback;
+        if (rpm > 0)
+            return rpm;
+        int other = fallback();
+        if (rpm < 0 || other > 0)
+            return other;
         return rpm;
     }
 
     /// The CPU fan header's and the CPU's second header's (the pump's) control value in percent,
-    /// the helper's when known, else `fallback`
-    int CpuFanPercent(int fallback)
+    /// the helper's when known, else `fallback`'s
+    template <class Fallback> int CpuFanPercent(Fallback fallback)
     {
         int p = Fans().CpuPercent();
-        return p >= 0 ? p : fallback;
+        return p >= 0 ? p : fallback();
     }
-    int PumpPercent(int fallback)
+    template <class Fallback> int PumpPercent(Fallback fallback)
     {
         int p = Fans().PumpPercent();
-        return p >= 0 ? p : fallback;
+        return p >= 0 ? p : fallback();
     }
 
     /* The case fans: the mainboard's other fan headers, neither the CPU fan's nor the pump's (the
@@ -2421,8 +2431,9 @@ struct Panel::Impl
         }
         // The CPU's: the sensor helper's (this program's own source) when fresh, else Afterburner,
         // else a monitoring program
-        int cpu_temp = cpu_temp_source.Pick(hardware ? memory_sensors.CpuTemperature() : -1, afterburner.CpuTemperature(),
-                                            external.CpuTemperature(), external.Source());
+        int cpu_temp = cpu_temp_source.Pick(
+            hardware ? memory_sensors.CpuTemperature() : -1, [&] { return afterburner.CpuTemperature(); },
+            [&] { return external.CpuTemperature(); }, [&] { return external.Source(); });
         if (gpu.temperature < 0)
             gpu.temperature = external.GpuTemperature();
         // Fans: the card's from its driver, else from Afterburner or a monitoring program. The
@@ -2432,10 +2443,10 @@ struct Panel::Impl
             gpu.fan_rpm = afterburner.GpuFanRpm();
         if (gpu.fan_rpm < 0)
             gpu.fan_rpm = external.GpuFanRpm();
-        int cpu_fan = hardware ? memory_sensors.CpuFanRpm(external.CpuFanRpm()) : external.CpuFanRpm(); // the helper reads the chip
+        int cpu_fan = hardware ? memory_sensors.CpuFanRpm([&] { return external.CpuFanRpm(); }) : external.CpuFanRpm(); // the helper reads the chip
         // Fan speeds as a share of full speed, in percent (-1: not known); filled by the sensor code
-        int cpu_fan_pct = hardware ? memory_sensors.CpuFanPercent(external.CpuFanPercent()) : external.CpuFanPercent(),
-            cpu_pump_pct = hardware ? memory_sensors.PumpPercent(external.CpuPumpPercent()) : external.CpuPumpPercent(),
+        int cpu_fan_pct = hardware ? memory_sensors.CpuFanPercent([&] { return external.CpuFanPercent(); }) : external.CpuFanPercent(),
+            cpu_pump_pct = hardware ? memory_sensors.PumpPercent([&] { return external.CpuPumpPercent(); }) : external.CpuPumpPercent(),
             gpu_fan_pct = gpu.fan_percent >= 0 ? gpu.fan_percent
                 : afterburner.GpuFanPercent() >= 0 ? afterburner.GpuFanPercent() : external.GpuFanPercent();
         // The case fans (the mainboard's other headers), from the sensor helper only; -1: none
