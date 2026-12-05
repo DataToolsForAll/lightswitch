@@ -255,7 +255,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         p->Layout();
         return 0;
     case WM_SIZE:
-        if (p) {
+        if (p && wParam != SIZE_MINIMIZED) { // (minimised, the frame has no size to keep)
             D2D1_RECT_F before = p->Frame();
             p->Layout();
             D2D1_RECT_F after = p->Frame();
