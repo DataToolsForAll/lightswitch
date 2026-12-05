@@ -367,7 +367,8 @@ struct Service::Worker
     std::vector<PHYSICAL_MONITOR> physical_monitors;
 
     bool com_initialized = false;
-    bool wmi_connect_attempted = false;
+    /// The last connection to WMI that failed: tried again no sooner than 30 s after it
+    std::optional<clock::time_point> wmi_failed_at;
     ComPtr<IWbemServices> wmi;
     ComPtr<IWbemClassObject> wmi_set_brightness_params;
 
@@ -406,20 +407,41 @@ struct Service::Worker
     {
         if (wmi)
             return true;
-        if (wmi_connect_attempted || !com_initialized)
+        // A failed connection is tried again after a while (the WMI service may not have been
+        // ready yet, or was restarted), not at every detection: each attempt can take seconds
+        if (!com_initialized || (wmi_failed_at && clock::now() - *wmi_failed_at < std::chrono::seconds(30)))
             return false;
-        wmi_connect_attempted = true;
 
         ComPtr<IWbemLocator> locator;
-        if (FAILED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator,
-                                    reinterpret_cast<void**>(&locator))))
+        HRESULT hr = CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator,
+                                      reinterpret_cast<void**>(&locator));
+        if (SUCCEEDED(hr)) {
+            Bstr ns(L"ROOT\\WMI");
+            hr = locator->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &wmi);
+        }
+        if (FAILED(hr)) {
+            wmi.Reset();
+            if (!wmi_failed_at)
+                hdrlog::Write("Brightness: no connection to WMI (0x%08lX); tried again after 30 s",
+                              static_cast<unsigned long>(hr));
+            wmi_failed_at = clock::now();
             return false;
-        Bstr ns(L"ROOT\\WMI");
-        if (FAILED(locator->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &wmi)))
-            return false;
+        }
+        wmi_failed_at.reset();
         CoSetProxyBlanket(wmi.Get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
                           RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
         return true;
+    }
+
+    /// A call to WMI failed because the connection is gone (the service was restarted): it is
+    /// let go, so the next call connects again
+    void DropWMIIfLost(HRESULT hr)
+    {
+        if (hr == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE) || hr == RPC_E_DISCONNECTED || hr == WBEM_E_TRANSPORT_FAILURE) {
+            hdrlog::Write("Brightness: the connection to WMI was lost (0x%08lX); connecting again", static_cast<unsigned long>(hr));
+            wmi_set_brightness_params.Reset();
+            wmi.Reset();
+        }
     }
 
     // Query instance names and current brightness of all WMI-controllable displays
@@ -432,17 +454,22 @@ struct Service::Worker
         ComPtr<IEnumWbemClassObject> enumerator;
         Bstr wql(L"WQL");
         Bstr query(L"SELECT InstanceName, CurrentBrightness, Active FROM WmiMonitorBrightness");
-        if (FAILED(wmi->ExecQuery(wql, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr,
-                                  &enumerator)))
+        HRESULT hr = wmi->ExecQuery(wql, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &enumerator);
+        if (FAILED(hr)) {
+            DropWMIIfLost(hr);
             return result;
+        }
         CoSetProxyBlanket(enumerator.Get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
                           RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
 
         for (;;) {
             ComPtr<IWbemClassObject> obj;
             ULONG returned = 0;
-            if (enumerator->Next(5000, 1, &obj, &returned) != WBEM_S_NO_ERROR || returned == 0)
+            hr = enumerator->Next(5000, 1, &obj, &returned);
+            if (hr != WBEM_S_NO_ERROR || returned == 0) {
+                DropWMIIfLost(hr);
                 break;
+            }
 
             Variant name, value, active;
             if (FAILED(obj->Get(L"InstanceName", 0, &name.v, nullptr, nullptr)) || name.v.vt != VT_BSTR)
@@ -467,8 +494,10 @@ struct Service::Worker
         if (!wmi_set_brightness_params) {
             ComPtr<IWbemClassObject> cls;
             Bstr cls_name(L"WmiMonitorBrightnessMethods");
-            if (FAILED(wmi->GetObject(cls_name, 0, nullptr, &cls, nullptr)))
+            if (HRESULT hr = wmi->GetObject(cls_name, 0, nullptr, &cls, nullptr); FAILED(hr)) {
+                DropWMIIfLost(hr);
                 return false;
+            }
             ComPtr<IWbemClassObject> in_signature;
             if (FAILED(cls->GetMethod(L"WmiSetBrightness", 0, &in_signature, nullptr)) || !in_signature)
                 return false;
@@ -480,9 +509,11 @@ struct Service::Worker
         ComPtr<IEnumWbemClassObject> enumerator;
         Bstr wql(L"WQL");
         Bstr query(L"SELECT __PATH, InstanceName FROM WmiMonitorBrightnessMethods");
-        if (FAILED(wmi->ExecQuery(wql, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr,
-                                  &enumerator)))
+        HRESULT hr = wmi->ExecQuery(wql, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &enumerator);
+        if (FAILED(hr)) {
+            DropWMIIfLost(hr);
             return false;
+        }
         CoSetProxyBlanket(enumerator.Get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
                           RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
 
@@ -490,8 +521,11 @@ struct Service::Worker
         for (;;) {
             ComPtr<IWbemClassObject> obj;
             ULONG returned = 0;
-            if (enumerator->Next(5000, 1, &obj, &returned) != WBEM_S_NO_ERROR || returned == 0)
+            hr = enumerator->Next(5000, 1, &obj, &returned);
+            if (hr != WBEM_S_NO_ERROR || returned == 0) {
+                DropWMIIfLost(hr);
                 break;
+            }
             Variant name, path;
             if (FAILED(obj->Get(L"InstanceName", 0, &name.v, nullptr, nullptr)) || name.v.vt != VT_BSTR)
                 continue;
@@ -508,8 +542,10 @@ struct Service::Worker
             wmi_set_brightness_params->Put(L"Timeout", 0, &timeout.v, 0);
             wmi_set_brightness_params->Put(L"Brightness", 0, &brightness.v, 0);
             Bstr method(L"WmiSetBrightness");
-            success = SUCCEEDED(
-                wmi->ExecMethod(path.v.bstrVal, method, 0, nullptr, wmi_set_brightness_params.Get(), nullptr, nullptr));
+            hr = wmi->ExecMethod(path.v.bstrVal, method, 0, nullptr, wmi_set_brightness_params.Get(), nullptr, nullptr);
+            success = SUCCEEDED(hr);
+            if (!success)
+                DropWMIIfLost(hr);
             break;
         }
         return success;
