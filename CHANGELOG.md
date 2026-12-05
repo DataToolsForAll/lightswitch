@@ -4,12 +4,6 @@
 
 ### Fixed
 
-- **Restart OpenRGB ends only the OpenRGB service's own process.** When OpenRGB runs as a
-  service and still runs 3 seconds after it was asked to stop, the process that holds the
-  service is ended, with the processes it started (OpenRGB.exe, when the service runs it through
-  a wrapper program). In 0.9.1 every
-  OpenRGB.exe on the PC was ended by its file name, so an OpenRGB window you had open, or
-  another signed-in user's, closed without warning.
 - **Signing out or shutting down is not held up by a device that hangs.** With "Lights out when
   locked or asleep" off, Lightswitch hands the devices back as the session ends, and now ends
   itself after 4 seconds if that is not done, as Quit does after 6. In 0.9.1 a monitor or vendor
@@ -54,14 +48,6 @@
   and keypads, mice, mouse mats; every kind when a dock, a stand, a speaker, another
   accessory or a Razer LampArray device is driven, or when none of those kinds accepts it). Before, it went to every kind, so it
   reached Razer devices you had switched off too. Chroma SDK mode is unchanged.
-- **Switching Memory temperatures and CPU fan off is reported done only when its task is
-  gone.** The sensor helper now deletes its setting only once the Task Scheduler no longer
-  finds the task, and the tray says the change was made only when the helper ended with
-  success. In 0.9.1, when the task could not be removed, the setting was deleted anyway and the
-  tray said the helper and its task were removed, while the task went on starting the helper at
-  every sign-in. When switching it on registers the task but its setting cannot be stored, the
-  task is removed again (or the tray says it is still registered); before, the tray said the
-  setting stayed off while the helper ran.
 - **The uninstaller removes only the installation it belongs to.** A copy of `Uninstall.exe`
   run from another folder (a backup of the program folder, say) now says so and stops before it
   closes, runs or deletes anything (with exit code 2 when it is run as
@@ -69,15 +55,6 @@
   files in that folder and removed the real installation's entry in Settings > Apps, its sensor
   helper task and its settings in HKLM, so the real installation could then be neither
   upgraded nor uninstalled from Settings > Apps.
-- **The uninstaller removes the sensor helper's task also when the helper's file is gone, and
-  checks that it is gone.** In 0.9.1, when `lsw-sensors.exe` was missing (taken by antivirus,
-  say), the task was left registered, starting a missing file as SYSTEM at every sign-in; after
-  a reinstall into the same folder it started the new helper without Memory temperatures and
-  CPU fan being switched on, and a later upgrade could stop on the helper's file in use. Now
-  Windows' own `schtasks` looks for the task and removes it in every case. When it cannot,
-  the uninstaller says so, removes nothing else and stays in Settings > Apps so that it can be
-  run again; a silent uninstall run as `Uninstall.exe /S _?=<install folder>` ends with exit
-  code 7.
 - **Cancel at the installer's or uninstaller's "Lightswitch is running" message ends it with
   exit code 1** (cancelled). In 0.9.1 it ended with 2, the code for a refused folder.
 - **The sensor helper no longer resets a port the Universal Screen has left for another
@@ -94,6 +71,31 @@
   Lightswitch. Before, `-Clean -BuildDir .` run
   from the repository deleted the whole checkout, and every build deleted a `stage` folder in
   whatever folder it was given.
+
+### Security
+
+- **Restart OpenRGB ends only the OpenRGB service's own process.** When OpenRGB runs as a
+  service and still runs 3 seconds after it was asked to stop, the process that holds the
+  service is ended, with the processes it started (OpenRGB.exe, when the service runs it through
+  a wrapper program). In 0.9.1 every OpenRGB.exe on the PC was ended by its file name, so an
+  OpenRGB window you had open, or another signed-in user's, closed without warning.
+- **Switching Memory temperatures and CPU fan off is reported done only when its task is
+  gone.** The sensor helper now deletes its setting only once the Task Scheduler no longer
+  finds the task, and the tray says the change was made only when the helper ended with
+  success. In 0.9.1, when the task could not be removed, the setting was deleted anyway and the
+  tray said the helper and its task were removed, while the task went on starting the helper at
+  every sign-in. When switching it on registers the task but its setting cannot be stored, the
+  task is removed again (or the tray says it is still registered); before, the tray said the
+  setting stayed off while the helper ran.
+- **The uninstaller removes the sensor helper's task also when the helper's file is gone, and
+  checks that it is gone.** In 0.9.1, when `lsw-sensors.exe` was missing (taken by antivirus,
+  say), the task was left registered, starting a missing file as SYSTEM at every sign-in; after
+  a reinstall into the same folder it started the new helper without Memory temperatures and
+  CPU fan being switched on, and a later upgrade could stop on the helper's file in use. Now
+  Windows' own `schtasks` looks for the task and removes it in every case. When it cannot,
+  the uninstaller says so, removes nothing else and stays in Settings > Apps so that it can be
+  run again; a silent uninstall run as `Uninstall.exe /S _?=<install folder>` ends with exit
+  code 7.
 
 ## 0.9.1 (beta) - 2026-12-05
 
