@@ -17,15 +17,14 @@ The Lighting page and Lighting setup show the developer's own PC.
 
 ## What it does
 
-- **HDR switch.** One click, or middle-click the tray icon. **HDR for programs** turns HDR on
-  while a program you list runs.
+- **HDR switch** in the flyout, or middle-click the tray icon. **HDR for programs** turns HDR
+  on while a program you list runs.
 - **Brightness for every display.** Laptop screens, and monitors with DDC/CI. One slider each,
   or one for all.
 - **Night light switch** for the Night light built into Windows.
 - **RGB lighting in one place.** Every device, grouped by type, with its own switch and colour.
   Six effects, among them **Heat**, which follows the graphics card's temperature.
-- **Scenes.** Save a lighting set-up and bring it back from the menu, with a hotkey or at a set
-  time.
+- **Scenes.** Save a lighting set-up and bring it back from the menu or at a set time.
 - **Lights out.** The lights go dark when the PC is locked or asleep or the displays go off, and
   come back when you return. Signing out and shutting down leave them dark too.
 - **Hotkeys** for lighting, HDR and scenes, in every program.
@@ -47,16 +46,15 @@ or newer) or Windows 11.
   once. It upgrades an earlier version in place.
 - **`Lightswitch-<version>-portable.zip`** installs nothing: extract all its files to a folder
   and run `Lightswitch.exe`. It lacks only the sensor helper, which reads the memory and
-  mainboard sensors for the stats page.
+  mainboard sensors for the stats page and resets the Universal Screen's USB port when the
+  screen drops off.
 
 **Windows will warn you.** The files are not code-signed yet, so SmartScreen shows "Windows
 protected your PC". Click **More info**, then **Run anyway**. It means Windows does not know the
 publisher, not that anything bad was found.
 
 To check a file, compare `Get-FileHash .\Lightswitch-<version>-Setup.exe` (in PowerShell) with
-`SHA256SUMS.txt` on the release page. Every release is built from this source by the
-repository's [GitHub Actions workflow](.github/workflows/build.yml), with public logs, or
-[build it yourself](docs/BUILDING.md).
+`SHA256SUMS.txt` on the release page, or [build it yourself](docs/BUILDING.md).
 
 Lightswitch does not check for updates. To hear of one, choose **Watch** > **Custom** >
 **Releases** at the top of this page. [How to update](docs/GUIDE.md#install-and-update).
@@ -73,7 +71,8 @@ The [guide](docs/GUIDE.md) explains every page and setting.
 
 ## What it works with
 
-Displays through Windows. Lighting through Windows Dynamic Lighting, through
+HDR works with any display that can do HDR; brightness with laptop screens and monitors with
+DDC/CI turned on. Lighting works through Windows Dynamic Lighting, through
 [OpenRGB](https://openrgb.org), and through Lightswitch's own drivers for some Razer, Lian Li and
 Alienware devices. That covers most brands: check yours in [docs/DEVICES.md](docs/DEVICES.md).
 
@@ -110,7 +109,8 @@ Lightswitch itself never runs with administrator rights. These ask for them:
 - **Memory temperatures and CPU fan**, an optional sensor helper (installed copy only), when you
   switch it on or off;
 - **Reconnect** for the Universal Screen, **Restart OpenRGB** for an OpenRGB service, and
-  **Close them** for a lighting program's services, each time.
+  **Close them** for a lighting program's services, each time;
+- **Install OpenRGB**, through winget, which asks for its own rights.
 
 Details: [docs/HOW-IT-USES-RIGHTS.md](docs/HOW-IT-USES-RIGHTS.md). Security problems:
 [SECURITY.md](SECURITY.md).
