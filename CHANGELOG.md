@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Lights out after the monitors are switched off** now comes about 3 seconds after Windows
+  reports the change, every time. It took 4 to 8 seconds, as each of the several detections
+  that follow a switch-off put the confirming look off by another 5 seconds. The rule is
+  unchanged: two looks in a row, at least 3 seconds apart, that find no display on.
+
 ## 0.9.0 (beta) - 2026-12-05
 
 The first public release of Lightswitch: a small Windows tray program for HDR, display

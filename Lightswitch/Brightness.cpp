@@ -342,7 +342,10 @@ struct Service::Worker
     /// Windows took an SDR content brightness write (see SdrNotice.hpp)
     bool sdr_written = false;
 
-    // Whether any display counts as on (see Judge)
+    // Whether any display counts as on (see Judge). A first "none on" is confirmed by a second
+    // one at least confirm_after later: a monitor busy with an HDR or mode switch is silent for
+    // a moment, and several detections follow such a switch.
+    static constexpr auto confirm_after = std::chrono::seconds(3);
     int dark_rounds = 0;
     clock::time_point dark_since;
     bool none_on = false;
@@ -1372,7 +1375,6 @@ struct Service::Worker
      * apart, so one hiccup does nothing; one display counting as on ends it at once. */
     void Judge(bool complete)
     {
-        static constexpr auto confirm_after = std::chrono::seconds(3);
         std::wstring on_because;
         std::vector<std::wstring> off_because;
         bool dark = complete;
@@ -1642,8 +1644,12 @@ void Service::ThreadFunc()
     /* "Lights out" for monitors switched off with their own buttons: while it is watched, one
      * look every few seconds (Probe: Windows' list, and one read from each monitor known to
      * answer), more often while the lights are out for it, so they come back quickly. Two
-     * silent looks at least 3 s apart put them out: with a look every 5 s a monitor switched
-     * off alone is judged within about 10 s, one switched on again within about 2 s. */
+     * silent looks at least 3 s apart put them out. While a first silent look waits to be
+     * confirmed, the next look is due 3 s after it (or sooner, at the usual pace), and a
+     * detection in between does not put it off: a switch-off brings several detections in a
+     * burst, and each used to push the look 5 s further, so the lights went out 4 to 8 s after
+     * the monitors. Now they go out about 3 s after Windows reports the change; a monitor
+     * switched on again is judged within about 2 s. */
     static constexpr auto look_interval = std::chrono::seconds(5);
     static constexpr auto quick_look_interval = std::chrono::seconds(2);
     std::optional<clock::time_point> look_at;
@@ -1811,8 +1817,14 @@ void Service::ThreadFunc()
         }
         if (seen_watch == Watch::Off)
             look_at.reset();
-        else if (judged || !look_at)
-            look_at = clock::now() + (seen_watch == Watch::Quick ? quick_look_interval : look_interval);
+        else if (judged || !look_at) {
+            auto now = clock::now();
+            look_at = now + (seen_watch == Watch::Quick ? quick_look_interval : look_interval);
+            // (a first "none on" is confirmed by the look due confirm_after after it, whatever
+            // was detected in between)
+            if (worker->dark_rounds > 0 && !worker->none_on)
+                look_at = std::min(*look_at, std::max(now, worker->dark_since + Worker::confirm_after));
+        }
         bool presence_changed = false;
         if (judged && seen_watch != Watch::Off) {
             std::lock_guard relock(mutex);

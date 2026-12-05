@@ -241,7 +241,8 @@ better.
   is switched on goes dark, as with the master switch, and comes back when you unlock, the
   displays come on or the PC wakes. The master switch and the stored settings are not
   changed. "Lights out when locked or asleep" in the Settings menu switches this off.
-- The same happens when no display is on any more, seen on two looks a few seconds apart. A
+- The same happens when no display is on any more, seen on two looks 3 seconds apart (so about
+  3 seconds after Windows reports the change). A
   display counts as off when it is virtual (the display a game streaming or remote desktop
   program adds, also where it reports HDMI; a tablet used as a screen through such a program
   counts too), when Windows still lists it with no monitor behind it (a monitor switched off
