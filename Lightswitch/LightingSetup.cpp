@@ -447,10 +447,19 @@ void Show(HWND owner, lighting::Engine& engine)
     if (!IsWindowVisible(owner)) {
         POINT pt;
         GetCursorPos(&pt);
+        HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
         MONITORINFO mi = { sizeof(mi) };
-        if (GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mi)) {
-            x = (mi.rcWork.left + mi.rcWork.right - w) / 2;
-            y = (mi.rcWork.top + mi.rcWork.bottom - h) / 2;
+        if (GetMonitorInfoW(mon, &mi)) {
+            // Sized for that monitor's scale, which the window takes there, not the owner's
+            UINT mdpi = 96, dummy;
+            if (SUCCEEDED(GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mdpi, &dummy))) {
+                w = MulDiv(440, mdpi, 96);
+                h = MulDiv(400, mdpi, 96);
+            }
+            // No larger than the work area, and its title bar on it
+            w = std::min(w, int(mi.rcWork.right - mi.rcWork.left)), h = std::min(h, int(mi.rcWork.bottom - mi.rcWork.top));
+            x = std::max(int(mi.rcWork.left + mi.rcWork.right - w) / 2, int(mi.rcWork.left));
+            y = std::max(int(mi.rcWork.top + mi.rcWork.bottom - h) / 2, int(mi.rcWork.top));
         }
     }
     HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Stats page", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, x, y, w, h,
