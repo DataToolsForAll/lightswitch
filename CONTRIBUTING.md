@@ -9,7 +9,8 @@ Use the **Device report** form under [Issues](../../issues/new/choose). It asks 
 
 1. **The self-test report.** Right-click the tray icon and choose **Help and
    troubleshooting** > **Run the self-test**. After about half a minute, `selftest.txt` opens;
-   it is in `%LOCALAPPDATA%\Lightswitch`, beside the log. Or run
+   it is in `%LOCALAPPDATA%\Lightswitch`, beside the log (or in `%TEMP%\Lightswitch` when that
+   folder can't be written). Or run
    `"C:\Program Files\Lightswitch\Lightswitch.exe" --selftest "%USERPROFILE%\Desktop"` in a
    Command Prompt (for the portable copy, run `Lightswitch.exe --selftest "%USERPROFILE%\Desktop"`
    in its folder), and `selftest.txt` appears on your desktop. The self-test only reads: it

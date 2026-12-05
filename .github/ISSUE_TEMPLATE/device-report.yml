@@ -8,7 +8,7 @@ body:
       value: |
         Thank you. A self-test report is the most useful thing you can send. The self-test only reads: it sends nothing to any device and changes no setting.
 
-        The easy way: right-click the Lightswitch icon, then Help and troubleshooting › Run the self-test. After about half a minute the report opens; it is `selftest.txt` in `%LOCALAPPDATA%\Lightswitch`. Read it before you attach it.
+        The easy way: right-click the Lightswitch icon, then Help and troubleshooting › Run the self-test. After about half a minute the report opens; it is `selftest.txt` in `%LOCALAPPDATA%\Lightswitch` (or in `%TEMP%\Lightswitch` when that folder can't be written). Read it before you attach it.
 
         Or, in a Command Prompt, run (installed copy):
 

@@ -300,7 +300,7 @@ programs can write, such as Downloads.
 | A close request (`WM_CLOSE`) to the windows of a program **Close them** closes, then `TerminateProcess` | You press **Close them** and confirm | As you, only to processes in your session whose file is one in the list above, in the program's own install folder, after checking again that the process id still belongs to that file; ended only if it has not closed within 5 seconds, and left as it is when Lightswitch quits meanwhile |
 | `pnputil.exe /restart-device` | You press **Reconnect** for the Lian Li Universal Screen | By its full path in the Windows System32 folder, after a UAC prompt, for one device: the USB hub inside the screen, taken from Windows' device list (a hub of the screen's own kind that its ring or LCD is or was on, with no other device on it now). Its device id is checked to hold only the characters such an id has before it goes on the command line |
 | `lsw-sensors.exe install` or `uninstall` | You tick or untick **Memory temperatures and CPU fan** | By the final path the permission check judged (in the install folder, links resolved), through a UAC prompt |
-| `Lightswitch.exe --selftest` (a second copy of itself) | You choose **Run the self-test** (menu, or Lighting setup) | As you. Its only window is its flyout, shown for about a second to see where it opens. It only reads, writes `selftest.txt` and `selftest-*.png` beside the log, and ends; the report then opens in the program Windows uses for text files |
+| `Lightswitch.exe --selftest` (a second copy of itself) | You choose **Run the self-test** (menu, or Lighting setup) | As you. Its only window is its flyout, shown for about a second to see where it opens. It only reads, writes `selftest.txt` and `selftest-*.png` beside the log (or, when that folder can't be written, in `%TEMP%\Lightswitch`), and ends; the report then opens from where it was written, in the program Windows uses for text files |
 | `Lightswitch.exe --import-settings <process id> "<file>"` (a new copy of itself) | You choose **Import settings…**, the file has passed the check and you confirm | As you. The running copy quits; the new one waits for it to end (15 seconds at most), checks the file again, writes the settings and then starts as usual. The log shows the command line without the file's path |
 | Windows Settings pages (Display, Dynamic Lighting) | You click the button for them | As you |
 
@@ -341,6 +341,7 @@ None of this needs administrator rights.
 | `%LOCALAPPDATA%\Lightswitch\Lightswitch.log` | The diagnostics log. It starts over when it passes about 2 MB. Every line passes through the same filter as the self-test report, so it holds no account SID, MAC address, serial number, user, computer or profile folder name |
 | `%LOCALAPPDATA%\Lightswitch\lcd-session.txt` | A small note about the Universal Screen's LCD connection |
 | `%LOCALAPPDATA%\Lightswitch\selftest.txt` and `selftest-*.png` | Only when you run the self-test, from the menu or with `--selftest` (or into the folder you name) |
+| `%TEMP%\Lightswitch\selftest.txt` and `selftest-*.png` | Only when you run the self-test and neither the log's folder nor the folder you name can be written |
 | A file or folder you name | Only for `--render-stats` and `--render-flyout` |
 | The settings file, where you choose to save it | Only when you choose **Export settings…** |
 
