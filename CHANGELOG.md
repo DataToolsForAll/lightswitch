@@ -38,7 +38,8 @@ If you run 0.9.1 or 0.9.0, update: see Security below.
   writes to a new file in the folder you chose and puts it in the place of the old one only
   once all of it is written; when the write fails (a full drive, a removed USB stick), the new
   file is deleted. Before, the old file was emptied first, so a failed export over an earlier
-  backup lost that backup.
+  backup lost that backup. (Only in a folder where no new file can be made, such as one with a
+  very long path, is the file still written in place.)
 - **Import settings keeps the settings it replaces.** Before it replaces them, it writes them to
   `%LOCALAPPDATA%\Lightswitch\Settings before import.txt`, which Import settings… can read
   back; a message says so when that file cannot be written. When the imported settings cannot
