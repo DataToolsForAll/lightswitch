@@ -661,7 +661,9 @@ float LightingPanel::Layout(float new_width)
     if (status.devices.empty())
         AddNotice(y, L"No lighting devices found yet. They appear here as they are found.", false, Action::Rescan, L"Rescan");
     if (status.openrgb_hint)
-        AddNotice(y, L"Lighting here (" + status.openrgb_hint_text + L") may be reachable through OpenRGB, which isn't installed.",
+        AddNotice(y,
+                  L"OpenRGB isn't installed. If the hardware found here (" + status.openrgb_hint_text
+                      + L") has RGB lighting, OpenRGB may reach it.",
                   false, Action::InstallOpenRGB, L"Install OpenRGB");
     else if (status.openrgb_restarting)
         AddNotice(y, status.openrgb_status, false); // (how far the restart is)
