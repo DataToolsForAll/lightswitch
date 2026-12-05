@@ -15,6 +15,7 @@
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <tlhelp32.h>
+#include <wtsapi32.h>
 
 namespace hdr_programs {
 
@@ -61,6 +62,26 @@ void ForEachProcess(F each)
         if (!each(entry.th32ProcessID, entry.szExeFile))
             break;
     CloseHandle(snapshot);
+}
+
+/// Calls `each` with the file name of every running process in this program's own Windows
+/// session, until it returns false: another signed-in user's programs do not count. Windows says
+/// each process's session without opening it, so one run as administrator or by the system in
+/// this session counts too. When it does not say, every process counts.
+template <typename F>
+void ForEachOwnProcess(F each)
+{
+    DWORD own = 0;
+    WTS_PROCESS_INFOW* list = nullptr;
+    DWORD count = 0;
+    if (ProcessIdToSessionId(GetCurrentProcessId(), &own) && WTSEnumerateProcessesW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &list, &count)) {
+        for (DWORD i = 0; i < count; i++)
+            if (list[i].SessionId == own && list[i].pProcessName && !each(list[i].pProcessName))
+                break;
+        WTSFreeMemory(list);
+        return;
+    }
+    ForEachProcess([&each](DWORD, const wchar_t* file) { return each(file); });
 }
 
 } // namespace
@@ -154,7 +175,7 @@ std::optional<bool> Watcher::OnTimer(hdrctl::State hdr, bool switching)
         return std::nullopt;
     std::wstring seen;
     if (!names.empty())
-        ForEachProcess([&](DWORD, const wchar_t* file) {
+        ForEachOwnProcess([&](const wchar_t* file) {
             if (!Listed(names, file))
                 return true;
             seen = file;

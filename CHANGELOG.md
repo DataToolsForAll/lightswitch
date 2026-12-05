@@ -14,6 +14,10 @@
   itself after 4 seconds if that is not done, as Quit does after 6. In 0.9.1 a monitor or vendor
   SDK that hung just then kept it waiting, and Windows said that Lightswitch was preventing the
   sign-out or shut-down.
+- **HDR for programs counts only programs in your own Windows session.** On a PC where two
+  accounts are signed in at once, a listed program that another user left running switched HDR
+  on for you when you signed in or started Lightswitch, and off again when it ended. A listed
+  program you run as administrator still counts.
 
 ## 0.9.1 (beta) - 2026-12-05
 

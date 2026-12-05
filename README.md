@@ -278,8 +278,8 @@ In the order of the settings menu. **Lighting setup…** is described under
 [The stats page](#the-stats-page).
 
 - **HDR for programs…** is a list of programs, by file name. Add one from its open window
-  (**Add a running program…**) or by its file (**Add a file…**). While one of them runs, HDR
-  is switched on. When the last of them has ended, HDR goes back off, unless you switched HDR
+  (**Add a running program…**) or by its file (**Add a file…**). While one of them runs in
+  your Windows session, HDR is switched on. When the last of them has ended, HDR goes back off, unless you switched HDR
   yourself in between or it was on already. With an empty list, nothing is looked at.
 - **Scenes by time…** sets times of day at which a scene comes on, for example 07:00 Day and
   22:30 Night. Each comes on once when its time is reached, also when the PC was asleep or off
