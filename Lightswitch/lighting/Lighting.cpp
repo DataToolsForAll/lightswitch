@@ -937,8 +937,8 @@ struct Engine::Impl
     bool razer_reassert = false;      // mutex; somebody is back (SomebodyBack)
     // The OpenRGB copy Lightswitch started itself (stopped again on quit)
     HANDLE orgb_child = nullptr;
-    bool orgb_child_local = false; // child_mutex; started with "--server-host 127.0.0.1"
-    bool orgb_plain = false;       // child_mutex; this OpenRGB ended at once with that option
+    bool orgb_child_checked = false; // child_mutex; whether that copy ended at once was looked at
+    bool orgb_too_old = false;       // child_mutex; it did: this OpenRGB is not started again (see OpenRGBTooOld)
     std::mutex child_mutex;
     /* A restart of OpenRGB's service runs on a thread of its own: it waits for Windows' consent
      * prompt, which the window that asked must not wait for. One at a time (restart_mutex). */
@@ -2077,8 +2077,7 @@ struct Engine::Impl
                 orgb_whole.clear();
                 orgb_usb_ids.clear();
             }
-            if (OurOpenRGBRefusedHost())
-                LaunchOpenRGB();
+            CheckOurOpenRGBEndedAtOnce();
             if (now >= next_connect) {
                 // (with OpenRGB nowhere, not installed, a service or running, once a minute is enough;
                 // Rescan and switching Lighting on still try at once)
@@ -2380,7 +2379,9 @@ struct Engine::Impl
 
     /* OpenRGB's server, headless ("--server" without "--gui": no window, no tray icon), as the
      * signed-in user, listening on this PC only. Lightswitch keeps a handle on the copy it
-     * started and stops it on quit; a copy the user started is never touched. */
+     * started and stops it on quit; a copy the user started is never touched. Never started
+     * without "--server-host 127.0.0.1": OpenRGB's server then listens on every network, and
+     * anyone who can reach its port could drive the lighting. */
     bool LaunchOpenRGB()
     {
         auto exe = FindOpenRGB();
@@ -2391,8 +2392,11 @@ struct Engine::Impl
         std::lock_guard lock(child_mutex);
         if (orgb_child && WaitForSingleObject(orgb_child, 0) == WAIT_TIMEOUT)
             return true; // (the copy Lightswitch started is running already)
-        bool plain = orgb_plain;
-        std::wstring cmd = L"\"" + exe + (plain ? L"\" --server" : L"\" --server --server-host 127.0.0.1");
+        if (orgb_too_old) {
+            hdrlog::Write("OpenRGB: not started: this OpenRGB is too old to listen on this PC only (update it, or start its server yourself)");
+            return false;
+        }
+        std::wstring cmd = L"\"" + exe + L"\" --server --server-host 127.0.0.1";
         STARTUPINFOW si = { sizeof(si) };
         PROCESS_INFORMATION pi = {};
         if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) {
@@ -2403,30 +2407,39 @@ struct Engine::Impl
         if (orgb_child)
             CloseHandle(orgb_child);
         orgb_child = pi.hProcess;
-        orgb_child_local = !plain;
+        orgb_child_checked = false;
         hdrlog::Write("OpenRGB: started its server in the background");
         return true;
     }
 
-    /* An OpenRGB that doesn't know "--server-host" shows its help and ends: when the copy
-     * started with it ended within 1.5 s, it is started without it from then on, listening on
-     * all networks as OpenRGB does by itself (OpenRGB thread; once per run). */
-    bool OurOpenRGBRefusedHost()
+    /* An OpenRGB that doesn't know "--server-host" shows its help and ends. When the copy
+     * Lightswitch started ended within 1.5 s, it is not started again in this run: without that
+     * option its server would listen on all networks. A server the user starts is still used,
+     * and the Lighting page says to update OpenRGB (OpenRGB thread). */
+    void CheckOurOpenRGBEndedAtOnce()
     {
         std::lock_guard lock(child_mutex);
-        if (!orgb_child || !orgb_child_local || WaitForSingleObject(orgb_child, 0) != WAIT_OBJECT_0)
-            return false;
-        orgb_child_local = false;
+        if (!orgb_child || orgb_child_checked || WaitForSingleObject(orgb_child, 0) != WAIT_OBJECT_0)
+            return;
+        orgb_child_checked = true;
         FILETIME created, exited, kernel, user;
         if (!GetProcessTimes(orgb_child, &created, &exited, &kernel, &user))
-            return false;
+            return;
         ULARGE_INTEGER c = { { created.dwLowDateTime, created.dwHighDateTime } };
         ULARGE_INTEGER e = { { exited.dwLowDateTime, exited.dwHighDateTime } };
         if (e.QuadPart - c.QuadPart > 15000000) // (100 ns units)
-            return false;
-        orgb_plain = true;
-        hdrlog::Write("OpenRGB: its server ended at once with \"--server-host 127.0.0.1\"; starting it with \"--server\" only");
-        return true;
+            return;
+        orgb_too_old = true;
+        hdrlog::Write("OpenRGB: its server ended at once with \"--server-host 127.0.0.1\" (an OpenRGB too old for it); not "
+                      "starting it again, as without that option it would listen on all networks. Update OpenRGB, or start "
+                      "its server yourself: Lightswitch connects to it");
+    }
+
+    /// This OpenRGB ended at once when started for this PC only (see CheckOurOpenRGBEndedAtOnce)
+    bool OpenRGBTooOld()
+    {
+        std::lock_guard lock(child_mutex);
+        return orgb_too_old;
     }
 
     void StopOurOpenRGB()
@@ -3224,6 +3237,7 @@ struct Engine::Impl
         st.openrgb_unresponsive = orgb_unresponsive;
         st.openrgb_ours = OurOpenRGBRunning();
         st.openrgb_autostarting = !auto_started || st.openrgb_ours;
+        st.openrgb_too_old = OpenRGBTooOld();
         /* A restart, step by step, so the user isn't left guessing: OpenRGB has to be seen to go
          * down first (right after the request it still answers), then to come back, and then its
          * device list has to stop moving: OpenRGB finds its devices one after the other, and for
@@ -3294,7 +3308,9 @@ struct Engine::Impl
         else if (st.openrgb_connected)
             st.openrgb_status = devices;
         else
-            st.openrgb_status = st.openrgb_installed ? L"OpenRGB isn't running" : L"OpenRGB isn't installed";
+            st.openrgb_status = !st.openrgb_installed ? L"OpenRGB isn't installed"
+                : st.openrgb_too_old                  ? L"OpenRGB isn't running: this OpenRGB is too old to be started for this PC only; update it"
+                                                      : L"OpenRGB isn't running";
         st.razer_active = razer->IsActive();
         st.razer_status = drive_outputs ? Widen(razer->Status()) : L"(not started in diagnostics mode)";
         st.outputs_enabled = drive_outputs && master;

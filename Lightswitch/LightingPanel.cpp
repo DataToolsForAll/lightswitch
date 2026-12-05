@@ -672,6 +672,11 @@ float LightingPanel::Layout(float new_width)
         AddNotice(y, status.openrgb_status, false); // (how far the restart is)
     else if (status.openrgb_unresponsive)
         AddNotice(y, L"OpenRGB stopped responding. Restart it with the button below.", true);
+    else if (status.openrgb_installed && !status.openrgb_connected && !status.openrgb_service && status.openrgb_too_old)
+        AddNotice(y,
+                  L"This OpenRGB is too old to be started for this PC only, so Lightswitch doesn't start it (it would "
+                  L"listen on all networks). Update OpenRGB, or start its server yourself.",
+                  true);
     else if (status.openrgb_installed && !status.openrgb_connected && !status.openrgb_service)
     {
         // (Lightswitch starts it once; a copy that ended since is started with the button)

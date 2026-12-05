@@ -9,6 +9,14 @@
   that follow a switch-off put the confirming look off by another 5 seconds. The rule is
   unchanged: two looks in a row, at least 3 seconds apart, that find no display on.
 
+### Security
+
+- **OpenRGB is never started listening on all networks.** An OpenRGB too old for
+  `--server-host 127.0.0.1` used to be started again with `--server` alone, and its server then
+  listened on every network, where anyone who could reach its port could drive the lighting.
+  Such an OpenRGB is now not started again in that run; the log and the Lighting page say to
+  update it or start its server yourself (a server you start is still used).
+
 ## 0.9.0 (beta) - 2026-12-05
 
 The first public release of Lightswitch: a small Windows tray program for HDR, display

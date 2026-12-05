@@ -130,8 +130,9 @@ were checked against OpenRGB 0.9 to 1.1.
   stops that copy when it quits. It does so once a run: if that copy ends, the Lighting page
   offers **Start OpenRGB**. OpenRGB installed anywhere else is never started.
   That copy gets `--server-host 127.0.0.1` too, so it listens on this PC only. An OpenRGB too
-  old for that option ends at once; it is then started with `--server` alone, and the log
-  says so.
+  old for that option ends at once; it is then not started again in that run, as without the
+  option its server would listen on all networks. The log and the Lighting page say so: update
+  OpenRGB, or start its server yourself, and Lightswitch connects to it.
 - If hardware is found that only OpenRGB can reach and OpenRGB is not installed, the Lighting
   page offers **Install OpenRGB**. It asks first, then runs `winget install OpenRGB.OpenRGB`;
   without winget it opens openrgb.org.
