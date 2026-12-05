@@ -212,11 +212,18 @@ KeyLookup FindAw2725qfKey()
         hdrlog::Write("Alienware: an AW2725QF key file in Alienware Command Center's installation wasn't used (%s)",
                       r == Read::WrongSize ? "unexpected size" : r == Read::Refused ? "a link, or outside Program Files" : "unreadable");
     }
-    // 2. A copy the user put in the settings folder (this program runs as the user, who could
-    //    send those bytes to the monitor anyway)
+    // 2. A copy the user put in the settings folder
+    ReadUserKey(result, true);
+    return result;
+}
+
+/* A copy the user put in the settings folder (this program runs as the user, who could send
+ * those bytes to the monitor anyway). `log_problems`: also log why one there isn't used. */
+void ReadUserKey(KeyLookup& result, bool log_problems)
+{
     std::wstring user = UserKeyPath();
     if (user.empty())
-        return result;
+        return;
     unsigned long long size = 0;
     Read r = ReadKey(user, {}, result.key, size);
     if (r == Read::Ok) {
@@ -224,12 +231,13 @@ KeyLookup FindAw2725qfKey()
         hdrlog::Write("Alienware: AW2725QF key read from the settings folder");
     } else if (r == Read::WrongSize) {
         result.problem = L"The key file has " + std::to_wstring(size) + L" bytes, expected " + std::to_wstring(aw2725qf_key_length);
-        hdrlog::Write("Alienware: the AW2725QF key file in the settings folder has an unexpected size; not used");
+        if (log_problems)
+            hdrlog::Write("Alienware: the AW2725QF key file in the settings folder has an unexpected size; not used");
     } else if (r == Read::Refused) {
         result.problem = L"The key file is a link; copy the file itself there";
-        hdrlog::Write("Alienware: the AW2725QF key file in the settings folder is a link; not used");
+        if (log_problems)
+            hdrlog::Write("Alienware: the AW2725QF key file in the settings folder is a link; not used");
     }
-    return result;
 }
 
 } // namespace alienware

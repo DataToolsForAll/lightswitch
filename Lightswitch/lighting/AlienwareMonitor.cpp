@@ -478,6 +478,7 @@ struct Monitors::Impl
     void Scan()
     {
         // The AW2725QF's key: looked for when one is plugged in, again at most every 5 minutes
+        // (the user's own copy at every scan)
         bool have_key = aw2725qf_key.size() == aw2725qf_key_length;
         GUID hid_guid;
         HidD_GetHidGuid(&hid_guid);
@@ -524,6 +525,14 @@ struct Monitors::Impl
                     auto lookup = FindAw2725qfKey();
                     aw2725qf_key = std::move(lookup.key);
                     aw2725qf_key_problem = lookup.problem;
+                    have_key = aw2725qf_key.size() == aw2725qf_key_length;
+                } else if (!have_key) {
+                    // The user's own copy at every scan: one put there just now is used at the Rescan
+                    KeyLookup lookup;
+                    ReadUserKey(lookup, false);
+                    aw2725qf_key = std::move(lookup.key);
+                    if (!lookup.problem.empty())
+                        aw2725qf_key_problem = lookup.problem;
                     have_key = aw2725qf_key.size() == aw2725qf_key_length;
                 }
                 if (!have_key) {

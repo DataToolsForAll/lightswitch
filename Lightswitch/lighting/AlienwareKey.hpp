@@ -29,6 +29,10 @@ struct KeyLookup
 
 KeyLookup FindAw2725qfKey();
 
+/// Only the user's copy (one file, cheap enough for every scan): into `result` when it is
+/// there; `log_problems` also logs why one there isn't used
+void ReadUserKey(KeyLookup& result, bool log_problems);
+
 /// Where the user may put the key file (for the explanation on the Lighting page)
 std::wstring UserKeyPath();
 
