@@ -86,6 +86,8 @@ struct MonitorWmi
     IWbemServices* wmi = nullptr;
     const wchar_t* which = nullptr;
     uint64_t next_connect = 0;
+    int current = 0;  ///< the namespace connected to (0 LibreHardwareMonitor, 1 Open Hardware Monitor)
+    int last = -1;    ///< the one that last answered with no sensors or failed: tried after the other
 
     ~MonitorWmi()
     {
@@ -111,7 +113,10 @@ struct MonitorWmi
         if (FAILED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator,
                                     reinterpret_cast<void**>(&locator))))
             return false;
-        for (const wchar_t* ns : { L"ROOT\\LibreHardwareMonitor", L"ROOT\\OpenHardwareMonitor" }) {
+        const wchar_t* spaces[] = { L"ROOT\\LibreHardwareMonitor", L"ROOT\\OpenHardwareMonitor" };
+        for (int i = 0; i < 2; i++) {
+            int k = last == 0 ? 1 - i : i;
+            const wchar_t* ns = spaces[k];
             BSTR b = SysAllocString(ns);
             IWbemServices* svc = nullptr;
             HRESULT hr = locator->ConnectServer(b, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &svc);
@@ -120,7 +125,8 @@ struct MonitorWmi
                 CoSetProxyBlanket(svc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
                                   RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
                 wmi = svc;
-                which = ns[5] == L'L' ? L"LibreHardwareMonitor" : L"Open Hardware Monitor";
+                current = k;
+                which = k == 0 ? L"LibreHardwareMonitor" : L"Open Hardware Monitor";
                 break;
             }
         }
@@ -145,9 +151,10 @@ struct MonitorWmi
         SysFreeString(wql);
         SysFreeString(q);
         if (FAILED(hr) || !e) {
-            // The program quit: its namespace answers no more
+            // The program quit: its namespace answers no more (the other is tried first next time)
             wmi->Release();
             wmi = nullptr;
+            last = current;
             return false;
         }
         int best_cpu = 1000, best_gpu = 1000, best_cpu_fan = 1000, best_fan_control = 1000, best_pump = 1000, found = 0;
@@ -241,9 +248,11 @@ struct MonitorWmi
         e->Release();
         if (!found) {
             /* A namespace can stay registered after its program quits and answer with no sensors:
-             * let go of it, so the tries to connect, 15 s apart, look at both programs again */
+             * let go of it, and the next try to connect, 15 s later, asks the other program's
+             * namespace first */
             Close();
             which = nullptr;
+            last = current;
             return false;
         }
         // A control at 0 % beside a fan that turns is a control that couldn't be read: not known
