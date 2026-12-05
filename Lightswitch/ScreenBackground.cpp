@@ -46,6 +46,8 @@ struct Picker
     // View: picture pixel (px, py) shows at (ox + px * scale, oy + py * scale)
     double scale = 1, ox = 0, oy = 0;
     bool dragging = false;
+    /// The frame as it was at the last size the window had (a resize maps the view from it)
+    D2D1_RECT_F last_frame {};
     POINT drag_start {};
     double drag_ox = 0, drag_oy = 0;
     int dpi = 96;
@@ -273,10 +275,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         p->hwnd = hwnd;
         p->Create();
         p->Layout();
+        p->last_frame = p->Frame();
         return 0;
     case WM_SIZE:
         if (p && wParam != SIZE_MINIMIZED) { // (minimised, the frame has no size to keep)
-            D2D1_RECT_F before = p->Frame();
+            // The window has its new size already: the frame before it is the one kept
+            D2D1_RECT_F before = p->last_frame;
             p->Layout();
             D2D1_RECT_F after = p->Frame();
             // Keep the same part of the picture in the frame
@@ -284,6 +288,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             p->ox = after.left + (p->ox - before.left) * k;
             p->oy = after.top + (p->oy - before.top) * k;
             p->scale *= k;
+            p->last_frame = after;
         }
         return 0;
     case WM_GETMINMAXINFO:
@@ -325,6 +330,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             p->dragging = false;
             ReleaseCapture();
         }
+        return 0;
+    case WM_CAPTURECHANGED:
+        // The mouse was taken away mid-drag (another window came up): the drag ends there
+        if (p)
+            p->dragging = false;
         return 0;
     case WM_MOUSEWHEEL:
         if (p) {
