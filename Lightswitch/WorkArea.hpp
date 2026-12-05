@@ -2,9 +2,9 @@
 // Copyright (C) 2026 Lightswitch contributors
 //
 // Whether the displays' work areas really changed. A WM_SETTINGCHANGE for SPI_SETWORKAREA also
-// comes when nothing about them did: the brightness worker broadcasts one after an SDR content
-// brightness change (see SdrNotice.hpp), and a window that re-themes on every setting change
-// would then redraw for nothing each time the slider rests.
+// comes when nothing about them did: the brightness worker broadcasts one to every program once
+// the slider has rested a second after an SDR content brightness change (see SdrNotice.hpp), and
+// a window that re-themes on every setting change would then redraw for nothing each time.
 
 #ifndef WORKAREA_HPP_
 #define WORKAREA_HPP_

@@ -1568,18 +1568,38 @@ void Service::ThreadFunc()
     std::map<Kind, LinkedSet> linked_sets;
     static constexpr auto linked_hold = std::chrono::seconds(45);
 
-    /* An SDR content brightness change is announced to every program as a work area setting
-     * change, once the slider rests (see SdrNotice.hpp). SendNotifyMessage hands it to other
+    /* An SDR content brightness change is announced as a work area setting change (see
+     * SdrNotice.hpp): to the top-level windows of Chromium-based programs (their class names
+     * begin with "Chrome_WidgetWin_": Chrome, Edge, Electron and CEF programs, including the
+     * hidden window they watch display changes on) once the slider rests and steadily during a
+     * long drag, and to every program only once the slider has rested a second, since all of
+     * them reacting at once slows the writes of a drag. SendNotifyMessage hands it to other
      * threads' windows without waiting for them, so a hung window holds up nothing here; no
      * window is activated by it. */
     SdrNotice sdr_notice;
     bool sdr_notice_said = false;
-    auto announce_sdr = [&]() {
+    auto announce_sdr = [&](SdrNotice::Send to) {
+        if (to == SdrNotice::Send::none)
+            return;
         if (!std::exchange(sdr_notice_said, true))
-            hdrlog::Write("Brightness: SDR content brightness changes are announced to all programs as a work area change "
-                          "once the slider rests (Windows announces none, and a Chromium-based program reads the level "
-                          "again only on such a message or when it is clicked)");
-        SendNotifyMessageW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETWORKAREA, 0);
+            hdrlog::Write("Brightness: SDR content brightness changes are announced as a work area change: to "
+                          "Chromium-based programs' windows once the slider rests (and steadily during a long drag), "
+                          "to all programs once it has rested a second (Windows announces none, and a Chromium-based "
+                          "program reads the level again only on such a message or when it is clicked)");
+        if (to == SdrNotice::Send::everyone) {
+            SendNotifyMessageW(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETWORKAREA, 0);
+            return;
+        }
+        EnumWindows(
+            [](HWND hwnd, LPARAM) -> BOOL {
+                static constexpr wchar_t prefix[] = L"Chrome_WidgetWin_";
+                wchar_t name[64];
+                int len = GetClassNameW(hwnd, name, static_cast<int>(std::size(name)));
+                if (len >= static_cast<int>(std::size(prefix)) - 1 && wcsncmp(name, prefix, std::size(prefix) - 1) == 0)
+                    SendNotifyMessageW(hwnd, WM_SETTINGCHANGE, SPI_SETWORKAREA, 0);
+                return TRUE;
+            },
+            0);
     };
 
     for (;;) {
@@ -1681,8 +1701,7 @@ void Service::ThreadFunc()
             }
         }
         worker->SayWritten();
-        if (sdr_notice.Take(clock::now()))
-            announce_sdr();
+        announce_sdr(sdr_notice.Take(clock::now()));
         // A look (or the log's moment) alone that changed nothing to be seen tells nobody
         bool shown_changed = std::exchange(worker->shown_changed, false);
         if (timed_out && !redetect && !refresh && sets.empty() && set_all.empty() && !presence_changed && !shown_changed)
@@ -1732,10 +1751,10 @@ void Service::ThreadFunc()
 
         PublishState(worker->BuildState());
     }
-    // A change still waiting for the slider to rest is announced on the way out, or an idle
-    // window would keep the old level until it is clicked
+    // A change not yet announced to every program is announced to all of them on the way out, or
+    // an idle window would keep the old level until it is clicked
     if (sdr_notice.DueAt())
-        announce_sdr();
+        announce_sdr(SdrNotice::Send::everyone);
 
     worker.reset();
 }

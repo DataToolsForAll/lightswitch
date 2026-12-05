@@ -286,51 +286,68 @@ static void SdrNoticeTests()
     using clock = SdrNotice::clock;
     const clock::time_point t0 {};
 
+    using Send = SdrNotice::Send;
+
     SdrNotice n;
-    Check(!n.DueAt() && !n.Take(t0 + 1s), "nothing written: nothing to announce");
+    Check(!n.DueAt() && n.Take(t0 + 2s) == Send::none, "nothing written: nothing to announce");
 
-    // One step: announced once the slider has rested for 200 ms, then nothing more
+    // One step: Chromium told once the slider has rested 200 ms, every program once it has rested a second
     n.Written(t0);
-    Check(n.DueAt() == t0 + 200ms, "one write is due 200 ms later");
-    Check(!n.Take(t0 + 199ms), "not before the slider has rested");
-    Check(n.Take(t0 + 200ms), "announced once it has rested");
-    Check(!n.DueAt() && !n.Take(t0 + 1s), "announced once only");
+    Check(n.DueAt() == t0 + 200ms, "one write is due to Chromium 200 ms later");
+    Check(n.Take(t0 + 199ms) == Send::none, "not before the slider has rested");
+    Check(n.Take(t0 + 200ms) == Send::chromium, "Chromium told once it has rested");
+    Check(n.DueAt() == t0 + 1s && n.Take(t0 + 999ms) == Send::none, "every program not before a second of rest");
+    Check(n.Take(t0 + 1s) == Send::everyone, "every program told after a second of rest");
+    Check(!n.DueAt() && n.Take(t0 + 3s) == Send::none, "then nothing more until the next write");
 
-    // A continuous drag (a write every 16 ms for two seconds): one every 250 ms or so, the last at rest
+    // A write between the two pushes the one to every program out again
+    n.Written(t0 + 4s);
+    Check(n.Take(t0 + 4s + 200ms) == Send::chromium, "a new write is told to Chromium again");
+    n.Written(t0 + 4s + 500ms);
+    Check(n.DueAt() == t0 + 4s + 700ms && n.Take(t0 + 5s) == Send::chromium, "a later write: Chromium again, not every program");
+    Check(n.DueAt() == t0 + 5s + 500ms && n.Take(t0 + 5s + 500ms) == Send::everyone, "every program a second after the last write");
+
+    // A continuous drag (a write every 16 ms for two seconds): Chromium about every 250 ms, the last at rest;
+    // every program once, a second after the drag
     SdrNotice d;
-    int sent = 0;
+    int sent = 0, everyone = 0;
     clock::time_point last {};
-    bool gaps_ok = true;
-    for (auto t = t0; t <= t0 + 3s; t += 1ms) {
+    bool gaps_ok = true, everyone_late = true;
+    for (auto t = t0; t <= t0 + 4s; t += 1ms) {
         if ((t - t0) % 16ms == 0ms && t < t0 + 2s)
             d.Written(t);
-        if (d.Take(t)) {
+        auto to = d.Take(t);
+        if (to == Send::everyone) {
+            everyone++;
+            everyone_late = everyone_late && t >= t0 + 1984ms + 1s;
+        } else if (to == Send::chromium) {
             if (sent && t - last < 250ms)
                 gaps_ok = false;
             last = t;
             sent++;
         }
     }
-    Check(gaps_ok, "a drag is announced at most every 250 ms");
-    Check(sent == 8 && !d.DueAt(), "a two-second drag is announced about four times a second", std::to_string(sent));
+    Check(gaps_ok, "a drag is told to Chromium at most every 250 ms");
+    Check(sent == 8, "a two-second drag is told to Chromium about four times a second", std::to_string(sent));
+    Check(everyone == 1 && everyone_late && !d.DueAt(), "every program is told once, a second after the drag", std::to_string(everyone));
 
-    // Writes 210 ms apart: each rests long enough to be announced, but 250 ms between two still holds
+    // Writes 210 ms apart: each rests long enough for Chromium, but 250 ms between two still holds
     SdrNotice s;
     int slow = 0;
     clock::time_point slow_last {};
     bool slow_ok = true;
-    for (auto t = t0; t <= t0 + 3s; t += 1ms) {
+    for (auto t = t0; t <= t0 + 2500ms; t += 1ms) {
         if ((t - t0) % 210ms == 0ms && t < t0 + 2s)
             s.Written(t);
-        if (s.Take(t)) {
-            if (slow && t - slow_last < 250ms)
+        if (auto to = s.Take(t); to != Send::none) {
+            if (to == Send::everyone || (slow && t - slow_last < 250ms))
                 slow_ok = false;
             slow_last = t;
             slow++;
         }
     }
-    Check(slow_ok && slow >= 4, "writes about a fifth of a second apart are announced at most every 250 ms", std::to_string(slow));
-    Check(!s.DueAt(), "the last of them is announced too");
+    Check(slow_ok && slow >= 4, "writes about a fifth of a second apart are told to Chromium at most every 250 ms", std::to_string(slow));
+    Check(s.DueAt() == t0 + 1890ms + 1s, "every program is still owed, a second after the last of them");
 }
 
 int main()
