@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- **An Alienware monitor that leaves USB is named in the log.** A monitor switched off at its
+  own button leaves USB, so its lights cannot be changed while it is off (lights out included);
+  they show what the monitor itself decides. The log now says when a monitor leaves USB and when
+  it is back (the first three times in a run, then every hundredth), and no longer tries to send
+  the release report to a monitor that is gone, which used to be logged as refused (error 1167).
+
 ### Fixed
 
 - **Lights out after the monitors are switched off** now comes about 3 seconds after Windows

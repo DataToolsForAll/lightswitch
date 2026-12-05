@@ -395,6 +395,9 @@ not in Lightswitch, report it [here](../../issues/new/choose).
   Center. Lightswitch does not ship it. It reads the file from an installed Alienware Command
   Center, or from `%APPDATA%\Lightswitch\keys\AW2725QF.bin` if you copy it there. Without it,
   the monitor is listed with no switch.
+- **Alienware monitors switched off at their own button** leave USB, so Lightswitch cannot
+  change their lights while they are off, lights out included. What they show then is set in
+  the monitor's own menu.
 - **Smart lights** (Nanoleaf, Govee, WLED, Philips Hue and similar) are not supported.
 - Windows refuses an HDR switch (error 5, access denied), usually while the lock screen or a
   screen saver is showing.

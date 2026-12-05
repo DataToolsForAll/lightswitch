@@ -226,6 +226,10 @@ better.
   `AW2725QF_ODMKey.bin` from an installed Alienware Command Center, or from
   `%APPDATA%\Lightswitch\keys\AW2725QF.bin` if you copy the file there, then Rescan. Without the
   key the monitor is listed without a switch.
+  A monitor switched off at its own button leaves USB: its lighting interface is gone until it
+  is switched on again, so Lightswitch cannot change its lights while it is off, lights out
+  included. What they show then is decided by the monitor (its own menu). The log says when a
+  monitor leaves USB and when it is back.
 
 **Off means dark.**
 

@@ -107,6 +107,15 @@ struct Monitors::Impl
     bool rescan = true;
     bool dirty = false;
     std::set<std::string> logged; // HID paths already logged (worker thread)
+    /* Per HID path: how often the monitor left USB in this run, and whether it is away now. It
+     * outlives the device's entry, so a monitor that keeps going and coming back is logged the
+     * first three times, then every hundredth (worker thread) */
+    struct Presence
+    {
+        int departures = 0;
+        bool away = false;
+    };
+    std::map<std::string, Presence> presence;
     // The AW2725QF's key, read at run time (never logged); worker thread
     std::vector<unsigned char> aw2725qf_key;
     std::wstring aw2725qf_key_problem;
@@ -658,12 +667,40 @@ struct Monitors::Impl
                 d.has_wanted = old->second.has_wanted;
                 d.failed_flushes = old->second.failed_flushes; // a reopened handle doesn't start the count over
                 d.retry_after = old->second.retry_after;
+            } else if (d.handle != INVALID_HANDLE_VALUE) {
+                // Opened again after it left USB in this run (not a stale handle reopened)
+                if (auto p = presence.find(id); p != presence.end() && p->second.away) {
+                    p->second.away = false;
+                    int n = p->second.departures - 1;
+                    if (n < 3 || n % 100 == 0)
+                        hdrlog::Write("Alienware: %ls is back on USB", d.info.name.c_str());
+                }
             }
         }
         for (auto& [id, d] : devices) {
-            Release(d);
-            if (d.handle != INVALID_HANDLE_VALUE)
-                CloseHandle(d.handle);
+            if (d.handle == INVALID_HANDLE_VALUE)
+                continue;
+            if (found.count(id)) {
+                // A stale handle opened again: the monitor is still there, so it is let go properly
+                Release(d);
+            } else {
+                /* No longer listed: switched off at its own button or unplugged. A monitor that is
+                 * switched off leaves USB, so nothing (not even the release report) can reach it,
+                 * and what its lights show meanwhile is the monitor's own doing */
+                auto& p = presence[id];
+                int n = p.departures++;
+                p.away = true;
+                if (n < 3 || n % 100 == 0) {
+                    char times[80] = "";
+                    if (n >= 3)
+                        snprintf(times, sizeof(times), " (left USB %d times in this run; logged every hundredth)", n + 1);
+                    hdrlog::Write("Alienware: %ls is no longer on USB (switched off or unplugged): nothing can be sent to it "
+                                  "until it is back, and its lights are the monitor's own meanwhile%s",
+                                  d.info.name.c_str(), times);
+                }
+                d.initialized = false;
+            }
+            CloseHandle(d.handle);
         }
         devices = std::move(found);
         dirty = true;
