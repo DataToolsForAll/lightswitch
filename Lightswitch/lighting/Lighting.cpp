@@ -708,13 +708,13 @@ public:
 private:
     mutable std::mutex mutex;
     std::condition_variable cond;
-    std::thread thread;
     std::unique_ptr<RazerChroma> chroma = std::make_unique<RazerChroma>();
     std::array<std::array<uint32_t, Samples>, Categories> wanted {};
     bool pending = false, shutdown_wanted = false, quit = false;
     std::string status;
     std::atomic<bool> active { false }, stuck { false };
     std::atomic<long> results[Categories];
+    std::thread thread; // last: it uses everything above
 
     void Run()
     {
