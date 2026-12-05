@@ -3108,7 +3108,8 @@ struct Engine::Impl
     /// (lighting thread)
     void UpdateHeat(uint64_t now)
     {
-        if (now < next_heat)
+        // (nobody is looking: the graphics card is not asked; it is at once when somebody is back)
+        if (now < next_heat || away)
             return;
         next_heat = now + 2000;
         bool used;
@@ -3128,10 +3129,17 @@ struct Engine::Impl
         if (!nvddc::GetGpuStats(gpu))
             amdgpu::GetGpuStats(gpu);
         heat_celsius = gpu.temperature;
-        int step = gpu.temperature < 0 ? 0
-                                       : std::clamp((gpu.temperature - heat_cool_celsius) * heat_steps
-                                                        / (heat_hot_celsius - heat_cool_celsius),
-                                                    0, heat_steps);
+        auto step_at = [](int celsius) {
+            return std::clamp((celsius - heat_cool_celsius) * heat_steps / (heat_hot_celsius - heat_cool_celsius), 0, heat_steps);
+        };
+        int step = gpu.temperature < 0 ? 0 : step_at(gpu.temperature);
+        /* A temperature on the edge of two steps keeps the step it has until it is two degrees
+         * past that edge, so that the lights do not change with every reading; the coolest and
+         * the hottest step are taken at once, as the Heat note on the Lighting page says */
+        int was = heat_step;
+        if (gpu.temperature >= 0 && step != 0 && step != heat_steps && step_at(gpu.temperature - 2) <= was
+            && was <= step_at(gpu.temperature + 2))
+            step = was;
         if (step != heat_step.exchange(step)) {
             std::lock_guard lock(mutex);
             dirty = dirty_orgb = true; // (the caller's loop and the OpenRGB thread render again)
