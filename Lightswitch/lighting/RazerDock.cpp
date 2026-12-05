@@ -439,6 +439,10 @@ struct Unit
     std::set<std::string> set_aside, not_on_cable; // device ids; this unit's thread and Woke, under mutex
     std::atomic<bool> stopping { false }; // quitting: the long retry loops give up early
     std::atomic<bool> finished { false }; // the thread is done (it is joined next)
+    // A dock whose paired devices are to be asked for again (this unit's thread only)
+    std::string pair_retry_id;
+    int pair_retries = 0;
+    clock::time_point pair_retry_at {};
     std::thread thread;                 // last: it uses everything above
 
     Unit(Shared& s, Found f, bool on, std::set<std::string> on_ids, std::map<std::wstring, std::wstring> cable)
@@ -1359,11 +1363,6 @@ struct Unit
         }
         return result;
     }
-
-    // A dock whose paired devices are to be asked for again (this unit's thread only)
-    std::string pair_retry_id;
-    int pair_retries = 0;
-    clock::time_point pair_retry_at {};
 
     /// The transaction id that reaches the device paired with a dock: the first one (other than
     /// the dock's own) that answers "serial number" with a serial that isn't the dock's.
