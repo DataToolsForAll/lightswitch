@@ -212,6 +212,7 @@ struct Flyout::Impl
     ID2D1SolidColorBrush* brush = nullptr;
     IDWriteTextFormat* fmt_name = nullptr;
     IDWriteTextFormat* fmt_caption = nullptr;
+    IDWriteTextFormat* fmt_status = nullptr; ///< fmt_caption with an ellipsis: the Screen tab's status
     IDWriteTextFormat* fmt_value = nullptr;
     IDWriteTextFormat* fmt_icon = nullptr;
     IDWriteTextFormat* fmt_icon_small = nullptr;
@@ -364,6 +365,7 @@ struct Flyout::Impl
         SafeRelease(ellipsis);
         SafeRelease(fmt_name);
         SafeRelease(fmt_caption);
+        SafeRelease(fmt_status);
         SafeRelease(fmt_value);
         SafeRelease(fmt_icon);
         SafeRelease(fmt_icon_small);
@@ -423,6 +425,7 @@ struct Flyout::Impl
 
         fmt_name = MakeFormat(text_font, 14.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, true);
         fmt_caption = MakeFormat(text_font, 12.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, false);
+        fmt_status = MakeFormat(text_font, 12.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, true);
         fmt_value = MakeFormat(text_font, 14.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, false);
         fmt_icon = MakeFormat(icon_font, 16.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
         fmt_icon_small = MakeFormat(icon_font, 14.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
@@ -2179,10 +2182,13 @@ struct Flyout::Impl
          * (with its hub running, the LCD dropped off it, and Reconnect is what brings it back) */
         static const wchar_t* modes[3] = { L"Off", L"Picture", L"Stats" };
         std::wstring status = screen_on_usb ? screen_status : modes[std::clamp(screen_mode, 0, 2)];
+        // A long picture name ends in an ellipsis before it reaches the title
         float caption_width = MeasureText(status, fmt_caption, flyout_width);
+        float room = screen_header.right - screen_header.left - 26.f - MeasureText(L"Universal Screen", fmt_name, flyout_width) - 11.f;
+        caption_width = std::max(0.f, std::min(caption_width, room));
         auto caption_rect = D2D1::RectF(screen_header.right - caption_width - 1.f, screen_header.top, screen_header.right,
                                         screen_header.bottom);
-        DrawTextIn(status, fmt_caption, caption_rect, c.text_secondary);
+        DrawTextIn(status, fmt_status, caption_rect, c.text_secondary);
         if (!screen_on_usb) {
             // While the sensor helper resets its port, that; after it gave up, or without it, what he can do
             std::wstring note = screen_port_reset == 1 ? L"Not on USB: resetting its port; changes apply when it is back"
