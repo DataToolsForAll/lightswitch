@@ -2408,7 +2408,16 @@ struct Panel::Impl
 
         // ---- Readings
         cpu.Tick();
-        // (a file render draws a made-up minute of traffic instead, the same on every PC)
+        // A gap (the page was off for a while) starts the traffic's minute anew as well, from a new
+        // count: one sample averaged over the gap is no rate. (A file render draws a made-up minute
+        // of traffic instead, the same on every PC.)
+        if (!demo_history && GetTickCount64() - hist_tick > 5000) {
+            net.down_hist.clear();
+            net.up_hist.clear();
+            net.down_bps = net.up_bps = 0;
+            net.when = 0;
+            net_scale = 1e5f;
+        }
         if (!demo_history)
             net.Tick();
         if (hardware)
