@@ -546,7 +546,7 @@ struct AfterburnerReader
         size_t size = VirtualQuery(view, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS))
             ? mbi.RegionSize
             : 0;
-        if (size < 20) {
+        if (size < 24) {
             Close();
             return NAN;
         }
@@ -558,6 +558,16 @@ struct AfterburnerReader
         if (sig != 0x4D41484D || header_size > size || entry_size < 1304 || entry_size > 65536 || count > 1024
             || size_t(header_size) + size_t(count) * entry_size > size) {
             Close(); // Afterburner quit and the mapping is stale, or not what we expect
+            return NAN;
+        }
+        /* The header's time of the last reading (after the entry size): an Afterburner that was
+         * ended without closing (killed, crashed, hung) leaves the signature in place, and its
+         * last readings would be shown as live for good. It reads every second unless set
+         * slower: a minute leaves room for that. */
+        int32_t polled;
+        memcpy(&polled, view + 20, 4);
+        if (int64_t(time(nullptr)) - polled > 60) {
+            Close();
             return NAN;
         }
         for (uint32_t i = 0; i < count; i++) {
