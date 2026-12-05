@@ -2091,6 +2091,7 @@ struct Panel::Impl
         for (auto* f : { &fmt_time, &fmt_date, &fmt_label, &fmt_value, &fmt_caption, &fmt_line, &fmt_small, &fmt_label_left, &fmt_name_right, &fmt_tiny_right })
             { if (*f) (*f)->Release(); *f = nullptr; }
         gfx.wic.Reset(), gfx.d2d.Reset(), gfx.dwrite.Reset();
+        external.Close(); // its WMI connection belongs to this thread's apartment, which ends here
         CoUninitialize();
     }
 

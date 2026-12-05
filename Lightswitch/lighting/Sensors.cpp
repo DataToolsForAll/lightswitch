@@ -89,8 +89,14 @@ struct MonitorWmi
 
     ~MonitorWmi()
     {
+        Close();
+    }
+
+    void Close()
+    {
         if (wmi)
             wmi->Release();
+        wmi = nullptr;
     }
 
     bool Connect()
@@ -334,6 +340,11 @@ const wchar_t* External::Source()
 {
     impl->Refresh();
     return impl->source;
+}
+
+void External::Close()
+{
+    impl->wmi.Close();
 }
 
 } // namespace sensors

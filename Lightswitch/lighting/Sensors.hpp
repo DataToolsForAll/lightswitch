@@ -36,6 +36,9 @@ public:
     int GpuFanPercent();
     /// Which program the readings come from ("" when none)
     const wchar_t* Source();
+    /// Lets go of the WMI connection. The thread that made it calls this before it leaves COM, so
+    /// the connection never outlives the thread's apartment; a later reading would connect anew.
+    void Close();
 
 private:
     struct Impl;
