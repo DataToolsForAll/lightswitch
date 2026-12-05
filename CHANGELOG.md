@@ -10,6 +10,8 @@
   monitor itself decides. The log now says when a monitor leaves USB and when it is back (the
   first three times in a run, then every hundredth), and no longer tries to send the release
   report to a monitor that is gone, which used to be logged as refused (error 1167).
+- **The Universal Screen's hub is looked for only on a PC where the screen is or was seen.**
+  Before, every PC walked every USB device Windows remembers, every 5 seconds.
 
 ### Fixed
 
