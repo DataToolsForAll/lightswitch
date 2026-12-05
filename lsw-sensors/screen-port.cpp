@@ -24,8 +24,8 @@
  *   A1  a device Windows could not set up (USB\VID_0000&PID_xxxx, code 10 or 43) on the very
  *       port where the screen's hub was: same parent hub, same port number, same instance suffix,
  *       and no device but the screen's parts and hubs and USB\VID_0000 ones arrived on that port
- *       after the screen's hub last did (screenmemory::LaterOnPort; an arrival time not known
- *       counts as none);
+ *       after the screen's hub last did (screenmemory::LaterOnPort; when Windows has no
+ *       arrival time for a device or for the screen's hub, that device does not count);
  *   A2  the screen's hub itself listed with problem code 10 or 43: its port on its parent hub;
  *   B   the screen's hub runs, but its LCD is gone from it or listed with code 10 or 43, and nothing
  *       else is on the LCD's port: that port on the screen's hub (never the hub's own upstream

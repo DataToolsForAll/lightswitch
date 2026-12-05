@@ -162,8 +162,8 @@ struct PortNode
  * where the screen's hub `hub` was since that hub last arrived there (Windows keeps listing a hub
  * that is gone until someone removes it). Returns the first of `nodes` on that port (same parent
  * hub, same port number) that is not that hub, not the screen's, not a device Windows could not
- * set up (USB\VID_0000) and arrived after the hub; nullptr when there is none. An arrival time
- * that is not known (0), the hub's or the device's, tells nothing: that device does not count. */
+ * set up (USB\VID_0000) and arrived after the hub; nullptr when there is none. When an arrival
+ * time is not known (0), the device's or the hub's, that device does not count. */
 inline const PortNode* LaterOnPort(const PortNode& hub, const std::vector<PortNode>& nodes)
 {
     if (!hub.arrival || hub.address < 1)

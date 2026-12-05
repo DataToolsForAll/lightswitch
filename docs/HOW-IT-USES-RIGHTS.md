@@ -212,11 +212,13 @@ Memory temperatures and CPU fan is on. The code is `lsw-sensors/screen-port.cpp`
   (`USB\VID_0000&PID_xxxx`, on the same parent hub and port number, with the same instance
   suffix), and no device other than the screen's parts and hubs and those listed as
   `USB\VID_0000` has arrived on that port since the hub last did (by their last arrival times in
-  the device tree; a time Windows does not have counts as no arrival); the hub's own port, when the hub is listed as failed; or the LCD's port on that hub,
-  when the hub runs, the LCD is gone from it or failed, and nothing else is on that port. Failed
-  means problem code 10 (could not start) or 43 (stopped answering). The hub whose port it is
-  must be running. Every id is compared whole, ignoring case, as Windows compares them. A PC on
-  which no such hub was ever seen has no port to reset, and the helper does nothing.
+  the device tree; when Windows has no arrival time for a device or for the screen's hub, that
+  device does not count); the hub's own port, when the hub is listed as failed; or the LCD's
+  port on that hub, when the hub runs, the LCD is gone from it or failed, and nothing else is on
+  that port. Failed means problem code 10 (could not start) or 43 (stopped answering). The hub
+  whose port it is must be running. Every id is compared whole, ignoring case, as Windows
+  compares them. A PC on which no such hub was ever seen has no port to reset, and the helper
+  does nothing.
 - *When Windows forgets the screen.* Uninstalling the screen's entries in Device Manager (or
   `pnputil /remove-device`) deletes what ties the port to it. So the running helper keeps its own
   note of where the screen's hub was last seen, taken from Windows' entries only, in
