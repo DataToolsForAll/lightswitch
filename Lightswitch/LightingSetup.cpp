@@ -717,6 +717,21 @@ struct Window
         MoveWindow(GetDlgItem(hwnd, ID_IDENTIFY), w - m - 3 * bw - 2 * gap, y, bw, fh, TRUE);
     }
 
+    /// Moved to a monitor with another scale: the font, the rows and the list's columns (as wide
+    /// as they were, at the new scale), the window where Windows puts it, laid out there
+    void Rescale(UINT new_dpi, const RECT& suggested)
+    {
+        UINT old_dpi = dpi;
+        dpi = new_dpi;
+        font = window_parts::Refont(hwnd, font, dpi);
+        field = window_parts::Measure(hwnd, font);
+        for (int i = 0; i < 3; i++)
+            ListView_SetColumnWidth(list, i, MulDiv(ListView_GetColumnWidth(list, i), int(dpi), int(old_dpi)));
+        SetWindowPos(hwnd, nullptr, suggested.left, suggested.top, suggested.right - suggested.left,
+                     suggested.bottom - suggested.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        Layout();
+    }
+
     void Apply()
     {
         engine->SetZoneSplit(key, parts);
@@ -828,6 +843,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_SIZE:
         if (w)
             w->Layout();
+        return 0;
+    case WM_DPICHANGED:
+        if (w)
+            w->Rescale(HIWORD(wParam), *reinterpret_cast<const RECT*>(lParam));
         return 0;
     case DM_GETDEFID: // (Enter, see TakesDialogKeys)
         return MAKELRESULT(ID_APPLY, DC_HASDEFID);
