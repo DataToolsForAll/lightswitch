@@ -23,6 +23,13 @@
   lighting program's process in your session that Lightswitch was not allowed to open (one the
   system runs there, say) was taken to be in another session, so the Lighting page did not name
   that program, or said it ran as background services only.
+- **`lsw hdr on`, `off` and `toggle` exit with 1 when they cannot tell that every display with
+  HDR ended up as asked.** When Windows did not list or read a display again right after the
+  switch (a display plugged in or out at that moment), `on` and `off` judged only by the
+  displays it still listed, and `toggle` took an unreadable state for a change, so they could
+  exit with 0 although a display had refused. Now the reading taken during the switch counts
+  for a display that is not read again, and `toggle` exits with 1 when no display with HDR can
+  be read afterwards.
 
 ## 0.9.1 (beta) - 2026-12-05
 
