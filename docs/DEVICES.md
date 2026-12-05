@@ -245,9 +245,10 @@ better.
   or a new display appears. A monitor never seen answering DDC/CI cannot be told apart from one
   that is on, so while one of those is connected the lights stay on. A monitor that answered
   DDC/CI before and no longer does (DDC/CI switched off in its menu, or a KVM switch, dock or
-  adapter that does not pass it on) is taken to be switched off, so the lights can go out while
-  you use the PC. Turn DDC/CI back on in the monitor's menu, or switch "Lights out when locked
-  or asleep" off.
+  adapter that does not pass it on) is taken to be switched off, so the lights can go out once
+  for about two minutes while you use the PC. After two minutes with keyboard or mouse input
+  and no answer, the monitor is no longer counted and the lights come back. It is counted again
+  once it answers DDC/CI.
 - Signing out or shutting down: the lights go dark when Windows tells Lightswitch to close,
   before the other programs, and are left dark instead of being handed back to their own
   software. They stay so for as long as each device and its software keep them (OpenRGB's

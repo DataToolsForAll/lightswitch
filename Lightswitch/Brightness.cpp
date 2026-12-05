@@ -232,6 +232,9 @@ struct Service::Worker
         nvddc::Display nv;
         bool nv_valid = false; ///< `nv` is a handle of this run (a remembered monitor has none yet)
         bool this_run = false; ///< it answered in this run (else it is remembered from an earlier one)
+        // Looks at it silent while no display was on, and how many of them saw the PC in use
+        int silent_looks = 0, used_looks = 0;
+        clock::time_point silent_from;
     };
     std::map<std::wstring, Known> answered;
     /// The knowledge is stored for the next run (the program itself; never a diagnostic mode)
@@ -1297,6 +1300,49 @@ struct Service::Worker
         }
     }
 
+    /* A monitor that stays silent for about two minutes while it is judged that no display is
+     * on, with keyboard or mouse input in the last few seconds at most of those looks, is not
+     * switched off: DDC/CI was switched off in its menu, or a KVM switch, dock or adapter does
+     * not pass it on. It is forgotten (and so is what was stored), so it counts as on from the
+     * next look, as one never seen answering does; it is remembered again when it answers. */
+    void ForgetSilentInUse()
+    {
+        static constexpr auto forget_after = std::chrono::minutes(2);
+        LASTINPUTINFO input = { sizeof(input) };
+        bool in_use = GetLastInputInfo(&input) && GetTickCount() - input.dwTime < 10000;
+        auto now = clock::now();
+        bool forgot = false;
+        for (auto& d : displays) {
+            Known* known = FindKnown(d);
+            if (!known)
+                continue;
+            if (!none_on || !d.silent) {
+                known->silent_looks = 0;
+                continue;
+            }
+            if (known->silent_looks++ == 0) {
+                known->silent_from = now;
+                known->used_looks = 0;
+            }
+            if (in_use)
+                known->used_looks++;
+            if (now - known->silent_from < forget_after)
+                continue;
+            if (known->used_looks * 2 > known->silent_looks) {
+                hdrlog::Write("Brightness: %ls has not answered DDC/CI for two minutes while the PC was in use; "
+                              "no longer counted as switched off",
+                              d.info.name.c_str());
+                std::erase_if(answered, [&](const auto& e) { return &e.second == known; });
+                d.silent = false;
+                forgot = true;
+            } else {
+                known->silent_looks = 0; // (not in use enough: the next two minutes are counted afresh)
+            }
+        }
+        if (forgot)
+            SaveKnown();
+    }
+
     /// The judgement starts afresh (the watch was switched): every display counts as on again,
     /// or, with `dark`, none does (Windows' list said so: see NoDisplayOn) until a look finds one
     void ForgetPresence(bool dark)
@@ -1304,6 +1350,8 @@ struct Service::Worker
         dark_rounds = 0;
         none_on = dark;
         why.clear();
+        for (auto& [key, known] : answered)
+            known.silent_looks = 0;
     }
 
     std::vector<DisplayState> BuildState() const
@@ -1592,8 +1640,10 @@ void Service::ThreadFunc()
                 retry_at.reset();
             }
         }
-        if (judged && seen_watch != Watch::Off)
+        if (judged && seen_watch != Watch::Off) {
             worker->Judge(worker->listing_complete);
+            worker->ForgetSilentInUse();
+        }
         if (seen_watch == Watch::Off)
             look_at.reset();
         else if (judged || !look_at)

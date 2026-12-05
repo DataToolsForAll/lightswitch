@@ -406,8 +406,8 @@ not in Lightswitch, report it [here](../../issues/new/choose).
   Lightswitch, each copy writes to the same devices.
 - A monitor that answered DDC/CI before and no longer does (DDC/CI switched off in its menu, or
   a KVM switch, dock or adapter that does not pass it on) is taken to be switched off, so the
-  lights can go out while you use the PC. Turn DDC/CI back on in the monitor's menu, or switch
-  **Lights out when locked or asleep** off.
+  lights can go out once for about two minutes while you use the PC. After that the monitor is
+  no longer counted and the lights come back. It is counted again once it answers DDC/CI.
 - Lightswitch does not run on an administrator account with User Account Control switched off,
   or on Windows' built-in Administrator account. Every program there has administrator rights,
   and Lightswitch never runs with them: it shows a message and leaves.
