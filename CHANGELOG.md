@@ -52,6 +52,14 @@
   and keypads, mice, mouse mats; every kind when a dock, a stand, a speaker, another
   accessory or a Razer LampArray device is driven, or when none of those kinds accepts it). Before, it went to every kind, so it
   reached Razer devices you had switched off too. Chroma SDK mode is unchanged.
+- **Switching Memory temperatures and CPU fan off is reported done only when its task is
+  gone.** The sensor helper now deletes its setting only once the Task Scheduler no longer
+  finds the task, and the tray says the change was made only when the helper ended with
+  success. In 0.9.1, when the task could not be removed, the setting was deleted anyway and the
+  tray said the helper and its task were removed, while the task went on starting the helper at
+  every sign-in. When switching it on registers the task but its setting cannot be stored, the
+  task is removed again (or the tray says it is still registered); before, the tray said the
+  setting stayed off while the helper ran.
 
 ## 0.9.1 (beta) - 2026-12-05
 

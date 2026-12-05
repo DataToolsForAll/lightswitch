@@ -26,7 +26,7 @@
  *   run        the reader; started by the scheduled task, as SYSTEM
  *   install    registers the task "Lightswitch memory sensors" (at every sign-in, as SYSTEM,
  *              highest rights), records it in HKLM\SOFTWARE\Lightswitch, starts it now
- *   uninstall  stops and removes the task and the HKLM value
+ *   uninstall  stops and removes the task, and once it is gone the HKLM value
  *   look       prints what the screen's port reset would act on now, and why; changes nothing
  *              and needs no administrator rights
  *
@@ -80,6 +80,8 @@ enum Exit : int
     exit_scheduler = 5,       ///< the Task Scheduler refused
     exit_running = 6,         ///< run: another copy holds the namespace and the section
     exit_section = 7,         ///< run: the namespace or the section couldn't be made
+    exit_setting = 8,         ///< the HKLM value couldn't be written or deleted (install: the task is removed again)
+    exit_setting_task = 9,    ///< install: the HKLM value couldn't be written, and the task couldn't be removed again
 };
 
 // ---------------------------------------------------------------------------
@@ -278,6 +280,17 @@ struct Scheduler
     }
 };
 
+/// The task is gone: the Task Scheduler answers that it has no such task (any other answer
+/// counts as still there)
+bool TaskGone(Com& com, Scheduler& ts)
+{
+    Com::Str name(com, memsensors::task_name);
+    IRegisteredTask* task = nullptr;
+    HRESULT hr = ts.root->GetTask(name, &task);
+    Release(task);
+    return hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+}
+
 int Install(const std::wstring& exe)
 {
     Com com;
@@ -369,12 +382,27 @@ int Install(const std::wstring& exe)
     }
     // The opt-in, where only administrators can write it (the tray shows it as ticked)
     HKEY key = nullptr;
+    bool stored = false;
     if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Lightswitch", 0, nullptr, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key,
                         nullptr)
         == ERROR_SUCCESS) {
         DWORD one = 1;
-        RegSetValueExW(key, memsensors::machine_value, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&one), sizeof(one));
+        stored = RegSetValueExW(key, memsensors::machine_value, 0, REG_DWORD, reinterpret_cast<const BYTE*>(&one), sizeof(one))
+            == ERROR_SUCCESS;
         RegCloseKey(key);
+    }
+    if (!stored) {
+        // Without it the tray shows the setting as off and would never remove the task: the task
+        // goes again, before it has run
+        Release(task);
+        Com::Str name(com, memsensors::task_name);
+        HRESULT hr = ts.root->DeleteTask(name, 0);
+        if ((SUCCEEDED(hr) || hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) && TaskGone(com, ts)) {
+            Say(L"the HKLM value could not be written; the task is removed again");
+            return exit_setting;
+        }
+        Say(L"the HKLM value could not be written, and the task could not be removed again");
+        return exit_setting_task;
     }
     // And now, rather than at the next sign-in
     VARIANT empty;
@@ -411,20 +439,34 @@ int Uninstall()
         if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) {
             Say(L"removing the task failed");
             result = exit_scheduler;
+        } else if (!TaskGone(com, ts)) {
+            Say(L"the task is still there");
+            result = exit_scheduler;
         }
     } else {
+        Say(L"the Task Scheduler is not available");
         result = exit_scheduler;
     }
+    // The opt-in goes only with the task: while the task may still be there, the tray keeps
+    // showing the setting as on, and unticking it tries again
+    if (result != exit_ok)
+        return result;
     HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Lightswitch", 0, KEY_SET_VALUE | KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key)
-        == ERROR_SUCCESS) {
-        RegDeleteValueW(key, memsensors::machine_value);
+    LSTATUS opened = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Lightswitch", 0, KEY_SET_VALUE | KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key);
+    if (opened == ERROR_SUCCESS) {
+        LSTATUS deleted = RegDeleteValueW(key, memsensors::machine_value);
+        if (deleted != ERROR_SUCCESS && deleted != ERROR_FILE_NOT_FOUND)
+            result = exit_setting;
         DWORD subkeys = 1, values = 1;
         RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, &subkeys, nullptr, nullptr, &values, nullptr, nullptr, nullptr, nullptr);
         RegCloseKey(key);
         if (!subkeys && !values)
             RegDeleteKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Lightswitch", KEY_WOW64_64KEY, 0);
+    } else if (opened != ERROR_FILE_NOT_FOUND) {
+        result = exit_setting;
     }
+    if (result == exit_setting)
+        Say(L"the task is removed, but the HKLM value could not be deleted");
     if (result == exit_ok)
         Say(L"removed");
     return result;

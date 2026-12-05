@@ -97,11 +97,16 @@ on the command line. The helper checks the same again and then:
   stopped on battery, one copy at a time, running `"<install folder>\lsw-sensors.exe" run` with
   the System32 folder as its working folder;
 - writes `HKLM\SOFTWARE\Lightswitch`, `MemorySensors` = 1 (only administrators can write there;
-  the tray reads it to show the tick);
+  the tray reads it to show the tick); when that cannot be written, it removes the task again
+  before it has run, and the tray says the setting stays off (or, if the task could not be
+  removed either, that it is registered and to choose the setting again);
 - starts the task at once, so the readings appear within a few seconds.
 
 **Switching it off.** Untick it. One UAC prompt for `lsw-sensors.exe uninstall`, which stops the
-task, waits up to five seconds for the helper to end, deletes the task and deletes the HKLM value.
+task, waits up to five seconds for the helper to end, deletes the task and, once the Task
+Scheduler no longer finds it, deletes the HKLM value. When the task cannot be removed, the value
+stays, so the menu still shows the setting ticked, and the tray says it is still on. The tray
+says the setting changed only when the helper ended with success and the HKLM value agrees.
 
 **Where the choice lives.** Only in that task and that HKLM value. Nothing in your user
 registry or your files can switch it on.

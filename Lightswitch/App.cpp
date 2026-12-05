@@ -152,7 +152,7 @@ private:
 
     void MemoryTemperaturesClicked();
     void SelfTestClicked();
-    void MemoryTemperaturesDone(bool wanted, unsigned long exit_code);
+    void MemoryTemperaturesDone(bool wanted, bool started, unsigned long exit_code);
 
     void AwayChanged();
     void MonitorsChecked();
@@ -840,9 +840,11 @@ void Controller::MemoryTemperaturesClicked()
     HWND reply_to = window;
     std::thread([reply_to, helper, work_dir, turn_on] {
         SetThreadDescription(GetCurrentThread(), L"Lightswitch sensor helper prompt");
-        unsigned long exit_code = ~0ul;
-        bool started = shell_run::RunElevated(helper, turn_on ? L"install" : L"uninstall", work_dir, true, true, 60000, &exit_code);
-        PostMessageW(reply_to, kMsgSensorHelper, (turn_on ? 1 : 0) | (started ? 2 : 0), LPARAM(exit_code));
+        unsigned long exit_code = ~0ul, start_error = 0;
+        bool ended = shell_run::RunElevated(helper, turn_on ? L"install" : L"uninstall", work_dir, true, true, 60000, &exit_code, &start_error);
+        // 2: it ended and gave its exit code; 4: it was started (the prompt was answered yes)
+        bool started = ended || start_error == 0;
+        PostMessageW(reply_to, kMsgSensorHelper, (turn_on ? 1 : 0) | (ended ? 2 : 0) | (started ? 4 : 0), LPARAM(exit_code));
     }).detach();
 }
 
@@ -874,25 +876,52 @@ void Controller::SelfTestClicked()
     }).detach();
 }
 
-void Controller::MemoryTemperaturesDone(bool wanted, unsigned long exit_code)
+void Controller::MemoryTemperaturesDone(bool wanted, bool started, unsigned long exit_code)
 {
     sensor_helper_busy = false;
     bool now_on = settings::MemorySensorsInstalled();
     hdrlog::Write("Memory temperatures and CPU fan: the helper's %s ended with %lu; now %s", wanted ? "install" : "uninstall", exit_code,
                   now_on ? "on" : "off");
-    if (wanted == now_on) {
+    // Done only when the helper says so (exit code 0) and the setting it keeps in HKLM agrees
+    if (exit_code == 0 && wanted == now_on) {
         // (said on every PC: they are shown nowhere else, and without the screen they are of no use)
         Balloon(now_on ? L"Memory temperatures and CPU fan are on. They appear on the Lian Li Universal Screen's stats page "
                          L"within a few seconds. The sensor helper also resets the screen's USB port when it drops off USB."
                        : L"Memory temperatures and CPU fan are off; the sensor helper and its task are removed.");
         return;
     }
-    const wchar_t* reason = L"They need administrator rights, which were not given.";
+    if (exit_code == ~0ul && started) {
+        Balloon(L"The sensor helper did not finish within a minute, so it is not known whether Memory temperatures and CPU fan were "
+                L"switched " + std::wstring(wanted ? L"on." : L"off."),
+                NIIF_WARNING);
+        return;
+    }
+    // (install: the setting could not be stored, and the task it had registered could not be removed)
+    if (exit_code == 9) {
+        Balloon(L"Memory temperatures and CPU fan could not be switched on: their setting could not be stored, and the sensor helper's "
+                L"task, already registered, could not be removed. Choose it again to retry.",
+                NIIF_WARNING);
+        return;
+    }
+    // (uninstall: the task is gone, but the setting that shows the tick could not be deleted)
+    if (exit_code == 8 && !wanted) {
+        Balloon(L"The sensor helper's task is removed, but its setting could not be deleted, so the menu still shows Memory "
+                L"temperatures and CPU fan as on. Choose it again to retry.",
+                NIIF_WARNING);
+        return;
+    }
+    std::wstring reason = L"They need administrator rights, which were not given.";
     if (exit_code == 4)
         reason = L"The program folder can be changed by accounts other than administrators, so the helper refused.";
     else if (exit_code == 5)
         reason = L"The Task Scheduler refused the change.";
-    Balloon(std::wstring(wanted ? L"Memory temperatures and CPU fan stay off. " : L"Memory temperatures and CPU fan are still on. ")
+    else if (exit_code == 8)
+        reason = L"Their setting could not be stored.";
+    else if (exit_code == 0)
+        reason = L"Their setting did not change.";
+    else if (exit_code != ~0ul)
+        reason = L"The sensor helper ended with code " + std::to_wstring(exit_code) + L".";
+    Balloon(std::wstring(now_on ? L"Memory temperatures and CPU fan are still on. " : L"Memory temperatures and CPU fan stay off. ")
                 + reason,
             NIIF_WARNING);
 }
@@ -989,7 +1018,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         return 0;
 
     case kMsgSensorHelper:
-        MemoryTemperaturesDone((wparam & 1) != 0, (wparam & 2) ? static_cast<unsigned long>(lparam) : ~0ul);
+        MemoryTemperaturesDone((wparam & 1) != 0, (wparam & 4) != 0, (wparam & 2) ? static_cast<unsigned long>(lparam) : ~0ul);
         return 0;
 
     case kMsgLighting:
