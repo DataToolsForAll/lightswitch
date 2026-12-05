@@ -34,6 +34,11 @@
   0.0.0.0 or ::), the log and the Lighting page say so: other devices may reach it unless a
   firewall blocks the port, and OpenRGB's SDK server host setting decides where it listens. The
   server is still used; its settings are not changed.
+- **Lightswitch.exe and lsw.exe load the Windows libraries they import from System32 only**, as
+  lsw-sensors.exe already did. In 0.9.0 some of those imports (VERSION.dll, dxgi.dll, HID.DLL
+  and UxTheme.dll among them) were looked for in the program's own folder first, so a DLL of
+  that name placed beside a portable copy was loaded in their place, also when that copy was
+  started as administrator.
 
 ## 0.9.0 (beta) - 2026-12-05
 
