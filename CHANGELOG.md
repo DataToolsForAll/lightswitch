@@ -5,26 +5,29 @@
 ### Changed
 
 - **An Alienware monitor that leaves USB is named in the log.** A monitor switched off at its
-  own button leaves USB, so its lights cannot be changed while it is off (lights out included);
-  they show what the monitor itself decides. The log now says when a monitor leaves USB and when
-  it is back (the first three times in a run, then every hundredth), and no longer tries to send
-  the release report to a monitor that is gone, which used to be logged as refused (error 1167).
+  own button leaves USB, usually within seconds, sometimes minutes later. Once it has left, its
+  lights cannot be changed until it is back (lights out included), and they show what the
+  monitor itself decides. The log now says when a monitor leaves USB and when it is back (the
+  first three times in a run, then every hundredth), and no longer tries to send the release
+  report to a monitor that is gone, which used to be logged as refused (error 1167).
 
 ### Fixed
 
 - **Lights out after the monitors are switched off** now comes about 3 seconds after Windows
-  reports the change, every time. It took 4 to 8 seconds, as each of the several detections
-  that follow a switch-off put the confirming look off by another 5 seconds. The rule is
-  unchanged: two looks in a row, at least 3 seconds apart, that find no display on.
+  notices the change (up to about 8 seconds for a monitor Windows keeps listing that only stops
+  answering). It took 4 to 8 seconds, as each of the several detections that follow a
+  switch-off put the confirming look off by another 5 seconds. The rule is unchanged: two looks
+  in a row, at least 3 seconds apart, that find no display on.
 
 ### Security
 
-- **OpenRGB is never started listening on all networks.** An OpenRGB too old for
-  `--server-host 127.0.0.1` used to be started again with `--server` alone, and its server then
-  listened on every network, where anyone who could reach its port could drive the lighting.
-  Such an OpenRGB is now not started again until its OpenRGB.exe changes (updated, or another
-  copy found); the log and the Lighting page say to update it or start its server yourself (a
-  server you start is still used).
+- **OpenRGB is never started listening on all networks.** Lightswitch starts OpenRGB with
+  `--server-host 127.0.0.1`. In 0.9.0, whenever the OpenRGB it started that way ended within
+  1.5 seconds, for whatever reason and not only because it was too old for that option, it was
+  started again with `--server` alone, and its server then listened on every network, where
+  anyone who could reach its port could drive the lighting. Such an OpenRGB is now not started
+  again until its OpenRGB.exe changes (updated, or another copy found); the log and the Lighting
+  page say to update it or start its server yourself (a server you start is still used).
 - **An OpenRGB server that can be reached from the network is pointed out.** When Lightswitch
   connects to an OpenRGB server it did not start, and that server listens on all networks (port
   6742 on 0.0.0.0 or ::), the log and the Lighting page say so, and that OpenRGB's SDK server

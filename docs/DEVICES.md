@@ -130,9 +130,10 @@ were checked against OpenRGB 0.9 to 1.1.
   stops that copy when it quits. It does so once a run: if that copy ends, the Lighting page
   offers **Start OpenRGB**. OpenRGB installed anywhere else is never started.
   That copy gets `--server-host 127.0.0.1` too, so it listens on this PC only. An OpenRGB too
-  old for that option ends at once; it is then not started again in that run, as without the
-  option its server would listen on all networks. The log and the Lighting page say so: update
-  OpenRGB, or start its server yourself, and Lightswitch connects to it.
+  old for that option ends at once. A copy that ends within 1.5 seconds is not started again
+  until its OpenRGB.exe changes (updated, or another copy found), as without the option its
+  server would listen on all networks. The log and the Lighting page say so: update OpenRGB, or
+  start its server yourself, and Lightswitch connects to it.
 - If hardware is found that only OpenRGB can reach and OpenRGB is not installed, the Lighting
   page offers **Install OpenRGB**. It asks first, then runs `winget install OpenRGB.OpenRGB`;
   without winget it opens openrgb.org.
@@ -226,10 +227,13 @@ better.
   `AW2725QF_ODMKey.bin` from an installed Alienware Command Center, or from
   `%APPDATA%\Lightswitch\keys\AW2725QF.bin` if you copy the file there, then Rescan. Without the
   key the monitor is listed without a switch.
-  A monitor switched off at its own button leaves USB: its lighting interface is gone until it
-  is switched on again, so Lightswitch cannot change its lights while it is off, lights out
-  included. What they show then is decided by the monitor (its own menu). The log says when a
-  monitor leaves USB and when it is back.
+  A monitor switched off at its own button leaves USB, usually within seconds, sometimes only
+  minutes later (an AW3225QF once stayed about five minutes); until it has left, its lighting
+  interface is still listed. Once it has left, Lightswitch cannot change its lights until it is
+  back, lights out included. What they show while it is off is set in the monitor's own menu
+  (AlienFX Lighting). On the AW3225QF, Dell's firmware M2B105 or later fixes a power-button LED
+  that comes back on after a lighting change from the PC. The log says when a monitor leaves USB
+  and when it is back.
 
 **Off means dark.**
 
@@ -246,8 +250,9 @@ better.
   is switched on goes dark, as with the master switch, and comes back when you unlock, the
   displays come on or the PC wakes. The master switch and the stored settings are not
   changed. "Lights out when locked or asleep" in the Settings menu switches this off.
-- The same happens when no display is on any more, seen on two looks 3 seconds apart (so about
-  3 seconds after Windows reports the change). A
+- The same happens when no display is on any more, seen on two looks at least 3 seconds apart
+  (so about 3 seconds after Windows notices the change, up to about 8 seconds for a monitor
+  Windows keeps listing that only stops answering). A
   display counts as off when it is virtual (the display a game streaming or remote desktop
   program adds, also where it reports HDMI; a tablet used as a screen through such a program
   counts too), when Windows still lists it with no monitor behind it (a monitor switched off

@@ -395,9 +395,12 @@ not in Lightswitch, report it [here](../../issues/new/choose).
   Center. Lightswitch does not ship it. It reads the file from an installed Alienware Command
   Center, or from `%APPDATA%\Lightswitch\keys\AW2725QF.bin` if you copy it there. Without it,
   the monitor is listed with no switch.
-- **Alienware monitors switched off at their own button** leave USB, so Lightswitch cannot
-  change their lights while they are off, lights out included. What they show then is set in
-  the monitor's own menu.
+- **Alienware monitors switched off at their own button** leave USB, usually within seconds,
+  sometimes only minutes later (an AW3225QF once stayed about five minutes). Once one has left,
+  Lightswitch cannot change its lights until it is back, lights out included. What the lights
+  show while the monitor is off is set in the monitor's own menu (AlienFX Lighting). On the
+  AW3225QF, Dell's firmware M2B105 or later fixes a power-button LED that comes back on after a
+  lighting change from the PC.
 - **Smart lights** (Nanoleaf, Govee, WLED, Philips Hue and similar) are not supported.
 - Windows refuses an HDR switch (error 5, access denied), usually while the lock screen or a
   screen saver is showing.
