@@ -31,6 +31,7 @@
 #include "OpenRGBClient.hpp"
 #include "RazerChroma.hpp"
 #include "KnownPaths.hpp"
+#include "Timing.hpp"
 
 #include <shellapi.h>
 #include <shlobj.h>
@@ -968,6 +969,9 @@ struct Engine::Impl
     Impl(HWND wnd, UINT msg, bool drive) : notify_wnd(wnd), notify_msg(msg), drive_outputs(drive), persist(drive)
     {
         Load();
+        // The 1 ms timer only while lighting is on (Init took it: kept from the start then)
+        if (drive_outputs)
+            timing::Hold(master);
     }
 
     //------------------------------------------------------------------
@@ -1285,6 +1289,9 @@ struct Engine::Impl
             reg::WriteDword(registry_path, "OutputsEnabled", master ? 1 : 0);
             reg::WriteDword(registry_path, "LightsOut", lights_out ? 1 : 0);
         }
+        // (the master changed: the 1 ms timer goes with it, before a thread sees the change)
+        if (drive_outputs)
+            timing::Hold(master);
     }
 
     /// Something was switched on: the master too (mutex held)
@@ -3555,6 +3562,8 @@ Engine::~Engine()
     // (one still at Windows' consent prompt is left behind too: the prompt can't be called off)
     join(impl->reconnect_thread, "screen reconnect");
     join(impl->close_thread, "close programs");
+    if (impl->drive_outputs)
+        timing::Hold(false); // (nothing is paced any more)
     if (left_behind)
         (void)impl.release();
 }

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
 #define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
@@ -45,24 +46,41 @@ static void TimerWaitUs(double us)
         Sleep(static_cast<DWORD>(us / 1000));
 }
 
-void Init()
+static std::mutex hold_mutex;
+static bool hold_ready = false; ///< Init() ran (not a tool, not the self-test)
+static bool held = false;
+
+/// (hold_mutex held)
+static void SetHeld(bool on)
 {
-    QueryPerformanceFrequency(&qpc_frequency);
+    held = on;
     // A 1 ms timer for this process (winmm is loaded by hand: nothing else here needs it)
-    if (HMODULE winmm = LoadLibraryExW(L"winmm.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) { // never from the exe's folder
-        if (auto begin = reinterpret_cast<UINT(WINAPI*)(UINT)>(reinterpret_cast<void*>(GetProcAddress(winmm, "timeBeginPeriod"))))
-            begin(1);
+    static HMODULE winmm = LoadLibraryExW(L"winmm.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32); // never from the exe's folder
+    if (winmm) {
+        if (auto period = reinterpret_cast<UINT(WINAPI*)(UINT)>(
+                reinterpret_cast<void*>(GetProcAddress(winmm, on ? "timeBeginPeriod" : "timeEndPeriod"))))
+            period(1);
     }
     /* Windows 11 ignores timer requests of programs without a visible window, and may run
-     * them at reduced speed: opt out of both (struct and class from processthreadsapi.h,
-     * spelled out so older SDK headers do) */
+     * them at reduced speed: opt out of both, and leave both to Windows again once given back
+     * (struct and class from processthreadsapi.h, spelled out so older SDK headers do) */
     struct
     {
         ULONG Version, ControlMask, StateMask;
-    } throttling = { 1, 0x1 /* execution speed */ | 0x4 /* ignore timer resolution */, 0 };
+    } throttling = { 1, on ? 0x1 /* execution speed */ | 0x4 /* ignore timer resolution */ : 0u, 0 };
     if (auto set = reinterpret_cast<BOOL(WINAPI*)(HANDLE, int, LPVOID, DWORD)>(
             reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation"))))
         set(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &throttling, sizeof(throttling));
+}
+
+void Init()
+{
+    QueryPerformanceFrequency(&qpc_frequency);
+    {
+        std::lock_guard lock(hold_mutex);
+        hold_ready = true;
+        SetHeld(true);
+    }
 
     // What a 1 ms wait costs here: the median of a few
     double samples[9];
@@ -80,6 +98,15 @@ void Init()
 unsigned GranularityUs()
 {
     return granularity_us;
+}
+
+void Hold(bool on)
+{
+    std::lock_guard lock(hold_mutex);
+    if (!hold_ready || held == on)
+        return;
+    SetHeld(on);
+    hdrlog::Write("Timing: the 1 ms timer is %s", on ? "held again (lighting on)" : "given back (lighting off, or quitting)");
 }
 
 void Pause(unsigned ms)
