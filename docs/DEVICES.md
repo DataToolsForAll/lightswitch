@@ -122,6 +122,9 @@ were checked against OpenRGB 0.9 to 1.1.
 - If OpenRGB is installed under Program Files and not running, Lightswitch starts it with
   `--server` (no window, no tray icon) as the signed-in user once you switch lighting on, and
   stops that copy when it quits. OpenRGB installed anywhere else is never started.
+  That copy gets `--server-host 127.0.0.1` too, so it listens on this PC only. An OpenRGB too
+  old for that option ends at once; it is then started with `--server` alone, and the log
+  says so.
 - If hardware is found that only OpenRGB can reach and OpenRGB is not installed, the Lighting
   page offers **Install OpenRGB**. It asks first, then runs `winget install OpenRGB.OpenRGB`;
   without winget it opens openrgb.org.

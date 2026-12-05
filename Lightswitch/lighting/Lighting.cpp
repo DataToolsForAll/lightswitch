@@ -915,6 +915,8 @@ struct Engine::Impl
     bool razer_reassert = false;      // mutex; somebody is back (SomebodyBack)
     // The OpenRGB copy Lightswitch started itself (stopped again on quit)
     HANDLE orgb_child = nullptr;
+    bool orgb_child_local = false; // child_mutex; started with "--server-host 127.0.0.1"
+    bool orgb_plain = false;       // child_mutex; this OpenRGB ended at once with that option
     std::mutex child_mutex;
 
     // ---- Lighting thread
@@ -1995,6 +1997,8 @@ struct Engine::Impl
                 orgb_whole.clear();
                 orgb_usb_ids.clear();
             }
+            if (OurOpenRGBRefusedHost())
+                LaunchOpenRGB();
             if (now >= next_connect) {
                 next_connect = now + 4000;
                 if (openrgb.Connect("127.0.0.1", 6742, 300)) {
@@ -2292,15 +2296,20 @@ struct Engine::Impl
     }
 
     /* OpenRGB's server, headless ("--server" without "--gui": no window, no tray icon), as the
-     * signed-in user. Lightswitch keeps a handle on the copy it started and stops it on quit;
-     * a copy the user started is never touched. */
+     * signed-in user, listening on this PC only. Lightswitch keeps a handle on the copy it
+     * started and stops it on quit; a copy the user started is never touched. */
     bool LaunchOpenRGB()
     {
         auto exe = FindOpenRGB();
         if (exe.empty())
             return false;
         auto dir = exe.substr(0, exe.find_last_of(L'\\'));
-        std::wstring cmd = L"\"" + exe + L"\" --server";
+        bool plain;
+        {
+            std::lock_guard lock(child_mutex);
+            plain = orgb_plain;
+        }
+        std::wstring cmd = L"\"" + exe + (plain ? L"\" --server" : L"\" --server --server-host 127.0.0.1");
         STARTUPINFOW si = { sizeof(si) };
         PROCESS_INFORMATION pi = {};
         if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) {
@@ -2312,7 +2321,29 @@ struct Engine::Impl
         if (orgb_child)
             CloseHandle(orgb_child);
         orgb_child = pi.hProcess;
+        orgb_child_local = !plain;
         hdrlog::Write("OpenRGB: started its server in the background");
+        return true;
+    }
+
+    /* An OpenRGB that doesn't know "--server-host" shows its help and ends: when the copy
+     * started with it ended within 1.5 s, it is started without it from then on, listening on
+     * all networks as OpenRGB does by itself (OpenRGB thread; once per run). */
+    bool OurOpenRGBRefusedHost()
+    {
+        std::lock_guard lock(child_mutex);
+        if (!orgb_child || !orgb_child_local || WaitForSingleObject(orgb_child, 0) != WAIT_OBJECT_0)
+            return false;
+        orgb_child_local = false;
+        FILETIME created, exited, kernel, user;
+        if (!GetProcessTimes(orgb_child, &created, &exited, &kernel, &user))
+            return false;
+        ULARGE_INTEGER c = { { created.dwLowDateTime, created.dwHighDateTime } };
+        ULARGE_INTEGER e = { { exited.dwLowDateTime, exited.dwHighDateTime } };
+        if (e.QuadPart - c.QuadPart > 15000000) // (100 ns units)
+            return false;
+        orgb_plain = true;
+        hdrlog::Write("OpenRGB: its server ended at once with \"--server-host 127.0.0.1\"; starting it with \"--server\" only");
         return true;
     }
 

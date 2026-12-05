@@ -380,7 +380,8 @@ missing, the Lighting page offers **Install OpenRGB**. After you confirm, it run
 `winget install OpenRGB.OpenRGB` (or opens openrgb.org if winget is not there). If OpenRGB is
 already running, Lightswitch connects to it. If it is installed under Program Files but not
 running, Lightswitch starts it in the background, without a window, once you switch lighting on,
-and stops that copy when Lightswitch quits (at sign-out or shut-down Windows ends it). An
+and stops that copy when Lightswitch quits (at sign-out or shut-down Windows ends it). That copy
+listens on this PC only, unless it is too old to be told so. An
 OpenRGB you started yourself, or one that runs as a Windows service, is left running.
 
 **Is it an OpenRGB problem or a Lightswitch problem?** Quit Lightswitch and open OpenRGB's own

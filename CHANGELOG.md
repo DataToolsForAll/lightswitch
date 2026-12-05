@@ -78,7 +78,8 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
   own files, in its install folder and your session, are closed, each by its process id. It says when Windows Dynamic Lighting is driving
   a device.
 - **OpenRGB without its window**: Lightswitch connects to a running OpenRGB server, or starts an
-  installed OpenRGB in the background. If hardware needs OpenRGB and it is missing, the
+  installed OpenRGB in the background. That copy listens on this PC only, unless it is too old
+  to be told so. If hardware needs OpenRGB and it is missing, the
   Lighting page offers to install it with winget. When OpenRGB stops answering, a Restart
   OpenRGB button appears in the flyout, and the restart says how far it has got.
 - **Lian Li Universal Screen**, on its own Screen tab: a picture, a GIF or a live stats page
