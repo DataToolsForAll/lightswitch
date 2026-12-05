@@ -914,6 +914,12 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         Command(LOWORD(wparam));
         return 0;
 
+    case WM_CLOSE:
+        // A close request from outside (taskkill) quits as the menu's Quit does: after any menu
+        // or dialog that is open has returned, and with the same time limit
+        Quit();
+        return 0;
+
     case WM_HOTKEY:
         if (std::optional<hotkeys::Action> action = hotkeys::FromId(wparam))
             HotkeyPressed(*action);
