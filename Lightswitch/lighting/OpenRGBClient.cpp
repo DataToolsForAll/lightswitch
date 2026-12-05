@@ -395,6 +395,17 @@ public:
         for (char& c : s)
             if (static_cast<unsigned char>(c) < 0x20 || c == 0x7F)
                 c = ' ';
+        /* Made valid UTF-8 (a byte that is not, as some controllers send for a character above
+         * U+007F, becomes U+FFFD): names and serials make the keys stored in the registry as
+         * UTF-16, and one that changed on the way back would no longer match its device */
+        if (int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0); n > 0) {
+            std::wstring w(n, L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
+            if (int m = WideCharToMultiByte(CP_UTF8, 0, w.data(), n, nullptr, 0, nullptr, nullptr); m > 0) {
+                s.assign(m, '\0');
+                WideCharToMultiByte(CP_UTF8, 0, w.data(), n, s.data(), m, nullptr, nullptr);
+            }
+        }
         return s;
     }
     void Skip(size_t n)
