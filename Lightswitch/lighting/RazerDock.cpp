@@ -319,6 +319,11 @@ struct Dev
     bool first_frame_logged = false;
     int failures = 0;
     bool prepared = false;    // brightness checked (and raised when the device was dark)
+    /* Somebody is back (see Unit::Reassert): its brightness is checked again with the next frame.
+     * Set from the lighting thread and taken by the unit's own thread, both under the unit's
+     * mutex: only that thread writes `prepared` and `brightness_unreadable`, which Prepare does
+     * without the mutex (a dock write held by Synapse's read could otherwise undo the request) */
+    bool reprepare = false;
     bool brightness_logged = false;
     bool brightness_unreadable = false; // its brightness reading is refused or ignores what was set
     bool brightness_seen = false; // it has read above 0 in this run, so its reading means something
@@ -1910,6 +1915,12 @@ struct Unit
             if (enabled && dirty) {
                 dirty = false;
                 for (auto& [id, d] : devices) {
+                    if (std::exchange(d.reprepare, false)) {
+                        d.prepared = false;
+                        // (the dock's reading means nothing: its brightness is set again without one)
+                        if (d.info.pid == mouse_dock_pro)
+                            d.brightness_unreadable = false;
+                    }
                     if (d.wanted.empty() || d.wanted == d.sent || set_aside.count(id))
                         continue;
                     if (now < d.retry_after) {
@@ -1956,6 +1967,7 @@ struct Unit
                      * doubling while it stays slow, up to five minutes. */
                     bool spaced_out = false;
                     if (send_took >= 1000 && !d.relayed) {
+                        std::lock_guard g(mutex); // (Reassert sets the window from the lighting thread)
                         int before = d.refresh_pause_s;
                         // (not while it is being painted again after somebody came back: see Dev::reassert_until)
                         if (clock::now() >= d.reassert_until)
@@ -2222,10 +2234,7 @@ struct Unit
                     d.reassert_next = {};
                 }
                 d.sent.clear();
-                d.prepared = false;
-                // (the dock's reading means nothing: its brightness is set again without one)
-                if (d.info.pid == mouse_dock_pro)
-                    d.brightness_unreadable = false;
+                d.reprepare = true; // (taken by the unit's thread before the frame, see Dev::reprepare)
             }
             if (any)
                 dirty = poke = true;
