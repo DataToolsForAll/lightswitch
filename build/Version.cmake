@@ -28,7 +28,39 @@ if(GIT_EXECUTABLE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
             string(REGEX REPLACE "^v" "" LIGHTSWITCH_VERSION "${described}")
         endif()
     endif()
+    # Configure again when HEAD moves (a commit, a checkout, a reset), so a build gets the number
+    # of the commit it builds, not of the one built when the build folder was configured. Git
+    # says where its files are: .git is a file in a worktree, and HEAD may name no branch
+    # (detached) or a branch kept only in packed-refs; HEAD's log (kept by default) is written at
+    # every move. A new tag on the commit already built is seen at the next configure
+    # (tools/Build-Release.ps1 and the CI build always configure).
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --path-format=absolute --git-dir --git-common-dir
+                    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                    OUTPUT_VARIABLE git_dirs
+                    RESULT_VARIABLE git_dirs_result
+                    OUTPUT_STRIP_TRAILING_WHITESPACE
+                    ERROR_QUIET)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --symbolic-full-name HEAD
+                    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                    OUTPUT_VARIABLE head_ref
+                    OUTPUT_STRIP_TRAILING_WHITESPACE
+                    ERROR_QUIET)
+    if(git_dirs_result EQUAL 0 AND git_dirs MATCHES "^([^\n]+)\n([^\n]+)$")
+        set(git_dir "${CMAKE_MATCH_1}")
+        set(git_common_dir "${CMAKE_MATCH_2}")
+        set(watched "${git_dir}/HEAD" "${git_dir}/logs/HEAD" "${git_common_dir}/packed-refs")
+        if(head_ref MATCHES "^refs/")
+            list(APPEND watched "${git_common_dir}/${head_ref}")
+        endif()
+        foreach(path IN LISTS watched)
+            if(EXISTS "${path}")
+                set_property(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+            endif()
+        endforeach()
+    endif()
 endif()
+set_property(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 
 if(LIGHTSWITCH_VERSION MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)-([0-9]+)-")
     set(LIGHTSWITCH_VERSION_MAJOR ${CMAKE_MATCH_1})
