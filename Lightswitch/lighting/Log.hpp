@@ -3,6 +3,7 @@
 #ifndef LIGHTING_LOG_HPP_
 #define LIGHTING_LOG_HPP_
 
+#include <cstdarg>
 #include <cstdio>
 #include <string>
 
@@ -17,6 +18,14 @@ namespace hdrlog {
 void Write(const char* format, ...)
 #if defined(__GNUC__) || defined(__clang__)
     __attribute__((format(printf, 1, 2)))
+#endif
+    ;
+/// vsnprintf for log lines: wide strings (%ls) come out as UTF-8 whatever the process's
+/// locale, so the scrubber reads names as they are. A line that still can't be formatted is
+/// replaced by a note that says so; one too long is cut. Returns what the formatting returned.
+int VFormat(char* buf, size_t size, const char* format, va_list args)
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((format(printf, 3, 0)))
 #endif
     ;
 /// This copy is the tray program (it holds the single-instance lock): writes its banner, and

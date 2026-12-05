@@ -5,10 +5,12 @@
 #include "../Scrub.hpp"
 #include "WinSdk.h"
 
+#include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <fcntl.h>
 #include <io.h>
+#include <locale.h>
 #include <mutex>
 #include <vector>
 
@@ -153,6 +155,26 @@ void BeginRun(const char* what)
     }
 }
 
+/// A UTF-8 locale for formatting log lines only: the process's own locale stays "C", which
+/// would put a wide string's characters out as single bytes or refuse them. Made once, kept.
+static _locale_t Utf8()
+{
+    static const _locale_t utf8 = _create_locale(LC_CTYPE, ".UTF8");
+    return utf8;
+}
+
+int VFormat(char* buf, size_t size, const char* format, va_list args)
+{
+    if (!buf || size == 0)
+        return -1;
+    // errno tells a character that can't be written (EILSEQ) from a line that was only cut
+    errno = 0;
+    int n = Utf8() ? _vsnprintf_s_l(buf, size, _TRUNCATE, format, Utf8(), args) : vsnprintf(buf, size, format, args);
+    if (n < 0 && errno == EILSEQ)
+        snprintf(buf, size, "(this line could not be formatted)");
+    return n;
+}
+
 void Write(const char* format, ...)
 {
     // A line written from inside Write (the scrubber, or anything it calls, logging one day)
@@ -175,7 +197,7 @@ void Write(const char* format, ...)
         len += snprintf(line + len, sizeof(line) - len, "[pid %lu] ", GetCurrentProcessId());
     va_list args;
     va_start(args, format);
-    vsnprintf(line + len, sizeof(line) - len, format, args);
+    VFormat(line + len, sizeof(line) - len, format, args);
     va_end(args);
     // One line per entry, whatever a device or a server put in a name: control characters
     // (line breaks among them) become '?'

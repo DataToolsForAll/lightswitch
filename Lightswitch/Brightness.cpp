@@ -157,7 +157,7 @@ struct Service::Worker
         char buf[1024];
         va_list args;
         va_start(args, format);
-        vsnprintf(buf, sizeof(buf), format, args);
+        hdrlog::VFormat(buf, sizeof(buf), format, args);
         va_end(args);
         if (held_lines)
             held_lines->push_back(buf);
