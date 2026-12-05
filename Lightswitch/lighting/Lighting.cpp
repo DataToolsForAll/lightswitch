@@ -4027,8 +4027,25 @@ void Engine::SetZoneSplit(const std::string& zone_key, std::vector<SplitPart> pa
         if (auto it = impl->zone_look.find(zone_key); it != impl->zone_look.end())
             whole_look = it->second;
         if (was_split) {
+            /* Only the parts listed as rows count: parts past the zone's end, and a Rest that
+             * nothing is left over for, keep a switch nobody sees (counted only when the zone
+             * isn't listed now) */
+            size_t rows = 0;
+            for (const auto& [device, zones] : impl->orgb_whole)
+                for (const auto& z : zones)
+                    if (z.key == zone_key && z.splittable) {
+                        unsigned at = 0;
+                        for (const auto& part : old->second) {
+                            if (at >= z.leds)
+                                break;
+                            at += std::min(part.leds, z.leds - at);
+                            rows++;
+                        }
+                        if (at < z.leds)
+                            rows++;
+                    }
             any_on = false;
-            for (size_t n = 1; n <= max_split_parts + 1; n++)
+            for (size_t n = 1; n <= (rows ? rows : max_split_parts + 1); n++)
                 any_on |= is_on(PartKey(zone_key, n));
         }
         size_t keep = parts.empty() ? 0 : parts.size() + 1; // (+1: the part made of what is left over)
