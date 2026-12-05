@@ -1635,14 +1635,6 @@ struct Flyout::Impl
         if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y)))
             dpi_x = GetDpiForSystem();
         SetDpi(dpi_x);
-        max_height = (mi.rcWork.bottom - mi.rcWork.top) / Scale() - 2 * screen_margin;
-        Layout();
-
-        float scale = Scale();
-        int w = static_cast<int>(std::ceil(flyout_width * scale));
-        int h = static_cast<int>(std::ceil(height * scale));
-        int margin = static_cast<int>(std::lround(screen_margin * scale));
-        int slide = static_cast<int>(std::lround(slide_distance * scale));
 
         const RECT& work = mi.rcWork;
         const RECT& full = mi.rcMonitor;
@@ -1660,13 +1652,16 @@ struct Flyout::Impl
 
         // The usable area; excludes an (auto-hide) taskbar on this monitor
         RECT area = work;
+        bool auto_hide = false;
         APPBARDATA abd = { sizeof(abd) };
         if (SHAppBarMessage(ABM_GETTASKBARPOS, &abd)) {
             RECT intersection;
             if (IntersectRect(&intersection, &abd.rc, &full)) {
-                if (work.left == full.left && work.right == full.right && work.top == full.top
-                    && work.bottom == full.bottom) {
-                    // Auto-hide taskbar
+                auto_hide = work.left == full.left && work.right == full.right && work.top == full.top && work.bottom == full.bottom;
+                /* The taskbar's own edge: for an auto-hide one (the work area says nothing), and
+                 * for one on this monitor, as another bar docked at the side of the screen
+                 * shrinks the work area too, and the guess above may have found that one */
+                if (auto_hide || MonitorFromRect(&abd.rc, MONITOR_DEFAULTTONEAREST) == monitor) {
                     switch (abd.uEdge) {
                     case ABE_TOP:
                         edge = Top;
@@ -1698,6 +1693,17 @@ struct Flyout::Impl
                 }
             }
         }
+
+        // As tall as the work area allows; with an auto-hide taskbar, the area that leaves free
+        const RECT& tall = auto_hide ? area : work;
+        max_height = (tall.bottom - tall.top) / Scale() - 2 * screen_margin;
+        Layout();
+
+        float scale = Scale();
+        int w = static_cast<int>(std::ceil(flyout_width * scale));
+        int h = static_cast<int>(std::ceil(height * scale));
+        int margin = static_cast<int>(std::lround(screen_margin * scale));
+        int slide = static_cast<int>(std::lround(slide_distance * scale));
 
         // Anchor horizontally (or vertically) at the icon, but always place next to the taskbar
         int anchor_cx = (anchor.left + anchor.right) / 2;
