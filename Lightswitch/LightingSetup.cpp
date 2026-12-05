@@ -1074,7 +1074,7 @@ struct Window
         auto st = engine->GetStatus();
         // A line for each kind of lighting this PC has: none for a maker or a program that isn't here
         std::wstring text = std::wstring(L"Lighting control: ") + (st.master ? L"on" : L"off (what is switched on is dark)");
-        if (st.openrgb_installed || st.openrgb_connected || st.openrgb_service || st.openrgb_hint)
+        if (st.openrgb_installed || st.openrgb_connected || st.openrgb_service || st.openrgb_hint || st.devices.empty())
             text += L"\r\nOpenRGB: " + st.openrgb_status + (st.openrgb_ours ? L" (started by Lightswitch, stopped when it quits)" : L"");
         if (st.razer_present)
             text += L"\r\nRazer: " + st.razer_status;
