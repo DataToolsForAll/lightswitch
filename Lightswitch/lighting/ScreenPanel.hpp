@@ -37,6 +37,10 @@ enum class Rotation : int
 const wchar_t* RotationName(Rotation r);
 const wchar_t* ModeName(Mode m);
 
+/// The PCI ids of the graphics card the stats page reads (the one with the most memory of its
+/// own); false when DXGI names none
+bool MainGpuIds(unsigned& vendor, unsigned& device);
+
 /// Part of a picture, in its pixels (w or h zero: the whole picture)
 struct Crop
 {

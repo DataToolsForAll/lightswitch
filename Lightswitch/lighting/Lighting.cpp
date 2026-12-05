@@ -878,6 +878,9 @@ struct Engine::Impl
     std::atomic<int> heat_step { 0 };
     std::atomic<int> heat_celsius { -1 };
     uint64_t next_heat = 0;
+    // The card it reads: the one the stats page reads (looked up once, lighting thread)
+    bool heat_gpu_known = false;
+    unsigned heat_gpu_vendor = 0, heat_gpu_device = 0;
     /// Zones of the devices whose own software lights them again when they are let go (Razer,
     /// LampArray, Alienware) that were driven in this run -> their device: switched off, they
     /// are held dark instead of handed back
@@ -3166,8 +3169,11 @@ struct Engine::Impl
             return;
         }
         nvddc::GpuStats gpu;
-        if (!nvddc::GetGpuStats(gpu))
-            amdgpu::GetGpuStats(gpu);
+        if (!heat_gpu_known)
+            heat_gpu_known = screen::MainGpuIds(heat_gpu_vendor, heat_gpu_device);
+        // Radeon: that card's, and not when that card is another vendor's (as on the stats page)
+        if (!nvddc::GetGpuStats(gpu) && (!heat_gpu_known || heat_gpu_vendor == 0x1002))
+            amdgpu::GetGpuStats(gpu, heat_gpu_known ? heat_gpu_device : 0);
         heat_celsius = gpu.temperature;
         auto step_at = [](int celsius) {
             return std::clamp((celsius - heat_cool_celsius) * heat_steps / (heat_hot_celsius - heat_cool_celsius), 0, heat_steps);

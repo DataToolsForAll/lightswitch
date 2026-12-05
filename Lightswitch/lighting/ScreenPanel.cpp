@@ -1028,6 +1028,29 @@ struct RamInfo
     }
 };
 
+/// The graphics card the stats page reads: the adapter with the most memory of its own (a
+/// discrete card over an iGPU's carve-out), not a software one. Null when there is none.
+static IDXGIAdapter3* PickMainGpu(IDXGIFactory1* factory, DXGI_ADAPTER_DESC1& chosen)
+{
+    IDXGIAdapter3* adapter = nullptr;
+    IDXGIAdapter1* a = nullptr;
+    for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, &a)); i++) {
+        DXGI_ADAPTER_DESC1 desc {};
+        a->GetDesc1(&desc);
+        bool software = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || desc.VendorId == 0x1414; // Microsoft Basic Render Driver
+        IDXGIAdapter3* a3 = nullptr;
+        if (!software && (!adapter || desc.DedicatedVideoMemory > chosen.DedicatedVideoMemory)
+            && SUCCEEDED(a->QueryInterface(__uuidof(IDXGIAdapter3), reinterpret_cast<void**>(&a3)))) {
+            if (adapter)
+                adapter->Release();
+            adapter = a3;
+            chosen = desc;
+        }
+        a->Release();
+    }
+    return adapter;
+}
+
 /// GPU readings for any vendor, used where NVAPI isn't there: DXGI names the adapter and
 /// counts its memory, the "GPU Engine" performance counters give the 3D load. No temperature
 /// or clocks: those need the vendor's own interface.
@@ -1064,31 +1087,14 @@ struct GenericGpuMeter
         next_try = now + 10000;
         if (!factory && FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory))))
             return false;
-        // The adapter with the most memory of its own: a discrete card over an iGPU's carve-out
-        IDXGIAdapter1* a = nullptr;
-        SIZE_T best_memory = 0;
-        bool have = false;
-        for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, &a)); i++) {
-            DXGI_ADAPTER_DESC1 desc {};
-            a->GetDesc1(&desc);
-            bool software = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || desc.VendorId == 0x1414; // Microsoft Basic Render Driver
-            IDXGIAdapter3* a3 = nullptr;
-            if (!software && (!have || desc.DedicatedVideoMemory > best_memory)
-                && SUCCEEDED(a->QueryInterface(__uuidof(IDXGIAdapter3), reinterpret_cast<void**>(&a3)))) {
-                if (adapter)
-                    adapter->Release();
-                adapter = a3;
-                best_memory = desc.DedicatedVideoMemory;
-                have = true;
-                name = desc.Description;
-                total_mb = int(desc.DedicatedVideoMemory / (1024 * 1024));
-                luid = desc.AdapterLuid;
-                vendor = desc.VendorId, device = desc.DeviceId;
-            }
-            a->Release();
-        }
+        DXGI_ADAPTER_DESC1 desc {};
+        adapter = PickMainGpu(factory, desc);
         if (!adapter)
             return false;
+        name = desc.Description;
+        total_mb = int(desc.DedicatedVideoMemory / (1024 * 1024));
+        luid = desc.AdapterLuid;
+        vendor = desc.VendorId, device = desc.DeviceId;
         if (PdhOpenQueryW(nullptr, 0, &query) == ERROR_SUCCESS) {
             if (PdhAddEnglishCounterW(query, L"\\GPU Engine(*engtype_3D)\\Utilization Percentage", 0, &counter) == ERROR_SUCCESS)
                 PdhCollectQueryData(query);
@@ -1835,6 +1841,22 @@ std::wstring CpuName()
 }
 
 } // namespace
+
+bool MainGpuIds(unsigned& vendor, unsigned& device)
+{
+    IDXGIFactory1* factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory))))
+        return false;
+    DXGI_ADAPTER_DESC1 desc {};
+    IDXGIAdapter3* adapter = PickMainGpu(factory, desc);
+    factory->Release();
+    if (!adapter)
+        return false;
+    adapter->Release();
+    vendor = desc.VendorId;
+    device = desc.DeviceId;
+    return true;
+}
 
 const wchar_t* RotationName(Rotation r)
 {
