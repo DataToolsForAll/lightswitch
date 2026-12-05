@@ -5,11 +5,13 @@
  * validation (common/MemorySensors.h), and the vendor program table with the command lines that
  * "Close them" and Restart OpenRGB run with administrator rights (Lightswitch/lighting/VendorPrograms.cpp), and
  * when an SDR content brightness change is told to Chromium-based programs (Lightswitch/SdrNotice.hpp,
- * which sends nothing itself). Run
+ * which sends nothing itself), and the test that keeps the sensor helper from resetting a port that
+ * is no longer the Universal Screen's (common/ScreenPortMemory.h). Run
  * out\lightswitch-tests.exe; it prints each failure and exits with the number of failures. It
  * touches nothing on the PC. */
 
 #include "MemorySensors.h"
+#include "ScreenPortMemory.h"
 #include "Scrub.hpp"
 #include "SdrNotice.hpp"
 #include "lighting/VendorPrograms.hpp"
@@ -372,12 +374,51 @@ static void SdrNoticeTests()
     Check(slow_kind == Send::rested && !s.RestedOwed(), "the last of them is \"rested\", and then nothing is owed");
 }
 
+/// Case A1's last test: a phantom screen's hub with a failed unknown device on its port
+static void ScreenPortTests()
+{
+    using screenmemory::LaterOnPort;
+    using screenmemory::PortNode;
+    const std::wstring root = L"USB\\ROOT_HUB30\\4&1A2B3C4D&0&0";
+    const PortNode hub = { L"USB\\VID_1A86&PID_8091\\5&2B3C4D5E&0&3", root, 3, 1000, true };
+    const PortNode unknown = { L"USB\\VID_0000&PID_0002\\5&2B3C4D5E&0&3", root, 3, 5000, false };
+    std::vector<PortNode> nodes = { hub, unknown };
+    Check(!LaterOnPort(hub, nodes), "the screen's port with only a failed unknown device on it is reset");
+
+    std::vector<PortNode> taken = nodes;
+    taken.push_back({ L"USB\\VID_046D&PID_C52B\\5&2B3C4D5E&0&3", root, 3, 2000, false });
+    const PortNode* later = LaterOnPort(hub, taken);
+    Check(later && later->id == taken.back().id, "a device that arrived on that port after the screen's hub keeps it from a reset");
+
+    std::vector<PortNode> before = nodes;
+    before.push_back({ L"USB\\VID_046D&PID_C52B\\5&2B3C4D5E&0&3", root, 3, 500, false });
+    before.push_back({ L"USB\\VID_046D&PID_C52B\\5&2B3C4D5E&0&4", root, 4, 2000, false });
+    before.push_back({ L"USB\\VID_046D&PID_C52B\\6&11111111&0&3", L"USB\\VID_05E3&PID_0610\\5&2B3C4D5E&0&2", 3, 2000, false });
+    Check(!LaterOnPort(hub, before), "a device there before the screen's hub, or on another port or hub, does not count");
+
+    std::vector<PortNode> unknown_times = taken;
+    unknown_times.back().arrival = 0;
+    Check(!LaterOnPort(hub, unknown_times), "a device whose arrival time is not known does not count: reset");
+    PortNode hub_unknown = hub;
+    hub_unknown.arrival = 0;
+    Check(!LaterOnPort(hub_unknown, taken), "the screen's hub's arrival time not known: reset");
+
+    std::vector<PortNode> screen = nodes;
+    screen.push_back({ L"USB\\VID_1A86&PID_8091\\7&33333333&0&1", root, 3, 2000, true });
+    screen.push_back({ L"USB\\VID_0000&PID_0002\\5&2B3C4D5E&0&3", root, 3, 9000, false });
+    Check(!LaterOnPort(hub, screen), "the screen's own hubs and failed unknown devices do not count");
+    std::vector<PortNode> receiver = nodes;
+    receiver.push_back({ L"USB\\VID_1A86&PID_8091\\7&33333333&0&1", root, 3, 2000, false });
+    Check(LaterOnPort(hub, receiver) != nullptr, "a hub with the screen's hub's ids that is not taken for the screen's counts");
+}
+
 int main()
 {
     ScrubTests();
     SensorTests();
     VendorTests();
     SdrNoticeTests();
+    ScreenPortTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }

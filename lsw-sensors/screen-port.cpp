@@ -22,7 +22,10 @@
  *
  * The three cases (Find):
  *   A1  a device Windows could not set up (USB\VID_0000&PID_xxxx, code 10 or 43) on the very
- *       port where the screen's hub was: same parent hub, same port number, same instance suffix;
+ *       port where the screen's hub was: same parent hub, same port number, same instance suffix,
+ *       and no device but the screen's parts and hubs and USB\VID_0000 ones arrived on that port
+ *       after the screen's hub last did (screenmemory::LaterOnPort; an arrival time not known
+ *       counts as none);
  *   A2  the screen's hub itself listed with problem code 10 or 43: its port on its parent hub;
  *   B   the screen's hub runs, but its LCD is gone from it or listed with code 10 or 43, and nothing
  *       else is on the LCD's port: that port on the screen's hub (never the hub's own upstream
@@ -479,6 +482,23 @@ Look Find(bool explain)
             Node parent;
             if (!running_parent(u, parent)) {
                 note(L"case A: " + u.id + L" is failed where the screen's hub was, but its parent " + u.parent + L" is not a running hub");
+                continue;
+            }
+            // Another device on that port since the screen's hub was last there: the port is no
+            // longer the screen's (a second walk over the USB devices, only for a match)
+            std::vector<screenmemory::PortNode> on_port;
+            for (const std::wstring& id : UsbIds()) {
+                Node n;
+                if (!ReadNode(id, n) || !Same(n.parent, h->parent) || n.address != h->address)
+                    continue;
+                bool screen = IsScreenPart(n.id)
+                    || std::any_of(screen_hubs.begin(), screen_hubs.end(), [&](const Node* s) { return Same(s->id, n.id); });
+                on_port.push_back({ n.id, n.parent, n.address, n.arrival, screen });
+            }
+            if (const screenmemory::PortNode* later
+                = screenmemory::LaterOnPort({ h->id, h->parent, h->address, h->arrival, true }, on_port)) {
+                note(L"case A: " + u.id + L" is failed where the screen's hub " + h->id + L" was, but " + later->id
+                     + L" has been on that port since the screen's hub was last there: left alone");
                 continue;
             }
             look.target.kind = PortCase::FailedOnPort;

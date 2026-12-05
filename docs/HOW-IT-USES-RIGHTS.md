@@ -210,7 +210,9 @@ Memory temperatures and CPU fan is on. The code is `lsw-sensors/screen-port.cpp`
   so takes that hub's old id (a hub without a serial number is named by its place). The port is
   one of: the port where that hub was, when Windows lists a failed device there
   (`USB\VID_0000&PID_xxxx`, on the same parent hub and port number, with the same instance
-  suffix); the hub's own port, when the hub is listed as failed; or the LCD's port on that hub,
+  suffix), and no device other than the screen's parts and hubs and those listed as
+  `USB\VID_0000` has arrived on that port since the hub last did (by their last arrival times in
+  the device tree; a time Windows does not have counts as no arrival); the hub's own port, when the hub is listed as failed; or the LCD's port on that hub,
   when the hub runs, the LCD is gone from it or failed, and nothing else is on that port. Failed
   means problem code 10 (could not start) or 43 (stopped answering). The hub whose port it is
   must be running. Every id is compared whole, ignoring case, as Windows compares them. A PC on
@@ -225,7 +227,9 @@ Memory temperatures and CPU fan is on. The code is `lsw-sensors/screen-port.cpp`
   prints comes from the note.
 - *What it leaves alone.* A device disabled in Device Manager, one without its driver, or with
   any problem code other than 10 or 43; a port with something on it other than the screen's
-  failed LCD (for example the screen in a firmware updater); a screen's ring that fails while its
+  failed LCD (for example the screen in a firmware updater); a port where Windows lists a screen's hub
+  that is gone, once another device (not one listed as `USB\VID_0000`) has arrived there after
+  that hub; a screen's ring that fails while its
   LCD runs (only the LCD's drop is handled). It looks after one screen: while a Universal Screen
   is on USB it resets nothing, so on a PC with two, the second one's drop is not handled.
 - *What it does to it.* One request, `IOCTL_USB_HUB_CYCLE_PORT`, for that port number, to that

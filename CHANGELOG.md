@@ -74,6 +74,13 @@
   Windows' own `schtasks` looks for the task and removes it in every case. When it cannot,
   the uninstaller says so, removes nothing else and stays in Settings > Apps so that it can be
   run again; a silent uninstall ends with exit code 7.
+- **The sensor helper no longer resets a port the Universal Screen has left for another
+  device.** Windows keeps listing the screen's hub after it is gone, and the helper reset the
+  port where it was whenever a device Windows could not set up was there, even when another
+  device had been plugged into that port since. Now it leaves that port alone when a device
+  other than the screen's, one Windows could identify, arrived there after the screen's hub
+  last did. A screen whose hub
+  fails on its port, with nothing else plugged in there since, is reset as before.
 
 ## 0.9.1 (beta) - 2026-12-05
 

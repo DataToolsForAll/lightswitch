@@ -147,6 +147,34 @@ inline bool Children(DEVINST hub, std::vector<Child>& out)
     return false; // more than a hub has ports
 }
 
+/// A device node as Windows lists it, present or gone: what the helper's case A1 looks at on the
+/// port where the screen's hub was
+struct PortNode
+{
+    std::wstring id;
+    std::wstring parent;     ///< its parent hub's instance id
+    uint32_t address = 0;    ///< its port on that hub, 0 when not known
+    uint64_t arrival = 0;    ///< FILETIME of its last arrival, 0 when not known
+    bool screen = false;     ///< the screen's LCD or ring, or a hub the helper takes for the screen's
+};
+
+/** Case A1's last test (lsw-sensors/screen-port.cpp): whether something else has been on the port
+ * where the screen's hub `hub` was since that hub last arrived there (Windows keeps listing a hub
+ * that is gone until someone removes it). Returns the first of `nodes` on that port (same parent
+ * hub, same port number) that is not that hub, not the screen's, not a device Windows could not
+ * set up (USB\VID_0000) and arrived after the hub; nullptr when there is none. An arrival time
+ * that is not known (0), the hub's or the device's, tells nothing: that device does not count. */
+inline const PortNode* LaterOnPort(const PortNode& hub, const std::vector<PortNode>& nodes)
+{
+    if (!hub.arrival || hub.address < 1)
+        return nullptr;
+    for (const PortNode& n : nodes)
+        if (Same(n.parent, hub.parent) && n.address == hub.address && !Same(n.id, hub.id) && !n.screen && !IsUnknownDevice(n.id)
+            && n.arrival > hub.arrival)
+            return &n;
+    return nullptr;
+}
+
 /// What the helper remembers
 struct Memory
 {

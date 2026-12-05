@@ -415,7 +415,7 @@ starts itself again as you. Sign-in start is a plain per-user entry.
   [If the screen freezes or is not found](#if-the-screen-freezes-or-is-not-found)): it finds
   that one port itself in Windows' device list, next to the screen's own USB hub (or, once
   Windows' entries for the screen are uninstalled, where it last saw that hub), and resets
-  nothing else. It is off by default and comes only with the installer. Ticking it in the menu
+  nothing that works. It is off by default and comes only with the installer. Ticking it in the menu
   shows one UAC prompt, which installs a scheduled task that starts the helper at sign-in;
   unticking it removes the task (one prompt).
   Lightswitch itself only reads what the helper publishes and sends it nothing.
