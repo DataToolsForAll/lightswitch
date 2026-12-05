@@ -255,9 +255,10 @@ struct Graphics
     }
 
     /// Decode an image file; GIF frames are composited the way a viewer shows them. At most
-    /// `wanted` frames are kept, and fewer when keeping them would take too much memory.
+    /// `wanted` frames are kept, and fewer when keeping them would take too much memory. When
+    /// `cancel` turns true (the panel is closing) decoding stops between frames with "stopped".
     bool Decode(const std::wstring& path, std::vector<Canvas>& frames, std::vector<unsigned>& delays, std::wstring& error,
-                size_t wanted = max_frames)
+                size_t wanted = max_frames, const std::atomic<bool>* cancel = nullptr)
     {
         Com<IWICBitmapDecoder> decoder;
         HRESULT hr = wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder);
@@ -325,6 +326,10 @@ struct Graphics
         int last_left = 0, last_top = 0;
         UINT last_w = 0, last_h = 0;
         for (UINT i = 0; i < count; i++) {
+            if (cancel && cancel->load()) {
+                error = L"stopped";
+                return false;
+            }
             if (i >= max_decoded_frames || work > max_work_pixels || std::chrono::steady_clock::now() > work_deadline) {
                 hdrlog::Write("Screen: the picture has more frames than are prepared (%u of %u used)", i, count);
                 break;
@@ -1930,6 +1935,7 @@ struct Panel::Impl
     mutable std::mutex mutex;
     std::condition_variable cond;
     bool quit = false;
+    std::atomic<bool> stopping { false }; ///< `quit` without the lock: a long picture preparation ends early
     bool changed = true;
     bool at_once = false;   ///< the settings changed: the next picture goes to the panel without waiting (panel thread)
     Settings settings;
@@ -2001,6 +2007,7 @@ struct Panel::Impl
         {
             std::lock_guard lock(mutex);
             quit = true;
+            stopping = true;
         }
         cond.notify_all();
         if (thread.joinable())
@@ -2135,7 +2142,7 @@ struct Panel::Impl
         std::vector<unsigned> delays;
         std::wstring error;
         auto t0 = std::chrono::steady_clock::now();
-        if (!gfx.Decode(s.picture, decoded, delays, error)) {
+        if (!gfx.Decode(s.picture, decoded, delays, error, max_frames, &stopping)) {
             SetStatus(L"Picture: " + error);
             hdrlog::Write("Screen: %ls: %ls", s.picture.substr(s.picture.find_last_of(L"\\/") + 1).c_str(), error.c_str());
             return;
@@ -2143,6 +2150,10 @@ struct Panel::Impl
         UINT cw, ch;
         ContentSize(s.rotation, cw, ch);
         for (size_t i = 0; i < decoded.size(); i++) {
+            if (stopping) {
+                frames.clear(); // the panel is closing: nothing more is shown
+                return;
+            }
             Canvas fitted;
             if (!gfx.Fit(decoded[i], cw, ch, fitted))
                 continue;
@@ -2179,7 +2190,7 @@ struct Panel::Impl
         std::vector<Canvas> decoded;
         std::vector<unsigned> delays;
         std::wstring error;
-        if (!gfx.Decode(s.background, decoded, delays, error, 1) || decoded.empty()) {
+        if (!gfx.Decode(s.background, decoded, delays, error, 1, &stopping) || decoded.empty()) {
             hdrlog::Write("Screen: background %ls: %ls", s.background.substr(s.background.find_last_of(L"\\/") + 1).c_str(), error.c_str());
             return;
         }
