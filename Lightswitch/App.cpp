@@ -301,7 +301,12 @@ void Controller::Stop(bool leave_dark)
  * installer closes the program, the devices are handed back as on quitting. */
 void Controller::SessionEnds(LPARAM how)
 {
-    if ((how & ENDSESSION_CLOSEAPP) || !lighting || !settings::GetAutoDark()) {
+    if (how & ENDSESSION_CLOSEAPP) {
+        hdrlog::Write("Session ending: an installer closes the program");
+        Quit();
+        return;
+    }
+    if (!lighting || !settings::GetAutoDark()) {
         hdrlog::Write("Session ending: shutting down");
         Stop();
         return;
