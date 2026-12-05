@@ -8,7 +8,8 @@
     (Running from an elevated PowerShell gives a few more details, but isn't required.)
 
     Output: rgb-audit.txt next to this script.
-    Read rgb-audit.txt before sharing it: it can contain your PC and account names.
+    Read rgb-audit.txt before sharing it: it can contain your PC and account names, your
+    devices' serial numbers (in the USB ids) and every program that starts with Windows.
 #>
 
 $ErrorActionPreference = 'SilentlyContinue'

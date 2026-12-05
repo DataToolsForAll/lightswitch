@@ -304,7 +304,9 @@ In the order of the settings menu. **Lighting setup…** is described under
   the Alienware AW2725QF key file and the log. Import checks the whole file before anything
   changes: a file that was cut short is refused (its last line counts what it holds), and a
   Universal Screen picture on a network share, a network drive or a device is left out (the
-  import says so before it starts; you can choose the picture again afterwards).
+  import says so before it starts; you can choose the picture again afterwards). The file holds
+  your devices' serial numbers and the full paths of the pictures you chose, so look through it
+  before you post it anywhere.
 
 ## What it works with
 

@@ -356,6 +356,8 @@ answered when they were first asked (`Lighting\Razer`, a cache that is learned a
 wrong for another PC's devices), what the network tile measured on this PC (`Lighting\Stats`),
 which monitors answered DDC/CI (`Brightness`, a measurement of this PC's monitors), the sign-in
 entry, the Memory temperatures and CPU fan setting in HKLM, the AW2725QF key file or the log.
+It names your devices by their serial numbers and holds the full paths of the pictures you
+chose, so look through it before you post it anywhere.
 **Import settings…** reads only the file you pick. Before anything changes, the whole file is
 checked: it must be a file on disk of at most 4 MB, start with Lightswitch's header and a format
 version this version knows, hold only numbers, text, lists of text and binary values, end with
