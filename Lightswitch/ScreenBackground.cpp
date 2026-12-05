@@ -37,6 +37,7 @@ struct Picker
     Result result = Result::Cancelled;
     screen::Crop crop;              // in picture pixels
     UINT img_w = 0, img_h = 0;
+    bool too_large = false;         // more pixels than the screen takes
     IWICImagingFactory* wic = nullptr;
     IWICBitmap* source = nullptr;   // decoded picture, 32bpp PBGRA
     ID2D1Factory* d2d = nullptr;
@@ -82,7 +83,15 @@ struct Picker
             return false;
         IWICBitmapFrameDecode* frame = nullptr;
         IWICFormatConverter* conv = nullptr;
-        bool ok = SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(wic->CreateFormatConverter(&conv))
+        bool ok = SUCCEEDED(decoder->GetFrame(0, &frame));
+        // The screen takes a picture of at most 256 MB at 4 bytes a pixel (see Graphics::Decode):
+        // a larger one is refused here, before it is decoded, instead of being dropped there
+        UINT fw = 0, fh = 0;
+        if (ok && SUCCEEDED(frame->GetSize(&fw, &fh)) && uint64_t(fw) * fh * 4 > (256ull << 20)) {
+            too_large = true;
+            ok = false;
+        }
+        ok = ok && SUCCEEDED(wic->CreateFormatConverter(&conv))
             && SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
                                           WICBitmapPaletteTypeCustom))
             && SUCCEEDED(wic->CreateBitmapFromSource(conv, WICBitmapCacheOnLoad, &source));
@@ -361,7 +370,10 @@ Result Pick(HWND owner, const std::wstring& path, bool horizontal, screen::Crop&
     picker.horizontal = horizontal;
     picker.crop = crop;
     if (!picker.Load(path)) {
-        MessageBoxW(owner, L"That picture can't be opened.", L"Screen background", MB_ICONINFORMATION);
+        MessageBoxW(owner,
+                    picker.too_large ? L"That picture is too large. The screen takes pictures of up to 64 megapixels."
+                                     : L"That picture can't be opened.",
+                    L"Screen background", MB_ICONINFORMATION);
         picker.Release();
         return Result::Cancelled;
     }
