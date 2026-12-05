@@ -123,7 +123,7 @@ void Hold(bool on)
     if (!hold_ready || held == on)
         return;
     SetHeld(on);
-    hdrlog::Write("Timing: the 1 ms timer is %s", on ? "held again (lighting on, somebody looking)" : "given back (lighting off, nobody looking, or quitting)");
+    hdrlog::Write("Timing: the 1 ms timer is %s", on ? "held again (lighting on, and somebody looking or an Identify flash)" : "given back (lighting off, nobody looking, or quitting)");
 }
 
 void Pause(unsigned ms)

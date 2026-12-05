@@ -24,7 +24,7 @@ void Pause(unsigned ms);
 unsigned GranularityUs();
 
 /// Keep the 1 ms timer and the opt-out from power throttling Init() asked for (lighting on,
-/// somebody looking), or give both back (lighting off, nobody looking, quitting). Nothing before
+/// somebody looking or an Identify flash), or give both back (lighting off, nobody looking, quitting). Nothing before
 /// Init() or when already so; any thread.
 void Hold(bool on);
 
