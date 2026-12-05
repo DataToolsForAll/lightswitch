@@ -2101,9 +2101,9 @@ struct Engine::Impl
                         int any = ListeningOnAllNetworks(openrgb_port);
                         orgb_all_networks = any != 0;
                         if (any)
-                            hdrlog::Write("OpenRGB: this server listens on all networks (port %u on %s), so it can be reached "
-                                          "from the network; OpenRGB's SDK server host setting (or its --server-host "
-                                          "option) decides that. Lightswitch still uses it",
+                            hdrlog::Write("OpenRGB: this server listens on all networks (port %u on %s), so other devices may "
+                                          "reach it unless a firewall blocks the port; OpenRGB's SDK server host setting (or "
+                                          "its --server-host option) decides where it listens. Lightswitch still uses it",
                                           unsigned(openrgb_port), any == 3 ? "0.0.0.0 and ::" : any == 1 ? "0.0.0.0" : "::");
                     }
                     connect_failures = 0;

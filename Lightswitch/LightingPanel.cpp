@@ -687,8 +687,9 @@ float LightingPanel::Layout(float new_width)
     }
     if (status.openrgb_all_networks)
         AddNotice(y,
-                  L"This OpenRGB server can be reached from the network: it listens on all networks, not this PC "
-                  L"only. OpenRGB's SDK server host setting decides that; Lightswitch still uses it.",
+                  L"This OpenRGB server listens on all networks, not this PC only, so other devices may reach it "
+                  L"unless a firewall blocks port 6742. OpenRGB's SDK server host setting decides where it listens; "
+                  L"Lightswitch still uses it.",
                   true);
     /* (the advice ends in "then press Rescan": the button is right there; for a program
      * "Close them" closes, the button closes it) */
