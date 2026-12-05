@@ -1037,6 +1037,8 @@ struct GenericGpuMeter
     IDXGIAdapter3* adapter = nullptr;
     std::wstring name;
     int total_mb = -1;
+    LUID luid {};                 // the adapter's (its load counters carry it in their names)
+    unsigned vendor = 0, device = 0; // its PCI ids (AMD's library is asked for this one)
     PDH_HQUERY query = nullptr;
     PDH_HCOUNTER counter = nullptr;
     uint64_t next_try = 0;
@@ -1080,6 +1082,8 @@ struct GenericGpuMeter
                 have = true;
                 name = desc.Description;
                 total_mb = int(desc.DedicatedVideoMemory / (1024 * 1024));
+                luid = desc.AdapterLuid;
+                vendor = desc.VendorId, device = desc.DeviceId;
             }
             a->Release();
         }
@@ -1116,12 +1120,24 @@ struct GenericGpuMeter
                 std::vector<BYTE> buf(size);
                 auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
                 if (PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &size, &count, items) == ERROR_SUCCESS) {
-                    // One instance per process and engine; the 3D engines of all of them add up
-                    double sum = 0;
+                    // One instance per process and engine; the 3D engines of all of them add up. Only
+                    // this adapter's ("pid_1234_luid_0x..._0x..._phys_0_eng_0_engtype_3D"): another
+                    // card's or an iGPU's work isn't its load (all of them if the names carry no LUID)
+                    wchar_t tag[40];
+                    swprintf(tag, 40, L"luid_0x%08lx_0x%08lx", static_cast<unsigned long>(luid.HighPart), luid.LowPart);
+                    double sum = 0, mine = 0;
+                    bool named = false;
                     for (DWORD i = 0; i < count; i++)
-                        if (items[i].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA || items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA)
+                        if (items[i].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA || items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA) {
                             sum += items[i].FmtValue.doubleValue;
-                    out.utilization = int(std::lround(std::min(sum, 100.0)));
+                            std::wstring n = items[i].szName ? items[i].szName : L"";
+                            for (auto& c : n)
+                                c = towlower(c);
+                            named |= n.find(L"luid_0x") != std::wstring::npos;
+                            if (n.find(tag) != std::wstring::npos)
+                                mine += items[i].FmtValue.doubleValue;
+                        }
+                    out.utilization = int(std::lround(std::min(named ? mine : sum, 100.0)));
                 }
             }
         }
@@ -2361,7 +2377,10 @@ struct Panel::Impl
         nvddc::GpuStats gpu;
         if (!nvddc::GetGpuStats(gpu)) {
             generic_gpu.Read(gpu);     // any vendor: name, memory, load
-            amdgpu::GetGpuStats(gpu);  // Radeon: temperature, clocks, load
+            // Radeon: temperature, clocks, load; of the card named, and not when that is another
+            // vendor's (a Radeon iGPU's readings would show as that card's)
+            if (!generic_gpu.adapter || generic_gpu.vendor == 0x1002)
+                amdgpu::GetGpuStats(gpu, generic_gpu.device);
         }
         // The CPU's: the sensor helper's (this program's own source) when fresh, else Afterburner,
         // else a monitoring program

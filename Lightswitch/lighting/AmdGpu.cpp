@@ -7,6 +7,8 @@
 
 #include <cstdlib>
 #include <mutex>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace amdgpu {
@@ -97,6 +99,7 @@ struct Api
     HMODULE lib = nullptr;
     AdlContext ctx = nullptr;
     int adapter = -1;
+    std::vector<std::pair<int, unsigned>> radeons; // every present one: adapter index, PCI device id
     Od5Temp_t od5_temp = nullptr;
     Od5Activity_t od5_activity = nullptr;
     OdNTemp_t odn_temp = nullptr;
@@ -139,11 +142,21 @@ struct Api
         }
         for (const auto& a : adapters) {
             if (a.present && a.vendor_id == 1002) {
+                // The device id from the unique id ("PCI_VEN_1002&DEV_744C&..."): an iGPU and a
+                // card each have their own
+                unsigned dev = 0;
+                for (size_t i = 0; i + 8 <= sizeof(a.udid) && a.udid[i]; i++)
+                    if (_strnicmp(a.udid + i, "DEV_", 4) == 0) {
+                        dev = unsigned(strtoul(std::string(a.udid + i + 4, 4).c_str(), nullptr, 16));
+                        break;
+                    }
+                radeons.push_back({ a.adapter_index, dev });
+                if (adapter >= 0)
+                    continue;
                 adapter = a.adapter_index;
                 hdrlog::Write("AMD: ADL adapter %d: %.*s (PM log %s, OverdriveN %s, Overdrive5 %s)", adapter,
                               int(strnlen(a.adapter_name, sizeof(a.adapter_name))), a.adapter_name,
                               pmlog ? "yes" : "no", odn_temp ? "yes" : "no", od5_temp ? "yes" : "no");
-                break;
             }
         }
         ok = adapter >= 0;
@@ -156,16 +169,23 @@ std::mutex api_mutex;
 
 } // namespace
 
-bool GetGpuStats(nvddc::GpuStats& out)
+bool GetGpuStats(nvddc::GpuStats& out, unsigned device)
 {
     std::lock_guard lock(api_mutex);
     if (!api.Init())
         return false;
+    // The card asked for (the one DXGI names on the Universal Screen), not an iGPU listed first
+    int adapter = api.adapter;
+    for (const auto& [index, dev] : api.radeons)
+        if (device && dev == device) {
+            adapter = index;
+            break;
+        }
     bool any = false;
     if (api.pmlog) {
         auto* log = new AdlPmLogDataOutput {};
         log->size = sizeof(AdlPmLogDataOutput);
-        if (api.pmlog(api.ctx, api.adapter, log) == 0) {
+        if (api.pmlog(api.ctx, adapter, log) == 0) {
             if (log->data[PMLOG_TEMPERATURE_EDGE].supported) {
                 out.temperature = log->data[PMLOG_TEMPERATURE_EDGE].value;
                 any = true;
@@ -198,14 +218,14 @@ bool GetGpuStats(nvddc::GpuStats& out)
     }
     if (out.temperature < 0 && api.odn_temp) {
         int t = 0;
-        if (api.odn_temp(api.ctx, api.adapter, 1 /* edge */, &t) == 0 && t > 0) {
+        if (api.odn_temp(api.ctx, adapter, 1 /* edge */, &t) == 0 && t > 0) {
             out.temperature = t >= 1000 ? t / 1000 : t;
             any = true;
         }
     }
     if (out.temperature < 0 && api.od5_temp) {
         AdlTemperature t { sizeof(AdlTemperature), 0 };
-        if (api.od5_temp(api.ctx, api.adapter, 0, &t) == 0 && t.temperature > 0) {
+        if (api.od5_temp(api.ctx, adapter, 0, &t) == 0 && t.temperature > 0) {
             out.temperature = t.temperature / 1000;
             any = true;
         }
@@ -213,7 +233,7 @@ bool GetGpuStats(nvddc::GpuStats& out)
     if ((out.core_mhz < 0 || out.utilization < 0) && api.od5_activity) {
         AdlPmActivity a {};
         a.size = sizeof(a);
-        if (api.od5_activity(api.ctx, api.adapter, &a) == 0) {
+        if (api.od5_activity(api.ctx, adapter, &a) == 0) {
             if (out.core_mhz < 0 && a.engine_clock > 0)
                 out.core_mhz = a.engine_clock / 100;
             if (out.memory_mhz < 0 && a.memory_clock > 0) {
