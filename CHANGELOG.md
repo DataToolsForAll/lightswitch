@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.2 (beta) - 2026-12-05
+
+If you run 0.9.1 or 0.9.0, update: see Security below.
 
 ### Fixed
 
