@@ -813,12 +813,35 @@ struct Service::Worker
             const char* through_windows = "not asked";
             DWORD windows_error = 0;
             auto it = physical_by_device.find(ToUpper(d.info.gdi_device_name));
+            /* Displays that duplicate one another share one GDI device, and Windows does not say
+             * which of its physical monitors is which: a display there gets only the one whose
+             * description is its name, when no other handle and no other display there has that
+             * name; else none (no DDC/CI through Windows), rather than another monitor's */
+            auto same_device = [&](const Display& o) { return ToUpper(o.info.gdi_device_name) == ToUpper(d.info.gdi_device_name); };
+            bool duplicated = std::count_if(displays.begin(), displays.end(), same_device) > 1;
+            HANDLE by_name = nullptr;
+            auto same_name = [&](const Display& o) { return same_device(o) && o.info.name == d.info.name; };
+            if (duplicated && it != physical_by_device.end() && std::count_if(displays.begin(), displays.end(), same_name) == 1) {
+                int matches = 0;
+                for (const auto& m : physical_monitors)
+                    if (std::find(it->second.begin(), it->second.end(), m.hPhysicalMonitor) != it->second.end()
+                        && d.info.name == m.szPhysicalMonitorDescription) {
+                        by_name = m.hPhysicalMonitor;
+                        matches++;
+                    }
+                if (matches != 1)
+                    by_name = nullptr;
+            }
             if (no_monitor) {
                 if (it != physical_by_device.end() && !it->second.empty())
                     handle = "listed for its display, not used (no monitor device)";
+            } else if (duplicated && !by_name) {
+                if (it != physical_by_device.end() && !it->second.empty())
+                    handle = "not used (displays duplicate one another, and none is named as this one)";
             } else if (it != physical_by_device.end() && !it->second.empty()) {
-                d.physical_monitor = it->second.front();
-                it->second.erase(it->second.begin());
+                d.physical_monitor = duplicated ? by_name : it->second.front();
+                if (!duplicated)
+                    it->second.erase(it->second.begin());
                 handle = d.physical_monitor ? "given" : "null";
 
                 DWORD error = 0;
