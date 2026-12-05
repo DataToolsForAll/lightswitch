@@ -2018,7 +2018,13 @@ struct Engine::Impl
             next_connect = 0;
         }
         if (!openrgb.IsConnected()) {
-            if (!controllers.empty()) {
+            // (the device rows go too when a failed fetch emptied the controllers before the disconnect)
+            bool listed = false;
+            {
+                std::lock_guard lock(mutex);
+                listed = !orgb_devices.empty();
+            }
+            if (!controllers.empty() || listed) {
                 controllers.clear();
                 controller_keys.clear();
                 last_zone_colors.clear();
