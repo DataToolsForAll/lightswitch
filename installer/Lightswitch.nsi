@@ -510,11 +510,19 @@ Section "${NAME} (required)" SEC_MAIN
   ; Memory temperatures and CPU fan were on before this upgrade: on again, with the new helper.
   ; When that fails, the exit code says so (a silent upgrade shows nothing).
   ${If} $8 = 1
+    StrCpy $0 "not started"
     ClearErrors
     ExecWait '"$INSTDIR\${HELPER}" install' $0
     ${If} ${Errors}
     ${OrIf} $0 <> 0
       DetailPrint "Sensor helper (Memory temperatures and CPU fan) could not be installed again ($0)"
+      ; 9: the helper registered its task, could not store its setting and could not remove the
+      ; task again. Windows' own tool removes it, so that "off" is true and no task is left
+      ; starting the helper while the menu shows it as off.
+      ${If} $0 == 9
+        nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "Lightswitch memory sensors" /F'
+        Pop $0
+      ${EndIf}
       SetErrorLevel 6
     ${Else}
       DetailPrint "Sensor helper (Memory temperatures and CPU fan) installed again"
