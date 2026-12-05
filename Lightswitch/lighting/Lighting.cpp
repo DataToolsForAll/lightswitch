@@ -926,6 +926,11 @@ struct Engine::Impl
     bool orgb_child_local = false; // child_mutex; started with "--server-host 127.0.0.1"
     bool orgb_plain = false;       // child_mutex; this OpenRGB ended at once with that option
     std::mutex child_mutex;
+    /* A restart of OpenRGB's service runs on a thread of its own: it waits for Windows' consent
+     * prompt, which the window that asked must not wait for. One at a time (restart_mutex). */
+    std::thread restart_thread;
+    std::atomic<bool> restarting_service { false };
+    std::mutex restart_mutex;
 
     // ---- Lighting thread
     std::unique_ptr<RazerSdkWorker> razer;
@@ -2335,11 +2340,11 @@ struct Engine::Impl
         if (exe.empty())
             return false;
         auto dir = exe.substr(0, exe.find_last_of(L'\\'));
-        bool plain;
-        {
-            std::lock_guard lock(child_mutex);
-            plain = orgb_plain;
-        }
+        // (held through the start, so two threads asking at once start one copy)
+        std::lock_guard lock(child_mutex);
+        if (orgb_child && WaitForSingleObject(orgb_child, 0) == WAIT_TIMEOUT)
+            return true; // (the copy Lightswitch started is running already)
+        bool plain = orgb_plain;
         std::wstring cmd = L"\"" + exe + (plain ? L"\" --server" : L"\" --server --server-host 127.0.0.1");
         STARTUPINFOW si = { sizeof(si) };
         PROCESS_INFORMATION pi = {};
@@ -2348,7 +2353,6 @@ struct Engine::Impl
             return false;
         }
         CloseHandle(pi.hThread);
-        std::lock_guard lock(child_mutex);
         if (orgb_child)
             CloseHandle(orgb_child);
         orgb_child = pi.hProcess;
@@ -3603,6 +3607,10 @@ Engine::~Engine()
     join(impl->orgb_thread, "OpenRGB");
     // (one still at Windows' consent prompt is left behind too: the prompt can't be called off)
     join(impl->reconnect_thread, "screen reconnect");
+    {
+        std::lock_guard lock(impl->restart_mutex); // (not while a restart is being asked for)
+        join(impl->restart_thread, "OpenRGB restart");
+    }
     join(impl->close_thread, "close programs");
     if (impl->drive_outputs)
         timing::Hold(false); // (nothing is paced any more)
@@ -4079,19 +4087,39 @@ bool Engine::Impl::RestartOpenRGB()
         std::wstring params = L"/d /c \"" + tool(L"sc.exe") + L" stop OpenRGB & " + tool(L"timeout.exe") + L" /t 3 /nobreak >nul & "
             + tool(L"taskkill.exe") + L" /F /IM OpenRGB.exe >nul 2>&1 & " + tool(L"timeout.exe") + L" /t 2 /nobreak >nul & "
             + tool(L"sc.exe") + L" start OpenRGB\"";
-        bool ok = shell_run::RunElevated(cmd, params, dir, false, true);
-        hdrlog::Write("OpenRGB: restart requested (%s)", ok ? "started" : "cancelled");
-        if (ok) {
-            std::lock_guard lock(mutex);
-            openrgb_restarting = true;
-            restart_started = GetTickCount64();
-            restart_count_since = 0;
-            restart_expected = std::max(orgb_count.load(), orgb_count_peak);
-            restart_saw_down = false;
-            reconnect = true;
+        std::lock_guard start_lock(restart_mutex);
+        if (restarting_service) {
+            hdrlog::Write("OpenRGB: a restart of its service is already waiting for Windows' prompt");
+            return false;
         }
-        cond.notify_all();
-        return ok;
+        // (the one before has ended: restarting_service was false)
+        if (restart_thread.joinable())
+            restart_thread.join();
+        restarting_service = true;
+        Impl* p = this;
+        restart_thread = std::thread([p, cmd, params, dir]() {
+            SetThreadDescription(GetCurrentThread(), L"Lightswitch OpenRGB restart");
+            bool quitting = false;
+            {
+                std::lock_guard lock(p->mutex);
+                quitting = p->quit;
+            }
+            bool ok = !quitting && shell_run::RunElevated(cmd, params, dir, false, true);
+            if (!quitting)
+                hdrlog::Write("OpenRGB: restart requested (%s)", ok ? "started" : "cancelled");
+            if (ok) {
+                std::lock_guard lock(p->mutex);
+                p->openrgb_restarting = true;
+                p->restart_started = GetTickCount64();
+                p->restart_count_since = 0;
+                p->restart_expected = std::max(p->orgb_count.load(), p->orgb_count_peak);
+                p->restart_saw_down = false;
+                p->reconnect = true;
+            }
+            p->cond.notify_all();
+            p->restarting_service = false;
+        });
+        return true;
     }
     // The copy Lightswitch started: stopped and started again. A copy the user started is left.
     if (OurOpenRGBRunning())
