@@ -830,6 +830,13 @@ struct Engine::Impl
     int color_palette = 0;
     std::array<std::optional<Look>, GroupCount> group_look;
     std::map<std::string, Look> zone_look;
+    /* A look dragged on a slider changes with every mouse move: what SetLook, SetGroupLook and
+     * SetZoneLook changed is written to the registry by the lighting thread once the looks have
+     * rested for half a second, and as the engine ends (SaveLooksLocked) */
+    bool look_unsaved = false;
+    std::set<int> group_looks_unsaved;
+    std::set<std::string> zone_looks_unsaved;
+    uint64_t look_changed_at = 0;
     std::map<std::string, bool> device_on, zone_on;
     // The keys of device_on and zone_on that are stored (the others are defaults of devices as
     // they were found, and are forgotten when the device goes)
@@ -1281,6 +1288,19 @@ struct Engine::Impl
         }
         auto d = EncodeLook(it->second);
         reg::Write(SubPath(key_zone_looks), key, REG_BINARY, &d, sizeof(d));
+    }
+
+    /// The looks changed and not written yet, written now (mutex held)
+    void SaveLooksLocked()
+    {
+        if (std::exchange(look_unsaved, false))
+            SaveLook();
+        for (int g : group_looks_unsaved)
+            SaveGroupLook(Group(g));
+        for (const auto& key : zone_looks_unsaved)
+            SaveZoneLook(key);
+        group_looks_unsaved.clear();
+        zone_looks_unsaved.clear();
     }
 
     void SaveMaster()
@@ -3486,6 +3506,8 @@ struct Engine::Impl
             lock.lock();
             if (quit)
                 break;
+            if (GetTickCount64() - look_changed_at >= 500)
+                SaveLooksLocked();
             cond.wait_for(lock, std::chrono::milliseconds(animating ? 33 : 1000), [this] { return quit || dirty || razer_reassert; });
         }
         bool leave = leaving;
@@ -3550,6 +3572,7 @@ Engine::~Engine()
     {
         std::lock_guard lock(impl->mutex);
         impl->quit = true;
+        impl->SaveLooksLocked();
     }
     impl->cond.notify_all();
     bool left_behind = false;
@@ -3625,7 +3648,8 @@ void Engine::SetLook(const Look& look)
         if (impl->global == l)
             return;
         impl->global = l;
-        impl->SaveLook();
+        impl->look_unsaved = true;
+        impl->look_changed_at = GetTickCount64();
         impl->Changed(false);
     }
     impl->cond.notify_all();
@@ -3650,7 +3674,8 @@ void Engine::SetGroupLook(Group group, std::optional<Look> look)
         if (impl->group_look[int(group)] == look)
             return;
         impl->group_look[int(group)] = look;
-        impl->SaveGroupLook(group);
+        impl->group_looks_unsaved.insert(int(group));
+        impl->look_changed_at = GetTickCount64();
         impl->Changed(false);
     }
     impl->cond.notify_all();
@@ -3670,7 +3695,8 @@ void Engine::SetZoneLook(const std::string& zone_key, std::optional<Look> look)
             impl->zone_look[zone_key] = Sanitize(*look);
         else
             impl->zone_look.erase(zone_key);
-        impl->SaveZoneLook(zone_key);
+        impl->zone_looks_unsaved.insert(zone_key);
+        impl->look_changed_at = GetTickCount64();
         impl->Changed(true);
     }
     impl->cond.notify_all();
@@ -4168,6 +4194,7 @@ std::string Engine::EndSession(DWORD ms)
         impl->dark_since = start;
     impl->away = true;
     impl->leaving = true;
+    impl->SaveLooksLocked(); // (the process ends soon after)
     // (the threads stop waiting a little sooner, so that their word arrives in time)
     impl->leave_until = start + (ms > 300 ? ms - 150 : ms);
     impl->Changed(false);
