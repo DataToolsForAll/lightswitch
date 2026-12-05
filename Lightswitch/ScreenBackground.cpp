@@ -300,10 +300,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             p->font = window_parts::Refont(hwnd, p->font, UINT(p->dpi));
             const RECT* r = reinterpret_cast<const RECT*>(lParam);
             SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
-            // (laid out again also where the size stayed: maximised on a monitor as large)
-            RECT rc;
-            GetClientRect(hwnd, &rc);
-            SendMessageW(hwnd, WM_SIZE, IsZoomed(hwnd) ? SIZE_MAXIMIZED : SIZE_RESTORED, MAKELPARAM(rc.right, rc.bottom));
+            // (laid out again also where the size stayed: maximised on a monitor as large;
+            // minimised, there is no size to lay out: the restore lays it out)
+            if (!IsIconic(hwnd)) {
+                RECT rc;
+                GetClientRect(hwnd, &rc);
+                SendMessageW(hwnd, WM_SIZE, IsZoomed(hwnd) ? SIZE_MAXIMIZED : SIZE_RESTORED, MAKELPARAM(rc.right, rc.bottom));
+            }
         }
         return 0;
     case WM_GETMINMAXINFO:
