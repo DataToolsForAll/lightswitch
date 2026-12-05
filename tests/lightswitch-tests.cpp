@@ -268,22 +268,19 @@ static void VendorTests()
               && cmd.find(L"delete") == std::wstring::npos,
           "the command line only stops and ends", Narrow(cmd));
 
-    // Restart OpenRGB's service: stopped, its own process ended 3 s later if it still runs, then
-    // started; never every OpenRGB.exe by its file name
-    cmd = RestartCommand(sys, L"OpenRGB", L"OpenRGB.exe", 6152);
+    // Restart OpenRGB's service: stopped, the process that holds it (with the ones it started)
+    // ended 3 s later if it still runs, then started; never every OpenRGB.exe by its file name
+    cmd = RestartCommand(sys, L"OpenRGB");
     want = L"/d /c \""
            L"\"C:\\Windows\\system32\\sc.exe\" stop \"OpenRGB\" & "
            L"\"C:\\Windows\\system32\\timeout.exe\" /t 3 /nobreak >nul & "
-           L"\"C:\\Windows\\system32\\taskkill.exe\" /F /PID 6152 /FI \"IMAGENAME eq OpenRGB.exe\" /FI \"SESSION eq 0\" >nul 2>&1 & "
+           L"\"C:\\Windows\\system32\\taskkill.exe\" /F /T /FI \"SERVICES eq OpenRGB\" >nul 2>&1 & "
            L"\"C:\\Windows\\system32\\timeout.exe\" /t 2 /nobreak >nul & "
            L"\"C:\\Windows\\system32\\sc.exe\" start \"OpenRGB\"\"";
     Check(cmd == want, "the OpenRGB service's restart command line", Narrow(cmd));
-    cmd = RestartCommand(sys, L"OpenRGB", L"OpenRGB.exe", 0);
-    Check(cmd.find(L"taskkill.exe\" /F /FI \"SERVICES eq OpenRGB\" >nul") != std::wstring::npos && cmd.find(L"/IM") == std::wstring::npos
-              && cmd.find(L"/PID") == std::wstring::npos,
-          "with no process id, only the process that holds the service is ended", Narrow(cmd));
-    Check(RestartCommand(L"C:\\Win&dows", L"OpenRGB", L"OpenRGB.exe", 1).empty() && RestartCommand(sys, L"Open\"RGB", L"OpenRGB.exe", 1).empty()
-              && RestartCommand(sys, L"OpenRGB", L"Open&RGB.exe", 1).empty(),
+    Check(cmd.find(L"/IM") == std::wstring::npos && cmd.find(L"IMAGENAME") == std::wstring::npos,
+          "the restart ends nothing by its file name", Narrow(cmd));
+    Check(RestartCommand(L"C:\\Win&dows", L"OpenRGB").empty() && RestartCommand(sys, L"Open\"RGB").empty(),
           "an odd folder or name gives no restart command line");
 
     // A program's own folder: below it, case aside, quoted or not; not beside it or climbing out

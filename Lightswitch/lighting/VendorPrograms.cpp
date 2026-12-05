@@ -242,14 +242,15 @@ std::wstring StopCommand(const std::wstring& system_dir, const std::vector<Ref>&
     return command + L"\"";
 }
 
-std::wstring RestartCommand(const std::wstring& system_dir, const wchar_t* service, const wchar_t* image, uint32_t pid)
+std::wstring RestartCommand(const std::wstring& system_dir, const wchar_t* service)
 {
-    if (!UsableFolder(system_dir) || !Plain(service) || !Plain(image))
+    if (!UsableFolder(system_dir) || !Plain(service))
         return {};
     auto tool = [&](const wchar_t* exe) { return L"\"" + system_dir + L"\\" + exe + L"\""; };
-    // The service's own process: by its id while that is still `image` in session 0, or, with no
-    // id, the process that holds the service (none once the service has stopped)
-    std::wstring end = pid ? Process(pid, image, 0) : L" /FI \"SERVICES eq " + std::wstring(service) + L"\"";
+    // The process that holds the service when the line gets there, with the processes it started
+    // (a service run through a wrapper program has OpenRGB.exe as the wrapper's child); none once
+    // the service has stopped
+    std::wstring end = L" /T /FI \"SERVICES eq " + std::wstring(service) + L"\"";
     return L"/d /c \"" + tool(L"sc.exe") + L" stop \"" + service + L"\" & " + tool(L"timeout.exe") + L" /t 3 /nobreak >nul & "
         + tool(L"taskkill.exe") + L" /F" + end + L" >nul 2>&1 & " + tool(L"timeout.exe") + L" /t 2 /nobreak >nul & " + tool(L"sc.exe")
         + L" start \"" + service + L"\"\"";

@@ -5,8 +5,9 @@
 ### Fixed
 
 - **Restart OpenRGB ends only the OpenRGB service's own process.** When OpenRGB runs as a
-  service and still runs 3 seconds after it was asked to stop, its process is ended by its id
-  (or, when Windows gives no id, as the process that holds the service). In 0.9.1 every
+  service and still runs 3 seconds after it was asked to stop, the process that holds the
+  service is ended, with the processes it started (OpenRGB.exe, when the service runs it through
+  a wrapper program). In 0.9.1 every
   OpenRGB.exe on the PC was ended by its file name, so an OpenRGB window you had open, or
   another signed-in user's, closed without warning.
 - **Signing out or shutting down is not held up by a device that hangs.** With "Lights out when

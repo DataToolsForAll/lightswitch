@@ -2422,25 +2422,6 @@ struct Engine::Impl
         return cached;
     }
 
-    /// The process id of OpenRGB's service while it runs (0: stopped, or not known)
-    static DWORD OpenRGBServiceProcess()
-    {
-        DWORD pid = 0;
-        SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-        if (scm) {
-            SC_HANDLE svc = OpenServiceW(scm, L"OpenRGB", SERVICE_QUERY_STATUS);
-            if (svc) {
-                SERVICE_STATUS_PROCESS status = {};
-                DWORD needed = 0;
-                if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<BYTE*>(&status), sizeof(status), &needed))
-                    pid = status.dwProcessId;
-                CloseServiceHandle(svc);
-            }
-            CloseServiceHandle(scm);
-        }
-        return pid;
-    }
-
     /* OpenRGB's server, headless ("--server" without "--gui": no window, no tray icon), as the
      * signed-in user, listening on this PC only. Lightswitch keeps a handle on the copy it
      * started and stops it on quit; a copy the user started is never touched. Never started
@@ -4359,16 +4340,15 @@ bool Engine::Impl::RestartOpenRGB()
 {
     if (OpenRGBServiceExists()) {
         /* Restart the background service. It sometimes hangs (stops answering and ignores
-         * stop requests), so its own process is force-closed if it still runs; an OpenRGB
-         * window the user opened is not touched. Needs admin rights: Windows asks. Every
-         * program by its full path in System32, run from there. */
+         * stop requests), so its own process, with the ones it started, is force-closed if it
+         * still runs; an OpenRGB window the user opened is not touched. Needs admin rights:
+         * Windows asks. Every program by its full path in System32, run from there. */
         wchar_t sys[MAX_PATH] = {};
         UINT n = GetSystemDirectoryW(sys, MAX_PATH);
         if (!n || n >= MAX_PATH)
             return false;
         std::wstring dir = sys, cmd = dir + L"\\cmd.exe";
-        DWORD pid = OpenRGBServiceProcess();
-        std::wstring params = vendor_programs::RestartCommand(dir, L"OpenRGB", L"OpenRGB.exe", pid);
+        std::wstring params = vendor_programs::RestartCommand(dir, L"OpenRGB");
         if (params.empty())
             return false;
         std::lock_guard start_lock(restart_mutex);
@@ -4381,7 +4361,7 @@ bool Engine::Impl::RestartOpenRGB()
             restart_thread.join();
         restarting_service = true;
         Impl* p = this;
-        restart_thread = std::thread([p, cmd, params, dir, pid]() {
+        restart_thread = std::thread([p, cmd, params, dir]() {
             SetThreadDescription(GetCurrentThread(), L"Lightswitch OpenRGB restart");
             bool quitting = false;
             {
@@ -4390,8 +4370,7 @@ bool Engine::Impl::RestartOpenRGB()
             }
             bool ok = !quitting && shell_run::RunElevated(cmd, params, dir, false, true);
             if (!quitting)
-                hdrlog::Write("OpenRGB: restart requested (%s; the service's process %s)", ok ? "started" : "cancelled",
-                              pid ? std::to_string(pid).c_str() : "by the service's name");
+                hdrlog::Write("OpenRGB: restart requested (%s)", ok ? "started" : "cancelled");
             if (ok) {
                 std::lock_guard lock(p->mutex);
                 p->openrgb_restarting = true;

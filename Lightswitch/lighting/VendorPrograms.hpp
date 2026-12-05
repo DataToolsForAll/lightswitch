@@ -125,13 +125,13 @@ std::wstring StopCommand(const std::wstring& system_dir, const std::vector<Ref>&
 
 /**
  * The arguments for `<system_dir>\cmd.exe` that, run with administrator rights, restart the
- * service `service` whose program file is `image`: stop it, after 3 s end its process by force
- * if it still runs (a hung service ignores the stop), and start it 2 s later. Only the service's
- * own process is ended: by `pid` while that id is still `image` in session 0, or, when `pid` is 0
- * (not known), the process that holds the service. Never by file name alone. Empty when a name
- * or the folder is not usable.
+ * service `service`: stop it, after 3 s end its process by force if it still runs (a hung
+ * service ignores the stop), and start it 2 s later. Only the process that holds the service at
+ * that moment is ended, with the processes it started (a service run through a wrapper program
+ * has the program as the wrapper's child). Never by file name. Empty when the name or the folder
+ * is not usable.
  */
-std::wstring RestartCommand(const std::wstring& system_dir, const wchar_t* service, const wchar_t* image, uint32_t pid);
+std::wstring RestartCommand(const std::wstring& system_dir, const wchar_t* service);
 
 } // namespace vendor_programs
 
