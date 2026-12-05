@@ -239,6 +239,13 @@ struct MonitorWmi
             obj->Release();
         }
         e->Release();
+        if (!found) {
+            /* A namespace can stay registered after its program quits and answer with no sensors:
+             * let go of it, so the tries to connect, 15 s apart, look at both programs again */
+            Close();
+            which = nullptr;
+            return false;
+        }
         // A control at 0 % beside a fan that turns is a control that couldn't be read: not known
         if (controls.cpu_fan == 0 && cpu_fan > 0)
             controls.cpu_fan = -1;
