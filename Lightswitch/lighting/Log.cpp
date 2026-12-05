@@ -20,6 +20,7 @@ static std::mutex log_mutex;
 static FILE* file = nullptr;
 static bool tried = false;
 static unsigned lines = 0;
+static int day = 0; ///< the date of the last line, as yyyymmdd (0: none written yet)
 static bool tray = false; ///< this copy is the tray program (BeginTray)
 
 static std::wstring EnvPath(const wchar_t* name)
@@ -193,6 +194,13 @@ void Write(const char* format, ...)
         if (check && TooBig(file)) {
             StartOver(file);
             fputs("(log started over: it had grown past 2 MB)\n", file);
+            day = 0;
+        }
+        // The lines carry the time only: the date goes on a line of its own before the first
+        // line, and again whenever the day has changed (a tray program runs for weeks)
+        if (int today = t.wYear * 10000 + t.wMonth * 100 + t.wDay; today != day) {
+            day = today;
+            fprintf(file, "----- %04d-%02d-%02d -----\n", t.wYear, t.wMonth, t.wDay);
         }
         fputs(clean.c_str(), file);
         fputc('\n', file);
