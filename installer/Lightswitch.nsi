@@ -541,6 +541,6 @@ Section "Uninstall"
   ; Each account's settings and log stay: this uninstaller runs with administrator rights and
   ; deletes nothing in a place a user can write to. It says where they are.
   ${IfNot} ${Silent}
-    MessageBox MB_OK|MB_ICONINFORMATION "${NAME} has been removed.$\r$\n$\r$\nYour settings and the log were left in place. To remove them as well, delete:$\r$\n  - the registry key HKEY_CURRENT_USER\Software\Lightswitch$\r$\n  - the folder %LOCALAPPDATA%\Lightswitch$\r$\n(for each account that used ${NAME})."
+    MessageBox MB_OK|MB_ICONINFORMATION "${NAME} has been removed.$\r$\n$\r$\nYour settings and the log were left in place. To remove them as well, delete:$\r$\n  - the registry key HKEY_CURRENT_USER\Software\Lightswitch$\r$\n  - the folder %LOCALAPPDATA%\Lightswitch$\r$\n  - if they exist, the folders %APPDATA%\Lightswitch (an Alienware key file you copied) and %TEMP%\Lightswitch (a self-test report)$\r$\n(for each account that used ${NAME})."
   ${EndIf}
 SectionEnd

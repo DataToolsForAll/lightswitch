@@ -40,7 +40,7 @@ code-signed: see [docs/UNSIGNED-BUILDS.md](docs/UNSIGNED-BUILDS.md).
 
 ## Supported versions
 
-Only the latest release gets security fixes. Version 0.9.0 is a beta.
+Only the latest release gets security fixes. The 0.9 versions are betas.
 
 ## Reporting a vulnerability
 

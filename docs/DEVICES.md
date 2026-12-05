@@ -4,7 +4,7 @@ This page explains which hardware Lightswitch can control, how each route works,
 programs get in the way, and how to read a self-test report. The short version is in the
 [README](../README.md#what-it-works-with).
 
-Version 0.9.0 is a beta. Only the devices listed in the README under "Tested during development"
+The 0.9 versions are betas. Only the devices listed in the README under "Tested during development"
 have been used with it. Everything else on this page is expected to work because it goes through
 the same code, but has not been tried.
 

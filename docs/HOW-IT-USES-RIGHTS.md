@@ -456,10 +456,11 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
 - **The uninstaller does not delete your settings or the log.** It runs with administrator
   rights, and an administrator's program deleting files in a folder you can write to can be
   tricked into deleting something else. It tells you where they are: the registry key
-  `HKEY_CURRENT_USER\Software\Lightswitch` and the folder `%LOCALAPPDATA%\Lightswitch`, for
-  each account that used Lightswitch. Delete them yourself if you want them gone. Other
-  accounts' sign-in entries are left too (they point at a program that is no longer there and do
-  nothing).
+  `HKEY_CURRENT_USER\Software\Lightswitch` and the folder `%LOCALAPPDATA%\Lightswitch`, and, if
+  they exist, `%APPDATA%\Lightswitch` (an Alienware key file you copied there) and
+  `%TEMP%\Lightswitch` (a self-test report), for each account that used Lightswitch. Delete them
+  yourself if you want them gone. Other accounts' sign-in entries are left too (they point at a
+  program that is no longer there and do nothing).
 - The portable zip installs nothing and contains no helper. Delete the folder to remove it; the
   settings in `HKCU\Software\Lightswitch` and the log folder stay until you delete them.
 

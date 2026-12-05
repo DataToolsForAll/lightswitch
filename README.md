@@ -4,11 +4,11 @@ Lightswitch is a small Windows tray program that puts an HDR switch, a brightnes
 display and your PC's RGB lighting in one place. It can also show a live stats page (clock, CPU,
 graphics card, memory, network) on a Lian Li Universal Screen, the 8.8 inch USB screen.
 
-Version 0.9.0 is a beta. It is free and open source (GPL, version 3 or later), has no account and
-no ads, and makes no internet connection of its own. It needs 64-bit Windows 10 (version 1803 or
-newer) or Windows 11. The HDR switch works with any display that can do HDR, brightness with
-laptop screens and with monitors that have DDC/CI turned on, and lighting with the devices under
-[What it works with](#what-it-works-with). Made by
+The 0.9 versions are betas. Lightswitch is free and open source (GPL, version 3 or later), has
+no account and no ads, and makes no internet connection of its own. It needs 64-bit Windows 10
+(version 1803 or newer) or Windows 11. The HDR switch works with any display that can do HDR,
+brightness with laptop screens and with monitors that have DDC/CI turned on, and lighting with
+the devices under [What it works with](#what-it-works-with). Made by
 [Data Tools for All](https://datatoolsforall.com). [Download it](#download-and-install).
 
 <p>
@@ -80,10 +80,10 @@ The devices on the Lighting pictures are samples, and the stats page shows sampl
 Get the latest version from the [Releases page](../../releases/latest). There are two files,
 plus `SHA256SUMS.txt` with their checksums:
 
-- **`Lightswitch-0.9.0-Setup.exe`**, the installer. It installs for all users under Program
+- **`Lightswitch-<version>-Setup.exe`**, the installer. It installs for all users under Program
   Files and asks for administrator rights once (a UAC prompt) to do that. It upgrades an
   earlier version in place and adds an uninstaller to Settings > Apps.
-- **`Lightswitch-0.9.0-portable.zip`**. Extract all its files to a folder anywhere, then run
+- **`Lightswitch-<version>-portable.zip`**. Extract all its files to a folder anywhere, then run
   `Lightswitch.exe` there. Run from inside the zip, or copied out on its own, it starts without
   the Lian Li devices, which need `libusb-1.0.dll` next to it. Nothing is installed. Everything
   works except what the sensor helper (`lsw-sensors.exe`) does: memory temperatures, the CPU
@@ -93,6 +93,14 @@ plus `SHA256SUMS.txt` with their checksums:
 
 You need 64-bit Windows 10 version 1803 or newer, or Windows 11.
 
+**Updates.** Lightswitch does not check for updates. To hear of a new version, choose
+**Watch** > **Custom** > **Releases** at the top of this repository's page on GitHub. The
+installer upgrades an installed copy in place. To update the portable copy, quit Lightswitch,
+then extract the new zip over the old folder (or delete the old folder first). Quit a portable
+copy, and delete its folder, before you move to the installer too. The reason: with **Start when
+signing in** on, the sign-in entry moves to a new copy only once the old copy's file is gone, so
+an older copy that is still there keeps starting at sign-in.
+
 **The files are not signed.** Lightswitch has no code-signing certificate, so Windows SmartScreen
 will show "Windows protected your PC" the first time you run the installer or the program. To
 go ahead, click **More info**, then **Run anyway**. The warning means only that Windows does not
@@ -100,7 +108,8 @@ know who published the file. It does not mean that anything bad was found. If yo
 check first:
 
 - Compare the file's SHA-256 with the one in `SHA256SUMS.txt` on the release page. In
-  PowerShell: `Get-FileHash .\Lightswitch-0.9.0-Setup.exe`.
+  PowerShell: `Get-FileHash .\Lightswitch-<version>-Setup.exe`, with the version of the file
+  you downloaded.
 - Or build it yourself from this source: see [docs/BUILDING.md](docs/BUILDING.md). This
   repository's [GitHub Actions workflow](.github/workflows/build.yml) also builds the installer
   and the zip from source for every release tag, with public logs.
@@ -519,10 +528,12 @@ changes.
   first: the uninstaller runs as the administrator whose password is typed, so your own
   sign-in entry would stay. It leaves your settings and log; to remove them too, delete the
   registry key `HKEY_CURRENT_USER\Software\Lightswitch` and the folder
-  `%LOCALAPPDATA%\Lightswitch`, for each account that used it.
+  `%LOCALAPPDATA%\Lightswitch`, for each account that used it. Two more folders exist only if
+  they were used: `%APPDATA%\Lightswitch`, if you copied the Alienware AW2725QF key file there,
+  and `%TEMP%\Lightswitch`, if the self-test ever wrote its report there.
 - **Portable copy:** if you ticked **Start when signing in**, untick it in the Settings menu
   (otherwise the sign-in entry stays), then quit Lightswitch from its menu and delete the
-  folder. Your settings and log stay as above.
+  folder. Your settings, log and the other folders stay as above.
 
 ## Credits
 

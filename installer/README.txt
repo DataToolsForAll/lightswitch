@@ -38,4 +38,6 @@ Portable copy: if you ticked "Start when signing in" in its Settings menu, untic
 Lightswitch from its menu and delete this folder.
 
 Both leave your settings and the log. To remove them too, delete the registry key
-HKEY_CURRENT_USER\Software\Lightswitch and the folder %LOCALAPPDATA%\Lightswitch.
+HKEY_CURRENT_USER\Software\Lightswitch and the folder %LOCALAPPDATA%\Lightswitch. Two more
+folders exist only if they were used: %APPDATA%\Lightswitch, if you copied the Alienware
+AW2725QF key file there, and %TEMP%\Lightswitch, if the self-test ever wrote its report there.

@@ -6,8 +6,9 @@ not have one yet.
 
 ## What that means for you
 
-- **Windows SmartScreen warns** when you start the installer ("Windows protected your PC",
-  publisher unknown). Choosing "More info" and then "Run anyway" starts it.
+- **Windows SmartScreen warns** when you start the installer, or `Lightswitch.exe` from the
+  portable zip, for the first time ("Windows protected your PC", publisher unknown). Choosing
+  "More info" and then "Run anyway" starts it.
 - **Some UAC prompts say "Unknown publisher".** Lightswitch shows a UAC prompt in five places
   only: the installer and uninstaller, ticking or unticking **Memory temperatures and CPU fan**
   (the prompt is for `lsw-sensors.exe`), **Restart OpenRGB** when OpenRGB runs as a service
@@ -22,7 +23,8 @@ not have one yet.
   administrator rights. Decline such a prompt.
 - **You cannot tell from Windows that a file is the one this project built.** Download only from
   the project's Releases page, and compare the file's SHA-256 with `SHA256SUMS.txt` there
-  (`Get-FileHash .\Lightswitch-0.9.0-Setup.exe` in PowerShell). The release files are built by
+  (`Get-FileHash .\Lightswitch-<version>-Setup.exe` in PowerShell, with the version of the file
+  you downloaded). The release files are built by
   the project's public GitHub Actions workflow from the tagged source, with a public log.
 - Some antivirus programs are more suspicious of unsigned programs that talk to hardware. If
   one blocks the installer, check its SHA-256 as above and, if it matches, restore the file or
