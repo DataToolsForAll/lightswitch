@@ -9,6 +9,7 @@
 #include <setupapi.h>
 #include <cfgmgr32.h>
 #include <tlhelp32.h>
+#include <wtsapi32.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -23,6 +24,18 @@ std::vector<vendor_programs::Process> RunningProcesses()
     std::vector<vendor_programs::Process> processes;
     DWORD own = 0;
     ProcessIdToSessionId(GetCurrentProcessId(), &own);
+    /* Windows' process list says each process's session without opening it, so a process in
+     * this session that this one may not look into (one the system runs here, say) counts as in
+     * it. Without that list, each process is asked, and one that does not answer is not counted. */
+    WTS_PROCESS_INFOW* list = nullptr;
+    DWORD count = 0;
+    if (WTSEnumerateProcessesW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &list, &count)) {
+        for (DWORD i = 0; i < count; i++)
+            if (list[i].pProcessName)
+                processes.push_back({ list[i].pProcessName, list[i].ProcessId, list[i].SessionId == own });
+        WTSFreeMemory(list);
+        return processes;
+    }
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap != INVALID_HANDLE_VALUE) {
         PROCESSENTRY32W pe = { sizeof(pe) };

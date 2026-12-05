@@ -18,6 +18,11 @@
   accounts are signed in at once, a listed program that another user left running switched HDR
   on for you when you signed in or started Lightswitch, and off again when it ended. A listed
   program you run as administrator still counts.
+- **A lighting program that gets in the way is named also when Lightswitch cannot look into
+  its process.** The session of each process now comes from Windows' process list. Before, a
+  lighting program's process in your session that Lightswitch was not allowed to open (one the
+  system runs there, say) was taken to be in another session, so the Lighting page did not name
+  that program, or said it ran as background services only.
 
 ## 0.9.1 (beta) - 2026-12-05
 
