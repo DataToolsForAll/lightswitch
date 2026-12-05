@@ -207,7 +207,9 @@ KeyLookup FindAw2725qfKey()
         Read r = ReadKey(path, trusted, result.key, size);
         /* Outside Program Files (Store apps installed on another drive): a file in the app's
          * package folder counts too, when the permission check finds that nobody but the
-         * administrators can change it or any folder above it */
+         * administrators can change it or any folder above it, the drive's root included. A drive
+         * formatted with Windows' usual permissions lets signed-in users change its root, so
+         * there the file stays refused. */
         if (r == Read::Refused && !packages.empty()) {
             pathtrust::Result check = pathtrust::CheckFile(path);
             std::vector<std::wstring> inside;
@@ -226,7 +228,7 @@ KeyLookup FindAw2725qfKey()
             result.problem = L"Alienware Command Center's key file has " + std::to_wstring(size) + L" bytes, expected "
                 + std::to_wstring(aw2725qf_key_length);
         hdrlog::Write("Alienware: an AW2725QF key file in Alienware Command Center's installation wasn't used (%s)",
-                      r == Read::WrongSize ? "unexpected size" : r == Read::Refused ? "a link, or outside Program Files and not in a package folder only administrators can change"
+                      r == Read::WrongSize ? "unexpected size" : r == Read::Refused ? "a link, or outside Program Files and not in a package folder that only administrators can change, up to the drive's root"
                                                                   : "unreadable");
     }
     // 2. A copy the user put in the settings folder
