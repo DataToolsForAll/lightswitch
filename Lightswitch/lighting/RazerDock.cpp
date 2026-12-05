@@ -1529,12 +1529,12 @@ struct Unit
          * waited for, and at least its pace after each: sent a millisecond apart, the frame was
          * most likely dropped by a device still busy with it, and only the mode command taken.
          * One that never answers gets the pause alone. Every other device as before. Its answer
-         * is looked for 100 ms after the pause (it needs about 31 ms), not the half second a
-         * relayed one gets: one that stops answering then costs a frame well under the second
-         * that counts as a slow frame, not a second per command. */
+         * is looked for 70 ms after the pause (it needs about 31 ms), not the half second a
+         * relayed one gets: one that stops answering then costs a frame under the quarter of a
+         * second that is logged as a slow frame, not a second per command. */
         const unsigned pace = d.pace_ms;
         bool wait = d.relayed || (pace && !d.profile.silent);
-        const int attempts = pace && !d.relayed ? 10 : 50;
+        const int attempts = pace && !d.relayed ? 7 : 50;
         if (OneColour(d.profile.mode)) {
             // In RAM only (storage 0): nothing written to the device's flash, its own saved
             // effect comes back when Lightswitch lets go
