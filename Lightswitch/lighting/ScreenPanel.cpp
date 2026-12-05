@@ -1557,7 +1557,9 @@ struct NetMeter
                     out += r.OutOctets - p.second.second;
                 }
             seen.push_back({ luid, { r.InOctets, r.OutOctets } });
-            uint64_t speed = std::max(r.TransmitLinkSpeed, r.ReceiveLinkSpeed);
+            // A driver that doesn't know its speed reports NET_IF_LINK_SPEED_UNKNOWN (all ones): 0, unknown, here
+            auto known = [](uint64_t bps) { return bps == ~0ULL ? 0ULL : bps; };
+            uint64_t speed = std::max(known(r.TransmitLinkSpeed), known(r.ReceiveLinkSpeed));
             link = std::max(link, speed);
             // The tile is named after the adapter that has carried the most (with a cable and
             // Wi-Fi both up, the faster link is not always the one in use)
