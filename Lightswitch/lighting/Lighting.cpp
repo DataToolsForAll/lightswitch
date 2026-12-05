@@ -2611,7 +2611,11 @@ struct Engine::Impl
             lianli_presence = lianli::Detect();
             next_lianli = now + 5000;
             {
-                std::wstring hub = lianli::ScreenHubInstanceId();
+                // Looked for only where a Universal Screen is or was seen: the look walks every USB
+                // device Windows remembers, not only those plugged in
+                std::wstring hub;
+                if (screen_known || lianli_presence.ring || lianli_presence.lcd)
+                    hub = lianli::ScreenHubInstanceId();
                 std::lock_guard lock(mutex);
                 screen_hub = std::move(hub);
             }
