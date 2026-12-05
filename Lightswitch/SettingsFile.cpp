@@ -89,6 +89,8 @@ constexpr const wchar_t* kNotMoved[] = { L"Lighting\\Razer", L"Lighting\\Stats",
 
 constexpr wchar_t kExportTitle[] = L"Lightswitch — Export settings";
 constexpr wchar_t kImportTitle[] = L"Lightswitch — Import settings";
+/// The settings an import replaced, in the log's folder (one file: each import writes it anew)
+constexpr wchar_t kBeforeImport[] = L"Settings before import.txt";
 
 constexpr wchar_t kCantOpen[] = L"That file can't be opened.";
 constexpr wchar_t kTooBig[] = L"That file is too big to be a Lightswitch settings file.";
@@ -1010,12 +1012,27 @@ void ImportAtStart(const std::wstring& file)
         Tell(nullptr, problem, kImportTitle, MB_OK | MB_ICONWARNING);
         return;
     }
+    /* What is replaced is kept: written to a file beside the log first, and held here to be put
+     * back when the import cannot be stored whole */
+    Walk before = ReadSettings();
+    std::string before_text = Text(before.contents);
+    std::wstring backup = hdrlog::Folder() + L"\\" + kBeforeImport;
+    bool saved = backup.size() > 2 && backup[1] == L':' && before_text.size() <= kMaxFileBytes && WriteWhole(backup, before_text);
+    hdrlog::Write("Settings: the settings before the import (%zu keys, %zu values) %s", before.contents.keys.size(),
+                  before.contents.values, saved ? "are saved beside the log" : "could not be saved to a file");
     bool ok = Replace(*contents);
     hdrlog::Write("Settings: imported %zu keys and %zu values (%zu pictures not on this PC left out)%s", contents->keys.size(),
                   contents->values, contents->pictures_left_out.size(), ok ? "" : "; some could not be written");
-    if (!ok)
-        Tell(nullptr, L"Some of the settings could not be stored, so Lightswitch may start with its defaults for those.",
-             kImportTitle, MB_OK | MB_ICONWARNING);
+    if (ok)
+        return;
+    bool restored = Replace(before.contents);
+    hdrlog::Write("Settings: the settings before the import %s", restored ? "are put back" : "could not all be put back");
+    std::wstring text = restored ? L"Some of the settings could not be stored, so the settings you had before the import were put back."
+                                 : L"Some of the settings could not be stored, and the settings you had before the import could not "
+                                   L"all be put back, so Lightswitch may start with its defaults for some.";
+    if (saved)
+        text += L"\n\nThe settings you had before are also saved in “" + backup + L"”: Import settings… takes them back from there.";
+    Tell(nullptr, text, kImportTitle, MB_OK | MB_ICONWARNING);
 }
 
 void ImportNotDone()

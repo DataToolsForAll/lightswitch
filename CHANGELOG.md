@@ -41,6 +41,11 @@
   once all of it is written; when the write fails (a full drive, a removed USB stick), the new
   file is deleted. Before, the old file was emptied first, so a failed export over an earlier
   backup lost that backup.
+- **Import settings keeps the settings it replaces.** Before it replaces them, it writes them to
+  `%LOCALAPPDATA%\Lightswitch\Settings before import.txt`, which Import settings… can read
+  back. When the imported settings cannot all be stored, the earlier ones are put back, and a
+  message says whether that worked. Before, such a failure left a mix of defaults, and the
+  earlier settings were gone.
 
 ## 0.9.1 (beta) - 2026-12-05
 

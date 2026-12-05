@@ -347,6 +347,7 @@ None of this needs administrator rights.
 | `%TEMP%\Lightswitch\selftest.txt` and `selftest-*.png` | Only when you run the self-test and neither the log's folder nor the folder you name can be written |
 | A file or folder you name | Only for `--render-stats` and `--render-flyout` |
 | The settings file, where you choose to save it | Only when you choose **Export settings…** |
+| `%LOCALAPPDATA%\Lightswitch\Settings before import.txt` | Only when you import a settings file: the settings it replaces, in the same form as an export, written anew at each import |
 
 The log, the LCD note and the self-test report are opened in a way that does not follow links
 planted in the folder. Lightswitch writes nothing to its install folder. The helper writes no
@@ -377,6 +378,10 @@ it starts, so a settings file can't make Lightswitch open a file on another comp
 that, and after you confirm, does Lightswitch restart with `--import-settings` (see "What it
 starts"); the new copy checks the file again before it replaces the settings. The Razer cache,
 the network measurements and the monitors that answered DDC/CI on this PC are kept as they were.
+Before the settings are replaced, the ones there are written as an export would write them to
+`%LOCALAPPDATA%\Lightswitch\Settings before import.txt`; when the imported settings cannot all
+be stored, the earlier ones are put back, and a message says whether that worked and names that
+file when it was written.
 
 Lightswitch also reads, but never writes, `%APPDATA%\Lightswitch\keys\AW2725QF.bin`, a file you
 may place there yourself (see [DEVICES.md](DEVICES.md)).

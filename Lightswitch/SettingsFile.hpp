@@ -31,7 +31,9 @@ void WaitForOldCopy(DWORD pid);
 
 /// In the copy started by Import, once it is the only copy and before anything reads the
 /// settings: checks the file again and replaces the settings with it. A file that fails the
-/// check changes nothing; the user is told why.
+/// check changes nothing; the user is told why. The settings it replaces are first written to
+/// "Settings before import.txt" in the log's folder, and put back when the file's could not all
+/// be stored; the user is told which happened.
 void ImportAtStart(const std::wstring& file);
 
 /// In the copy started by Import, when another copy is running after all: says that nothing
