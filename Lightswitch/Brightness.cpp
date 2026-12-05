@@ -564,7 +564,9 @@ struct Service::Worker
 
     //-- Raw DDC/CI through the NVIDIA driver (MCCS "Get VCP Feature" / "Set VCP Feature")
 
-    static std::optional<std::pair<DWORD, DWORD>> NvReadVCP(const nvddc::Display& nv, int& status)
+    /// One "Get VCP Feature" request for the brightness, and the reply as read; false when the
+    /// driver refused either (`status`: its NvAPI status)
+    static bool NvAskVCP(const nvddc::Display& nv, uint8_t (&reply)[12], int& status)
     {
         uint8_t msg[] = { 0x82, 0x01, VCP_BRIGHTNESS, 0x00 };
         uint8_t chk = 0x6E ^ 0x51;
@@ -573,15 +575,33 @@ struct Service::Worker
         msg[3] = chk;
         status = nvddc::Write(nv, msg, sizeof(msg));
         if (status != 0)
-            return std::nullopt;
+            return false;
         std::this_thread::sleep_for(std::chrono::milliseconds(45));
-        uint8_t reply[12] = {};
         status = nvddc::Read(nv, reply, sizeof(reply));
-        if (status != 0)
+        return status == 0;
+    }
+
+    static std::optional<std::pair<DWORD, DWORD>> NvReadVCP(const nvddc::Display& nv, int& status)
+    {
+        uint8_t reply[12] = {};
+        if (!NvAskVCP(nv, reply, status))
             return std::nullopt;
         // 6E 88 02 rc 10 type maxH maxL curH curL chk
         if (reply[0] != 0x6E || reply[2] != 0x02 || reply[3] != 0x00 || reply[4] != VCP_BRIGHTNESS)
             return std::nullopt;
+        /* The length byte, and the checksum: the host's address (50) XOR every byte before it.
+         * A reply that fails either is asked for once more and taken only when the second is
+         * the same, byte for byte: a monitor whose firmware always sends a wrong checksum keeps
+         * working, and a reply garbled on the way is not taken. */
+        uint8_t chk = 0x50;
+        for (int i = 0; i < 10; i++)
+            chk ^= reply[i];
+        if (reply[1] != 0x88 || chk != reply[10]) {
+            uint8_t again[12] = {};
+            std::this_thread::sleep_for(ddc_command_interval);
+            if (!NvAskVCP(nv, again, status) || !std::equal(reply, reply + 11, again))
+                return std::nullopt;
+        }
         DWORD maximum = DWORD(reply[6]) << 8 | reply[7], current = DWORD(reply[8]) << 8 | reply[9];
         if (maximum == 0)
             return std::nullopt;
