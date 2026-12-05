@@ -286,6 +286,19 @@ struct Window
         MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - Scale(90), at.close, Scale(90), fh, TRUE);
     }
 
+    /// Moved to a monitor with another scale: the font and the rows at that scale, the window
+    /// where Windows puts it and as tall as what it holds there
+    void Rescale(UINT new_dpi, const RECT& suggested)
+    {
+        dpi = new_dpi;
+        font = window_parts::Refont(hwnd, font, dpi);
+        field = window_parts::Measure(hwnd, font);
+        SetWindowPos(hwnd, nullptr, suggested.left, suggested.top, suggested.right - suggested.left,
+                     suggested.bottom - suggested.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        Fit();
+        Layout();
+    }
+
     /// Why `key` can't be the shortcut for row `row`, or empty
     std::wstring Problem(int row, WORD key) const
     {
@@ -375,6 +388,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_SIZE:
         if (w)
             w->Layout();
+        return 0;
+    case WM_DPICHANGED:
+        if (w)
+            w->Rescale(HIWORD(wParam), *reinterpret_cast<const RECT*>(lParam));
         return 0;
     case WM_ACTIVATE:
         // A plain window doesn't keep its focus as a dialog does: it is put back by hand
