@@ -684,6 +684,10 @@ struct Monitors::Impl
     {
         if (!d.initialized)
             Initialize(d);
+        // A failed login: the bridge refuses colour reports until one succeeds, so none is sent
+        // (the video cable route, when it is enabled, needs no login and is still tried)
+        if (d.login_protocol && !d.via_ddc && !d.initialized && !ddc_fallback)
+            return false;
         bool same = wanted[0] == wanted[1] && wanted[1] == wanted[2];
         if (same)
             return SendColor(d, d.all_leds, wanted[0]) && (sent.fill(wanted[0]), true);
