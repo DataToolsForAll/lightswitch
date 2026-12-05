@@ -1084,14 +1084,15 @@ Protocol information from:
 The programs are built with llvm-mingw and linked statically with its C++ runtime (LLVM
 libc++ and libunwind) and the mingw-w64 runtime. The C++ runtime is under the Apache License
 v2.0 with LLVM Exceptions, which let its code embedded in a program be shipped without the
-licence's text. The mingw-w64 runtime's notices are at the end of this file.
+licence's text. libusb-1.0.dll is built with the same toolchain and is linked statically with
+the mingw-w64 runtime too. The mingw-w64 runtime's notices are at the end of this file.
 
 Optional components used at run time if installed (not distributed with
 Lightswitch): NVIDIA NVAPI, AMD ADL, Razer Chroma SDK, PawnIO and OpenRGB's PawnIO
 modules, MSI Afterburner, LibreHardwareMonitor, Open Hardware Monitor.
 
 ==============================================================================
-mingw-w64 runtime  (linked into Lightswitch.exe, lsw.exe and lsw-sensors.exe)
+mingw-w64 runtime  (linked into Lightswitch.exe, lsw.exe, lsw-sensors.exe and libusb-1.0.dll)
 ==============================================================================
 
 The text below is the mingw-w64 runtime's own licensing file
