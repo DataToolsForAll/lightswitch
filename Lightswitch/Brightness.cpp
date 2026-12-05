@@ -102,6 +102,12 @@ static std::wstring DevicePathToInstanceId(const std::wstring& path)
     return ToUpper(s);
 }
 
+/// The display's graphics adapter is NVIDIA's (PCI vendor 10DE); false when its path is unknown
+static bool OnNvidia(const hdrctl::Screen& screen)
+{
+    return ToUpper(screen.adapter_device_path).find(L"VEN_10DE") != std::wstring::npos;
+}
+
 /// The connection a display's driver reports, for the log
 static const wchar_t* ConnectionName(std::uint32_t technology)
 {
@@ -237,6 +243,8 @@ struct Service::Worker
         clock::time_point silent_from;
     };
     std::map<std::wstring, Known> answered;
+    /// Displays the NVIDIA route was refused for, as not on an NVIDIA adapter (said once a run)
+    std::set<std::wstring> nv_refused;
     /// The knowledge is stored for the next run (the program itself; never a diagnostic mode)
     bool remember = false;
 
@@ -555,15 +563,19 @@ struct Service::Worker
         return nvddc::Write(nv, msg, sizeof(msg));
     }
 
-    /* Windows' route failed: is the monitor reachable over the GPU driver's I2C? (NVIDIA only)
+    /* Windows' route failed: is the monitor reachable over the GPU driver's I2C? (NVIDIA only:
+     * only a display on an NVIDIA graphics adapter is tried.)
      * NVIDIA's list is matched by the EDID name. Two monitors of the same model have the same
      * name, so then the EDID's PnP id must match this display's device path as well, and an
      * output another display already uses is never taken twice. Still more than one: no guess.
+     * One output left is no guess either while another display of this name on an NVIDIA
+     * adapter is not bound through this route: the output may be that display's.
      * `quiet`: a failure isn't logged (the looks at a switched-off monitor, every few seconds).
      * `said`: what came of it, for the detection's line about this display. */
     enum class NvSaid
     {
         NoDriver,  ///< no NVIDIA driver: not asked
+        NotNvidia, ///< the display is not on an NVIDIA graphics adapter: not asked
         NoOutput,  ///< NVIDIA lists no active output with this name: not asked
         Ambiguous, ///< more than one output could be it: not asked
         NoAnswer,  ///< asked, and it didn't answer
@@ -576,6 +588,15 @@ struct Service::Worker
         result = NvSaid::NoDriver;
         if (!nvddc::Available())
             return false;
+        if (!OnNvidia(d.info)) {
+            result = NvSaid::NotNvidia;
+            if (nv_refused.insert(d.key).second) {
+                std::wstring adapter = d.info.adapter_device_path.empty() ? L"unknown" : DevicePathToInstanceId(d.info.adapter_device_path);
+                Say("Brightness: %ls is not on an NVIDIA graphics adapter (adapter %ls); the NVIDIA I2C route is not tried for it",
+                    d.info.name.c_str(), adapter.c_str());
+            }
+            return false;
+        }
         result = NvSaid::NoOutput;
         std::vector<nvddc::Display> candidates;
         for (const auto& disp : nvddc::List()) {
@@ -603,6 +624,23 @@ struct Service::Worker
                 return false;
             }
             candidates = std::move(same_id);
+        }
+        if (candidates.size() == 1) {
+            std::wstring pnp(candidates[0].edid_id.begin(), candidates[0].edid_id.end());
+            std::wstring tag = pnp.empty() ? std::wstring() : L"#" + ToUpper(pnp) + L"#";
+            bool other = std::any_of(displays.begin(), displays.end(), [&](const Display& o) {
+                if (&o == &d || o.info.name != d.info.name || o.ddc_via_nv || !OnNvidia(o.info))
+                    return false;
+                std::wstring path = ToUpper(o.info.monitor_device_path);
+                return tag.empty() || path.empty() || path.find(tag) != std::wstring::npos;
+            });
+            if (other) {
+                if (!quiet)
+                    Say("Brightness: %ls: another display of this name is on an NVIDIA adapter; not guessing which the NVIDIA output is",
+                        d.info.name.c_str());
+                result = NvSaid::Ambiguous;
+                return false;
+            }
         }
         for (const auto& disp : candidates) {
             /* A monitor busy with something else (the mode change of an HDR switch, which starts
@@ -872,6 +910,7 @@ struct Service::Worker
                 TryNvRoute(d, false, &said, &status);
                 switch (said) {
                 case NvSaid::NoDriver: nv_text = "not tried (no NVIDIA driver)"; break;
+                case NvSaid::NotNvidia: nv_text = "not tried (not on an NVIDIA adapter)"; break;
                 case NvSaid::NoOutput: nv_text = "tried: NVIDIA lists no active output with this name"; break;
                 case NvSaid::Ambiguous: nv_text = "tried: more than one NVIDIA output could be it, not guessed"; break;
                 case NvSaid::NoAnswer: nv_text = "tried: no answer (status " + std::to_string(status) + ")"; break;
@@ -1193,6 +1232,12 @@ struct Service::Worker
                         return false;
                     return std::nullopt;
                 }
+                // The output it had is no longer listed with its name: that output may now be
+                // another monitor's, so it is not asked
+                if (said == NvSaid::NoOutput)
+                    return false;
+                if (said == NvSaid::NotNvidia)
+                    return std::nullopt;
             }
             d.nv = known.nv;
             d.ddc_via_nv = true;
