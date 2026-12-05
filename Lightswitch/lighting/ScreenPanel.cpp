@@ -594,10 +594,12 @@ struct AfterburnerReader
         return std::isnan(v) || v < -100.f || v > 200.f ? -1 : int(std::lround(v));
     }
 
+    /// A clock in MHz, or -1 for none: Afterburner writes FLT_MAX for a source with no data
+    static int ClockMhz(float v) { return std::isfinite(v) && v > 0.f && v <= 20000.f ? int(std::lround(v)) : -1; }
+
     int CpuClockMhz()
     {
-        float v = Value("CPU clock");
-        return std::isnan(v) || v <= 0.f ? -1 : int(std::lround(v));
+        return ClockMhz(Value("CPU clock"));
     }
 
     /// The graphics card's fan, turns a minute (for cards whose driver library has no reading)
@@ -618,17 +620,16 @@ struct AfterburnerReader
     /// The fastest core right now ("CPU1 clock" ... "CPU64 clock")
     int CpuMaxClockMhz()
     {
-        float best = NAN;
+        int best = -1;
         for (int i = 1; i <= 64; i++) {
             char name[32];
             snprintf(name, sizeof(name), "CPU%d clock", i);
             float v = Value(name);
             if (std::isnan(v))
-                break;
-            if (std::isnan(best) || v > best)
-                best = v;
+                break; // no such name: the list ends
+            best = std::max(best, ClockMhz(v));
         }
-        return std::isnan(best) || best <= 0.f ? -1 : int(std::lround(best));
+        return best;
     }
 };
 
