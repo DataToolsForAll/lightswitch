@@ -329,8 +329,9 @@ These devices were used while Lightswitch was being written:
 
 - **Razer:** BlackWidow V4 Pro, Mouse Dock Pro, Strider Chroma, Pro Type Ergo, Viper V3 Pro
   (through its wireless dongle), Basilisk V3 Pro
-- **Alienware:** AW3225QF and AW2725QF monitors (lighting and brightness; the AW2725QF with its
-  key file, see below)
+- **Alienware:** AW3225QF and AW2725QF monitors (lighting and brightness). The AW2725QF's
+  lighting needs a key file that comes with Alienware Command Center: install that, or copy the
+  file to `%APPDATA%\Lightswitch\keys\AW2725QF.bin`
 - **Lian Li:** Strimer Wireless with the SL V3 wireless receiver, and the 8.8 inch Universal
   Screen (its LED ring and its LCD)
 - **Through OpenRGB:** a Gigabyte X870E Aorus Pro Ice motherboard, G.SKILL DDR5 memory and a
@@ -375,7 +376,7 @@ limits apply:
   Armoury Crate, G HUB and others), is not closed; the notice says what to do instead. The list
   is in [docs/DEVICES.md](docs/DEVICES.md#programs-that-get-in-the-way).
 
-What is not supported, and the other limits, are under [Known limits](#known-limits).
+Notes on single devices are in [docs/DEVICES.md](docs/DEVICES.md).
 
 ## Device support comes from OpenRGB
 
@@ -397,55 +398,6 @@ server yourself). An OpenRGB you started yourself, or one that runs as a Windows
 window. If the device is missing there, or does not change colour from there, report it to
 [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB/-/work_items). If it works in OpenRGB but
 not in Lightswitch, report it [here](../../issues/new/choose).
-
-## Known limits
-
-- **Alienware AW2725QF:** its lighting needs a key file that comes with Alienware Command
-  Center. Lightswitch does not ship it. It reads the file from an installed Alienware Command
-  Center, or from `%APPDATA%\Lightswitch\keys\AW2725QF.bin` if you copy it there. Without it,
-  the monitor is listed with no switch.
-- **Alienware monitors switched off at their own button** leave USB, usually within seconds,
-  sometimes only minutes later (an AW3225QF once stayed about five minutes). Once one has left,
-  Lightswitch cannot change its lights until it is back, lights out included. What the lights
-  show while the monitor is off is set in the monitor's own menu (AlienFX Lighting). On the
-  AW3225QF, Dell's firmware M2B105 or later fixes a power-button LED that comes back on after a
-  lighting change from the PC.
-- **Smart lights** (Nanoleaf, Govee, WLED, Philips Hue and similar) are not supported.
-- Windows refuses an HDR switch (error 5, access denied), usually while the lock screen or a
-  screen saver is showing.
-- **One program per device.** Only one program can drive a device at a time. Switch a device on
-  in Lightswitch or in its vendor program, not both.
-- **Close them** has not been tried on a PC with Lian Li L-Connect or SignalRGB running. If the
-  program is still there afterwards, quit it yourself.
-- Lighting is meant for one signed-in user at a time. With two users signed in and both running
-  Lightswitch, each copy writes to the same devices.
-- A monitor that answered DDC/CI before and no longer does (DDC/CI switched off in its menu, or
-  a KVM switch, dock or adapter that does not pass it on) is taken to be switched off, so the
-  lights can go out once for about two minutes while you use the PC. After that the monitor is
-  no longer counted and the lights come back. It is counted again once it answers DDC/CI.
-- Lightswitch does not run on an administrator account with User Account Control switched off,
-  or on Windows' built-in Administrator account. Every program there has administrator rights,
-  and Lightswitch never runs with them: it shows a message and leaves.
-- **One Lian Li wireless receiver.** A second SL V3 receiver pair is ignored.
-- Only the 8.8 inch Lian Li Universal Screen is supported as a display; other Lian Li screens
-  have not been tried.
-- No fan or pump speed control, no per-key lighting editor, no music or screen-reactive effects.
-- No OpenRGB bundled in the installer. You install OpenRGB yourself, or with the button.
-- Lightswitch leaves devices that Windows Dynamic Lighting is using to Windows. Turn Dynamic
-  Lighting off for a device if you want Lightswitch to drive it.
-- English only. Screen readers see only the window title, not the controls in the flyout.
-- The settings windows (Lighting setup and its Split window, Hotkeys, HDR for programs, Scenes
-  by time, Stats page, Screen background) keep the text size of the monitor they opened on.
-  Dragged to a monitor with another scale, they look too small or too large there; close the
-  window and open it again on that monitor.
-- Memory temperatures on the stats page work only for DDR5 on AMD chipsets, and need
-  [PawnIO](https://pawnio.eu) (a separate driver for hardware access) and OpenRGB installed, and
-  the installed version of Lightswitch.
-- The CPU temperature, fan and pump on the stats page come from the mainboard's sensor chip on
-  many Gigabyte boards and a few others (ITE chips; the list is in
-  [docs/DEVICES.md](docs/DEVICES.md#reading-a-self-test-report), part 6). On other boards they
-  need MSI Afterburner, LibreHardwareMonitor or Open Hardware Monitor running; the stats page
-  shows "--" otherwise.
 
 ## Administrator rights
 
