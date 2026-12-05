@@ -645,6 +645,9 @@ float LightingPanel::Layout(float new_width)
     width = new_width;
     bool had_drag = drag >= 0 && drag < static_cast<int>(elements.size());
     Element dragged = had_drag ? elements[drag] : Element { Kind::Slider, {} };
+    // (and what is held down: a status change meanwhile must not drop the click)
+    bool had_press = pressed >= 0 && pressed < static_cast<int>(elements.size());
+    Element held = had_press ? elements[pressed] : Element { Kind::Slider, {} };
     elements.clear();
     float y = 10.f;
     float right = width - pad_x;
@@ -777,6 +780,14 @@ float LightingPanel::Layout(float new_width)
         if (e.kind == dragged.kind && e.scope == dragged.scope && e.group == dragged.group && e.key == dragged.key
             && e.field == dragged.field) {
             drag = static_cast<int>(i);
+            break;
+        }
+    }
+    for (size_t i = 0; had_press && i < elements.size(); i++) {
+        const auto& e = elements[i];
+        if (e.kind == held.kind && e.scope == held.scope && e.group == held.group && e.key == held.key && e.field == held.field
+            && e.index == held.index && e.action == held.action) {
+            pressed = static_cast<int>(i);
             break;
         }
     }
