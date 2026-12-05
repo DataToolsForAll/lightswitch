@@ -40,9 +40,9 @@ void Show(HWND owner, bool first_time, lighting::Engine* engine, std::function<v
           L"switch that off, and has hotkeys, scenes by time of day, and HDR for chosen programs.\n"
           L"•  Quitting hands the devices back to their own software.\n\n"
         + name
-        + L" never runs with administrator rights. The optional memory temperatures and CPU fan speed (in the menu"
-        + (has_screen ? L", for the Lian Li Universal Screen's stats page" : L"")
-        + L") use a small separate helper that asks for them once.";
+        + L" never runs with administrator rights. The optional memory temperatures and CPU fan speed (in the menu, "
+          L"for the Lian Li Universal Screen's stats page) use a small separate helper that asks for them once.";
+    (void)has_screen; // (said on every PC: they are shown nowhere else)
     const std::wstring title = first_time ? L"Welcome to " + name : name + L" in short";
     const std::wstring autostart_text = L"Start " + name + L" when I sign in";
 
