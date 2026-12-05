@@ -66,6 +66,26 @@ inline Row Measure(HWND parent, HFONT font)
 }
 
 /**
+ * For a window moved to a monitor with another scale (WM_DPICHANGED): Windows' message font,
+ * which the settings windows use, made again at `dpi` and given to every child of `parent`.
+ * Returns the new font and frees `old`; if it can't be made, `old` stays and is returned.
+ */
+inline HFONT Refont(HWND parent, HFONT old, UINT dpi)
+{
+    NONCLIENTMETRICSW ncm = { sizeof(ncm) };
+    if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi))
+        return old;
+    HFONT font = CreateFontIndirectW(&ncm.lfMessageFont);
+    if (!font)
+        return old;
+    for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+        SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    if (old)
+        DeleteObject(old);
+    return font;
+}
+
+/**
  * The program's icon in the title bar and on the taskbar, as the windows with a class of their own
  * have it. A dialog with a modal frame (a task dialog has one) is drawn without an icon: that
  * frame goes, for the thin one the other settings windows have.
