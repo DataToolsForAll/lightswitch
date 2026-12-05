@@ -211,11 +211,13 @@ bool Client::SendPacket(uint32_t device, uint32_t id, const void* data, uint32_t
     return true;
 }
 
-bool Client::ReadExact(void* buf, size_t size, uint64_t deadline)
+bool Client::ReadExact(void* buf, size_t size, uint64_t deadline, size_t* got)
 {
     // SO_RCVTIMEO bounds each recv; the deadline bounds the whole read (a peer that trickles
     // one byte at a time can't hold the thread)
     auto* p = static_cast<char*>(buf);
+    if (got)
+        *got = 0;
     while (size > 0) {
         if (deadline && GetTickCount64() > deadline) {
             WSASetLastError(WSAECONNABORTED);
@@ -226,6 +228,8 @@ bool Client::ReadExact(void* buf, size_t size, uint64_t deadline)
             return false;
         p += n;
         size -= n;
+        if (got)
+            *got += n;
     }
     return true;
 }
@@ -236,12 +240,16 @@ bool Client::ReadPacket(uint32_t expected_id, std::vector<uint8_t>& data, int ti
         return false;
     DWORD tv = static_cast<DWORD>(timeout_ms);
     setsockopt(static_cast<SOCKET>(sock), SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
-    // Protocol 6 servers send an ack and a color-change signal for every write: allow plenty
+    /* Protocol 6 servers send an ack and a color-change signal for every write: allow plenty,
+     * within one deadline for the whole wait (the time asked for plus one packet's) */
+    uint64_t overall = GetTickCount64() + static_cast<uint64_t>(timeout_ms) + packet_deadline_ms;
     for (int guard = 0; guard < 4096; guard++) {
         Header h;
-        if (!ReadExact(&h, sizeof(h), 0)) {
+        size_t got = 0;
+        if (!ReadExact(&h, sizeof(h), overall, &got)) {
+            // (only a wait with nothing received is a timeout; half a header leaves the stream unusable)
             int err = WSAGetLastError();
-            if (err != WSAETIMEDOUT)
+            if (err != WSAETIMEDOUT || got)
                 Disconnect();
             else if (expected_id != PKT_DEVICE_LIST_UPDATED)
                 consecutive_timeouts++;
@@ -254,7 +262,7 @@ bool Client::ReadPacket(uint32_t expected_id, std::vector<uint8_t>& data, int ti
             return false;
         }
         data.resize(h.size);
-        if (h.size && !ReadExact(data.data(), h.size, GetTickCount64() + packet_deadline_ms)) {
+        if (h.size && !ReadExact(data.data(), h.size, std::min(overall, GetTickCount64() + packet_deadline_ms))) {
             Disconnect();
             return false;
         }
@@ -270,6 +278,7 @@ bool Client::ReadPacket(uint32_t expected_id, std::vector<uint8_t>& data, int ti
         }
         // Something else (eg profile notifications), ignore
     }
+    Disconnect(); // (a server that sends nothing but other packets)
     return false;
 }
 
@@ -282,7 +291,8 @@ void Client::Drain()
 {
     std::vector<uint8_t> data;
     // A server that streams packets without pause would keep this loop busy: a bounded number
-    // per call (the rest waits for the next one)
+    // per call (the rest waits for the next one), within one deadline for the whole call
+    uint64_t deadline = GetTickCount64() + packet_deadline_ms;
     for (int drained = 0; IsConnected() && drained < max_drained; drained++) {
         u_long available = 0;
         if (ioctlsocket(static_cast<SOCKET>(sock), FIONREAD, &available) != 0) {
@@ -295,7 +305,6 @@ void Client::Drain()
         DWORD tv = 1000;
         setsockopt(static_cast<SOCKET>(sock), SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
         Header h;
-        uint64_t deadline = GetTickCount64() + packet_deadline_ms;
         if (!ReadExact(&h, sizeof(h), deadline) || memcmp(h.magic, "ORGB", 4) != 0 || h.size > max_packet) {
             Disconnect();
             return;

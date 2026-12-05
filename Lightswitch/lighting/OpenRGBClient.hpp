@@ -142,8 +142,9 @@ private:
     bool version_unanswered = false;
 
     bool SendPacket(uint32_t device, uint32_t id, const void* data, uint32_t size);
-    /// `deadline`: GetTickCount64() by which the whole read must be done (0: none beyond SO_RCVTIMEO)
-    bool ReadExact(void* buf, size_t size, uint64_t deadline);
+    /// `deadline`: GetTickCount64() by which the whole read must be done (0: none beyond SO_RCVTIMEO);
+    /// `got`: the bytes received, also when the read fails
+    bool ReadExact(void* buf, size_t size, uint64_t deadline, size_t* got = nullptr);
     /// Read packets until one with the given ID arrives
     bool ReadPacket(uint32_t expected_id, std::vector<uint8_t>& data, int timeout_ms);
     /// Read (without blocking) whatever the server sent on its own: acks, color-change
