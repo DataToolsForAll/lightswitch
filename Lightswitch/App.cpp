@@ -279,11 +279,18 @@ void Controller::BuildFlyout()
 /// `leave_dark`: the session ends with the lights out (SessionEnds); the lighting engine and
 /// the brightness service are left running as they are until Windows ends the process, since
 /// destroying the engine would hand the devices back, and either may take seconds to end its
-/// threads (a hung monitor or device), longer than Windows waits.
+/// threads (a hung monitor or device), longer than Windows waits. A session that ends while a
+/// menu or dialog has its loop on the stack (one of the flyout's menus, say) leaves the windows
+/// and objects that loop returns into, and what they use, as they are too: nothing is handed back.
 void Controller::Stop(bool leave_dark)
 {
     stopped = true;
-    lighting_setup::Close();
+    if (modal::Active()) {
+        (void)flyout.release();
+        leave_dark = true;
+    } else {
+        lighting_setup::Close();
+    }
     flyout.reset();
     if (leave_dark) {
         (void)lighting.release();
