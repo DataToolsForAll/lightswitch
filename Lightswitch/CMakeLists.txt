@@ -93,8 +93,9 @@ set_target_properties(Lightswitch PROPERTIES
                       WIN32_EXECUTABLE ON
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 if(MINGW)
-    # wWinMain entry point; the manifest goes in through a resource script
-    target_link_options(Lightswitch PRIVATE -municode)
+    # wWinMain entry point; the manifest goes in through a resource script. Its imports are
+    # resolved from System32 only, never from its own folder (not all of them are KnownDLLs)
+    target_link_options(Lightswitch PRIVATE -municode -Wl,--dependent-load-flag=0x800)
     target_sources(Lightswitch PRIVATE Lightswitch-manifest.rc)
     # libusb-1.0.dll is loaded only by the Lian Li driver, from the program's folder (LianLi.cpp):
     # the program starts without it
