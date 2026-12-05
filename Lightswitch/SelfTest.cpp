@@ -695,20 +695,20 @@ int RunSelfTest(bool full, const std::wstring& requested_dir, bool from_switch)
         if (auto cut = log_dir.find_last_of(L'\\'); cut != std::wstring::npos)
             places.push_back({ log_dir.substr(0, cut), log_dir.substr(cut + 1) });
     }
+    size_t temp_place = places.size(); // (the last place, when there is a temp folder)
     {
-        wchar_t temp[MAX_PATH + 1] = {};
-        DWORD n = GetTempPathW(MAX_PATH + 1, temp);
-        std::wstring t(temp, n <= MAX_PATH ? n : 0);
-        while (!t.empty() && t.back() == L'\\')
-            t.pop_back();
-        if (!t.empty())
-            places.push_back({ t, app_ids::product });
+        std::wstring temp_dir = SelfTestTempFolder();
+        if (auto cut = temp_dir.find_last_of(L'\\'); cut != std::wstring::npos)
+            places.push_back({ temp_dir.substr(0, cut), temp_dir.substr(cut + 1) });
     }
     FILE* f = nullptr;
     std::wstring dir, tried;
-    for (const auto& [base, sub] : places) {
+    bool in_temp = false;
+    for (size_t i = 0; i < places.size(); i++) {
+        const auto& [base, sub] = places[i];
         f = hdrlog::OpenUserFile(base, sub.empty() ? std::wstring(L"selftest.txt") : sub + L"\\selftest.txt", true);
         dir = sub.empty() ? base : base + L"\\" + sub;
+        in_temp = i == temp_place;
         if (f)
             break;
         tried += (tried.empty() ? L"" : L", ") + dir;
@@ -836,11 +836,19 @@ int RunSelfTest(bool full, const std::wstring& requested_dir, bool from_switch)
     }
     MemorySensorReport(f);
     Out(f, "\n----- %s -----\n", Narrow(hdrlog::Path()).c_str());
+    // Opened without following a link: one planted in its place is not read (the log itself
+    // never is one, see hdrlog::OpenUserFile)
     HANDLE log = CreateFileW(hdrlog::Path().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                             nullptr, OPEN_EXISTING, 0, nullptr);
-    if (log != INVALID_HANDLE_VALUE) {
-        LARGE_INTEGER size;
-        GetFileSizeEx(log, &size);
+                             nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    BY_HANDLE_FILE_INFORMATION log_info {};
+    if (log != INVALID_HANDLE_VALUE && (!GetFileInformationByHandle(log, &log_info) || (log_info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))) {
+        CloseHandle(log);
+        log = INVALID_HANDLE_VALUE;
+        Out(f, "(the log is not a plain file: not copied)\n");
+    } else if (log != INVALID_HANDLE_VALUE) {
+        LARGE_INTEGER size {};
+        if (!GetFileSizeEx(log, &size) || size.QuadPart < 0)
+            size.QuadPart = 0;
         // Last 200 KB is plenty
         LONGLONG start = size.QuadPart > 200 * 1024 ? size.QuadPart - 200 * 1024 : 0;
         LARGE_INTEGER pos;
@@ -864,5 +872,16 @@ int RunSelfTest(bool full, const std::wstring& requested_dir, bool from_switch)
     Out(f, "\nDone.\n");
     fclose(f);
     CoUninitialize();
-    return 0;
+    // 2: written, but to the temp folder (the tray opens it there)
+    return in_temp ? 2 : 0;
+}
+
+std::wstring SelfTestTempFolder()
+{
+    wchar_t temp[MAX_PATH + 1] = {};
+    DWORD n = GetTempPathW(MAX_PATH + 1, temp);
+    std::wstring t(temp, n <= MAX_PATH ? n : 0);
+    while (!t.empty() && t.back() == L'\\')
+        t.pop_back();
+    return t.empty() ? t : t + L"\\" + app_ids::product;
 }

@@ -15,6 +15,7 @@
 #include "Presets.hpp"
 #include "ResourceIds.h"
 #include "SceneTimes.hpp"
+#include "SelfTest.hpp"
 #include "Settings.hpp"
 #include "SettingsFile.hpp"
 #include "ShellRun.hpp"
@@ -860,7 +861,8 @@ void Controller::SelfTestClicked()
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
         }
-        PostMessageW(reply_to, kMsgSelfTestDone, exit_code == 0 ? 1 : 0, 0);
+        // 1: the report is beside the log; 2: in the temp folder (that one could not be written)
+        PostMessageW(reply_to, kMsgSelfTestDone, exit_code == 0 ? 1 : exit_code == 2 ? 2 : 0, 0);
     }).detach();
 }
 
@@ -973,7 +975,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         selftest_running = false;
         hdrlog::Write("Self-test: %s", wparam ? "report written" : "no report");
         if (wparam)
-            shell_run::OpenAsUser(hdrlog::Folder() + L"\\selftest.txt");
+            shell_run::OpenAsUser((wparam == 2 ? SelfTestTempFolder() : hdrlog::Folder()) + L"\\selftest.txt");
         else
             Balloon(L"The self-test did not write its report. The diagnostics log may say why.", NIIF_WARNING);
         return 0;

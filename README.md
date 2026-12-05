@@ -483,7 +483,8 @@ changes.
    Lighting setup). It runs a second copy of
    Lightswitch that only reads. After about half a minute the report, `selftest.txt`, opens.
    It is in `%LOCALAPPDATA%\Lightswitch`, beside the log, with a few `selftest-*.png` preview
-   pictures (drawn off screen: they show only Lightswitch's flyout).
+   pictures (drawn off screen: they show only Lightswitch's flyout). When that folder can't be
+   written, they go to `%TEMP%\Lightswitch` instead, and the report opens from there.
 
    Or from a Command Prompt that is not "Run as administrator" (the self-test does not run
    with administrator rights). For the installed copy:
