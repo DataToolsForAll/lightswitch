@@ -26,6 +26,10 @@ If you run 0.9.0, update: see Security below.
   running copy, through Explorer as the signed-in user, as the finish page does. In 0.9.0 the
   tray icon was gone after such an upgrade until the next sign-in or a start by hand. An
   install as SYSTEM or in session 0 (a management tool's) still starts nothing.
+- **The settings windows take the scale of the monitor they are moved to** (Lighting setup and
+  its Split window, Hotkeys, HDR for programs, Scenes by time, Stats page, Screen background).
+  Dragged to a monitor with another scale, their text and controls are sized for it. In 0.9.0
+  they kept the size of the monitor they opened on.
 
 ### Security
 
