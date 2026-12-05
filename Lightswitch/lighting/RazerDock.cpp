@@ -2265,6 +2265,16 @@ struct Unit
         return result;
     }
 
+    /// Whether a device is reached through this one (a mouse through its dock or receiver)
+    bool Relays() const
+    {
+        std::lock_guard lock(mutex);
+        for (const auto& [id, d] : devices)
+            if (d.relayed)
+                return true;
+        return false;
+    }
+
     void SetColors(const std::string& id, const std::vector<uint32_t>& colors)
     {
         {
@@ -2295,6 +2305,7 @@ struct Devices::Impl
     std::set<std::string> switched_on; // the exact device ids (a paired one too); guarded by mutex
     bool logged_none = false;
     std::atomic<DWORD> watch_tid { 0 }; // (before the threads: they use it)
+    std::atomic<bool> watch_wanted { false }; // a unit reaches a mouse through a dock or receiver (see Watch)
     std::thread thread;
     std::thread watch_thread;
 
@@ -2380,8 +2391,9 @@ struct Devices::Impl
      * passed on too: a mouse that stopped answering while in use is tried again sooner.
      *
      * Raw input brings every report of every mouse (1000 or more a second), so it is only on
-     * while needed: off for 10 s after each movement seen (the user is clearly there), and off
-     * for 10 s when another mouse floods it. */
+     * while needed: only while a unit reaches a mouse through a dock or receiver (watch_wanted;
+     * the coordinator posts WM_APP to this thread when that changes), off for 10 s after each
+     * movement seen (the user is clearly there), and off for 10 s when another mouse floods it. */
     struct WatchState
     {
         Impl* impl = nullptr;
@@ -2477,15 +2489,21 @@ struct Devices::Impl
             return;
         }
         SetWindowLongPtrW(w.hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&w));
-        WatchRegister(w, true);
-        if (!w.registered) {
-            hdrlog::Write("Razer direct: can't watch for mouse movement (raw input, error %lu); sleeping wireless devices are "
-                          "tried every two minutes", GetLastError());
-            DestroyWindow(w.hwnd);
-            return;
-        }
         shared.wake_watch = true;
+        PostThreadMessageW(watch_tid, WM_APP, 0, 0); // (watch_wanted may have changed before this)
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            if (!msg.hwnd && msg.message == WM_APP) {
+                // On or off as watch_wanted says (a pause running is over either way)
+                KillTimer(w.hwnd, 1);
+                bool on = watch_wanted;
+                WatchRegister(w, on);
+                if (on && !w.registered) {
+                    hdrlog::Write("Razer direct: can't watch for mouse movement (raw input, error %lu); sleeping wireless devices "
+                                  "are tried every two minutes", GetLastError());
+                    break;
+                }
+                continue;
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -2584,6 +2602,14 @@ struct Devices::Impl
                     hdrlog::Write("Razer direct: %ls gone", info.name.c_str());
             gone.clear(); // (waits for their threads, hence not under the mutex)
             lock.lock();
+            // Mouse movement only while it is of use (see Watch); the watch thread is told of a change
+            bool relays = false;
+            if (enabled)
+                for (auto& [key, unit] : units)
+                    relays |= unit->Relays();
+            if (!quit && watch_wanted.exchange(relays) != relays)
+                if (DWORD tid = watch_tid)
+                    PostThreadMessageW(tid, WM_APP, 0, 0);
             cond.wait_for(lock, std::chrono::seconds(1), [&] { return quit || (enabled && rescan) || enabled != on; });
         }
         lock.unlock();
