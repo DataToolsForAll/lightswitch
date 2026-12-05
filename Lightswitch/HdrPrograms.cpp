@@ -304,6 +304,10 @@ struct Frame
     {
         hwnd = dlg;
         window_parts::ShowProgramIcon(hwnd);
+        // On a move to a monitor with another scale the window rescales itself (Rescale), with
+        // its own font: the dialog manager, which would resize it and give every control the
+        // dialog's font, is kept out of it
+        SetDialogDpiChangeBehavior(hwnd, DDC_DISABLE_ALL, DDC_DISABLE_ALL);
         dpi = GetDpiForWindow(hwnd);
         NONCLIENTMETRICSW ncm {};
         ncm.cbSize = sizeof(ncm);
@@ -318,6 +322,16 @@ struct Frame
         int w = rc.right - rc.left, h = rc.bottom - rc.top;
         SetWindowPos(hwnd, nullptr, (mi.rcWork.left + mi.rcWork.right - w) / 2, (mi.rcWork.top + mi.rcWork.bottom - h) / 2, w, h,
                      SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    /// Moved to a monitor with another scale: the font at that scale for every control, and the
+    /// window where Windows puts it (the window then lays itself out)
+    void Rescale(UINT new_dpi, const RECT& suggested)
+    {
+        dpi = new_dpi;
+        font = window_parts::Refont(hwnd, font, dpi);
+        SetWindowPos(hwnd, nullptr, suggested.left, suggested.top, suggested.right - suggested.left,
+                     suggested.bottom - suggested.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     void End()
@@ -464,6 +478,12 @@ INT_PTR CALLBACK PickerProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_SIZE:
         if (p && p->list)
             p->Layout();
+        return TRUE;
+    case WM_DPICHANGED:
+        if (p && p->list) {
+            p->Rescale(HIWORD(wParam), *reinterpret_cast<const RECT*>(lParam));
+            p->Layout();
+        }
         return TRUE;
     case WM_COMMAND:
         if (!p)
@@ -660,6 +680,12 @@ INT_PTR CALLBACK ListProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
     case WM_SIZE:
         if (w && w->list)
             w->Layout();
+        return TRUE;
+    case WM_DPICHANGED:
+        if (w && w->list) {
+            w->Rescale(HIWORD(wParam), *reinterpret_cast<const RECT*>(lParam));
+            w->Layout();
+        }
         return TRUE;
     case WM_COMMAND:
         if (!w)
