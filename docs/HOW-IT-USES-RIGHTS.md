@@ -444,7 +444,7 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
   touched while they stay switched off.
 - Quitting hands every device back to its own software. Signing out or shutting down with
   **Lights out when locked or asleep** on is the exception: everything that is switched on is
-  left dark and nothing is handed back (see the README).
+  left dark and nothing is handed back (see [DEVICES.md](DEVICES.md#how-each-route-works)).
 
 ## Install and uninstall
 

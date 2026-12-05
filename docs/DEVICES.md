@@ -348,7 +348,7 @@ under another name is not detected, and the Lighting page cannot warn about it.
 ## Reading a self-test report
 
 Run the self-test from the menu (Help and troubleshooting > Run the self-test) or from a Command
-Prompt, as described in the [README](../README.md#if-a-device-does-not-work). The report is a
+Prompt, as described in the [guide](GUIDE.md#sending-a-self-test-report). The report is a
 plain text file, `selftest.txt`. The self-test only reads. It sends nothing to any
 device, and it does not change brightness or settings. (`--selftest-full` adds a brightness
 write test; it is not needed for a device report.)

@@ -10,9 +10,10 @@ The project, with its documents, its releases and its issues:
 
     https://github.com/DataToolsForAll/lightswitch
 
-There you find how to use it and what it works with (README.md), what runs with which rights
-and what it writes where (docs/HOW-IT-USES-RIGHTS.md), devices and the self-test report
-(docs/DEVICES.md) and what changed (CHANGELOG.md). Questions and problems: open an issue there,
+There you find what it is and what it works with (README.md), how to use it
+(docs/GUIDE.md), what runs with which rights and what it writes where
+(docs/HOW-IT-USES-RIGHTS.md), devices and the self-test report (docs/DEVICES.md) and what
+changed (CHANGELOG.md). Questions and problems: open an issue there,
 or write to support@datatoolsforall.com.
 
 The files
