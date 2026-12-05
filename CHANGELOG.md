@@ -9,6 +9,11 @@
   (or, when Windows gives no id, as the process that holds the service). In 0.9.1 every
   OpenRGB.exe on the PC was ended by its file name, so an OpenRGB window you had open, or
   another signed-in user's, closed without warning.
+- **Signing out or shutting down is not held up by a device that hangs.** With "Lights out when
+  locked or asleep" off, Lightswitch hands the devices back as the session ends, and now ends
+  itself after 4 seconds if that is not done, as Quit does after 6. In 0.9.1 a monitor or vendor
+  SDK that hung just then kept it waiting, and Windows said that Lightswitch was preventing the
+  sign-out or shut-down.
 
 ## 0.9.1 (beta) - 2026-12-05
 

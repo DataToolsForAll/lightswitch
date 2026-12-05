@@ -67,6 +67,18 @@ enum : UINT_PTR
 /// Two events closer than this are one gesture (a click that closed the flyout, a double Enter)
 constexpr ULONGLONG kSameGestureMs = 300;
 
+/// The devices are handed back next, and a device driver or vendor SDK that hangs while doing so
+/// (Razer's is known to) must not keep the program alive: after `ms` the process ends regardless.
+/// `what` names the shutdown in the log ("Quit").
+void EndProcessAfter(DWORD ms, const char* what)
+{
+    std::thread([ms, what] {
+        Sleep(ms);
+        hdrlog::Write("%s: shutdown took more than %lu s; ending the process", what, ms / 1000);
+        TerminateProcess(GetCurrentProcess(), 0);
+    }).detach();
+}
+
 class Controller
 {
 public:
@@ -319,6 +331,8 @@ void Controller::SessionEnds(LPARAM how)
     }
     if (!lighting || !settings::GetAutoDark()) {
         hdrlog::Write("Session ending: shutting down");
+        // (within 4 s, before Windows says the program holds up the sign-out or shut-down)
+        EndProcessAfter(4000, "Session ending");
         Stop();
         return;
     }
@@ -745,15 +759,9 @@ void Controller::Quit()
         modal::RequestQuit();
         return;
     }
-    // The icon goes at once. The devices are handed back next, and a device driver or vendor
-    // SDK that hangs while doing so (Razer's is known to) must not keep the program alive: after
-    // a few seconds the process ends regardless.
+    // The icon goes at once; the devices are handed back within 6 s (see EndProcessAfter)
     tray.Hide();
-    std::thread([] {
-        Sleep(6000);
-        hdrlog::Write("Quit: shutdown took more than 6 s; ending the process");
-        TerminateProcess(GetCurrentProcess(), 0);
-    }).detach();
+    EndProcessAfter(6000, "Quit");
     DestroyWindow(window);
 }
 
