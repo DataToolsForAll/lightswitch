@@ -440,14 +440,27 @@ std::string Text(const Contents& contents)
     return t;
 }
 
+/// Writes `text` to a new file in the folder of `path` (a full path), and only once all of it is
+/// on the disk puts that file in the place of `path`: a failed write leaves the file that was
+/// there as it was, and no file of its own behind
 bool WriteWhole(const std::wstring& path, const std::string& text)
 {
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
+    size_t slash = path.find_last_of(L'\\');
+    if (slash == std::wstring::npos)
         return false;
-    DWORD written = 0;
-    bool ok = WriteFile(file, text.data(), DWORD(text.size()), &written, nullptr) && written == text.size();
-    ok = CloseHandle(file) && ok;
+    wchar_t temp[MAX_PATH] = {};
+    if (!GetTempFileNameW(path.substr(0, slash + 1).c_str(), L"lsw", 0, temp))
+        return false;
+    HANDLE file = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    bool ok = file != INVALID_HANDLE_VALUE;
+    if (ok) {
+        DWORD written = 0;
+        ok = WriteFile(file, text.data(), DWORD(text.size()), &written, nullptr) && written == text.size() && FlushFileBuffers(file);
+        ok = CloseHandle(file) && ok;
+    }
+    ok = ok && MoveFileExW(temp, path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    if (!ok)
+        DeleteFileW(temp);
     return ok;
 }
 

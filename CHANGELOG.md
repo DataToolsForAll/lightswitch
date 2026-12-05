@@ -36,6 +36,11 @@
   Before, the frame shown took its own time times the number it stood for, so an animation
   whose frames have different times ran too fast or too slow in places, and its whole length
   was wrong.
+- **A failed settings export leaves the file it was to replace as it was.** Export settings now
+  writes to a new file in the folder you chose and puts it in the place of the old one only
+  once all of it is written; when the write fails (a full drive, a removed USB stick), the new
+  file is deleted. Before, the old file was emptied first, so a failed export over an earlier
+  backup lost that backup.
 
 ## 0.9.1 (beta) - 2026-12-05
 

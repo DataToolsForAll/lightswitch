@@ -354,7 +354,9 @@ files at all.
 
 **The settings file.** **Export settings…** writes everything stored under
 `HKCU\Software\Lightswitch` (see below) to one UTF-8 text file, at the place you pick in the Save
-dialog, and nowhere else. It holds your switches, colours, scenes, hotkeys, the HDR for programs
+dialog, and nowhere else: first to a new file in that folder (`lsw*.tmp`), which takes the
+place of the file you named only once all of it is written, and which is deleted when the write
+fails, so a failed export leaves an older file of that name as it was. It holds your switches, colours, scenes, hotkeys, the HDR for programs
 list, scenes by time and the other options. It does not hold: what this PC's Razer devices
 answered when they were first asked (`Lighting\Razer`, a cache that is learned again and could be
 wrong for another PC's devices), what the network tile measured on this PC (`Lighting\Stats`),
