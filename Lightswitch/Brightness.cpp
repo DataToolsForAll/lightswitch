@@ -1765,9 +1765,10 @@ void Service::ThreadFunc()
                 it->second.waiting.erase(target.first);
             /* Publish after each slow change (DDC/CI or WMI, up to a fraction of a second each),
              * for quicker feedback with several slow displays. Not after an SDR content write:
-             * it takes milliseconds, and a state with one display new and another still old
-             * would mark a linked slider being dragged as differing, so the next mouse move on
-             * the same value wrote both displays again and a real new value waited behind it. */
+             * it takes milliseconds, so the state after the whole round follows soon enough. A
+             * state published mid-round can still show one display new and another old (a
+             * backlight write may fall between two SDR content writes); the flyout keeps the
+             * mark of a slider being moved, so such a state makes it write nothing again. */
             if (sets.size() > 1 && target.second == Kind::Backlight)
                 PublishState(worker->BuildState());
         }
