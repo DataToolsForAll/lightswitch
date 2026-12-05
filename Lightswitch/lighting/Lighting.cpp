@@ -1330,9 +1330,20 @@ struct Engine::Impl
             timing::Hold(master);
     }
 
+    /* A header switched on gets its saved LED count now: one that was off when the count was set
+     * was skipped then (mutex held; headers already at their count are left alone) */
+    void ResizeOwedLocked()
+    {
+        if (!led_counts.empty() && !resize) {
+            resize = true;
+            resize_at = 0;
+        }
+    }
+
     /// Something was switched on: the master too (mutex held)
     void MasterOnLocked()
     {
+        ResizeOwedLocked();
         if (master || !drive_outputs)
             return;
         master = true;
@@ -1765,6 +1776,10 @@ struct Engine::Impl
             std::lock_guard lock(mutex);
             wanted = led_counts;
             devs = orgb_devices;
+            // (the switches as they are now: the rows' own flags are brought up to date later in the pass)
+            for (auto& d : devs)
+                for (auto& z : d.zones)
+                    z.driven = DrivenLocked(d.key, z.key);
         }
         bool resized = false;
         for (uint32_t ci = 0; ci < controllers.size() && ci < devs.size(); ci++) {
@@ -4788,6 +4803,7 @@ bool Engine::ApplyPreset(const std::wstring& name)
         apply_switches(m.zone_on, p.zone_on, false);
         for (const auto& k : devices_stored) // (see SaveZoneSwitches)
             m.SaveZoneSwitches(k);
+        m.ResizeOwedLocked();
         m.global = p.global;
         m.SaveLook();
         for (int g = 0; g < GroupCount; g++) {
