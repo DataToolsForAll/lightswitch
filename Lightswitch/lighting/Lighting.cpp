@@ -698,11 +698,25 @@ public:
     }
 
     bool IsActive() const { return active; }
-    bool IsStuck() const { return stuck; }
+    /* Whether the SDK call under way has been blocked for 5 s or more. Worked out when asked:
+     * the lighting thread asks on every pass, at least once a second. */
+    bool IsStuck() const
+    {
+        bool now_stuck = false;
+        {
+            std::lock_guard l(stuck_mutex);
+            if (call_started && GetTickCount64() - call_started >= 5000 && !stuck)
+                now_stuck = stuck = true;
+        }
+        if (now_stuck)
+            hdrlog::Write("Razer: a Chroma SDK call has been blocked for 5 s; other devices carry on without it");
+        return stuck;
+    }
     std::string Status() const
     {
+        bool blocked = IsStuck();
         std::lock_guard lock(mutex);
-        return stuck ? "Synapse's Chroma SDK stopped answering (restart Synapse, or drive the devices directly)" : status;
+        return blocked ? "Synapse's Chroma SDK stopped answering (restart Synapse, or drive the devices directly)" : status;
     }
     long LastResult(int c) const { return results[c]; }
 
@@ -713,7 +727,11 @@ private:
     std::array<std::array<uint32_t, Samples>, Categories> wanted {};
     bool pending = false, shutdown_wanted = false, quit = false;
     std::string status;
-    std::atomic<bool> active { false }, stuck { false };
+    std::atomic<bool> active { false };
+    // When the SDK call under way began (0: none), and whether it counts as blocked
+    mutable std::mutex stuck_mutex;
+    uint64_t call_started = 0;          // stuck_mutex
+    mutable std::atomic<bool> stuck { false }; // set under stuck_mutex
     std::atomic<long> results[Categories];
     std::thread thread; // last: it uses everything above
 
@@ -739,29 +757,22 @@ private:
             pending = false;
             auto colors = wanted;
             lock.unlock();
-            std::mutex watch_mutex;
-            std::condition_variable watch_cond;
-            bool done = false;
-            std::thread watchdog([&] {
-                std::unique_lock l(watch_mutex);
-                if (!watch_cond.wait_for(l, std::chrono::seconds(5), [&] { return done; })) {
-                    stuck = true;
-                    hdrlog::Write("Razer: a Chroma SDK call has been blocked for 5 s; other devices carry on without it");
-                }
-            });
+            {
+                std::lock_guard l(stuck_mutex);
+                call_started = GetTickCount64(); // (IsStuck measures from here)
+            }
             chroma->Apply([&](int c, float x) {
                 unsigned i = std::min<unsigned>(Samples - 1, unsigned(std::lround(x * (Samples - 1))));
                 return colors[c][i];
             });
+            bool was_stuck;
             {
-                std::lock_guard l(watch_mutex);
-                done = true;
+                std::lock_guard l(stuck_mutex);
+                call_started = 0;
+                was_stuck = stuck.exchange(false);
             }
-            watch_cond.notify_all();
-            watchdog.join();
-            if (stuck)
+            if (was_stuck)
                 hdrlog::Write("Razer: the Chroma SDK answers again");
-            stuck = false;
             for (int c = 0; c < Categories; c++)
                 results[c] = chroma->LastResult(c);
             active = chroma->IsActive();
