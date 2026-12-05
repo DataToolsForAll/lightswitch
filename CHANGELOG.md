@@ -26,8 +26,9 @@
   1.5 seconds, for whatever reason and not only because it was too old for that option, it was
   started again with `--server` alone, and its server then listened on every network, where
   anyone who could reach its port could drive the lighting. Such an OpenRGB is now not started
-  again until its OpenRGB.exe changes (updated, or another copy found); the log and the Lighting
-  page say to update it or start its server yourself (a server you start is still used).
+  again until its OpenRGB.exe changes (updated, or another copy found); then **Start OpenRGB**
+  on the Lighting page starts it. The log and the Lighting page say to update it or start its
+  server yourself (a server you start is still used).
 - **An OpenRGB server that listens on all networks is pointed out.** When Lightswitch connects
   to an OpenRGB server it did not start, and that server listens on all networks (port 6742 on
   0.0.0.0 or ::), the log and the Lighting page say so: other devices may reach it unless a
