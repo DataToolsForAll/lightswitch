@@ -507,6 +507,8 @@ struct Monitors::Impl
          * a handle of the device that left reaches nothing (only this thread closes them). */
         std::map<std::string, HANDLE> open_now;
         std::set<std::string> kept;
+        std::set<std::string> listed; // every monitor Windows lists now, opened or not
+        std::set<std::string> left;   // listed, but its kept handle no longer answers
         {
             std::lock_guard lock(mutex);
             for (const auto& [id, d] : devices)
@@ -565,12 +567,14 @@ struct Monitors::Impl
                     continue;
                 }
             }
+            listed.insert(std::string(path.begin(), path.end()));
             if (auto open = open_now.find(std::string(path.begin(), path.end())); open != open_now.end()) {
                 HIDD_ATTRIBUTES attr = { sizeof(attr) };
                 if (HidD_GetAttributes(open->second, &attr)) {
                     kept.insert(open->first);
                     continue;
                 }
+                left.insert(open->first);
             }
             HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                    nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
@@ -680,8 +684,19 @@ struct Monitors::Impl
         for (auto& [id, d] : devices) {
             if (d.handle == INVALID_HANDLE_VALUE)
                 continue;
-            if (found.count(id)) {
-                // A stale handle opened again: the monitor is still there, so it is let go properly
+            if (left.count(id)) {
+                /* It left USB and came back under the same path between two scans: the old handle
+                 * reaches nothing, so no release report, and the monitor sets up afresh */
+                int n = presence[id].departures++;
+                if (n < 3 || n % 100 == 0) {
+                    char times[80] = "";
+                    if (n >= 3)
+                        snprintf(times, sizeof(times), " (left USB %d times in this run; logged every hundredth)", n + 1);
+                    hdrlog::Write("Alienware: %ls left USB and is back%s", d.info.name.c_str(), times);
+                }
+                d.initialized = false;
+            } else if (listed.count(id)) {
+                // Still listed (a stale handle opened again, or one that could not be): let go properly
                 Release(d);
             } else {
                 /* No longer listed: switched off at its own button or unplugged. A monitor that is
