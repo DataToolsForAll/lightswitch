@@ -64,8 +64,9 @@
   setting stayed off while the helper ran.
 - **The uninstaller removes only the installation it belongs to.** A copy of `Uninstall.exe`
   run from another folder (a backup of the program folder, say) now says so and stops before it
-  closes, runs or deletes anything, with exit code 2. In 0.9.1 it deleted the program's files
-  in that folder and removed the real installation's entry in Settings > Apps, its sensor
+  closes, runs or deletes anything (with exit code 2 when it is run as
+  `Uninstall.exe /S _?=<its folder>`, which waits for it). In 0.9.1 it deleted the program's
+  files in that folder and removed the real installation's entry in Settings > Apps, its sensor
   helper task and its settings in HKLM, so the real installation could then be neither
   upgraded nor uninstalled from Settings > Apps.
 - **The uninstaller removes the sensor helper's task also when the helper's file is gone, and
@@ -75,7 +76,10 @@
   CPU fan being switched on, and a later upgrade could stop on the helper's file in use. Now
   Windows' own `schtasks` looks for the task and removes it in every case. When it cannot,
   the uninstaller says so, removes nothing else and stays in Settings > Apps so that it can be
-  run again; a silent uninstall ends with exit code 7.
+  run again; a silent uninstall run as `Uninstall.exe /S _?=<install folder>` ends with exit
+  code 7.
+- **Cancel at the installer's or uninstaller's "Lightswitch is running" message ends it with
+  exit code 1** (cancelled). In 0.9.1 it ended with 2, the code for a refused folder.
 - **The sensor helper no longer resets a port the Universal Screen has left for another
   device.** Windows keeps listing the screen's hub after it is gone, and the helper reset the
   port where it was whenever a device Windows could not set up was there, even when another

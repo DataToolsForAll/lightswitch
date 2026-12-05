@@ -479,6 +479,10 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
   when it starts this installation, and removes the program files, the shortcuts, the entry in
   Settings > Apps and the helper's note of the screen's port in HKLM. A program file still in
   use, and the folder with it, is removed at the next restart.
+  The exit codes 2 and 7 (and 1 for a cancel) reach only a caller that runs
+  `Uninstall.exe _?=<install folder>` (with `/S` for a silent run), which waits for the
+  uninstaller. Settings > Apps and `Uninstall.exe /S` start a copy of the uninstaller in the
+  temporary folder and return at once, so their caller does not see them.
 - **The uninstaller does not delete your settings or the log.** It runs with administrator
   rights, and an administrator's program deleting files in a folder you can write to can be
   tricked into deleting something else. It tells you where they are: the registry key

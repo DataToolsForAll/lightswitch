@@ -32,7 +32,10 @@
 ; but the sensor helper that was on before could not be installed again (Memory temperatures and
 ; CPU fan stay off until it is switched on again in the menu). The uninstaller: 0 removed, 1
 ; cancelled, 2 it is not the registered installation's (nothing was done), 5 as above, 7 the
-; sensor helper's task could not be removed (nothing was removed; it can be run again).
+; sensor helper's task could not be removed (nothing was removed; it can be run again). These
+; reach only a caller that runs it as "Uninstall.exe /S _?=<install folder>", which waits:
+; started without _?= (as Settings > Apps and QuietUninstallString do), it starts a copy of
+; itself in the temporary folder and returns at once.
 
 Unicode true
 ManifestDPIAware true
@@ -166,7 +169,8 @@ Function ${un}CloseRunning
     Return
   ${EndIf}
   ${IfNot} ${Silent}
-    MessageBox MB_OKCANCEL|MB_ICONINFORMATION "${NAME} is running. Click OK to close it and continue." IDOK +2
+    MessageBox MB_OKCANCEL|MB_ICONINFORMATION "${NAME} is running. Click OK to close it and continue." IDOK +3
+    SetErrorLevel 1
     Abort
   ${EndIf}
   retry:
@@ -185,6 +189,7 @@ Function ${un}CloseRunning
     Abort
   ${EndIf}
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${NAME} is still running (perhaps for another user of this PC).$\r$\n$\r$\nQuit it from its icon's menu, then click Retry." IDRETRY retry
+  SetErrorLevel 1
   Abort
 FunctionEnd
 !macroend
