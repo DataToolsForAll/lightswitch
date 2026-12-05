@@ -29,8 +29,9 @@
   switch (a display plugged in or out at that moment), `on` and `off` judged only by the
   displays it still listed, and `toggle` took an unreadable state for a change, so they could
   exit with 0 although a display had refused. Now the reading taken during the switch counts
-  for a display that is not read again, and `toggle` exits with 1 when no display with HDR can
-  be read afterwards.
+  for a display that is not listed again, and `toggle` exits with 1 when Windows cannot report
+  every display afterwards. A display that reports no HDR after the switch (one in Auto Color
+  Management once HDR is off) does not fail the command, as before.
 - **A long animated GIF on the Universal Screen keeps its timing.** An animation with more
   frames than are prepared (over 400, or fewer for a very large picture) shows every second or
   third frame or so; each frame left out now adds its own time to the frame shown before it.

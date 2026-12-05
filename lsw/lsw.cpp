@@ -130,7 +130,7 @@ int Explain(int result, const char* what, const std::vector<hdrctl::SwitchStep>&
         if (step.before == hdrctl::State::Unavailable)
             part += "no HDR";
         else if (step.after == hdrctl::State::Unavailable)
-            part += "its state could not be read afterwards";
+            part += "no HDR reported afterwards";
         else if (!step.sent || (!step.error && !step.colour_error))
             part += std::string("still ") + Word(step.after);
         else if (step.colour_error)
@@ -163,23 +163,23 @@ int TurnAll(bool on)
     if (!hdrctl::SwitchAll(on, &steps))
         return Explain(kNothingSwitched, what, steps, wanted);
     // Every display that has HDR counts, not only the first one that moved: what the displays
-    // report now, which can be later than the switch's own reading. A display Windows does not
-    // list or read now keeps that reading, so one whose state is not known fails the command.
+    // report now, which can be later than the switch's own reading. A display listed now is
+    // judged by that, and one that reports no HDR now (one in Auto Color Management once HDR is
+    // off, say) does not fail the command. A display Windows does not list now keeps the
+    // switch's reading, so a refusal there still counts.
     bool not_all = false;
+    std::vector<bool> listed(steps.size());
     for (const hdrctl::Screen& screen : hdrctl::ListScreens()) {
-        if (screen.state == hdrctl::State::Unavailable)
-            continue;
-        bool switched_here = false;
-        for (hdrctl::SwitchStep& step : steps)
-            if (step.id == screen.id) {
-                step.after = screen.state;
-                switched_here = true;
+        for (size_t i = 0; i < steps.size(); ++i)
+            if (steps[i].id == screen.id) {
+                steps[i].after = screen.state;
+                listed[i] = true;
             }
         // (a display that came in after the switch counts too)
-        not_all |= !switched_here && screen.state != wanted;
+        not_all |= screen.state != hdrctl::State::Unavailable && screen.state != wanted;
     }
-    for (const hdrctl::SwitchStep& step : steps)
-        not_all |= step.before != hdrctl::State::Unavailable && step.after != wanted;
+    for (size_t i = 0; i < steps.size(); ++i)
+        not_all |= !listed[i] && steps[i].before != hdrctl::State::Unavailable && steps[i].after != wanted;
     if (not_all)
         return Explain(kNotAll, on ? "HDR is not on everywhere" : "HDR is not off everywhere", steps, wanted);
     return kOk;
@@ -199,10 +199,14 @@ int FlipAll()
     hdrctl::State after = hdrctl::SystemState();
     if (after == before)
         return Explain(kNotAll, what, steps, wanted);
-    // (no display with HDR now: Windows could not be asked, or the displays changed meanwhile)
+    // No display with HDR now: a change too (a display in Auto Color Management reports none
+    // once HDR is off), unless Windows could not be asked about the displays at all
     if (after == hdrctl::State::Unavailable) {
-        std::fprintf(stderr, "lsw: HDR may not have switched. Windows reports no display with HDR after the switch\n");
-        return kNotAll;
+        bool complete = false;
+        if (hdrctl::ListScreens(&complete).empty() || !complete) {
+            std::fprintf(stderr, "lsw: HDR may not have switched. Windows could not report every display after the switch\n");
+            return kNotAll;
+        }
     }
     return kOk;
 }
