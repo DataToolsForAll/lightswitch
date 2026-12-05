@@ -18,6 +18,10 @@
   answering). It took 4 to 8 seconds, as each of the several detections that follow a
   switch-off put the confirming look off by another 5 seconds. The rule is unchanged: two looks
   in a row, at least 3 seconds apart, that find no display on.
+- **A silent upgrade (`/S`, as winget runs it) starts Lightswitch again** when it closed a
+  running copy, through Explorer as the signed-in user, as the finish page does. In 0.9.0 the
+  tray icon was gone after such an upgrade until the next sign-in or a start by hand. An
+  install as SYSTEM or in session 0 (a management tool's) still starts nothing.
 
 ### Security
 
