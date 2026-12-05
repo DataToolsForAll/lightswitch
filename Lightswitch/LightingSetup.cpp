@@ -1484,7 +1484,10 @@ void Show(lighting::Engine& engine)
     UINT dpi = 96, dummy;
     GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dpi, &dummy);
     int w = MulDiv(840, dpi, 96), h = MulDiv(620, dpi, 96);
-    int x = (mi.rcWork.left + mi.rcWork.right - w) / 2, y = (mi.rcWork.top + mi.rcWork.bottom - h) / 2;
+    // No larger than the work area, and its title bar on it (a small or high-scale display)
+    w = std::min(w, int(mi.rcWork.right - mi.rcWork.left)), h = std::min(h, int(mi.rcWork.bottom - mi.rcWork.top));
+    int x = std::max(int(mi.rcWork.left + mi.rcWork.right - w) / 2, int(mi.rcWork.left));
+    int y = std::max(int(mi.rcWork.top + mi.rcWork.bottom - h) / 2, int(mi.rcWork.top));
     HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Lighting setup", WS_OVERLAPPEDWINDOW, x, y, w, h,
                                 nullptr, nullptr, g_module, nullptr);
     if (!hwnd) {

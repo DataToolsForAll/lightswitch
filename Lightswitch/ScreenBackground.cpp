@@ -374,9 +374,12 @@ Result Pick(HWND owner, const std::wstring& path, bool horizontal, screen::Crop&
     int w = MulDiv(horizontal ? 1000 : 640, dpi, 96), h = MulDiv(horizontal ? 420 : 760, dpi, 96);
     RECT area = { 0, 0, 0, 0 };
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
-    HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Screen background", WS_OVERLAPPEDWINDOW,
-                                (area.left + area.right - w) / 2, (area.top + area.bottom - h) / 2, w, h, owner, nullptr,
-                                picker.hinst, nullptr);
+    // No larger than the work area, and its title bar on it (a small or high-scale display)
+    w = std::min(w, int(area.right - area.left)), h = std::min(h, int(area.bottom - area.top));
+    int x = std::max(int(area.left + area.right - w) / 2, int(area.left));
+    int y = std::max(int(area.top + area.bottom - h) / 2, int(area.top));
+    HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Screen background", WS_OVERLAPPEDWINDOW, x, y, w, h,
+                                owner, nullptr, picker.hinst, nullptr);
     if (!hwnd) {
         current = nullptr;
         picker.Release();
