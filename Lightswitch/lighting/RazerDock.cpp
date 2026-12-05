@@ -1927,7 +1927,7 @@ struct Unit
                     if (d.wanted.empty() || d.wanted == d.sent || set_aside.count(id))
                         continue;
                     if (now < d.retry_after) {
-                        dirty = true;
+                        // (woken for it when its time comes, not polled until then)
                         next_wake = std::min(next_wake, d.retry_after);
                         continue;
                     }
