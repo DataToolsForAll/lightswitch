@@ -5,6 +5,7 @@
 #include "WinSdk.h"
 #include "KnownPaths.hpp"
 #include "Log.hpp"
+#include "PathTrust.h"
 
 #include <algorithm>
 #include <cwctype>
@@ -187,12 +188,15 @@ KeyLookup FindAw2725qfKey()
         if (!root.empty())
             if (auto t = FinalFolder(root); !t.empty())
                 trusted.push_back(t);
-    std::vector<std::wstring> roots;
+    std::vector<std::wstring> roots, packages;
     for (const auto& root : { paths::ProgramFiles(), paths::ProgramFilesX86() })
         if (!root.empty())
             roots.push_back(root + L"\\Alienware");
-    for (const auto& p : AlienwarePackageFolders())
+    for (const auto& p : AlienwarePackageFolders()) {
         roots.push_back(p);
+        if (auto t = FinalFolder(p); !t.empty())
+            packages.push_back(t);
+    }
     std::vector<std::wstring> found;
     for (const auto& r : roots) {
         int budget = 200000; // files and folders looked at per root
@@ -201,6 +205,18 @@ KeyLookup FindAw2725qfKey()
     for (const auto& path : found) {
         unsigned long long size = 0;
         Read r = ReadKey(path, trusted, result.key, size);
+        /* Outside Program Files (Store apps installed on another drive): a file in the app's
+         * package folder counts too, when the permission check finds that nobody but the
+         * administrators can change it or any folder above it */
+        if (r == Read::Refused && !packages.empty()) {
+            pathtrust::Result check = pathtrust::CheckFile(path);
+            std::vector<std::wstring> inside;
+            for (const auto& t : packages)
+                if (check.ok && Lower(check.final_path).rfind(t, 0) == 0)
+                    inside.push_back(t);
+            if (!inside.empty())
+                r = ReadKey(path, inside, result.key, size);
+        }
         if (r == Read::Ok) {
             result.source = L"Alienware Command Center";
             hdrlog::Write("Alienware: AW2725QF key read from Alienware Command Center's installation");
@@ -210,7 +226,8 @@ KeyLookup FindAw2725qfKey()
             result.problem = L"Alienware Command Center's key file has " + std::to_wstring(size) + L" bytes, expected "
                 + std::to_wstring(aw2725qf_key_length);
         hdrlog::Write("Alienware: an AW2725QF key file in Alienware Command Center's installation wasn't used (%s)",
-                      r == Read::WrongSize ? "unexpected size" : r == Read::Refused ? "a link, or outside Program Files" : "unreadable");
+                      r == Read::WrongSize ? "unexpected size" : r == Read::Refused ? "a link, or outside Program Files and not in a package folder only administrators can change"
+                                                                  : "unreadable");
     }
     // 2. A copy the user put in the settings folder
     ReadUserKey(result, true);
