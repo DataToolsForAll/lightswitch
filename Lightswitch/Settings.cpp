@@ -328,7 +328,15 @@ void RepairSignInEntry()
     if (run_value.empty())
         return;
     if (!FileExists(run_exe)) {
-        // The program has moved since (a new version extracted elsewhere): this copy takes over
+        // The program has moved since (a new version extracted elsewhere): this copy takes over,
+        // unless it runs from the temporary folder, as a copy tried once and thrown away does
+        wchar_t temp[MAX_PATH + 1] = {};
+        DWORD n = GetTempPathW(MAX_PATH + 1, temp);
+        std::wstring temp_folder = n && n <= MAX_PATH ? Normalized(temp) : std::wstring();
+        if (!temp_folder.empty() && _wcsnicmp(Normalized(exe).c_str(), temp_folder.c_str(), temp_folder.size()) == 0) {
+            hdrlog::Write("Autostart: the Run entry points at a program that's gone; left as it is for a copy in the temporary folder");
+            return;
+        }
         hdrlog::Write("Autostart: the Run entry pointed at a program that's gone; now this one");
         WriteRunEntry(true);
         return;
