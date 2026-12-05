@@ -458,10 +458,15 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
   (`/S`) shows no pages. A silent upgrade starts Lightswitch again only if it
   closed it, the same way through Explorer, and never when the installer runs as SYSTEM or in
   session 0 (an install by a management tool starts nothing).
+- The uninstaller works only on the installation HKLM records. It works on the folder it runs
+  from, so a copy of it run from any other folder says so and stops before it closes, runs or
+  deletes anything (exit code 2); the folders are compared made full, with long names, without
+  a trailing `\` and ignoring case. When HKLM records no installation, it goes on only from a
+  folder directly inside a Program Files folder, as the installer requires.
 - The uninstaller asks a running Lightswitch to quit (it hands devices back first), runs
   `lsw-sensors.exe uninstall` (and, when that fails, `schtasks.exe /Delete` for the helper's
-  task) only when it runs from the installed version's folder, and otherwise only
-  `schtasks.exe /Delete`, removes the sign-in entry of the account that runs the uninstaller
+  task) only when it runs from the installed version's folder as HKLM records it, and otherwise
+  only `schtasks.exe /Delete`, removes the sign-in entry of the account that runs the uninstaller
   when it starts this installation, and removes the program files, the shortcuts, the entry in
   Settings > Apps and the helper's note of the screen's port in HKLM. A program file still in
   use, and the folder with it, is removed at the next restart.

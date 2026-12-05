@@ -60,6 +60,12 @@
   every sign-in. When switching it on registers the task but its setting cannot be stored, the
   task is removed again (or the tray says it is still registered); before, the tray said the
   setting stayed off while the helper ran.
+- **The uninstaller removes only the installation it belongs to.** A copy of `Uninstall.exe`
+  run from another folder (a backup of the program folder, say) now says so and stops before it
+  closes, runs or deletes anything, with exit code 2. In 0.9.1 it deleted the program's files
+  in that folder and removed the real installation's entry in Settings > Apps, its sensor
+  helper task and its settings in HKLM, so the real installation could then be neither
+  upgraded nor uninstalled from Settings > Apps.
 
 ## 0.9.1 (beta) - 2026-12-05
 

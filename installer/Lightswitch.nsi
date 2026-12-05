@@ -18,8 +18,10 @@
 ;    replaced or removed, and "install" again after an upgrade when it was installed before
 ;    (decided from HKLM, which only administrators can write; never from anything per-user).
 ;    On an upgrade, "uninstall" runs only from the installed version's folder as HKLM records
-;    it, never from a folder this installer hasn't made administrators-only. The uninstaller
-;    runs the helper that is next to it only when that folder is the one HKLM records.
+;    it, never from a folder this installer hasn't made administrators-only.
+;  - The uninstaller works only on the installation HKLM records: run from any other folder (a
+;    copy of it, say) it stops before anything is closed, run or deleted. When HKLM records
+;    none, it goes on only from a folder directly inside Program Files, and runs no helper.
 ;  - Nothing in a user's folders is deleted, moved or opened for writing. The uninstaller leaves
 ;    each account's settings and log in place and says where they are.
 ;  - The install folder gets an explicit access list: SYSTEM and Administrators full control,
@@ -28,7 +30,8 @@
 ; Exit codes (a silent run has no other way to say what happened): 0 installed, 1 cancelled,
 ; 2 the folder was refused, 5 Lightswitch was still running and could not be closed, 6 installed,
 ; but the sensor helper that was on before could not be installed again (Memory temperatures and
-; CPU fan stay off until it is switched on again in the menu).
+; CPU fan stay off until it is switched on again in the menu). The uninstaller: 0 removed, 1
+; cancelled, 2 it is not the registered installation's (nothing was done), 5 as above.
 
 Unicode true
 ManifestDPIAware true
@@ -219,9 +222,17 @@ FunctionEnd
 ; folder deeper down: the access list below is set on the whole tree, and only Program Files
 ; itself is sure to let no user create or replace the folder before that. (Only a first test:
 ; the helper checks the real permissions before it does anything.)
-Function InProgramFiles
+!macro StrStrFor un out in find
+  !if "${un}" == "un."
+    ${UnStrStr} ${out} "${in}" "${find}"
+  !else
+    ${StrStr} ${out} "${in}" "${find}"
+  !endif
+!macroend
+!macro InProgramFiles un
+Function ${un}InProgramFiles
   StrCpy $0 0
-  ${StrStr} $1 "$INSTDIR" ".."
+  !insertmacro StrStrFor "${un}" $1 "$INSTDIR" ".."
   ${If} $1 != ""
     Return
   ${EndIf}
@@ -242,7 +253,7 @@ Function InProgramFiles
   StrCpy $6 "$3" "" $1
   ${If} $2 == "$PROGRAMFILES64\"
   ${AndIf} $6 != ""
-    ${StrStr} $7 $6 "\"
+    !insertmacro StrStrFor "${un}" $7 $6 "\"
     ${If} $7 == ""
       StrCpy $0 1
     ${EndIf}
@@ -252,12 +263,15 @@ Function InProgramFiles
   StrCpy $6 "$3" "" $1
   ${If} $2 == "$PROGRAMFILES32\"
   ${AndIf} $6 != ""
-    ${StrStr} $7 $6 "\"
+    !insertmacro StrStrFor "${un}" $7 $6 "\"
     ${If} $7 == ""
       StrCpy $0 1
     ${EndIf}
   ${EndIf}
 FunctionEnd
+!macroend
+!insertmacro InProgramFiles ""
+!insertmacro InProgramFiles "un."
 
 ; $0 = 1 when $INSTDIR is the folder of the installed version (recorded in HKLM, which only
 ; administrators can write) or does not exist yet. Any other folder that already exists, such
@@ -315,9 +329,69 @@ Function .onVerifyInstDir
   ${EndIf}
 FunctionEnd
 
+; The folder on the stack, made full and with its long names, without a trailing "\" (as given
+; where Windows can't do that): two spellings of one folder then compare equal with ==, which
+; ignores case
+Function un.FolderForm
+  Exch $0
+  Push $1
+  Push $2
+  System::Call 'kernel32::GetFullPathNameW(w r0, i ${NSIS_MAX_STRLEN}, w .r1, p 0) i.r2'
+  ${If} $2 <> 0
+  ${AndIf} $2 < ${NSIS_MAX_STRLEN}
+    StrCpy $0 $1
+  ${EndIf}
+  System::Call 'kernel32::GetLongPathNameW(w r0, w .r1, i ${NSIS_MAX_STRLEN}) i.r2'
+  ${If} $2 <> 0
+  ${AndIf} $2 < ${NSIS_MAX_STRLEN}
+    StrCpy $0 $1
+  ${EndIf}
+  trim:
+    StrCpy $1 $0 1 -1
+    ${If} $1 == "\"
+      StrCpy $0 $0 -1
+      Goto trim
+    ${EndIf}
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+
+; 1 when this uninstaller's folder is the one HKLM records as installed (un.onInit)
+Var Registered
+
+; The uninstaller works on the folder it runs from ($INSTDIR: NSIS runs it from a copy in the
+; temporary folder with _?= set to that folder). A copy of it run from anywhere else would
+; delete files there and remove the real installation's entry, task and settings, so it stops
+; here, before anything is closed, run or deleted, unless that folder is the one HKLM records.
+; With no record (lost, or an install that stopped before writing it), only a folder directly
+; inside Program Files, as the installer itself requires.
 Function un.onInit
   SetShellVarContext all
   SetRegView 64
+  StrCpy $Registered 0
+  ReadRegStr $R0 HKLM "${UNINST_KEY}" "InstallLocation"
+  ${If} $R0 != ""
+    Push $R0
+    Call un.FolderForm
+    Pop $R1
+    Push $INSTDIR
+    Call un.FolderForm
+    Pop $R2
+    ${If} $R1 != $R2
+      MessageBox MB_OK|MB_ICONSTOP "This uninstaller is not the one of the ${NAME} installed in $R0, so it does nothing.$\r$\n$\r$\nTo uninstall ${NAME}, use Settings > Apps." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+    StrCpy $Registered 1
+  ${Else}
+    Call un.InProgramFiles
+    ${If} $0 = 0
+      MessageBox MB_OK|MB_ICONSTOP "${NAME} is not registered as installed, and this uninstaller is not in a folder directly inside Program Files, so it does nothing." /SD IDOK
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 
 ; The finish page starts the program through Explorer, so it runs as the signed-in user
@@ -483,12 +557,11 @@ FunctionEnd
 Section "Uninstall"
   Call un.CloseRunning
   ; The memory sensor helper: its task stopped and removed, and its HKLM value. The helper is
-  ; started only from the installed version's folder, as the install does; an uninstaller run
-  ; from anywhere else leaves the task to Windows' own tool and starts no file from there.
-  ReadRegStr $R0 HKLM "${UNINST_KEY}" "InstallLocation"
+  ; started only from the installed version's folder as HKLM records it (un.onInit), as the
+  ; install does; without that record the task is left to Windows' own tool and no file from
+  ; this folder is started.
   ${If} ${FileExists} "$INSTDIR\${HELPER}"
-    ${If} $R0 != ""
-    ${AndIf} $R0 == $INSTDIR
+    ${If} $Registered = 1
       ClearErrors
       ExecWait '"$INSTDIR\${HELPER}" uninstall' $0
       ; When the helper could not remove its task, Windows' own tool tries: a task left behind
