@@ -25,10 +25,13 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
   slider that changes its brightness now (**SDR content** while HDR is on, **Monitor backlight**
   while it is off), its HDR state and whether it is the primary display. **Link displays** moves
   all displays with one slider of each kind; **Redetect** looks for displays again. The tray icon
-  is a yellow sun while HDR is on and a grey one while it is off. While the SDR content slider
-  moves, Chromium-based programs are told of the change, so their windows follow without being
-  clicked (Windows tells them nothing, also for its own slider); every other program is told
-  once, after the slider has rested for a second, so the slider stays quick.
+  is a yellow sun while HDR is on and a grey one while it is off. Chromium-based programs
+  (Chrome, Edge, Electron and CEF programs) are told when the SDR content brightness changes, so
+  their windows follow without being clicked (Windows tells them nothing, also for its own
+  slider): a window of one that is on screen follows the slider while it moves, about four
+  times a second, and all of them are current a moment after it rests; a program that shows
+  Chromium content inside its own window (WebView2) follows once the slider rests. No other
+  program is disturbed, so the slider stays quick.
 - **The gear in the flyout** opens the settings menu: every settings window and switch, export
   and import, help and Quit, each one click away. The tray icon's right-click menu has the same
   items.

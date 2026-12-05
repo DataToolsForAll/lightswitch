@@ -21,7 +21,6 @@
 #include "Tray.hpp"
 #include "UiText.h"
 #include "WinBuild.h"
-#include "WorkArea.hpp"
 #include "lighting/Lighting.hpp"
 #include "lighting/Log.hpp"
 
@@ -107,7 +106,6 @@ private:
     bool nobody_there = false; ///< any of the above, as AwayChanged last saw it
     HPOWERNOTIFY display_state_notify = nullptr;
     std::wstring hdr_item_label; ///< the menu's HDR item as the resource has it
-    WorkAreaWatch work_areas;    ///< a work area message that changed nothing changes no look
 
     // Start and stop
     void BuildFlyout();
@@ -1065,12 +1063,6 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         return 0;
 
     case WM_SETTINGCHANGE:
-        /* (one for the work area that left every work area as it was, such as the one sent
-         * after an SDR content brightness change, changes nothing here) */
-        if (wparam == SPI_SETWORKAREA && !work_areas.Changed())
-            return 0;
-        LookChanged();
-        return 0;
     case WM_DWMCOLORIZATIONCOLORCHANGED:
     case WM_SYSCOLORCHANGE:
         LookChanged();

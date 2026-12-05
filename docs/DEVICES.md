@@ -80,11 +80,15 @@ Brightness has a slider per display:
   backlight while HDR is on" is ticked in Settings; then it is shown under SDR content, until
   the monitor is seen to ignore it. Windows tells other programs nothing when the SDR content
   brightness changes, and a Chromium-based program reads it again only when it is clicked or
-  hears of a change to the screen's work area. So once the SDR content slider has rested for a
-  fifth of a second (and up to four times a second while it is dragged), Lightswitch sends the
-  windows of Chromium-based programs that work area message, with nothing about the work area
-  changed, and once the slider has rested for a second it sends it to all windows once (sent to
-  every program during a drag, it slowed the slider down). A display with no
+  hears of a change to the screen's work area on the hidden window it watches displays with.
+  So Lightswitch sends that work area message, with nothing about the work area changed, to
+  those hidden windows only: up to four times a second while the SDR content slider moves, to
+  the programs with a Chromium window on screen, and to all of them once it has rested for a
+  fifth of a second. A Chromium-based window on screen therefore follows the slider while it
+  moves, and every one is current a moment after it rests; a program that shows Chromium
+  content inside its own window (WebView2) follows once it rests. No other program gets the
+  message (sent to every program, it cost Explorer alone a noticeable moment of work each
+  time and slowed the slider down). A display with no
   slider that works says why ("Not adjustable: turn on DDC/CI in its menu", or "Not
   adjustable: a virtual display" for a streaming program's display).
 - With HDR off the backlight is the slider that works, and 100 is all the monitor gives in

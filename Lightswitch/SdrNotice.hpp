@@ -1,18 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lightswitch contributors
 //
-// When to tell other programs that the SDR content brightness has changed. Windows sends no
-// message for it, and a Chromium-based program reads the display's SDR white level again only
-// on a display change, on being activated, or on a work area setting change: an idle window of
-// one kept the old brightness until it was clicked. The brightness worker announces the change
-// as a work area setting change, in two ways:
-// - to the windows of Chromium-based programs only, once the slider has rested for a moment
-//   and at a steady pace during a long drag (never once per step), so an idle one follows the
-//   slider. Telling only those costs nothing measurable;
-// - to every program, once, after the slider has rested for a second. Every program reacts to a
-//   work area change, and that load slowed the brightness writes of a drag from a few
-//   milliseconds behind the slider to a tenth of a second when it went to all of them during
-//   the drag.
+// When to tell Chromium-based programs that the SDR content brightness has changed. Windows
+// sends no message for it, and a Chromium-based program (Chrome, Edge, Electron and CEF
+// programs, WebView2) reads the display's SDR white level again only on a display change, on
+// being activated, or on a work area setting change that reaches the one hidden top-level
+// window its browser process watches display changes on: an idle window of one kept the old
+// brightness until it was clicked. The brightness worker therefore sends a work area setting
+// change to those hidden windows only. Their visible windows gain nothing from it (each would
+// only recalculate its frame), and no other program is known to read the level again on it,
+// while sending it to every program cost Explorer alone about 0.4 s of CPU each time.
+// Two kinds of notice:
+// - "moving": while writes keep coming, at most every 250 ms, to the programs that have a
+//   Chromium window on screen, so that window follows the slider about four times a second;
+// - "rested": once the slider has rested 200 ms, to every Chromium-based program, so all of
+//   them are current a moment after it rests (a tray program with nothing on screen, and
+//   WebView2 content inside another program's window, follow then). A single step or a wheel
+//   notch gives just this one.
+// Never two notices of either kind within 250 ms.
 
 #ifndef SDRNOTICE_HPP_
 #define SDRNOTICE_HPP_
@@ -25,70 +30,74 @@ class SdrNotice
 {
 public:
     using clock = std::chrono::steady_clock;
-    static constexpr auto quiet = std::chrono::milliseconds(200);   ///< Chromium told: the slider at rest this long
+    static constexpr auto quiet = std::chrono::milliseconds(200);   ///< "rested": the slider at rest this long
     static constexpr auto spacing = std::chrono::milliseconds(250); ///< at least this between two: at most four a second
-    static constexpr auto settle = std::chrono::seconds(1);         ///< every program told: the slider at rest this long
 
-    /// Whom to announce to now
-    enum class Send { none, chromium, everyone };
+    /// Which notice to send now
+    enum class Send { none, moving, rested };
 
     /// An SDR content brightness write succeeded
     void Written(clock::time_point now)
     {
-        if (!chromium_since)
-            chromium_since = now;
+        if (!moving_since)
+            moving_since = now;
         last_write = now;
-        everyone_owed = true;
+        rested_owed = true;
     }
 
-    /// When the next announcement is due, whichever comes first (none: nothing written since the
-    /// last one to every program)
+    /// When the next notice is due, of either kind (none: nothing written since the last
+    /// "rested" one)
     std::optional<clock::time_point> DueAt() const
     {
-        if (!everyone_owed)
+        if (!rested_owed)
             return std::nullopt;
-        auto at = last_write + settle;
-        if (auto chromium = ChromiumAt())
-            at = std::min(at, *chromium);
+        auto at = RestedAt();
+        if (auto moving = MovingAt())
+            at = std::min(at, *moving);
         return at;
     }
 
-    /// Whom to announce to now; the writes so far count as announced to them. The one to every
-    /// program reaches the Chromium-based ones too, and after it nothing is owed until the next
-    /// write.
+    /// Which notice to send now; the writes so far count as told to those it reaches. After a
+    /// "rested" one nothing is owed until the next write.
     Send Take(clock::time_point now)
     {
-        if (everyone_owed && now >= last_write + settle) {
-            everyone_owed = false;
-            chromium_since.reset();
+        if (!rested_owed)
+            return Send::none;
+        if (now >= RestedAt()) {
+            rested_owed = false;
+            moving_since.reset();
             last_sent = now;
-            return Send::everyone;
+            return Send::rested;
         }
-        if (auto chromium = ChromiumAt(); chromium && now >= *chromium) {
-            chromium_since.reset();
+        if (auto moving = MovingAt(); moving && now >= *moving) {
+            moving_since.reset();
             last_sent = now;
-            return Send::chromium;
+            return Send::moving;
         }
         return Send::none;
     }
 
-private:
-    std::optional<clock::time_point> chromium_since; ///< the first write not yet told to Chromium
-    clock::time_point last_write {};
-    bool everyone_owed = false; ///< a write not yet told to every program
-    std::optional<clock::time_point> last_sent;      ///< the last announcement, of either kind
+    /// Whether a write has not been followed by a "rested" notice yet (sent on the way out)
+    bool RestedOwed() const { return rested_owed; }
 
-    /// When the Chromium-based programs are due to be told. Never sooner than `spacing` after the
-    /// last announcement, also for a write that came just after it and was then left alone
-    /// (writes a fifth of a second apart would otherwise be announced five times a second).
-    std::optional<clock::time_point> ChromiumAt() const
+private:
+    std::optional<clock::time_point> moving_since; ///< the first write not yet told by any notice
+    clock::time_point last_write {};
+    bool rested_owed = false;                  ///< a write not yet followed by a "rested" notice
+    std::optional<clock::time_point> last_sent; ///< the last notice, of either kind
+
+    /// Never sooner than `spacing` after the last notice
+    clock::time_point Spaced(clock::time_point at) const { return last_sent ? std::max(at, *last_sent + spacing) : at; }
+
+    /// The slider has rested `quiet` (only while a "rested" notice is owed)
+    clock::time_point RestedAt() const { return Spaced(last_write + quiet); }
+
+    /// Writes have kept coming for `spacing` since the last notice
+    std::optional<clock::time_point> MovingAt() const
     {
-        if (!chromium_since)
+        if (!moving_since)
             return std::nullopt;
-        auto at = std::min(last_write + quiet, *chromium_since + spacing);
-        if (last_sent)
-            at = std::max(at, *last_sent + spacing);
-        return at;
+        return Spaced(*moving_since + spacing);
     }
 };
 

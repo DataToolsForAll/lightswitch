@@ -13,7 +13,6 @@
 #include "ResourceIds.h"
 #include "Theme.hpp"
 #include "WinBuild.h"
-#include "WorkArea.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -202,7 +201,6 @@ struct Flyout::Impl
     Flyout& owner;
     brightness::Service& service;
     Callbacks callbacks;
-    WorkAreaWatch work_areas; ///< see WndProc's WM_SETTINGCHANGE
 
     // Graphics
     ID2D1Factory* d2d_factory = nullptr;
@@ -3359,11 +3357,6 @@ LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
             impl->OnNightLightChanged();
         return 0;
     case WM_SETTINGCHANGE:
-        // (see App.cpp: a work area message that changed no work area changes no colour)
-        if (wParam == SPI_SETWORKAREA && !impl->work_areas.Changed())
-            break;
-        OnThemeChanged();
-        break;
     case WM_THEMECHANGED:
     case WM_DWMCOLORIZATIONCOLORCHANGED:
     case WM_SYSCOLORCHANGE:
