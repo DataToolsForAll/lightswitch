@@ -1560,6 +1560,8 @@ bool PickScreenBackground(HWND owner, lighting::Engine& engine)
     std::wstring path = scr.background;
     if (GetOpenFileNameW(&ofn))
         path = file;
+    if (modal::QuitRequested())
+        return false; // the dialog was closed for a quit: no picker after it
     if (path.empty())
         return false;
     screen::Crop crop = path == scr.background ? scr.background_crop : screen::Crop {};

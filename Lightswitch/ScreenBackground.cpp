@@ -3,6 +3,7 @@
 
 #include "ScreenBackground.hpp"
 
+#include "Modal.hpp"
 #include "WinSdk.h"
 
 #include <commctrl.h>
@@ -399,6 +400,9 @@ Result Pick(HWND owner, const std::wstring& path, bool horizontal, screen::Crop&
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        // A quit asked for meanwhile waits for this loop: it closes as if Cancel was pressed
+        if (modal::QuitRequested() && IsWindow(hwnd))
+            DestroyWindow(hwnd);
     }
     if (owner && IsWindow(owner)) {
         EnableWindow(owner, TRUE);
