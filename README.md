@@ -448,6 +448,7 @@ starts itself again as you. Sign-in start is a plain per-user entry.
   built into Lightswitch and the ids of the processes found, ends each process by its id, and
   stops services without disabling them. On an account that is not an administrator, Windows
   asks for an administrator's password.
+- **Install OpenRGB** starts winget, which asks for its own rights.
 - Installing and uninstalling need rights (one UAC prompt each). The uninstaller leaves your
   settings and log in place and tells you where they are.
 

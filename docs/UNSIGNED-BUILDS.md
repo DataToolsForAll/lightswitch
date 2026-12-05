@@ -8,15 +8,18 @@ not have one yet.
 
 - **Windows SmartScreen warns** when you start the installer ("Windows protected your PC",
   publisher unknown). Choosing "More info" and then "Run anyway" starts it.
-- **The UAC prompts say "Unknown publisher".** Lightswitch shows a UAC prompt in five places
+- **Some UAC prompts say "Unknown publisher".** Lightswitch shows a UAC prompt in five places
   only: the installer and uninstaller, ticking or unticking **Memory temperatures and CPU fan**
   (the prompt is for `lsw-sensors.exe`), **Restart OpenRGB** when OpenRGB runs as a service
   (the prompt is for Windows' own `cmd.exe`), **Reconnect** or **Reconnect the screen** for
   the Lian Li Universal Screen (the prompt is for Windows' own `pnputil.exe`), and **Close
-  them** when a lighting program it closes runs as Windows services (the prompt is for Windows'
-  own `cmd.exe`). It never asks at
-  start-up or at sign-in. A prompt for `Lightswitch.exe` itself is never Lightswitch's: the
-  tray program never asks for administrator rights. Decline such a prompt.
+  them** when a lighting program it closes runs as Windows services, or a window of it runs
+  with administrator rights (the prompt is for Windows' own `cmd.exe`). The prompts of the
+  installer, the uninstaller and `lsw-sensors.exe` say "Unknown publisher". The prompts for
+  `cmd.exe` and `pnputil.exe` name Microsoft's own program. **Install OpenRGB** starts winget,
+  which asks for its own rights. Lightswitch never asks at start-up or at sign-in. A prompt for
+  `Lightswitch.exe` itself is never Lightswitch's: the tray program never asks for
+  administrator rights. Decline such a prompt.
 - **You cannot tell from Windows that a file is the one this project built.** Download only from
   the project's Releases page, and compare the file's SHA-256 with `SHA256SUMS.txt` there
   (`Get-FileHash .\Lightswitch-0.9.0-Setup.exe` in PowerShell). The release files are built by
