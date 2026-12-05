@@ -1083,7 +1083,10 @@ struct Unit
             e.args[0] = 0x00;
             e.args[1] = 0x00; // all LEDs
             e.args[2] = 0x00;
-            if (Exchange(d.handle, e, true, nullptr, 25) != STATUS_SUCCESS)
+            // (a write that failed stays a failure: it counts toward reopening the device)
+            if (int st = Exchange(d.handle, e, true, nullptr, 25); st < 0)
+                return st;
+            else if (st != STATUS_SUCCESS)
                 return STATUS_UNSUPPORTED;
             timing::Pause(3);
             r = Make(d, 0x03, 0x01, 0x05); // LED colour
