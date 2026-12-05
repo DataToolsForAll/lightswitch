@@ -46,8 +46,15 @@ public:
      * across a device, which is used to draw gradients/rainbows.
      */
     bool Apply(const std::function<uint32_t(float x)>& color_at);
-    /// Same, with a per-category color function
-    bool Apply(const std::function<uint32_t(int category, float x)>& color_at);
+    /// Every category, as a set of bits (1 << category)
+    static constexpr unsigned AllCategories = (1u << CategoryCount) - 1;
+    /**
+     * Same, with a per-category color function, sent only to the `categories` given (bits,
+     * 1 << category). An effect this session left on a category not given is deleted, so
+     * Synapse shows its own lighting there again. When none of the categories given accepts the
+     * effect, it goes to every category, as with AllCategories.
+     */
+    bool Apply(const std::function<uint32_t(int category, float x)>& color_at, unsigned categories = AllCategories);
     /**
      * Synapse and OpenRGB share a lock for talking to Razer devices. Returns true if someone
      * holds it right now (checked for up to 200 ms). If it stays held, Synapse can't update

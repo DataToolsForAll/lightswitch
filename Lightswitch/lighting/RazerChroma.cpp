@@ -250,7 +250,7 @@ bool RazerChroma::Apply(const std::function<uint32_t(float x)>& color_at)
     return Apply([&](int, float x) { return color_at(x); });
 }
 
-bool RazerChroma::Apply(const std::function<uint32_t(int category, float x)>& cat_color_at)
+bool RazerChroma::Apply(const std::function<uint32_t(int category, float x)>& cat_color_at, unsigned categories)
 {
     if (!Init())
         return false;
@@ -258,6 +258,7 @@ bool RazerChroma::Apply(const std::function<uint32_t(int category, float x)>& ca
     bool any_ok = false;
     long results[6] = { -1, -1, -1, -1, -1, -1 };
     int category = 0;
+    unsigned send = categories & AllCategories;
     auto color_at = [&](float x) { return cat_color_at(category, x); };
     /* Create the effect with an ID and activate it with SetEffect: some Synapse versions
      * ignore effects created without an ID ("apply immediately") although they report success */
@@ -278,58 +279,74 @@ bool RazerChroma::Apply(const std::function<uint32_t(int category, float x)>& ca
         results[category] = r;
     };
 
-    category = Keyboard;
-    if (api->CreateKeyboardEffect) {
-        static chroma::RZCOLOR grid[chroma::Keyboard::ROWS][chroma::Keyboard::COLS];
-        for (int c = 0; c < chroma::Keyboard::COLS; c++) {
-            auto col = ToRz(color_at(c / float(chroma::Keyboard::COLS - 1)));
-            for (int r = 0; r < chroma::Keyboard::ROWS; r++)
-                grid[r][c] = col;
+    /* Only the categories asked for; when none of them accepts the effect (a device Synapse lists
+     * under another category, or none), every category, as before categories could be chosen */
+    for (;;) {
+        category = Keyboard;
+        if (api->CreateKeyboardEffect && (send & (1u << Keyboard))) {
+            static chroma::RZCOLOR grid[chroma::Keyboard::ROWS][chroma::Keyboard::COLS];
+            for (int c = 0; c < chroma::Keyboard::COLS; c++) {
+                auto col = ToRz(color_at(c / float(chroma::Keyboard::COLS - 1)));
+                for (int r = 0; r < chroma::Keyboard::ROWS; r++)
+                    grid[r][c] = col;
+            }
+            check(api->CreateKeyboardEffect(chroma::Keyboard::CHROMA_CUSTOM, grid, id_ptr()));
         }
-        check(api->CreateKeyboardEffect(chroma::Keyboard::CHROMA_CUSTOM, grid, id_ptr()));
-    }
-    category = Mouse;
-    if (api->CreateMouseEffect) {
-        static chroma::RZCOLOR grid[chroma::Mouse::ROWS][chroma::Mouse::COLS];
-        for (int r = 0; r < chroma::Mouse::ROWS; r++) {
-            auto col = ToRz(color_at(r / float(chroma::Mouse::ROWS - 1)));
-            for (int c = 0; c < chroma::Mouse::COLS; c++)
-                grid[r][c] = col;
+        category = Mouse;
+        if (api->CreateMouseEffect && (send & (1u << Mouse))) {
+            static chroma::RZCOLOR grid[chroma::Mouse::ROWS][chroma::Mouse::COLS];
+            for (int r = 0; r < chroma::Mouse::ROWS; r++) {
+                auto col = ToRz(color_at(r / float(chroma::Mouse::ROWS - 1)));
+                for (int c = 0; c < chroma::Mouse::COLS; c++)
+                    grid[r][c] = col;
+            }
+            check(api->CreateMouseEffect(chroma::Mouse::CHROMA_CUSTOM2, grid, id_ptr()));
         }
-        check(api->CreateMouseEffect(chroma::Mouse::CHROMA_CUSTOM2, grid, id_ptr()));
-    }
-    category = Mousepad;
-    if (api->CreateMousepadEffect) {
-        static chroma::RZCOLOR leds[chroma::Mousepad::LEDS];
-        for (int i = 0; i < chroma::Mousepad::LEDS; i++)
-            leds[i] = ToRz(color_at(i / float(chroma::Mousepad::LEDS - 1)));
-        check(api->CreateMousepadEffect(chroma::Mousepad::CHROMA_CUSTOM2, leds, id_ptr()));
-    }
-    category = Headset;
-    if (api->CreateHeadsetEffect) {
-        static chroma::RZCOLOR leds[chroma::Headset::LEDS];
-        for (int i = 0; i < chroma::Headset::LEDS; i++)
-            leds[i] = ToRz(color_at(i / float(chroma::Headset::LEDS - 1)));
-        check(api->CreateHeadsetEffect(chroma::Headset::CHROMA_CUSTOM, leds, id_ptr()));
-    }
-    category = Keypad;
-    if (api->CreateKeypadEffect) {
-        static chroma::RZCOLOR grid[chroma::Keypad::ROWS][chroma::Keypad::COLS];
-        for (int c = 0; c < chroma::Keypad::COLS; c++) {
-            auto col = ToRz(color_at(c / float(chroma::Keypad::COLS - 1)));
-            for (int r = 0; r < chroma::Keypad::ROWS; r++)
-                grid[r][c] = col;
+        category = Mousepad;
+        if (api->CreateMousepadEffect && (send & (1u << Mousepad))) {
+            static chroma::RZCOLOR leds[chroma::Mousepad::LEDS];
+            for (int i = 0; i < chroma::Mousepad::LEDS; i++)
+                leds[i] = ToRz(color_at(i / float(chroma::Mousepad::LEDS - 1)));
+            check(api->CreateMousepadEffect(chroma::Mousepad::CHROMA_CUSTOM2, leds, id_ptr()));
         }
-        check(api->CreateKeypadEffect(chroma::Keypad::CHROMA_CUSTOM, grid, id_ptr()));
+        category = Headset;
+        if (api->CreateHeadsetEffect && (send & (1u << Headset))) {
+            static chroma::RZCOLOR leds[chroma::Headset::LEDS];
+            for (int i = 0; i < chroma::Headset::LEDS; i++)
+                leds[i] = ToRz(color_at(i / float(chroma::Headset::LEDS - 1)));
+            check(api->CreateHeadsetEffect(chroma::Headset::CHROMA_CUSTOM, leds, id_ptr()));
+        }
+        category = Keypad;
+        if (api->CreateKeypadEffect && (send & (1u << Keypad))) {
+            static chroma::RZCOLOR grid[chroma::Keypad::ROWS][chroma::Keypad::COLS];
+            for (int c = 0; c < chroma::Keypad::COLS; c++) {
+                auto col = ToRz(color_at(c / float(chroma::Keypad::COLS - 1)));
+                for (int r = 0; r < chroma::Keypad::ROWS; r++)
+                    grid[r][c] = col;
+            }
+            check(api->CreateKeypadEffect(chroma::Keypad::CHROMA_CUSTOM, grid, id_ptr()));
+        }
+        category = ChromaLink;
+        if (api->CreateChromaLinkEffect && (send & (1u << ChromaLink))) {
+            // Chroma Link covers speakers (Leviathan), docks and other accessories
+            static chroma::RZCOLOR leds[chroma::ChromaLink::LEDS];
+            for (int i = 0; i < chroma::ChromaLink::LEDS; i++)
+                leds[i] = ToRz(color_at(i / float(chroma::ChromaLink::LEDS - 1)));
+            check(api->CreateChromaLinkEffect(chroma::ChromaLink::CHROMA_CUSTOM, leds, id_ptr()));
+        }
+        if (any_ok || send == AllCategories)
+            break;
+        send = AllCategories;
+        for (long& r : results)
+            r = -1;
     }
-    category = ChromaLink;
-    if (api->CreateChromaLinkEffect) {
-        // Chroma Link covers speakers (Leviathan), docks and other accessories
-        static chroma::RZCOLOR leds[chroma::ChromaLink::LEDS];
-        for (int i = 0; i < chroma::ChromaLink::LEDS; i++)
-            leds[i] = ToRz(color_at(i / float(chroma::ChromaLink::LEDS - 1)));
-        check(api->CreateChromaLinkEffect(chroma::ChromaLink::CHROMA_CUSTOM, leds, id_ptr()));
-    }
+    // An effect left on a category not sent to: deleted, so Synapse shows its own lighting there again
+    if (any_ok && use_ids)
+        for (int c = 0; c < CategoryCount; c++)
+            if (!(send & (1u << c)) && api->has_current[c]) {
+                api->DeleteEffect(api->current[c]);
+                api->has_current[c] = false;
+            }
 
     // Log per-device-type results whenever they change
     if (memcmp(results, last_results, sizeof(results)) != 0) {

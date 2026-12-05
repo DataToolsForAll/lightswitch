@@ -523,6 +523,23 @@ static Group RazerGroup(razer_direct::Kind kind, const std::wstring& name)
     return Group::Other;
 }
 
+/// The Chroma SDK categories (bits, see RazerChroma::Apply) Synapse may list a Razer device of
+/// Lightswitch's own driver under: by its kind, and every category when that says nothing sure
+/// (a dock, a stand, a speaker or any other accessory)
+static unsigned RazerChromaCategories(razer_direct::Kind kind, const std::wstring& name)
+{
+    std::wstring n = Lower(name);
+    for (const wchar_t* w : { L"dock", L"station", L"stand" })
+        if (n.find(w) != std::wstring::npos)
+            return RazerChroma::AllCategories;
+    switch (kind) {
+    case razer_direct::Kind::Keyboard: return (1u << RazerChroma::Keyboard) | (1u << RazerChroma::Keypad);
+    case razer_direct::Kind::Mouse: return 1u << RazerChroma::Mouse;
+    case razer_direct::Kind::Mousepad: return 1u << RazerChroma::Mousepad;
+    default: return RazerChroma::AllCategories;
+    }
+}
+
 static const wchar_t* RazerKindName(razer_direct::Kind kind)
 {
     switch (kind) {
@@ -680,12 +697,14 @@ public:
             thread.join();
     }
 
-    /// Colors for every category, Samples per category
-    void Submit(const std::array<std::array<uint32_t, Samples>, Categories>& colors)
+    /// Colors for every category, Samples per category, sent to the `categories` given (bits,
+    /// see RazerChroma::Apply)
+    void Submit(const std::array<std::array<uint32_t, Samples>, Categories>& colors, unsigned categories = RazerChroma::AllCategories)
     {
         {
             std::lock_guard lock(mutex);
             wanted = colors;
+            wanted_categories = categories;
             pending = true;
         }
         cond.notify_all();
@@ -730,6 +749,7 @@ private:
     std::condition_variable cond;
     std::unique_ptr<RazerChroma> chroma = std::make_unique<RazerChroma>();
     std::array<std::array<uint32_t, Samples>, Categories> wanted {};
+    unsigned wanted_categories = RazerChroma::AllCategories;
     bool pending = false, shutdown_wanted = false, quit = false;
     std::string status;
     std::atomic<bool> active { false };
@@ -761,6 +781,7 @@ private:
             }
             pending = false;
             auto colors = wanted;
+            unsigned categories = wanted_categories;
             lock.unlock();
             {
                 std::lock_guard l(stuck_mutex);
@@ -769,7 +790,7 @@ private:
             chroma->Apply([&](int c, float x) {
                 unsigned i = std::min<unsigned>(Samples - 1, unsigned(std::lround(x * (Samples - 1))));
                 return colors[c][i];
-            });
+            }, categories);
             bool was_stuck;
             {
                 std::lock_guard l(stuck_mutex);
@@ -997,6 +1018,9 @@ struct Engine::Impl
     int razer_lock_busy_count = 0;
     uint64_t next_razer_lock_check = 0;
     bool sdk_session = false;
+    /// The Chroma SDK categories the session's effect goes to in direct mode (bits, see
+    /// RazerChroma::Apply), and those it last went to (0: not sent since the session opened)
+    unsigned sdk_categories = RazerChroma::AllCategories, sdk_categories_sent = 0;
 
     std::thread thread;
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
@@ -3121,8 +3145,21 @@ struct Engine::Impl
         if (!want_session && sdk_session) {
             razer->RequestShutdown();
             hdrlog::Write("Razer: Chroma SDK session closed (no Razer device switched on)");
+            sdk_categories_sent = 0;
         }
         sdk_session = want_session;
+        /* In direct mode the session's effect goes only to the categories of the devices driven,
+         * so that Synapse does not show it on a Razer device switched off; every category in SDK
+         * mode, for a Razer LampArray, and for a device not among the probed ones */
+        unsigned categories = sdk || razer_lamp ? RazerChroma::AllCategories : 0u;
+        if (!categories) {
+            auto probed = razer_direct_devs->Get();
+            for (const auto& id : razer_on) {
+                auto p = std::find_if(probed.begin(), probed.end(), [&](const razer_direct::DeviceInfo& i) { return i.id == id; });
+                categories |= p == probed.end() ? RazerChroma::AllCategories : RazerChromaCategories(p->kind, p->name);
+            }
+        }
+        sdk_categories = categories ? categories : RazerChroma::AllCategories;
     }
 
     /// One frame for everything this thread drives. Returns whether anything animates.
@@ -3174,19 +3211,23 @@ struct Engine::Impl
             }
         }
         // Synapse's SDK: in SDK mode the colours; in direct mode only on the periodic resend,
-        // to keep the session that keeps Synapse aside
+        // to keep the session that keeps Synapse aside (and at once when the categories of the
+        // devices driven change, so that one switched off is let go)
         if (sdk_session && !razer->IsStuck()) {
             bool ident = sdk && s.Identifying("razersdk|synapse", sdk_zone, now);
             bool anim = sdk && (s.Animated(sdk_zone, Group::Other) || ident);
             animating |= anim;
-            if (sdk ? (full || anim || was(sdk_zone + "#ident")) : resend) {
+            unsigned categories = sdk ? RazerChroma::AllCategories : sdk_categories;
+            bool moved = !sdk && sdk_categories_sent && categories != sdk_categories_sent;
+            if (sdk ? (full || anim || was(sdk_zone + "#ident")) : resend || moved) {
                 if (ident)
                     driven_now.insert(sdk_zone + "#ident");
                 std::array<std::array<uint32_t, RazerSdkWorker::Samples>, RazerSdkWorker::Categories> colors;
                 for (int c = 0; c < RazerSdkWorker::Categories; c++)
                     for (unsigned i = 0; i < RazerSdkWorker::Samples; i++)
                         colors[c][i] = !sdk ? 0u : ident ? (flash4 ? 0xFFFFFFu : 0u) : s.Color(sdk_zone, Group::Other, i, RazerSdkWorker::Samples, t);
-                razer->Submit(colors);
+                razer->Submit(colors, categories);
+                sdk_categories_sent = categories;
             }
         }
 

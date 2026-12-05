@@ -46,6 +46,12 @@
   back. When the imported settings cannot all be stored, the earlier ones are put back, and a
   message says whether that worked. Before, such a failure left a mix of defaults, and the
   earlier settings were gone.
+- **Razer devices you switch off are left to Synapse when the others are driven directly.**
+  While Lightswitch drives Razer devices itself, it keeps a Chroma SDK session open in Synapse
+  with a black effect. That effect now goes only to the kinds of device it drives (keyboards
+  and keypads, mice, mouse mats; every kind when a dock, a stand, a speaker, another
+  accessory or a Razer LampArray device is driven, or when none of those kinds accepts it). Before, it went to every kind, so it
+  reached Razer devices you had switched off too. Chroma SDK mode is unchanged.
 
 ## 0.9.1 (beta) - 2026-12-05
 
