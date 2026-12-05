@@ -351,6 +351,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
 Result Pick(HWND owner, const std::wstring& path, bool horizontal, screen::Crop& crop)
 {
+    // One at a time: asked again meanwhile (from the flyout), the open one comes to the front
+    if (current) {
+        SetForegroundWindow(current->hwnd);
+        return Result::Cancelled;
+    }
     Picker picker;
     picker.hinst = GetModuleHandleW(nullptr);
     picker.horizontal = horizontal;
