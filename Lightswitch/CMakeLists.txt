@@ -97,4 +97,7 @@ if(MINGW)
     # wWinMain entry point; the manifest goes in through a resource script
     target_link_options(Lightswitch PRIVATE -municode)
     target_sources(Lightswitch PRIVATE Lightswitch-manifest.rc)
+    # libusb-1.0.dll is loaded only by the Lian Li driver, from the program's folder (LianLi.cpp):
+    # the program starts without it
+    target_link_options(Lightswitch PRIVATE -Wl,--delayload=libusb-1.0.dll)
 endif()

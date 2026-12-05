@@ -21,13 +21,13 @@ The files
 Lightswitch.exe          the tray program
 lsw.exe                  the command-line tool: lsw hdr on | off | toggle | status
 lsw-sensors.exe          the sensor helper, only in the installed copy
-libusb-1.0.dll           a USB library that Lightswitch.exe needs
+libusb-1.0.dll           a USB library Lightswitch.exe needs for the Lian Li devices
 LICENSE.txt              the licence: GNU General Public License, version 3
 THIRD-PARTY-NOTICES.txt  the licences of the parts that come from other projects
 CREDITS.md               whose work Lightswitch builds on
 
-Portable copy: extract all the files to one folder first. Lightswitch.exe does not start from
-inside the zip, or copied out on its own.
+Portable copy: extract all the files to one folder first. Run from inside the zip, or copied
+out on its own, Lightswitch.exe starts without the Lian Li devices.
 
 Removing it
 -----------

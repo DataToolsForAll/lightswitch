@@ -84,11 +84,11 @@ plus `SHA256SUMS.txt` with their checksums:
   Files and asks for administrator rights once (a UAC prompt) to do that. It upgrades an
   earlier version in place and adds an uninstaller to Settings > Apps.
 - **`Lightswitch-0.9.0-portable.zip`**. Extract all its files to a folder anywhere, then run
-  `Lightswitch.exe` there. It does not start from inside the zip, or copied out on its own,
-  because it needs `libusb-1.0.dll` next to it. Nothing is installed. Everything works except
-  what the sensor helper (`lsw-sensors.exe`) does: memory temperatures, the CPU temperature, fan
-  and pump speeds from the mainboard, and resetting the Universal Screen's USB port by itself
-  when the screen drops off USB. The helper comes only with the installer (see
+  `Lightswitch.exe` there. Run from inside the zip, or copied out on its own, it starts without
+  the Lian Li devices, which need `libusb-1.0.dll` next to it. Nothing is installed. Everything
+  works except what the sensor helper (`lsw-sensors.exe`) does: memory temperatures, the CPU
+  temperature, fan and pump speeds from the mainboard, and resetting the Universal Screen's USB
+  port by itself when the screen drops off USB. The helper comes only with the installer (see
   [Administrator rights](#administrator-rights)).
 
 You need 64-bit Windows 10 version 1803 or newer, or Windows 11.

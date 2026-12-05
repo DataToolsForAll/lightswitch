@@ -122,7 +122,8 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
 
 - **Which file:** `Lightswitch-0.9.0-Setup.exe` installs for all users (one UAC prompt);
   `Lightswitch-0.9.0-portable.zip` runs from any folder, without the sensor helper. Extract all
-  its files first: the program does not start from inside the zip or copied out on its own.
+  its files first: run from inside the zip or copied out on its own, the program starts without
+  the Lian Li devices.
 - **This build is not code-signed yet.** Windows SmartScreen will show "Windows protected your
   PC" when you first run the installer or the program: choose **More info**, then **Run
   anyway**. What that means is in

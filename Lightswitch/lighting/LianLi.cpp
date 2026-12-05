@@ -1836,10 +1836,29 @@ struct Manager::Impl
     }
 };
 
+/* libusb-1.0.dll is delay-loaded: it is loaded here, by its full path in the program's own
+ * folder (never through Windows' search for it), before any libusb call. Without it the program
+ * runs on, and the Lian Li devices are "USB unavailable": every libusb call comes after
+ * libusb_init, on the threads that start only once it worked. */
+static bool LoadLibusb()
+{
+    wchar_t exe[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (!n || n >= MAX_PATH)
+        return false;
+    std::wstring dll(exe, n);
+    dll = dll.substr(0, dll.find_last_of(L'\\') + 1) + L"libusb-1.0.dll";
+    if (LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32))
+        return true;
+    hdrlog::Write("Lian Li: libusb-1.0.dll can't be loaded from the program's folder (error %lu); no Lian Li devices",
+                  GetLastError());
+    return false;
+}
+
 Manager::Manager(bool enabled) : impl(std::make_unique<Impl>())
 {
     impl->enabled = impl->ring_enabled = impl->lcd_enabled = enabled; // before the threads start
-    if (libusb_init(&impl->ctx) != LIBUSB_SUCCESS) {
+    if (!LoadLibusb() || libusb_init(&impl->ctx) != LIBUSB_SUCCESS) {
         impl->ctx = nullptr;
         impl->status = "USB unavailable";
         return;
