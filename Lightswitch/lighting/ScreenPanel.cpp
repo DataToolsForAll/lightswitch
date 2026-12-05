@@ -422,8 +422,7 @@ struct Graphics
     }
 };
 
-/// CPU load overall and per logical processor (NtQuerySystemInformation, like Task Manager),
-/// and which physical cores have a busy thread
+/// CPU load overall and per logical processor (NtQuerySystemInformation, like Task Manager)
 struct CpuMeter
 {
     struct Proc
@@ -437,30 +436,18 @@ struct CpuMeter
         ULONG interrupt_count;
     };
     typedef LONG(WINAPI* QueryFn)(ULONG, PVOID, ULONG, PULONG);
+    typedef LONG(WINAPI* QueryExFn)(ULONG, PVOID, ULONG, PVOID, ULONG, PULONG);
     QueryFn query = nullptr;
+    QueryExFn query_ex = nullptr; // the same, for one processor group (a PC with more than 64 has several)
     std::vector<Proc> procs;
-    std::vector<uint64_t> core_masks;
     uint64_t idle = 0, total = 0;
-    int percent = -1, threads = 0, cores = 0, threads_busy = 0, cores_busy = 0;
+    int percent = -1, threads = 0, threads_busy = 0;
 
     CpuMeter()
     {
-        query = reinterpret_cast<QueryFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQuerySystemInformation"));
-        DWORD len = 0;
-        GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &len);
-        std::vector<uint8_t> buf(len);
-        if (len && GetLogicalProcessorInformationEx(RelationProcessorCore,
-                                                    reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data()), &len)) {
-            for (DWORD off = 0; off + 8 <= len;) { // entries are Size bytes each, smaller than the union
-                auto* info = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data() + off);
-                if (info->Relationship == RelationProcessorCore && info->Processor.GroupCount > 0)
-                    core_masks.push_back(info->Processor.GroupMask[0].Mask);
-                if (!info->Size)
-                    break;
-                off += info->Size;
-            }
-        }
-        cores = int(core_masks.size());
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        query = reinterpret_cast<QueryFn>(GetProcAddress(ntdll, "NtQuerySystemInformation"));
+        query_ex = reinterpret_cast<QueryExFn>(GetProcAddress(ntdll, "NtQuerySystemInformationEx"));
     }
 
     void Tick()
@@ -474,14 +461,34 @@ struct CpuMeter
             idle = ni;
             total = nt;
         }
-        SYSTEM_INFO si;
-        GetSystemInfo(&si);
-        unsigned n = std::min<unsigned>(si.dwNumberOfProcessors, 64);
+        // Every processor group's logical processors, group by group (the plain query gives only
+        // the calling thread's group); without the per-group query, that one group
+        std::vector<PerfInfo> info;
+        bool every_group = query_ex != nullptr;
+        for (WORD g = 0, groups = GetActiveProcessorGroupCount(); every_group && g < groups; g++) {
+            DWORD group_n = GetActiveProcessorCount(g);
+            std::vector<PerfInfo> part(group_n);
+            USHORT group = g;
+            ULONG ret = 0;
+            if (!group_n
+                || query_ex(8 /* SystemProcessorPerformanceInformation */, &group, sizeof(group), part.data(),
+                            ULONG(group_n * sizeof(PerfInfo)), &ret) != 0)
+                every_group = false;
+            else
+                info.insert(info.end(), part.begin(), part.end());
+        }
+        if (!every_group || info.empty()) {
+            SYSTEM_INFO si;
+            GetSystemInfo(&si);
+            unsigned n = std::min<unsigned>(si.dwNumberOfProcessors, 64);
+            threads = int(n);
+            info.assign(n, PerfInfo {});
+            ULONG ret = 0;
+            if (!query || query(8 /* SystemProcessorPerformanceInformation */, info.data(), ULONG(n * sizeof(PerfInfo)), &ret) != 0)
+                return;
+        }
+        unsigned n = unsigned(info.size());
         threads = int(n);
-        std::vector<PerfInfo> info(n);
-        ULONG ret = 0;
-        if (!query || query(8 /* SystemProcessorPerformanceInformation */, info.data(), ULONG(n * sizeof(PerfInfo)), &ret) != 0)
-            return;
         procs.resize(n);
         threads_busy = 0;
         for (unsigned p = 0; p < n; p++) {
@@ -493,14 +500,6 @@ struct CpuMeter
             pr.total = tot;
             if (pr.percent >= 25)
                 threads_busy++;
-        }
-        cores_busy = 0;
-        for (uint64_t mask : core_masks) {
-            bool busy = false;
-            for (unsigned p = 0; p < n; p++)
-                if (((mask >> p) & 1) && procs[p].percent >= 25)
-                    busy = true;
-            cores_busy += busy;
         }
     }
 };
