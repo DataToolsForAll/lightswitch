@@ -216,6 +216,11 @@ struct Window
         }
         Child(L"STATIC", L"", SS_NOPREFIX, ID_NOTE);
         Child(WC_BUTTONW, L"Close", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_CLOSE);
+        // A stored shortcut another program took first does nothing: the note says so (the
+        // program's own are not registered while this window is open)
+        for (int i = 0; i < kCount && note_row < 0; i++)
+            if (keys[i])
+                Note(i, Problem(i, keys[i]));
     }
 
     /// The rows' width: what the window is wide (with its margins)
