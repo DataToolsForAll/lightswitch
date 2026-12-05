@@ -30,6 +30,12 @@
   exit with 0 although a display had refused. Now the reading taken during the switch counts
   for a display that is not read again, and `toggle` exits with 1 when no display with HDR can
   be read afterwards.
+- **A long animated GIF on the Universal Screen keeps its timing.** An animation with more
+  frames than are prepared (over 400, or fewer for a very large picture) shows every second or
+  third frame or so; each frame left out now adds its own time to the frame shown before it.
+  Before, the frame shown took its own time times the number it stood for, so an animation
+  whose frames have different times ran too fast or too slow in places, and its whole length
+  was wrong.
 
 ## 0.9.1 (beta) - 2026-12-05
 

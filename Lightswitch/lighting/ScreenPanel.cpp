@@ -401,7 +401,13 @@ struct Graphics
                 canvas = std::move(pixels);
             disposal = next_disposal;
             last_left = left, last_top = top, last_w = fw, last_h = fh;
+            /* A thinned animation keeps its timing: each frame left out adds its time to the kept
+             * frame before it (at most max_decoded_frames minutes in all, so the sum can't overflow).
+             * The frames after the last kept one are decoded for their times too; a single
+             * picture has no timing, so it stops at its first frame. */
             if (i % step == 0) {
+                if (frames.size() >= wanted)
+                    break;
                 // (The first frame always fits: it passed max_frame_bytes)
                 if (!frames.empty() && kept_bytes + canvas.px.size() > max_total_bytes) {
                     hdrlog::Write("Screen: the picture's frames would take too much memory (%u of %u used)", i, count);
@@ -409,9 +415,11 @@ struct Graphics
                 }
                 kept_bytes += canvas.px.size();
                 frames.push_back(canvas);
-                delays.push_back(delay * step);
-                if (frames.size() >= wanted)
+                delays.push_back(delay);
+                if (wanted == 1)
                     break;
+            } else if (!delays.empty()) {
+                delays.back() += delay;
             }
         }
         if (frames.empty()) {
