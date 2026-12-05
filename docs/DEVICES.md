@@ -203,10 +203,14 @@ better.
   meanwhile, Synapse's too. Lightswitch cancels such a read after a quarter of a second, reads
   the dock's answers less often, and does not read its brightness (it always reads 0). Brightness
   is set without saving it to the device. When a device is switched off, Lightswitch stops
-  sending and Synapse takes over again. As an alternative, Lighting setup can switch Razer to
-  Synapse's Chroma SDK, where Synapse decides which devices show the colours. Lightswitch never
-  closes Synapse: it also keeps the buttons' assignments, DPI and macros, and the Chroma SDK
-  route needs its services.
+  sending and Synapse takes over again. The exception: Lightswitch keeps a Chroma SDK session
+  open in Synapse so that Synapse stands back, and while a dock, a stand, another accessory, a
+  Razer LampArray device or a Razer device Lightswitch has not yet identified is driven, or when
+  Synapse takes that session's effect for none of the kinds of device driven, the session covers
+  every kind of Razer device, so a device switched off can stay dark. As an alternative, Lighting
+  setup can switch Razer to Synapse's Chroma SDK, where Synapse decides which devices show the
+  colours. Lightswitch never closes Synapse: it also keeps the buttons' assignments, DPI and
+  macros, and the Chroma SDK route needs its services.
 - **Lian Li SL V3 wireless receiver** and the Strimer Wireless cables and other wireless devices
   paired to it (one receiver pair per PC). The **Lian Li Universal Screen** 8.8 inch: its LED
   ring and its LCD, over USB. L-Connect's window must not be open. Its two background services
