@@ -83,6 +83,7 @@ struct Dev
     clock::time_point retry_after {}, last_send {};
     int failures = 0;
     bool prepared = false; // autonomous mode off, the host drives it
+    bool control_due = false; // autonomous mode to be turned off again (see Run's resend)
     bool positions = false; // lamp positions asked for (only once the user switched it on)
     bool logged_send_error = false;
 
@@ -110,6 +111,7 @@ struct Dev
         retry_after = o.retry_after, last_send = o.last_send;
         failures = o.failures;
         prepared = o.prepared;
+        control_due = o.control_due;
         positions = o.positions;
         logged_send_error = o.logged_send_error;
         return *this;
@@ -507,13 +509,14 @@ struct Devices::Impl
     /// Host control of the lamps (the device's own effects stop)
     bool Prepare(Dev& d)
     {
-        if (d.prepared)
+        if (d.prepared && !d.control_due)
             return true;
         auto ctl = d.Report(d.rid_control);
         d.Set(ctl, U_Autonomous, 0);
         if (!d.SetFeature(ctl))
             return false;
         d.prepared = true;
+        d.control_due = false;
         return true;
     }
 
@@ -636,11 +639,15 @@ struct Devices::Impl
                 devices = std::move(next);
                 dirty = true;
             }
-            // Every few seconds send the current frame again, in case something reset a device
+            // Every few seconds send the current frame again, in case something reset a device; and
+            // its autonomous mode off again with it: a device reset on the same handle (USB power
+            // cut in sleep, a KVM or hub) comes back with its own effects on, and ignores frames then
             if (enabled && now - last_refresh > std::chrono::seconds(3)) {
                 last_refresh = now;
-                for (auto& [id, d] : devices)
+                for (auto& [id, d] : devices) {
                     d.sent.clear();
+                    d.control_due = d.prepared;
+                }
                 dirty = true;
             }
             auto next_wake = now + std::chrono::seconds(1);
