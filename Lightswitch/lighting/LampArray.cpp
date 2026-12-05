@@ -241,6 +241,9 @@ struct Devices::Impl
      * device arrives; said once until it can be read. */
     std::map<std::string, clock::time_point> unreadable;
     bool retry_unreadable = false; // guarded by mutex
+    /// HID collections whose caps say they are something else (a keyboard, a mouse...): not
+    /// opened again by the timed scans, only after a device came or went (worker)
+    std::set<std::string> not_lamps;
     std::atomic<unsigned> hand_backs { 0 };
     std::thread thread;
 
@@ -398,6 +401,8 @@ struct Devices::Impl
             std::lock_guard lock(mutex);
             retry_all = std::exchange(retry_unreadable, false);
         }
+        if (retry_all)
+            not_lamps.clear();
         GUID hid_guid;
         HidD_GetHidGuid(&hid_guid);
         HDEVINFO set = SetupDiGetClassDevsW(&hid_guid, nullptr, nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
@@ -430,6 +435,8 @@ struct Devices::Impl
             }
             if (auto it = unreadable.find(id); it != unreadable.end() && !retry_all && now < it->second)
                 continue;
+            if (not_lamps.count(id))
+                continue;
             // Feature reports need no read/write access (Windows owns keyboard/mouse collections)
             HANDLE h = CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
             if (h == INVALID_HANDLE_VALUE)
@@ -443,6 +450,8 @@ struct Devices::Impl
                 HidD_FreePreparsedData(pp);
             }
             if (!lamp) {
+                if (caps.UsagePage && caps.UsagePage != PAGE)
+                    not_lamps.insert(id); // (its caps were read: another kind of collection)
                 CloseHandle(h);
                 continue;
             }
