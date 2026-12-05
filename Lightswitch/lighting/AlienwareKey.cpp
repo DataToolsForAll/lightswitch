@@ -207,9 +207,10 @@ KeyLookup FindAw2725qfKey()
         Read r = ReadKey(path, trusted, result.key, size);
         /* Outside Program Files (Store apps installed on another drive): a file in the app's
          * package folder counts too, when the permission check finds that nobody but the
-         * administrators can change it or any folder above it, the drive's root included. A drive
-         * formatted with Windows' usual permissions lets signed-in users change its root, so
-         * there the file stays refused. */
+         * administrators can change it or any folder above it, the drive's root included. On a
+         * drive formatted with Windows' usual permissions the root passes (signed-in users' Modify
+         * there passes on to new files and folders only); a root whose permissions were changed to
+         * let users change it keeps the file refused. */
         if (r == Read::Refused && !packages.empty()) {
             pathtrust::Result check = pathtrust::CheckFile(path);
             std::vector<std::wstring> inside;
