@@ -1320,13 +1320,15 @@ struct MemorySensorReader
             return fans_now;
         }
         memsensors::Section s;
-        if (!Copy(s)) {
-            CloseIfStale(s, now);
+        bool whole = Copy(s);
+        uint64_t judged = GetTickCount64(); // after the copy, as the other readers: a write it waited for is not "from the future"
+        if (!whole) {
+            CloseIfStale(s, judged);
             return fans_now;
         }
-        fans_now = memsensors::ValidateFans(s, now);
+        fans_now = memsensors::ValidateFans(s, judged);
         if (!fans_now.valid)
-            CloseIfStale(s, now);
+            CloseIfStale(s, judged);
         LogFans(fans_now);
         return fans_now;
     }
