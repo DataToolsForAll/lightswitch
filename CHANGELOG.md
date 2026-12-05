@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 (beta) - 2026-11-30
+## 0.9.0 (beta) - 2026-12-05
 
 The first public release of Lightswitch: a small Windows tray program for HDR, display
 brightness and PC lighting, with a stats page for the Lian Li Universal Screen. It is free and open
