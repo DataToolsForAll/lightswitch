@@ -186,7 +186,8 @@ struct Status
     /// Lightswitch is about to start it, or has started it and it is coming up (it starts it once)
     bool openrgb_autostarting = false;
     /// The copy Lightswitch started ended at once: an OpenRGB too old to be started for this PC
-    /// only, so it is not started again in this run (one the user starts is still used)
+    /// only, so it is not started again until its OpenRGB.exe changes (one the user starts is
+    /// still used)
     bool openrgb_too_old = false;
     /// Lighting hardware that OpenRGB may reach was found and OpenRGB isn't installed
     bool openrgb_hint = false;

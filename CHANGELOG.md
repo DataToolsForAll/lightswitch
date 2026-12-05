@@ -22,8 +22,9 @@
 - **OpenRGB is never started listening on all networks.** An OpenRGB too old for
   `--server-host 127.0.0.1` used to be started again with `--server` alone, and its server then
   listened on every network, where anyone who could reach its port could drive the lighting.
-  Such an OpenRGB is now not started again in that run; the log and the Lighting page say to
-  update it or start its server yourself (a server you start is still used).
+  Such an OpenRGB is now not started again until its OpenRGB.exe changes (updated, or another
+  copy found); the log and the Lighting page say to update it or start its server yourself (a
+  server you start is still used).
 
 ## 0.9.0 (beta) - 2026-12-05
 

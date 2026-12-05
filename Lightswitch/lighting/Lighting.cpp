@@ -938,7 +938,10 @@ struct Engine::Impl
     // The OpenRGB copy Lightswitch started itself (stopped again on quit)
     HANDLE orgb_child = nullptr;
     bool orgb_child_checked = false; // child_mutex; whether that copy ended at once was looked at
+    std::wstring orgb_child_exe;     // child_mutex; the OpenRGB.exe it was started from
     bool orgb_too_old = false;       // child_mutex; it did: this OpenRGB is not started again (see OpenRGBTooOld)
+    std::wstring orgb_too_old_exe;   // child_mutex; which OpenRGB.exe that was,
+    FILETIME orgb_too_old_time {};   // and when that file was last written
     std::mutex child_mutex;
     /* A restart of OpenRGB's service runs on a thread of its own: it waits for Windows' consent
      * prompt, which the window that asked must not wait for. One at a time (restart_mutex). */
@@ -2392,7 +2395,7 @@ struct Engine::Impl
         std::lock_guard lock(child_mutex);
         if (orgb_child && WaitForSingleObject(orgb_child, 0) == WAIT_TIMEOUT)
             return true; // (the copy Lightswitch started is running already)
-        if (orgb_too_old) {
+        if (TooOldStill(exe)) {
             hdrlog::Write("OpenRGB: not started: this OpenRGB is too old to listen on this PC only (update it, or start its server yourself)");
             return false;
         }
@@ -2407,15 +2410,17 @@ struct Engine::Impl
         if (orgb_child)
             CloseHandle(orgb_child);
         orgb_child = pi.hProcess;
+        orgb_child_exe = exe;
         orgb_child_checked = false;
         hdrlog::Write("OpenRGB: started its server in the background");
         return true;
     }
 
     /* An OpenRGB that doesn't know "--server-host" shows its help and ends. When the copy
-     * Lightswitch started ended within 1.5 s, it is not started again in this run: without that
-     * option its server would listen on all networks. A server the user starts is still used,
-     * and the Lighting page says to update OpenRGB (OpenRGB thread). */
+     * Lightswitch started ended within 1.5 s, it is not started again while that OpenRGB.exe stays
+     * as it is (TooOldStill): without that option its server would listen on all networks. A
+     * server the user starts is still used, and the Lighting page says to update OpenRGB
+     * (OpenRGB thread). */
     void CheckOurOpenRGBEndedAtOnce()
     {
         std::lock_guard lock(child_mutex);
@@ -2430,6 +2435,9 @@ struct Engine::Impl
         if (e.QuadPart - c.QuadPart > 15000000) // (100 ns units)
             return;
         orgb_too_old = true;
+        orgb_too_old_exe = orgb_child_exe;
+        orgb_too_old_time = {};
+        LastWritten(orgb_too_old_exe, orgb_too_old_time);
         hdrlog::Write("OpenRGB: its server ended at once with \"--server-host 127.0.0.1\" (an OpenRGB too old for it); not "
                       "starting it again, as without that option it would listen on all networks. Update OpenRGB, or start "
                       "its server yourself: Lightswitch connects to it");
@@ -2438,8 +2446,34 @@ struct Engine::Impl
     /// This OpenRGB ended at once when started for this PC only (see CheckOurOpenRGBEndedAtOnce)
     bool OpenRGBTooOld()
     {
+        auto exe = FindOpenRGB();
         std::lock_guard lock(child_mutex);
-        return orgb_too_old;
+        return TooOldStill(exe);
+    }
+
+    static bool LastWritten(const std::wstring& path, FILETIME& time)
+    {
+        WIN32_FILE_ATTRIBUTE_DATA data;
+        if (path.empty() || !GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data))
+            return false;
+        time = data.ftLastWriteTime;
+        return true;
+    }
+
+    /* (child_mutex held) Whether the OpenRGB.exe found now is still the one that ended at once:
+     * one found elsewhere, or written since (updated), may be started again without a restart
+     * of Lightswitch. Every start still passes "--server-host 127.0.0.1". */
+    bool TooOldStill(const std::wstring& exe)
+    {
+        if (!orgb_too_old || exe.empty())
+            return orgb_too_old;
+        FILETIME time;
+        if (exe == orgb_too_old_exe && (!LastWritten(exe, time) || CompareFileTime(&time, &orgb_too_old_time) == 0))
+            return true;
+        orgb_too_old = false;
+        hdrlog::Write("OpenRGB: OpenRGB.exe is not the file whose server ended at once any more (found elsewhere, or "
+                      "written since); it may be started again");
+        return false;
     }
 
     void StopOurOpenRGB()
