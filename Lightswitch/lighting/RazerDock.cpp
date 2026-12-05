@@ -417,6 +417,9 @@ struct Unit
     std::wstring label;                 // the device's name, for the log
     bool enabled, quit = false, dirty = false, rescan = true, poke = false;
     std::set<std::string> mute_logged;  // devices that answer nothing, logged once
+    // A device without a hint that answered nothing: not tried again before this time unless its
+    // interfaces (the paths, one per line) change; this unit's thread only
+    std::map<std::string, std::pair<clock::time_point, std::wstring>> mute_until;
     /* The device ids the user switched on (DeviceInfo::id); guarded by mutex. The unit exists
      * when the dock or the device paired with it is switched on, but only these are probed:
      * the probe writes lighting commands, and the other one stays "not yet probed" until it is
@@ -1211,6 +1214,12 @@ struct Unit
                 hdrlog::Write("Razer direct: %ls stopped answering; opening it again", it->second.info.name.c_str());
             }
             const Hint* hint = FindHint(f.pid);
+            std::wstring paths;
+            if (!hint)
+                for (const auto& c : f.interfaces)
+                    paths += c.path + L"\n";
+            if (auto m = mute_until.find(id); m != mute_until.end() && clock::now() < m->second.first && m->second.second == paths)
+                continue; // (answered nothing a short while ago)
             Dev d;
             d.info.id = id;
             d.info.pid = f.pid;
@@ -1279,6 +1288,7 @@ struct Unit
                 if (mute_logged.insert(id).second)
                     hdrlog::Write("Razer direct: %ls (%04X) answers no command (%ls); left alone", d.info.name.c_str(), f.pid,
                                   tried.c_str());
+                mute_until[id] = { clock::now() + std::chrono::minutes(10), paths };
                 continue;
             }
             if (blind) {
@@ -1327,6 +1337,7 @@ struct Unit
                 cached = true; // nothing to probe
             }
             mute_logged.erase(id);
+            mute_until.erase(id);
             d.handle = h;
             // Probed only when switched on itself (not just a device paired with it): until then
             // the mode stays unknown, and Send probes it on its first frame
