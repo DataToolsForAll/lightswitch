@@ -1548,6 +1548,8 @@ bool PickScreenPicture(HWND owner, lighting::Engine& engine)
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&ofn))
         return false;
+    // Read again: the Stats page window or the flyout may have changed the screen meanwhile
+    scr = engine.GetScreen();
     scr.picture = file;
     scr.mode = screen::Mode::Picture;
     engine.SetScreen(scr);
@@ -1576,6 +1578,8 @@ bool PickScreenBackground(HWND owner, lighting::Engine& engine)
     screen::Crop crop = path == scr.background ? scr.background_crop : screen::Crop {};
     bool horizontal = scr.rotation == screen::Rotation::Right || scr.rotation == screen::Rotation::Left;
     auto result = screen_background::Pick(owner, path, horizontal, crop);
+    // Read again: the Stats page window or the flyout may have changed the screen meanwhile
+    scr = engine.GetScreen();
     if (result == screen_background::Result::Chosen) {
         scr.background = path;
         scr.background_crop = crop;
