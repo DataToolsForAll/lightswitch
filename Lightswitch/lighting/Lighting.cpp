@@ -1329,8 +1329,20 @@ struct Engine::Impl
             reg::WriteDword(registry_path, "LightsOut", lights_out ? 1 : 0);
         }
         // (the master changed: the 1 ms timer goes with it, before a thread sees the change)
-        if (drive_outputs)
-            timing::Hold(master);
+        HoldTimer();
+    }
+
+    /* The 1 ms timer while lights may be lit: the master on, and somebody looking or an Identify
+     * flash still running (it shows in the dark too; the timer is then kept until somebody is
+     * back). Mutex held, or before the threads start; called before the threads are woken, so
+     * none paces a lit frame without it. */
+    void HoldTimer()
+    {
+        if (!drive_outputs)
+            return;
+        uint64_t now = GetTickCount64();
+        bool flashing = std::any_of(identify.begin(), identify.end(), [now](const auto& i) { return i.second > now; });
+        timing::Hold(master && (!away || flashing));
     }
 
     /* A header switched on gets its saved LED count now: one that was off when the count was set
@@ -3627,6 +3639,7 @@ Engine::Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs, bool away)
     if (away) {
         impl->away = true;
         hdrlog::Write("Lighting: nobody is looking from the start (no display on): dark for now");
+        impl->HoldTimer();
     }
     impl->thread = std::thread([this]() { impl->Run(); });
     impl->orgb_thread = std::thread([this]() { impl->RunOpenRGB(); });
@@ -4133,6 +4146,7 @@ void Engine::Identify(const std::string& key)
     {
         std::lock_guard lock(impl->mutex);
         impl->identify[key] = GetTickCount64() + 10000;
+        impl->HoldTimer(); // (the flash shows while nobody is looking too)
         impl->dirty = impl->dirty_orgb = true;
     }
     impl->cond.notify_all();
@@ -4286,6 +4300,7 @@ void Engine::SetAway(bool away)
             impl->dark_since = GetTickCount64();
         hdrlog::Write("Lighting: %s", away ? "nobody is looking (locked, asleep, displays off, no display on, or the session ending): dark for now"
                                             : "somebody is back: the lights as they were");
+        impl->HoldTimer(); // (taken again before the threads are woken below)
         impl->Changed(false);
     }
     impl->cond.notify_all();

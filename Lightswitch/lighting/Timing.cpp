@@ -74,14 +74,20 @@ static void SetHeld(bool on)
     }
     /* Windows 11 ignores timer requests of programs without a visible window, and may run
      * them at reduced speed: opt out of both, and leave both to Windows again once given back
-     * (struct and class from processthreadsapi.h, spelled out so older SDK headers do) */
+     * (struct and class from processthreadsapi.h, spelled out so older SDK headers do). Windows
+     * 10 has no timer-resolution bit and refuses the whole request for it: there the speed
+     * opt-out is asked for alone. */
     struct
     {
         ULONG Version, ControlMask, StateMask;
     } throttling = { 1, on ? 0x1 /* execution speed */ | 0x4 /* ignore timer resolution */ : 0u, 0 };
     if (auto set = reinterpret_cast<BOOL(WINAPI*)(HANDLE, int, LPVOID, DWORD)>(
-            reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation"))))
-        set(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &throttling, sizeof(throttling));
+            reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation")))) {
+        if (!set(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &throttling, sizeof(throttling)) && on) {
+            throttling.ControlMask = 0x1;
+            set(GetCurrentProcess(), 4, &throttling, sizeof(throttling));
+        }
+    }
 }
 
 void Init()
@@ -117,7 +123,7 @@ void Hold(bool on)
     if (!hold_ready || held == on)
         return;
     SetHeld(on);
-    hdrlog::Write("Timing: the 1 ms timer is %s", on ? "held again (lighting on)" : "given back (lighting off, or quitting)");
+    hdrlog::Write("Timing: the 1 ms timer is %s", on ? "held again (lighting on, somebody looking)" : "given back (lighting off, nobody looking, or quitting)");
 }
 
 void Pause(unsigned ms)

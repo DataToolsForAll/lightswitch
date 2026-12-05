@@ -23,8 +23,9 @@ void Pause(unsigned ms);
 /// What a 1 ms timer wait takes on this PC, in microseconds (0 before Init)
 unsigned GranularityUs();
 
-/// Keep the 1 ms timer and the opt-out from power throttling Init() asked for (lighting on), or
-/// give both back (lighting off, quitting). Nothing before Init() or when already so; any thread.
+/// Keep the 1 ms timer and the opt-out from power throttling Init() asked for (lighting on,
+/// somebody looking), or give both back (lighting off, nobody looking, quitting). Nothing before
+/// Init() or when already so; any thread.
 void Hold(bool on);
 
 } // namespace timing
