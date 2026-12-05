@@ -1021,9 +1021,14 @@ struct Flyout::Impl
                 item.shown_value = old.shown_value;
                 item.last_user_change = old.last_user_change;
                 bool busy = dragging == static_cast<int>(i) || (now - old.last_user_change) < user_change_grace;
+                /* A slider the person is moving keeps its value and its "values differ" mark: a
+                 * state published halfway through a linked round has one display new and another
+                 * still old, and marking the slider from it would make the next mouse move on the
+                 * same value write every display again, with a real new value waiting behind it */
                 if (busy && old.has_value) {
                     item.value = old.value;
                     item.has_value = true;
+                    item.values_differ = old.values_differ;
                 }
                 if (!old.has_value && item.has_value)
                     item.shown_value = static_cast<float>(item.value);
