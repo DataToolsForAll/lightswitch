@@ -1431,12 +1431,15 @@ struct Unit
                 uint16_t pid = uint16_t(resp.args[s * 3 + 2] << 8 | resp.args[s * 3 + 3]);
                 if (pid == 0 || pid == 0xFFFF || pid == d.info.pid)
                     continue; // FFFF: an empty pairing slot
+                std::string pid_id = d.info.id + "/" + std::to_string(pid);
+                if (found.count(pid_id))
+                    continue; // the same device in a second slot: it is opened once
                 HANDLE mh = Open(d.path, &stopping);
                 if (mh == INVALID_HANDLE_VALUE)
                     break;
                 const Hint* ch = FindHint(pid);
                 Dev md;
-                md.info.id = d.info.id + "/" + std::to_string(pid);
+                md.info.id = pid_id;
                 md.info.pid = pid;
                 if (ch) {
                     md.info.name = ch->name;
