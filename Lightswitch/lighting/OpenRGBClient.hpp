@@ -103,6 +103,9 @@ public:
 
     bool Connect(const char* host, uint16_t port, int timeout_ms);
     void Disconnect();
+    /// Disconnect once the server has read all that was sent (it closes its end then), or
+    /// after `timeout_ms`; for quitting
+    void Close(int timeout_ms);
     bool IsConnected() const { return sock != ~uintptr_t(0); }
     /// Connected, but the server stopped answering requests (OpenRGB hung)
     bool IsUnresponsive() const { return IsConnected() && consecutive_timeouts >= 2; }

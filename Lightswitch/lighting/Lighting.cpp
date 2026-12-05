@@ -2266,7 +2266,7 @@ struct Engine::Impl
         // Quitting: the devices go back to the modes they had
         for (uint32_t ci = 0; ci < controller_keys.size(); ci++)
             HandBack(ci, controller_keys[ci], false);
-        openrgb.Disconnect();
+        openrgb.Close(1500); // (the hand-back is applied before the socket closes or OpenRGB is stopped)
         StopOurOpenRGB();
     }
 

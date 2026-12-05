@@ -159,6 +159,27 @@ void Client::Disconnect()
     }
 }
 
+void Client::Close(int timeout_ms)
+{
+    if (sock == invalid_sock)
+        return;
+    /* The server applies what it was sent before it reads the end of it. Its replies are read
+     * and dropped meanwhile: left unread, they turn the close into a reset, and the server then
+     * drops what it hasn't read yet. */
+    SOCKET s = static_cast<SOCKET>(sock);
+    if (shutdown(s, SD_SEND) == 0) {
+        uint64_t deadline = GetTickCount64() + timeout_ms;
+        char buf[4096];
+        for (uint64_t now = GetTickCount64(); now < deadline; now = GetTickCount64()) {
+            DWORD wait = static_cast<DWORD>(deadline - now);
+            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&wait), sizeof(wait));
+            if (recv(s, buf, sizeof(buf), 0) <= 0)
+                break;
+        }
+    }
+    Disconnect();
+}
+
 bool Client::SendPacket(uint32_t device, uint32_t id, const void* data, uint32_t size)
 {
     if (protocol >= 6)

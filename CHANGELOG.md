@@ -53,7 +53,8 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
   - A colour for everything, for a group or for one zone: ten base colours, ten slots for
     colours of your own, eight ready-made palettes, a colour bar and a saturation slider.
   - Off means dark: a switch, or brightness 0, makes something dark. Quitting from the menu
-    hands every device back to its own software.
+    hands every device back to its own software. OpenRGB is given up to 1.5 seconds to apply
+    that before the connection closes and an OpenRGB that Lightswitch started is stopped.
   - **Lights out when nobody is looking.** When the session is locked, the displays switch off,
     the PC sleeps or no display is on any more (monitors switched off, or only a streaming
     program's virtual display left), everything that is switched on goes dark and comes back
