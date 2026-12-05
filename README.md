@@ -508,9 +508,11 @@ changes.
 - **Installed copy:** Settings > Apps > Installed apps > Lightswitch > Uninstall (one UAC
   prompt). It removes the program, its shortcuts, the sensor helper's scheduled task and its
   note of where the screen's port is, and the sign-in entry of the account that runs the
-  uninstaller. It leaves your settings and log; to remove them too, delete the registry key
-  `HKEY_CURRENT_USER\Software\Lightswitch` and the folder `%LOCALAPPDATA%\Lightswitch`, for
-  each account that used it.
+  uninstaller. On an account without administrator rights, untick **Start when signing in**
+  first: the uninstaller runs as the administrator whose password is typed, so your own
+  sign-in entry would stay. It leaves your settings and log; to remove them too, delete the
+  registry key `HKEY_CURRENT_USER\Software\Lightswitch` and the folder
+  `%LOCALAPPDATA%\Lightswitch`, for each account that used it.
 - **Portable copy:** if you ticked **Start when signing in**, untick it in the Settings menu
   (otherwise the sign-in entry stays), then quit Lightswitch from its menu and delete the
   folder. Your settings and log stay as above.

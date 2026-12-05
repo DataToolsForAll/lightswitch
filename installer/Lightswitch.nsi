@@ -440,7 +440,15 @@ Section "Uninstall"
   Call un.CloseRunning
   ; The memory sensor helper: its task stopped and removed, and its HKLM value
   ${If} ${FileExists} "$INSTDIR\${HELPER}"
+    ClearErrors
     ExecWait '"$INSTDIR\${HELPER}" uninstall' $0
+    ; When the helper could not remove its task, Windows' own tool tries: a task left behind
+    ; would start a file that is gone at every sign-in
+    ${If} ${Errors}
+    ${OrIf} $0 <> 0
+      nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "Lightswitch memory sensors" /F'
+      Pop $0
+    ${EndIf}
     StrCpy $R1 "$INSTDIR\${HELPER}"
     Call un.WaitWritable
   ${EndIf}
