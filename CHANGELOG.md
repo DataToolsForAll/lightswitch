@@ -45,9 +45,9 @@
   backup lost that backup.
 - **Import settings keeps the settings it replaces.** Before it replaces them, it writes them to
   `%LOCALAPPDATA%\Lightswitch\Settings before import.txt`, which Import settings… can read
-  back. When the imported settings cannot all be stored, the earlier ones are put back, and a
-  message says whether that worked. Before, such a failure left a mix of defaults, and the
-  earlier settings were gone.
+  back; a message says so when that file cannot be written. When the imported settings cannot
+  all be stored, the earlier ones are put back, and a message says whether that worked. Before,
+  such a failure left a mix of defaults, and the earlier settings were gone.
 - **Razer devices you switch off are left to Synapse when the others are driven directly.**
   While Lightswitch drives Razer devices itself, it keeps a Chroma SDK session open in Synapse
   with a black effect. That effect now goes only to the kinds of device it drives (keyboards

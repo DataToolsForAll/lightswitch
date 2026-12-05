@@ -1023,8 +1023,12 @@ void ImportAtStart(const std::wstring& file)
     bool ok = Replace(*contents);
     hdrlog::Write("Settings: imported %zu keys and %zu values (%zu pictures not on this PC left out)%s", contents->keys.size(),
                   contents->values, contents->pictures_left_out.size(), ok ? "" : "; some could not be written");
-    if (ok)
+    if (ok) {
+        if (!saved)
+            Tell(nullptr, L"The settings were imported, but the ones you had before could not be saved to “" + backup + L"”.",
+                 kImportTitle, MB_OK | MB_ICONWARNING);
         return;
+    }
     bool restored = Replace(before.contents);
     hdrlog::Write("Settings: the settings before the import %s", restored ? "are put back" : "could not all be put back");
     std::wstring text = restored ? L"Some of the settings could not be stored, so the settings you had before the import were put back."
@@ -1032,6 +1036,8 @@ void ImportAtStart(const std::wstring& file)
                                    L"all be put back, so Lightswitch may start with its defaults for some.";
     if (saved)
         text += L"\n\nThe settings you had before are also saved in “" + backup + L"”: Import settings… takes them back from there.";
+    else
+        text += L"\n\nThe settings you had before could not be saved to “" + backup + L"”.";
     Tell(nullptr, text, kImportTitle, MB_OK | MB_ICONWARNING);
 }
 

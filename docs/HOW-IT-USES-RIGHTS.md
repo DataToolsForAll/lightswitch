@@ -390,7 +390,8 @@ the network measurements and the monitors that answered DDC/CI on this PC are ke
 Before the settings are replaced, the ones there are written as an export would write them to
 `%LOCALAPPDATA%\Lightswitch\Settings before import.txt`; when the imported settings cannot all
 be stored, the earlier ones are put back, and a message says whether that worked and names that
-file when it was written.
+file when it was written. When that file cannot be written, the import goes on, and a message
+says so.
 
 Lightswitch also reads, but never writes, `%APPDATA%\Lightswitch\keys\AW2725QF.bin`, a file you
 may place there yourself (see [DEVICES.md](DEVICES.md)).

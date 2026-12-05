@@ -306,8 +306,9 @@ In the order of the settings menu. **Lighting setup…** is described under
 - **Export settings…** writes everything Lightswitch stores for you to one text file: the
   switches, colours, scenes, hotkeys, the HDR for programs list, the scenes by time and the
   other options. **Import settings…** reads such a file, replaces the current settings with it
-  and restarts Lightswitch. The settings it replaces are kept in
-  `%LOCALAPPDATA%\Lightswitch\Settings before import.txt`, which Import settings… can read back.
+  and restarts Lightswitch. The settings it replaces are first written to
+  `%LOCALAPPDATA%\Lightswitch\Settings before import.txt` (a message says so when they cannot
+  be), which Import settings… can read back.
   Not in the file: what this PC's Razer devices answered when they
   were first asked (it is learned again), what the network tile measured on this PC (its
   fastest speeds and today's traffic), which monitors have answered DDC/CI (also learned
