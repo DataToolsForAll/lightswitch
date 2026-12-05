@@ -118,7 +118,7 @@ bool RazerChroma::Init()
         HMODULE module = LoadLibraryExW(L"RzChromaSDK64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!module)
             module = LoadLibraryExW((paths::ProgramFiles() + L"\\Razer Chroma SDK\\bin\\RzChromaSDK64.dll").c_str(), nullptr,
-                                    LOAD_WITH_ALTERED_SEARCH_PATH);
+                                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!module) {
             status = "Chroma SDK not installed (install/update Razer Synapse)";
             hdrlog::Write("Razer: RzChromaSDK64.dll not found (error %lu)", GetLastError());

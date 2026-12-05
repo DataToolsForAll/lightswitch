@@ -18,7 +18,7 @@
 ;    (decided from HKLM, which only administrators can write; never from anything per-user).
 ;    On an upgrade, "uninstall" runs only from the installed version's folder as HKLM records
 ;    it, never from a folder this installer hasn't made administrators-only. The uninstaller
-;    runs the helper that is next to it, in the folder it removes.
+;    runs the helper that is next to it only when that folder is the one HKLM records.
 ;  - Nothing in a user's folders is deleted, moved or opened for writing. The uninstaller leaves
 ;    each account's settings and log in place and says where they are.
 ;  - The install folder gets an explicit access list: SYSTEM and Administrators full control,
@@ -438,14 +438,23 @@ FunctionEnd
 
 Section "Uninstall"
   Call un.CloseRunning
-  ; The memory sensor helper: its task stopped and removed, and its HKLM value
+  ; The memory sensor helper: its task stopped and removed, and its HKLM value. The helper is
+  ; started only from the installed version's folder, as the install does; an uninstaller run
+  ; from anywhere else leaves the task to Windows' own tool and starts no file from there.
+  ReadRegStr $R0 HKLM "${UNINST_KEY}" "InstallLocation"
   ${If} ${FileExists} "$INSTDIR\${HELPER}"
-    ClearErrors
-    ExecWait '"$INSTDIR\${HELPER}" uninstall' $0
-    ; When the helper could not remove its task, Windows' own tool tries: a task left behind
-    ; would start a file that is gone at every sign-in
-    ${If} ${Errors}
-    ${OrIf} $0 <> 0
+    ${If} $R0 != ""
+    ${AndIf} $R0 == $INSTDIR
+      ClearErrors
+      ExecWait '"$INSTDIR\${HELPER}" uninstall' $0
+      ; When the helper could not remove its task, Windows' own tool tries: a task left behind
+      ; would start a file that is gone at every sign-in
+      ${If} ${Errors}
+      ${OrIf} $0 <> 0
+        nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "Lightswitch memory sensors" /F'
+        Pop $0
+      ${EndIf}
+    ${Else}
       nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "Lightswitch memory sensors" /F'
       Pop $0
     ${EndIf}

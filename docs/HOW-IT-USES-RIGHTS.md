@@ -442,7 +442,8 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
   (`/S`) shows no pages and starts nothing.
 - The uninstaller asks a running Lightswitch to quit (it hands devices back first), runs
   `lsw-sensors.exe uninstall` (and, when that fails, `schtasks.exe /Delete` for the helper's
-  task), removes the sign-in entry of the account that runs the uninstaller
+  task) only when it runs from the installed version's folder, and otherwise only
+  `schtasks.exe /Delete`, removes the sign-in entry of the account that runs the uninstaller
   when it starts this installation, and removes the program files, the shortcuts, the entry in
   Settings > Apps and the helper's note of the screen's port in HKLM. A program file still in
   use, and the folder with it, is removed at the next restart.
