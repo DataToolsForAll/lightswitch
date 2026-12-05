@@ -200,20 +200,24 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine)
             return true;
         engine.SavePreset(name);
     } else if (id >= delete_base && id < delete_base + max_listed) {
-        if (const auto* name = pick(delete_base);
-            name && Ask(owner, L"Delete the scene “" + *name + L"”? The lighting itself doesn’t change.",
-                        MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
-            engine.DeletePreset(*name);
+        // (a copy of the name: a menu opened while the question is open lists the scenes anew)
+        if (const auto* listed_name = pick(delete_base)) {
+            const std::wstring name = *listed_name;
+            if (Ask(owner, L"Delete the scene “" + name + L"”? The lighting itself doesn’t change.",
+                    MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
+                engine.DeletePreset(name);
+        }
     } else if (id >= rename_base && id < rename_base + max_listed) {
-        if (const auto* name = pick(rename_base)) {
-            std::wstring to = *name;
-            if (!AskName(owner, L"Rename scene", L"New name for “" + *name + L"”:", to) || to == *name)
+        if (const auto* listed_name = pick(rename_base)) {
+            const std::wstring name = *listed_name; // (a copy, as above)
+            std::wstring to = name;
+            if (!AskName(owner, L"Rename scene", L"New name for “" + name + L"”:", to) || to == name)
                 return true;
-            if (std::wstring other = Existing(engine, to); !other.empty() && _wcsicmp(other.c_str(), name->c_str()) != 0
+            if (std::wstring other = Existing(engine, to); !other.empty() && _wcsicmp(other.c_str(), name.c_str()) != 0
                 && Ask(owner, L"A scene named “" + other + L"” exists already. Replace it?", MB_OKCANCEL | MB_ICONQUESTION)
                     != IDOK)
                 return true;
-            engine.RenamePreset(*name, to);
+            engine.RenamePreset(name, to);
         }
     } else if (id >= update_base && id < update_base + max_listed) {
         if (const auto* name = pick(update_base))
