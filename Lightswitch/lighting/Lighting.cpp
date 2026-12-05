@@ -2027,7 +2027,10 @@ struct Engine::Impl
             if (OurOpenRGBRefusedHost())
                 LaunchOpenRGB();
             if (now >= next_connect) {
-                next_connect = now + 4000;
+                // (with OpenRGB nowhere, not installed, a service or running, once a minute is enough;
+                // Rescan and switching Lighting on still try at once)
+                bool nowhere = FindOpenRGB().empty() && !OpenRGBServiceExists() && !ProcessRunning(L"OpenRGB.exe");
+                next_connect = now + (nowhere ? 60000 : 4000);
                 if (openrgb.Connect("127.0.0.1", 6742, 300)) {
                     last_connect_tick = now;
                     hdrlog::Write("OpenRGB: connected (after %d failed attempts)", connect_failures);
