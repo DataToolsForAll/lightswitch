@@ -2512,34 +2512,70 @@ struct Engine::Impl
         return orgb_child && WaitForSingleObject(orgb_child, 0) == WAIT_TIMEOUT;
     }
 
-    /* Whether something listens on this TCP port on every network: 1 on 0.0.0.0, 2 on ::, 3 on
-     * both, 0 on neither. Read from Windows' table of listening ports; nothing is changed. */
+    /// One of Windows' TCP tables with owning processes (empty when it can't be read)
+    static std::vector<BYTE> TcpTable(ULONG family, TCP_TABLE_CLASS which)
+    {
+        std::vector<BYTE> table;
+        DWORD size = 0, r = ERROR_INSUFFICIENT_BUFFER;
+        for (int tries = 0; tries < 3 && r == ERROR_INSUFFICIENT_BUFFER; tries++) {
+            table.resize(size + 1024); // (room for a few more that start meanwhile)
+            size = DWORD(table.size());
+            r = GetExtendedTcpTable(table.data(), &size, FALSE, family, which, 0);
+        }
+        if (r != NO_ERROR)
+            table.clear();
+        return table;
+    }
+
+    /* Whether the server this process is connected to on 127.0.0.1 at this TCP port listens on
+     * every network: 1 on 0.0.0.0, 2 on ::, 3 on both, 0 on neither or when that server's process
+     * can't be told (another program's listener on the same port is not counted). Read from
+     * Windows' tables of TCP connections and listening ports; nothing is changed. */
     static int ListeningOnAllNetworks(uint16_t port)
     {
+        // (ports in network byte order)
+        auto port_of = [](DWORD p) { return uint16_t(((p & 0xFF) << 8) | ((p >> 8) & 0xFF)); };
+        // The server's process: the other end of this process's connection to the port
+        DWORD server_pid = 0;
+        auto connections = TcpTable(AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS);
+        if (!connections.empty()) {
+            auto t = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(connections.data());
+            DWORD self = GetCurrentProcessId();
+            for (DWORD i = 0; i < t->dwNumEntries && !server_pid; i++) {
+                const auto& ours = t->table[i];
+                if (ours.dwOwningPid != self || ours.dwState != MIB_TCP_STATE_ESTAB || port_of(ours.dwRemotePort) != port)
+                    continue;
+                for (DWORD j = 0; j < t->dwNumEntries; j++) {
+                    const auto& theirs = t->table[j];
+                    if (theirs.dwState == MIB_TCP_STATE_ESTAB && port_of(theirs.dwLocalPort) == port
+                        && port_of(theirs.dwRemotePort) == port_of(ours.dwLocalPort)
+                        && theirs.dwLocalAddr == ours.dwRemoteAddr && theirs.dwRemoteAddr == ours.dwLocalAddr) {
+                        server_pid = theirs.dwOwningPid;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!server_pid)
+            return 0;
         int any = 0;
         for (ULONG family : { ULONG(AF_INET), ULONG(AF_INET6) }) {
-            std::vector<BYTE> table;
-            DWORD size = 0, r = ERROR_INSUFFICIENT_BUFFER;
-            for (int tries = 0; tries < 3 && r == ERROR_INSUFFICIENT_BUFFER; tries++) {
-                table.resize(size + 1024); // (room for a few more that start meanwhile)
-                size = DWORD(table.size());
-                r = GetExtendedTcpTable(table.data(), &size, FALSE, family, TCP_TABLE_OWNER_PID_LISTENER, 0);
-            }
-            if (r != NO_ERROR)
+            auto table = TcpTable(family, TCP_TABLE_OWNER_PID_LISTENER);
+            if (table.empty())
                 continue;
-            // (ports in network byte order)
-            auto local_port = [](DWORD p) { return uint16_t(((p & 0xFF) << 8) | ((p >> 8) & 0xFF)); };
             if (family == AF_INET) {
                 auto t = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(table.data());
                 for (DWORD i = 0; i < t->dwNumEntries; i++)
-                    if (local_port(t->table[i].dwLocalPort) == port && t->table[i].dwLocalAddr == 0)
+                    if (port_of(t->table[i].dwLocalPort) == port && t->table[i].dwLocalAddr == 0
+                        && t->table[i].dwOwningPid == server_pid)
                         any |= 1;
             } else {
                 static const UCHAR unspecified[16] = {};
                 auto t = reinterpret_cast<const MIB_TCP6TABLE_OWNER_PID*>(table.data());
                 for (DWORD i = 0; i < t->dwNumEntries; i++)
-                    if (local_port(t->table[i].dwLocalPort) == port
-                        && memcmp(t->table[i].ucLocalAddr, unspecified, sizeof(unspecified)) == 0)
+                    if (port_of(t->table[i].dwLocalPort) == port
+                        && memcmp(t->table[i].ucLocalAddr, unspecified, sizeof(unspecified)) == 0
+                        && t->table[i].dwOwningPid == server_pid)
                         any |= 2;
             }
         }
