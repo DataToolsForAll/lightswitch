@@ -81,6 +81,13 @@
   other than the screen's, one Windows could identify, arrived there after the screen's hub
   last did. A screen whose hub
   fails on its port, with nothing else plugged in there since, is reset as before.
+- **Building from source: the release script deletes only a build folder.**
+  `tools\Build-Release.ps1` now refuses, before it deletes anything, a `-BuildDir` that is the
+  repository, a folder above it, a drive root or one that holds the release folder, and, unless
+  it only packages (`-PackageOnly`), one that is not empty and holds no CMake build of
+  Lightswitch. Before, `-Clean -BuildDir .` run
+  from the repository deleted the whole checkout, and every build deleted a `stage` folder in
+  whatever folder it was given.
 
 ## 0.9.1 (beta) - 2026-12-05
 

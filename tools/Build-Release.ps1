@@ -17,7 +17,9 @@ A folder holding the build tools in subfolders, as unpacked from their downloads
 when the tools are already on PATH.
 
 .PARAMETER BuildDir
-Where to build. Default: out\release in the repository. Made fresh with -Clean.
+Where to build. Default: out\release in the repository. Made fresh with -Clean. Refused when it
+is the repository, a folder above it, a drive root or a folder that holds OutDir, and, unless
+-PackageOnly, when it exists, is not empty and holds no CMake build of this project.
 
 .PARAMETER OutDir
 Where the release files go. Default: out\dist in the repository.
@@ -55,6 +57,30 @@ $helper = 'lsw-sensors.exe'
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not $BuildDir) { $BuildDir = Join-Path $repo 'out\release' }
 if (-not $OutDir) { $OutDir = Join-Path $repo 'out\dist' }
+
+# The build folder is deleted with -Clean, and its stage folder on every build. Made full as
+# Remove-Item makes it (against PowerShell's location), it must not be the repository, a folder
+# above it, a drive root or a folder that holds the release files; and a build deletes in it
+# only when it is new, empty or holds a CMake build of this project.
+$buildFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BuildDir).TrimEnd('\')
+$repoFull = (Resolve-Path -LiteralPath $repo).ProviderPath.TrimEnd('\')
+$outFull = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir).TrimEnd('\')
+$buildRoot = [IO.Path]::GetPathRoot($buildFull + '\').TrimEnd('\')
+function Test-Within([string]$Inner, [string]$Outer) {
+    $Inner -ieq $Outer -or $Inner.StartsWith($Outer + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+if (-not $buildRoot -or $buildFull -ieq $buildRoot -or (Test-Within $repoFull $buildFull) -or (Test-Within $outFull $buildFull)) {
+    throw "Not a build folder: $buildFull is the repository, a folder above it, a drive root or holds the release folder ($outFull)."
+}
+if (-not $PackageOnly -and (Test-Path -LiteralPath $buildFull)) {
+    $cache = Join-Path $buildFull 'CMakeCache.txt'
+    $empty = -not (Get-ChildItem -LiteralPath $buildFull -Force | Select-Object -First 1)
+    $ours = (Test-Path -LiteralPath $cache -PathType Leaf) -and
+        (Select-String -LiteralPath $cache -Pattern ('^CMAKE_PROJECT_NAME:STATIC=' + [regex]::Escape($product) + '$') -Quiet)
+    if (-not $empty -and -not $ours) {
+        throw "Not a build folder: $buildFull holds no CMake build of $product. Choose a new or empty folder, or delete it yourself."
+    }
+}
 
 function Invoke-Tool {
     param([string]$Name, [string[]]$Arguments)

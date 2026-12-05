@@ -107,6 +107,10 @@ powershell -ExecutionPolicy Bypass -File tools\Build-Release.ps1 -Toolchain D:\b
   CMake, Ninja and NSIS. Leave it out when the tools are already on PATH.
 - `-Clean` deletes the build folder first.
 - `-BuildDir` (default `out\release`) and `-OutDir` (default `out\dist`) change where it works.
+  Each build deletes `<BuildDir>\stage`, so the script refuses a build folder that is the
+  repository, a folder above it, a drive root or one that holds the `-OutDir` folder, and,
+  except with `-PackageOnly`, one that exists, is not empty and holds no CMake build of
+  Lightswitch. It refuses before it deletes anything.
 - `-StageOnly` stops after copying the files that ship to `<BuildDir>\stage`; `-PackageOnly`
   makes the installer and the zip from that folder as it is. The release workflow uses the two
   to sign the executables in between (see [CODE-SIGNING-POLICY.md](CODE-SIGNING-POLICY.md)).
