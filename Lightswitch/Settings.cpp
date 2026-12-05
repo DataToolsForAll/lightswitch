@@ -17,6 +17,9 @@
 
 static const wchar_t* const kSettingsKey = app_ids::settings_key;
 static const wchar_t kRunKeyPath[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+/// Where Task Manager and Settings > Apps > Startup mark a Run entry as switched off
+static const wchar_t kStartupApprovedPath[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 static const wchar_t* const kRunValueName = app_ids::run_value;
 /// What autostart passes, so a start at sign-in never asks for anything or opens the flyout
 static const wchar_t kSignInArgument[] = L"--autostart";
@@ -299,12 +302,21 @@ static void WriteRunEntry(bool enable)
 
 bool StartsAtSignIn()
 {
+    // Switched off in Windows' Startup apps: the first byte of its mark is odd
+    BYTE mark[12] = {};
+    DWORD size = sizeof(mark);
+    if (RegGetValueW(UserHive(), kStartupApprovedPath, kRunValueName, RRF_RT_REG_BINARY, nullptr, mark, &size)
+            == ERROR_SUCCESS
+        && size > 0 && (mark[0] & 1))
+        return false;
     return SamePath(ProgramOf(ReadRunEntry()), ExePath());
 }
 
 void SetStartAtSignIn(bool enable)
 {
     WriteRunEntry(enable);
+    if (enable) // on again in Windows' Startup apps too
+        RegDeleteKeyValueW(UserHive(), kStartupApprovedPath, kRunValueName);
     hdrlog::Write("Autostart: %s (Run entry)", enable ? "on" : "off");
 }
 
