@@ -3449,9 +3449,16 @@ struct Engine::Impl
                     last_wireless = wireless;
                 }
                 bool lcd = s.Driven("lianli|screen", "lianli|screen|lcd");
-                if (lcd && panel)
-                    panel->Set(s.screen);
                 int screen = lcd ? (s.Identifying("lianli|screen", "lianli|screen|lcd", now) ? 100 : s.backlight) : -1;
+                /* Nothing is drawn for an LCD nobody can see (switched off, dark, at brightness 0 or
+                 * not on USB): the panel is set to Off meanwhile, and its own settings bring the page
+                 * back at once */
+                if (panel) {
+                    screen::Settings shown = s.screen;
+                    if (screen <= 0 || !lianli_presence.lcd)
+                        shown.mode = screen::Mode::Off;
+                    panel->Set(shown);
+                }
                 if (screen >= 0 && screen != last_screen)
                     lianli->SetScreenBrightness(screen);
                 last_screen = screen;
