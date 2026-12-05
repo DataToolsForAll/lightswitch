@@ -3,6 +3,7 @@
 #include "Environment.hpp"
 
 #include "WinSdk.h"
+#include "WinBuild.h"
 #include "Log.hpp"
 
 #include <setupapi.h>
@@ -87,21 +88,10 @@ std::vector<VendorApp> FindVendorApps()
     return result;
 }
 
-static DWORD WindowsBuild()
-{
-    wchar_t build[32] = {};
-    DWORD size = sizeof(build) - sizeof(wchar_t);
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"CurrentBuildNumber",
-                     RRF_RT_REG_SZ, nullptr, build, &size)
-        != ERROR_SUCCESS)
-        return 0;
-    return wcstoul(build, nullptr, 10);
-}
-
 DynamicLighting GetDynamicLighting()
 {
-    // Dynamic Lighting came with Windows 11 22H2 (build 22621)
-    if (WindowsBuild() < 22621)
+    // Dynamic Lighting came with Windows 11 22H2 (build 22621; the number read once a run)
+    if (winbuild::Current() < winbuild::Win11_22H2)
         return DynamicLighting::Unavailable;
     DWORD value = 0, size = sizeof(value);
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Lighting", L"AmbientLightingEnabled", RRF_RT_REG_DWORD, nullptr,
