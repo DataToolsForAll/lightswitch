@@ -2835,6 +2835,8 @@ struct Flyout::Impl
         }
         if (index < 0 || !items[index].enabled)
             return;
+        if (!items[index].has_value)
+            return; // no reading yet ("–"): there is nothing to step from
 
         wheel_accum += GET_WHEEL_DELTA_WPARAM(wParam);
         int steps = wheel_accum / WHEEL_DELTA;
@@ -2905,6 +2907,8 @@ struct Flyout::Impl
             {
                 // A display's brightness or the screen's backlight
                 bool backlight = ft.target == Target::ScreenBacklight;
+                if (!backlight && !items[ft.index].has_value && key != VK_HOME && key != VK_END)
+                    return true; // no reading yet ("–"): there is nothing to step from
                 int value = backlight ? screen_backlight : items[ft.index].value;
                 switch (key) {
                 case VK_LEFT:
