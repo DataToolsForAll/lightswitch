@@ -493,8 +493,8 @@ std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait)
     }
 
     // 3. Whether anything starts again by itself (a watcher, Windows' recovery, a program's own
-    //    restarter): looked at for 10 s, and said, not fought
-    for (unsigned waited = 0; waited < 10000 && wait(1000); waited += 1000) {}
+    //    restarter): looked at for 10 s when something was closed, and said, not fought
+    for (unsigned waited = 0; !closed.empty() && waited < 10000 && wait(1000); waited += 1000) {}
     std::vector<vendor_programs::Process> processes = environment::RunningProcesses();
     for (auto it = closed.begin(); it != closed.end();) {
         const Item& i = **it;
