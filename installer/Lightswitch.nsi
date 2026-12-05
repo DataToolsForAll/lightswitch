@@ -385,7 +385,7 @@ Function un.onInit
     Call un.FolderForm
     Pop $R2
     ${If} $R1 != $R2
-      MessageBox MB_OK|MB_ICONSTOP "This uninstaller is not the one of the ${NAME} installed in $R0, so it does nothing.$\r$\n$\r$\nTo uninstall ${NAME}, use Settings > Apps." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "This uninstaller does not belong to the ${NAME} installed in $R0, so it does nothing.$\r$\n$\r$\nTo uninstall ${NAME}, use Settings > Apps." /SD IDOK
       SetErrorLevel 2
       Abort
     ${EndIf}
