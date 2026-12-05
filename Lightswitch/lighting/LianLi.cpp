@@ -2081,8 +2081,8 @@ std::wstring ScreenHubInstanceId()
     HDEVINFO set = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_ALLCLASSES);
     if (set == INVALID_HANDLE_VALUE)
         return found;
-    std::set<std::wstring> running;
-    std::vector<std::wstring> parents;
+    std::map<std::wstring, DEVINST> running;
+    std::set<std::wstring> parents;
     SP_DEVINFO_DATA info = { sizeof(info) };
     for (DWORD i = 0; SetupDiEnumDeviceInfo(set, i, &info); i++) {
         wchar_t id[512] = {};
@@ -2092,15 +2092,37 @@ std::wstring ScreenHubInstanceId()
         ULONG status = 0, problem = 0;
         if (upper.find(screen_hardware_ids[0]) != std::wstring::npos) {
             if (CM_Get_DevNode_Status(&status, &problem, info.DevInst, 0) == CR_SUCCESS && (status & DN_STARTED))
-                running.insert(upper);
+                running[upper] = info.DevInst;
         } else if (upper.find(screen_hardware_ids[1]) != std::wstring::npos || upper.find(screen_hardware_ids[2]) != std::wstring::npos) {
-            parents.push_back(UsbParentId(set, info));
+            parents.insert(UsbParentId(set, info));
         }
     }
     SetupDiDestroyDeviceInfoList(set);
-    for (const auto& p : parents)
-        if (running.count(p))
+    /* A hub without a serial number is named by its place, so a wireless receiver plugged in where
+     * the screen once was takes the screen's old hub id: only a hub with nothing on it but parts of
+     * the screen (or devices Windows could not set up) is taken, and one with the LCD or the ring
+     * on it now before one that is empty. A hub whose ports cannot be read is not taken. */
+    for (const auto& p : parents) {
+        auto hub = running.find(p);
+        if (hub == running.end())
+            continue;
+        std::vector<screenmemory::Child> kids;
+        if (!screenmemory::Children(hub->second, kids))
+            continue;
+        bool other = false, part = false;
+        for (const auto& k : kids) {
+            if (screenmemory::IsScreenPart(k.id))
+                part = true;
+            else if (!screenmemory::IsUnknownDevice(k.id))
+                other = true;
+        }
+        if (other)
+            continue;
+        if (part || found.empty())
             found = p;
+        if (part)
+            break;
+    }
     /* Windows lists neither part (their entries were deleted, as Device Manager's "uninstall"
      * does): the hub on the port where the sensor helper last saw the screen's hub, when it has the
      * screen's hub's ids, runs and has nothing else on it (the wireless receiver's hub has its own
