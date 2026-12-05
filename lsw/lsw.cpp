@@ -25,7 +25,7 @@ namespace {
 
 // Exit codes
 constexpr int kOk = 0;
-constexpr int kNotAll = 1;        // on/off: a display stayed the other way; toggle: nothing changed
+constexpr int kNotAll = 1;        // on/off: a display stayed the other way; toggle: nothing changed, or not known
 constexpr int kNothingSwitched = -1;
 constexpr int kTooOld = -2;
 constexpr int kBadCommandLine = 3;
@@ -51,7 +51,8 @@ constexpr char kHelp[] =
     "Exit codes\n"
     "  on, off   0 every HDR display ended in the requested state, 1 one did not,\n"
     "            -1 no display could be switched\n"
-    "  toggle    0 the state changed, 1 it did not, -1 no display has HDR or none switched\n"
+    "  toggle    0 the state changed, 1 it did not or could not be read afterwards,\n"
+    "            -1 no display has HDR or none switched\n"
     "  any       3 the command line was not understood, -2 Windows is older than 10 version 1803\n";
 
 /// Console output in UTF-8 (display names can be in any script), with the user's code page
