@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Lightswitch contributors
 /* Unit tests for the pure parts that guard what leaves the PC and what comes in from outside:
  * the self-test report's scrubber (Lightswitch/Scrub.cpp), the memory sensor block's
- * validation (common/MemorySensors.h), and the vendor program table with the command line that
- * "Close them" runs with administrator rights (Lightswitch/lighting/VendorPrograms.cpp), and
+ * validation (common/MemorySensors.h), and the vendor program table with the command lines that
+ * "Close them" and Restart OpenRGB run with administrator rights (Lightswitch/lighting/VendorPrograms.cpp), and
  * when an SDR content brightness change is told to Chromium-based programs (Lightswitch/SdrNotice.hpp,
  * which sends nothing itself). Run
  * out\lightswitch-tests.exe; it prints each failure and exits with the number of failures. It
@@ -265,6 +265,24 @@ static void VendorTests()
     Check(cmd.find(L"config") == std::wstring::npos && cmd.find(L"disabled") == std::wstring::npos
               && cmd.find(L"delete") == std::wstring::npos,
           "the command line only stops and ends", Narrow(cmd));
+
+    // Restart OpenRGB's service: stopped, its own process ended 3 s later if it still runs, then
+    // started; never every OpenRGB.exe by its file name
+    cmd = RestartCommand(sys, L"OpenRGB", L"OpenRGB.exe", 6152);
+    want = L"/d /c \""
+           L"\"C:\\Windows\\system32\\sc.exe\" stop \"OpenRGB\" & "
+           L"\"C:\\Windows\\system32\\timeout.exe\" /t 3 /nobreak >nul & "
+           L"\"C:\\Windows\\system32\\taskkill.exe\" /F /PID 6152 /FI \"IMAGENAME eq OpenRGB.exe\" /FI \"SESSION eq 0\" >nul 2>&1 & "
+           L"\"C:\\Windows\\system32\\timeout.exe\" /t 2 /nobreak >nul & "
+           L"\"C:\\Windows\\system32\\sc.exe\" start \"OpenRGB\"\"";
+    Check(cmd == want, "the OpenRGB service's restart command line", Narrow(cmd));
+    cmd = RestartCommand(sys, L"OpenRGB", L"OpenRGB.exe", 0);
+    Check(cmd.find(L"taskkill.exe\" /F /FI \"SERVICES eq OpenRGB\" >nul") != std::wstring::npos && cmd.find(L"/IM") == std::wstring::npos
+              && cmd.find(L"/PID") == std::wstring::npos,
+          "with no process id, only the process that holds the service is ended", Narrow(cmd));
+    Check(RestartCommand(L"C:\\Win&dows", L"OpenRGB", L"OpenRGB.exe", 1).empty() && RestartCommand(sys, L"Open\"RGB", L"OpenRGB.exe", 1).empty()
+              && RestartCommand(sys, L"OpenRGB", L"Open&RGB.exe", 1).empty(),
+          "an odd folder or name gives no restart command line");
 
     // A program's own folder: below it, case aside, quoted or not; not beside it or climbing out
     const std::wstring home = L"C:\\Program Files\\Lian-Li\\L-Connect 3";

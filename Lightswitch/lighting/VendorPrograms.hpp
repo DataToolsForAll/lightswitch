@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Lightswitch contributors
 /* The vendor lighting programs Lightswitch knows, how each is recognised (its programs' file
  * names and its Windows services' names, compared whole, without case), the folder the ones
- * "Close them" closes are installed in, and the command line that stops them. Pure code: it is
+ * "Close them" closes are installed in, the command line that stops them, and the one that
+ * restarts OpenRGB's service. Pure code: it is
  * handed what runs and touches nothing, so the unit tests check it as it is. */
 #ifndef LIGHTING_VENDORPROGRAMS_HPP_
 #define LIGHTING_VENDORPROGRAMS_HPP_
@@ -121,6 +122,16 @@ bool Plain(const wchar_t* text);
  */
 std::wstring StopCommand(const std::wstring& system_dir, const std::vector<Ref>& windows, const std::vector<Ref>& services,
                          uint32_t session);
+
+/**
+ * The arguments for `<system_dir>\cmd.exe` that, run with administrator rights, restart the
+ * service `service` whose program file is `image`: stop it, after 3 s end its process by force
+ * if it still runs (a hung service ignores the stop), and start it 2 s later. Only the service's
+ * own process is ended: by `pid` while that id is still `image` in session 0, or, when `pid` is 0
+ * (not known), the process that holds the service. Never by file name alone. Empty when a name
+ * or the folder is not usable.
+ */
+std::wstring RestartCommand(const std::wstring& system_dir, const wchar_t* service, const wchar_t* image, uint32_t pid);
 
 } // namespace vendor_programs
 

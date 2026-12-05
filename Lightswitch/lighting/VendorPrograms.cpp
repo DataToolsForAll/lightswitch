@@ -158,23 +158,33 @@ bool InFolder(std::wstring path, const std::wstring& folder)
     return p.size() > prefix.size() && p.compare(0, prefix.size(), prefix) == 0;
 }
 
+// The folder: a drive's full path ("C:\..."), nothing cmd.exe would read as more than a name
+static bool UsableFolder(const std::wstring& system_dir)
+{
+    if (system_dir.size() < 4 || system_dir.size() > 200 || system_dir[1] != L':' || system_dir[2] != L'\\'
+        || system_dir.back() == L'\\' || system_dir.back() == L'/')
+        return false;
+    for (wchar_t c : system_dir)
+        if (c < 0x20 || c == L'"' || c == L'&' || c == L'|' || c == L'<' || c == L'>' || c == L'^' || c == L'%' || c == L'!')
+            return false;
+    return true;
+}
+
+// One process by its id, only while that id is still `exe` in `in_session`
+static std::wstring Process(uint32_t pid, const wchar_t* exe, uint32_t in_session)
+{
+    return L" /PID " + std::to_wstring(pid) + L" /FI \"IMAGENAME eq " + exe + L"\" /FI \"SESSION eq " + std::to_wstring(in_session)
+        + L"\"";
+}
+
 std::wstring StopCommand(const std::wstring& system_dir, const std::vector<Ref>& windows, const std::vector<Ref>& services,
                          uint32_t session)
 {
-    // The folder: a drive's full path ("C:\..."), nothing cmd.exe would read as more than a name
-    if (system_dir.size() < 4 || system_dir.size() > 200 || system_dir[1] != L':' || system_dir[2] != L'\\'
-        || system_dir.back() == L'\\' || system_dir.back() == L'/')
+    if (!UsableFolder(system_dir))
         return {};
-    for (wchar_t c : system_dir)
-        if (c < 0x20 || c == L'"' || c == L'&' || c == L'|' || c == L'<' || c == L'>' || c == L'^' || c == L'%' || c == L'!')
-            return {};
     const auto& table = Table();
     auto tool = [&](const wchar_t* exe) { return L"\"" + system_dir + L"\\" + exe + L"\""; };
-    // One process by its id, only while that id is still `exe` in `in_session`
-    auto process = [](uint32_t pid, const wchar_t* exe, uint32_t in_session) {
-        return L" /PID " + std::to_wstring(pid) + L" /FI \"IMAGENAME eq " + exe + L"\" /FI \"SESSION eq "
-            + std::to_wstring(in_session) + L"\"";
-    };
+    auto process = Process;
 
     std::vector<std::wstring> steps;
     // Windows: asked to close, then, 5 s later, ended
@@ -230,6 +240,19 @@ std::wstring StopCommand(const std::wstring& system_dir, const std::vector<Ref>&
     for (size_t i = 0; i < steps.size(); i++)
         command += (i ? L" & " : L"") + steps[i];
     return command + L"\"";
+}
+
+std::wstring RestartCommand(const std::wstring& system_dir, const wchar_t* service, const wchar_t* image, uint32_t pid)
+{
+    if (!UsableFolder(system_dir) || !Plain(service) || !Plain(image))
+        return {};
+    auto tool = [&](const wchar_t* exe) { return L"\"" + system_dir + L"\\" + exe + L"\""; };
+    // The service's own process: by its id while that is still `image` in session 0, or, with no
+    // id, the process that holds the service (none once the service has stopped)
+    std::wstring end = pid ? Process(pid, image, 0) : L" /FI \"SERVICES eq " + std::wstring(service) + L"\"";
+    return L"/d /c \"" + tool(L"sc.exe") + L" stop \"" + service + L"\" & " + tool(L"timeout.exe") + L" /t 3 /nobreak >nul & "
+        + tool(L"taskkill.exe") + L" /F" + end + L" >nul 2>&1 & " + tool(L"timeout.exe") + L" /t 2 /nobreak >nul & " + tool(L"sc.exe")
+        + L" start \"" + service + L"\"\"";
 }
 
 } // namespace vendor_programs
