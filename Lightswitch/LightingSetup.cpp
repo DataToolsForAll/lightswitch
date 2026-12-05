@@ -1195,6 +1195,44 @@ struct Window
         return h;
     }
 
+    /// "LEDs:" as wide as its text in the window's font
+    void MeasureLedsLabel()
+    {
+        HWND leds_label = GetDlgItem(hwnd, ID_LABEL_LEDS);
+        HDC dc = GetDC(leds_label);
+        HGDIOBJ old = SelectObject(dc, font);
+        SIZE size {};
+        GetTextExtentPoint32W(dc, L"LEDs:", 5, &size);
+        SelectObject(dc, old);
+        ReleaseDC(leds_label, dc);
+        leds_label_w = size.cx + 1;
+    }
+
+    /// The box, the gap Windows draws after it, and the text, as the button measures them
+    void MeasureRazerBox()
+    {
+        SIZE ideal {};
+        razer_box_w = Button_GetIdealSize(GetDlgItem(hwnd, ID_RAZER_OPENRGB), &ideal) ? int(ideal.cx) : Scale(400);
+    }
+
+    /// Moved to a monitor with another scale: the font, the rows and what is measured in it, the
+    /// list's columns (as wide as they were, at the new scale), the window where Windows puts it,
+    /// laid out there
+    void Rescale(UINT new_dpi, const RECT& suggested)
+    {
+        UINT old_dpi = dpi;
+        dpi = new_dpi;
+        font = window_parts::Refont(hwnd, font, dpi);
+        field = window_parts::Measure(hwnd, font);
+        MeasureLedsLabel();
+        MeasureRazerBox();
+        for (int i = 0; i < 6; i++)
+            ListView_SetColumnWidth(list, i, MulDiv(ListView_GetColumnWidth(list, i), int(dpi), int(old_dpi)));
+        SetWindowPos(hwnd, nullptr, suggested.left, suggested.top, suggested.right - suggested.left,
+                     suggested.bottom - suggested.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        LayoutChildren();
+    }
+
     void Create()
     {
         dpi = GetDpiForWindow(hwnd);
@@ -1228,16 +1266,8 @@ struct Window
         Child(WC_BUTTONW, L"Switch on", BS_PUSHBUTTON | WS_TABSTOP, ID_SWITCH);
         Child(WC_BUTTONW, L"Identify", BS_PUSHBUTTON | WS_TABSTOP, ID_IDENTIFY);
         Child(WC_BUTTONW, L"Use the group’s colour", BS_PUSHBUTTON | WS_TABSTOP, ID_OWN_COLOUR);
-        HWND leds_label = Child(L"STATIC", L"LEDs:", SS_CENTERIMAGE, ID_LABEL_LEDS);
-        {
-            HDC dc = GetDC(leds_label);
-            HGDIOBJ old = SelectObject(dc, font);
-            SIZE size {};
-            GetTextExtentPoint32W(dc, L"LEDs:", 5, &size);
-            SelectObject(dc, old);
-            ReleaseDC(leds_label, dc);
-            leds_label_w = size.cx + 1;
-        }
+        Child(L"STATIC", L"LEDs:", SS_CENTERIMAGE, ID_LABEL_LEDS);
+        MeasureLedsLabel();
         leds = Child(WC_EDITW, L"", ES_NUMBER | WS_TABSTOP, ID_LEDS, WS_EX_CLIENTEDGE);
         spin = Child(UPDOWN_CLASSW, L"", UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_ARROWKEYS | UDS_NOTHOUSANDS, ID_SPIN);
         SendMessageW(spin, UDM_SETBUDDY, reinterpret_cast<WPARAM>(leds), 0);
@@ -1248,11 +1278,7 @@ struct Window
         HWND razer_box = Child(WC_BUTTONW, L"Drive Razer devices directly (not through Synapse’s Chroma SDK)",
                                BS_AUTOCHECKBOX | WS_TABSTOP, ID_RAZER_OPENRGB);
         Button_SetCheck(razer_box, engine->GetRazerViaOpenRGB() ? BST_CHECKED : BST_UNCHECKED);
-        {
-            // The box, the gap Windows draws after it, and the text, as the button measures them
-            SIZE ideal {};
-            razer_box_w = Button_GetIdealSize(razer_box, &ideal) ? int(ideal.cx) : Scale(400);
-        }
+        MeasureRazerBox();
         Child(WC_BUTTONW, L"Close them…", BS_PUSHBUTTON | WS_TABSTOP, ID_CLOSE_PROGRAMS);
         Child(WC_BUTTONW, L"Rescan", BS_PUSHBUTTON | WS_TABSTOP, ID_REFRESH);
         Child(WC_BUTTONW, L"Open the log", BS_PUSHBUTTON | WS_TABSTOP, ID_OPEN_LOG);
@@ -1460,6 +1486,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_SIZE:
         if (w)
             w->LayoutChildren();
+        return 0;
+    case WM_DPICHANGED:
+        if (w)
+            w->Rescale(HIWORD(wParam), *reinterpret_cast<const RECT*>(lParam));
         return 0;
     case DM_GETDEFID: // (Enter, see TakesDialogKeys)
         return MAKELRESULT(ID_CLOSE, DC_HASDEFID);
