@@ -168,6 +168,7 @@ Controller::Controller(HWND window_)
     AwayChanged(); // (starts asking the monitors whether they are on, if the setting is on)
     // Dark from the start when Windows' list of displays already says nobody can see the lights
     lighting = std::make_unique<lighting::Engine>(window, kMsgLighting, true, settings::GetAutoDark() && monitors_off);
+    AwayChanged(); // (with Lighting off, the monitors are not asked)
     BuildFlyout();
     hotkeys::RegisterAll(window);
     // A rule that came into force while the program wasn't running
@@ -204,18 +205,22 @@ void Controller::AwayChanged()
     bool auto_dark = settings::GetAutoDark();
     bool away = session_locked || suspending || displays_off || session_ending;
     /* The monitors are only asked while that can change something: not with the setting off,
-     * nor while the lights are out for another reason. Then a "no display is on" ends, and is
-     * judged afresh once they are asked again (until then every display counts as on). */
-    if (monitors_off && (!auto_dark || away)) {
+     * nor with Lighting off (before the lighting starts it counts as on), nor while the lights
+     * are out for another reason. Then a "no display is on" ends, and is judged afresh once they
+     * are asked again (until then every display counts as on). */
+    bool lit = !lighting || lighting->OutputsEnabled();
+    if (monitors_off && (!auto_dark || away || !lit)) {
         monitors_off = false;
         hdrlog::Write("Lights out for no display on: ended, as %s; the monitors are asked again afterwards",
-                      auto_dark ? "the session is locked or ending, the PC sleeps or Windows has the displays off" : "the setting is off");
+                      !auto_dark ? "the setting is off"
+                          : away ? "the session is locked or ending, the PC sleeps or Windows has the displays off"
+                                 : "Lighting is off");
     }
-    /* As the asking starts (at the start, after an unlock or a wake, or with the setting switched
-     * on), Windows' list of displays may already say that none is on (only virtual ones): then
+    /* As the asking starts (at the start, after an unlock or a wake, or with the setting or
+     * Lighting switched on), Windows' list of displays may already say that none is on (only virtual ones): then
      * the lights stay dark from the outset, rather than lighting up until the looks agree, and
      * come on at the first look that finds a display on. */
-    bool watch = auto_dark && !away;
+    bool watch = auto_dark && !away && lit;
     std::wstring why;
     if (watch && !watching && !monitors_off && brightness::NoDisplayOn(why)) {
         monitors_off = true;
@@ -974,6 +979,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         if (flyout)
             flyout->OnLightingChanged();
         lighting_setup::Refresh();
+        AwayChanged(); // (Lighting switched on or off: the monitors are asked again, or no longer)
         return 0;
 
     case WM_DISPLAYCHANGE:
