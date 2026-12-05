@@ -552,8 +552,9 @@ public:
         return true;
     }
 
-    /// Upload a looping animation. Returns the effect index the device reports once applied, 0 on error.
-    uint32_t Upload(const Record& device, const Mac& master, const Content& content)
+    /// Upload a looping animation. Returns the effect index the device reports once applied, 0 on error
+    /// (`write_failed` then says whether that was a write to the dongle, not the content).
+    uint32_t Upload(const Record& device, const Mac& master, const Content& content, bool* write_failed = nullptr)
     {
         if (content.frames.empty())
             return 0;
@@ -626,8 +627,11 @@ public:
                 packet[34] = interval_fraction;
                 // Header is sent twice for reliability
                 for (int repeat = 0; repeat < 2; repeat++) {
-                    if (!SendRF(packet, channel, device.rx_type))
+                    if (!SendRF(packet, channel, device.rx_type)) {
+                        if (write_failed)
+                            *write_failed = true;
                         return 0;
+                    }
                     if (repeat == 0)
                         SleepMs(2);
                 }
@@ -635,8 +639,11 @@ public:
                 size_t offset = (index - 1) * RGB_CHUNK_BYTES;
                 size_t length = std::min<size_t>(RGB_CHUNK_BYTES, compressed.size() - offset);
                 memcpy(&packet[20], &compressed[offset], length);
-                if (!SendRF(packet, channel, device.rx_type))
+                if (!SendRF(packet, channel, device.rx_type)) {
+                    if (write_failed)
+                        *write_failed = true;
                     return 0;
+                }
             }
         }
         return effect_index;
@@ -1483,13 +1490,15 @@ struct Manager::Impl
             if (want.frames.empty() || want.frames[0].size() != e.info.LedCount() * 3)
                 continue;
 
-            // Too much data for the device: drop frames until it fits
+            // Too much data for the device: drop frames until it fits (not after a failed write:
+            // that is no sign of size, and the halved upload would be taken for the whole one)
             Content fitted = want;
             uint32_t effect = 0;
+            bool write_failed = false;
             uint64_t started = NowMs();
             for (int attempt = 0; attempt < 6 && !fitted.frames.empty() && !quitting; attempt++) {
-                effect = dongle.Upload(e.record, master, fitted);
-                if (effect != 0 || fitted.frames.size() <= 1)
+                effect = dongle.Upload(e.record, master, fitted, &write_failed);
+                if (effect != 0 || write_failed || fitted.frames.size() <= 1)
                     break;
                 Content halved;
                 halved.frame_ms = fitted.frame_ms * 2;
@@ -1499,7 +1508,8 @@ struct Manager::Impl
             }
             if (effect == 0) {
                 hdrlog::Write("Lian Li: upload to %s failed", MacForLog(e.record.mac).c_str());
-                return dongle.IsOpen();
+                // (a failed write: the dongle is opened again, and the whole upload sent then)
+                return !write_failed && dongle.IsOpen();
             }
             // Slow uploads are worth knowing about: they are what makes a colour change lag
             if (uint64_t took = NowMs() - started; took >= 1000 || !std::exchange(e.upload_logged, true))
