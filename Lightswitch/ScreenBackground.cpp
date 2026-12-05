@@ -5,6 +5,7 @@
 
 #include "Modal.hpp"
 #include "WinSdk.h"
+#include "WindowParts.hpp"
 
 #include <commctrl.h>
 #include <d2d1.h>
@@ -289,6 +290,20 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
             p->oy = after.top + (p->oy - before.top) * k;
             p->scale *= k;
             p->last_frame = after;
+        }
+        return 0;
+    case WM_DPICHANGED:
+        // Moved to a monitor with another scale: the font and the buttons at that scale, the
+        // window where Windows puts it; the same part of the picture stays in the frame
+        if (p) {
+            p->dpi = HIWORD(wParam);
+            p->font = window_parts::Refont(hwnd, p->font, UINT(p->dpi));
+            const RECT* r = reinterpret_cast<const RECT*>(lParam);
+            SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+            // (laid out again also where the size stayed: maximised on a monitor as large)
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            SendMessageW(hwnd, WM_SIZE, IsZoomed(hwnd) ? SIZE_MAXIMIZED : SIZE_RESTORED, MAKELPARAM(rc.right, rc.bottom));
         }
         return 0;
     case WM_GETMINMAXINFO:
