@@ -186,8 +186,12 @@ struct Monitors::Impl
         }
         DWORD err = ok ? 0 : GetLastError();
         CloseHandle(ov.hEvent);
-        if (!ok && !d.login_protocol)
-            hdrlog::Write("Alienware: write to %ls failed (error %lu)", d.info.name.c_str(), err);
+        if (!ok && !d.login_protocol) {
+            // (rate-limited as Write does: a retry is four writes, each of which can fail)
+            if (d.refusals < 3 || d.refusals % 100 == 0)
+                hdrlog::Write("Alienware: write to %ls failed (error %lu)", d.info.name.c_str(), err);
+            d.refusals++;
+        }
         SetLastError(err);
         return ok;
     }
