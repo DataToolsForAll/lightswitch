@@ -42,7 +42,7 @@ const std::vector<Program>& Table()
           nullptr, { L"msi", L"mystic" }, true, false, false, nullptr, Home::None, nullptr },
         { L"GIGABYTE Control Center / RGB Fusion", L"GIGABYTE and AORUS motherboard, graphics card and memory lighting",
           L"Turn off RGB Fusion in GIGABYTE Control Center (or quit it), then press Rescan.",
-          { L"GCC.exe", L"GigabyteControlCenter.exe", L"RGBFusion.exe", L"RGBFusion2.exe", L"AorusEngine.exe" }, {}, nullptr,
+          { L"GigabyteControlCenter.exe", L"RGBFusion.exe", L"RGBFusion2.exe", L"AorusEngine.exe" }, {}, nullptr,
           { L"gigabyte", L"aorus" }, true, false, false, nullptr, Home::None, nullptr },
         // (its file name isn't known for certain: any with "polychrome" in it)
         { L"ASRock Polychrome RGB", L"ASRock motherboard lighting", L"Quit Polychrome RGB, then press Rescan.", {}, {},
