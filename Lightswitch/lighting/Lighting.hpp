@@ -178,10 +178,15 @@ struct Status
     bool openrgb_restarting = false;    ///< A restart was asked for and is under way (openrgb_status says how far)
     int heat_celsius = -1;              ///< What the Heat effect follows, while a look uses it (-1: no reading, or not in use)
     bool screen_can_reconnect = false;  ///< The Universal Screen's hub is known: ReconnectScreen has something to restart
-    bool screen_reconnecting = false;   ///< ... and that restart was asked for a moment ago
+    /// ... and that restart was asked for a moment ago: until the ring or LCD is back, half a
+    /// minute at most
+    bool screen_reconnecting = false;
     /// The sensor helper's reset of the screen's USB port: 0 none (no helper does it), 1 resets
     /// are still to come, 2 it gave up
     int screen_port_reset = 0;
+    /// The helper is resetting that port, and the screen was on USB less than half a minute ago:
+    /// a short drop it is bringing back (a long outage, the helper retrying, is not this)
+    bool screen_port_returning = false;
     bool openrgb_ours = false;          ///< Lightswitch started it (and stops it on quit)
     /// Lightswitch is about to start it, or has started it and it is coming up (it starts it once)
     bool openrgb_autostarting = false;
@@ -202,6 +207,9 @@ struct Status
     std::wstring lianli_status;
     std::wstring screen_status;         ///< What the Universal Screen LCD shows ("Picture: cat.gif (24 frames)")
     bool screen_lcd = false;            ///< a Universal Screen LCD is there
+    /// A Universal Screen is on USB now (its LED ring or its LCD): the flyout's Screen tab is shown
+    /// only then, and during a short drop Lightswitch is bringing back (ScreenShown)
+    bool screen_on_usb = false;
     /// A Universal Screen belongs to this PC: on USB now, or seen or set up before (remembered
     /// in the settings). Its Screen tab and "Stats page..." stay while it is off or off USB.
     bool screen_known = false;
@@ -217,6 +225,11 @@ struct Status
     bool lianli_present = false;        ///< a Lian Li receiver, ring or LCD is there, or a wireless device was seen
     bool resizable_zones = false;       ///< a zone's LED count can be set (an addressable header)
     bool operator==(const Status&) const = default;
+
+    /// Whether the flyout's Screen tab (and the menu's "Stats page…") is there: a Universal Screen
+    /// is on USB, or Lightswitch is bringing it back after a short drop (Reconnect, or the sensor
+    /// helper's port reset). Unplugged or not found for longer, it is not.
+    bool ScreenShown() const { return screen_on_usb || screen_lcd || screen_reconnecting || screen_port_returning; }
 };
 
 /**

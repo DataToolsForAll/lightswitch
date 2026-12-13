@@ -987,6 +987,10 @@ struct Engine::Impl
     lianli::Presence lianli_presence;
     std::wstring screen_hub;               // the hub inside the Universal Screen, by device instance id (mutex)
     std::atomic<uint64_t> screen_reconnect_until { 0 }; // its hub is being restarted: the ring and LCD are let go meanwhile
+    /* ... and after that, Reconnect is still under way until the ring or LCD is seen on USB again,
+     * half a minute at most (the status says so, and the Screen tab stays meanwhile) */
+    std::atomic<uint64_t> screen_back_until { 0 };
+    uint64_t screen_seen_at = 0;           // when the ring or LCD was last seen on USB (lighting thread)
     /* The restart runs on a thread of its own: it waits a moment and then for Windows' consent
      * prompt, which the window that asked must not wait for. One at a time. */
     std::thread reconnect_thread;
@@ -2772,6 +2776,10 @@ struct Engine::Impl
              * first time half a minute after it went: it is off USB for a while during Reconnect,
              * and after wake or at sign-in it can arrive later than the first look. */
             if (lianli_presence.ring || lianli_presence.lcd) {
+                screen_seen_at = now;
+                // (a look taken once the hub has been restarted: Reconnect has brought it back)
+                if (now >= screen_reconnect_until)
+                    screen_back_until = 0;
                 if (!screen_known.exchange(true) && persist)
                     reg::WriteDword(registry_path, "ScreenKnown", 1);
                 if (!screen_missing_said.empty())
@@ -3505,7 +3513,11 @@ struct Engine::Impl
         if (lcd_dropped_said)
             st.screen_status = screen_port_reset == 1 ? L"Not on USB: resetting its port" : L"Not on USB: try Reconnect";
         st.screen_port_reset = screen_port_reset;
-        st.screen_reconnecting = GetTickCount64() < screen_reconnect_until;
+        uint64_t tick = GetTickCount64();
+        st.screen_reconnecting = tick < screen_reconnect_until || tick < screen_back_until;
+        /* The helper's port reset keeps the Screen tab only for a drop of the last half minute:
+         * it retries for hours while the screen is unplugged, and then the tab goes */
+        st.screen_port_returning = screen_port_reset == 1 && screen_seen_at && tick - screen_seen_at < 30000;
         if (st.screen_reconnecting)
             st.screen_status = L"Reconnecting…";
         {
@@ -3609,6 +3621,7 @@ struct Engine::Impl
                 st.resizable_zones |= z.resizable;
         }
         st.razer_present |= !razer_usb.empty();
+        st.screen_on_usb = lianli_presence.ring || lianli_presence.lcd;
         st.lianli_present |= lianli_presence.dongle || lianli_presence.ring || lianli_presence.lcd || !lianli_seen.empty()
             || st.screen_known;
         // Hardware only OpenRGB reaches, and no OpenRGB
@@ -4630,7 +4643,9 @@ bool Engine::ReconnectScreen()
         {
             std::lock_guard lock(p->mutex);
             // (a moment for the hub to stop and start before the ring and the LCD are opened again)
-            p->screen_reconnect_until = ok ? GetTickCount64() + 6000 : 0;
+            uint64_t now = GetTickCount64();
+            p->screen_back_until = ok ? now + 30000 : 0;
+            p->screen_reconnect_until = ok ? now + 6000 : 0;
             p->dirty = true;
         }
         p->cond.notify_all();
