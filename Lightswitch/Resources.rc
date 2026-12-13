@@ -21,6 +21,7 @@ BEGIN
     BEGIN
         MENUITEM "Use &HDR",                          CMD_HDR
         MENUITEM "L&ighting…",                        CMD_LIGHTING_PAGE
+        MENUITEM "&Audio…",                           CMD_AUDIO_PAGE
         MENUITEM SEPARATOR
         // The flyout's settings button shows these two submenus' items as one list, then Quit
         // (tray_menu::BuildSettings): mnemonics are unique across both. "Stats page…" goes in
@@ -34,6 +35,8 @@ BEGIN
             MENUITEM SEPARATOR
             MENUITEM "&Start when signing in",        CMD_SIGN_IN_START
             MENUITEM "Lights out &when locked or asleep", CMD_AUTO_DARK
+            MENUITEM "Audio in its own &notification icon", CMD_AUDIO_TRAY
+            MENUITEM "Lighting in its own notification i&con", CMD_LIGHTING_TRAY
             MENUITEM "Monitor &backlight while HDR is on", CMD_BACKLIGHT_IN_HDR
             MENUITEM "Memory &temperatures and CPU fan", CMD_MEMORY_TEMPS
             MENUITEM SEPARATOR

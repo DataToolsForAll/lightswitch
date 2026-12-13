@@ -780,11 +780,22 @@ float LightingPanel::Layout(float new_width)
 
     y += 8.f;
     // Everything that is set once or repairs something is in one window
-    Element setup { Kind::Link, D2D1::RectF(pad_x, y, right, y + 24.f) };
+    // (in the lighting icon's flyout, "Back into Lightswitch" at the right end of the line: each
+    // link has its half, so they don't overlap)
+    float half = callbacks.move_back ? (pad_x + right) / 2 : right;
+    Element setup { Kind::Link, D2D1::RectF(pad_x, y, half, y + 24.f) };
     setup.action = Action::Setup;
     setup.text = L"Lighting setup…";
     setup.interactive = true;
     elements.push_back(setup);
+    if (callbacks.move_back) {
+        Element back { Kind::Link, D2D1::RectF(half, y, right, y + 24.f) };
+        back.action = Action::MoveBack;
+        back.text = L"Back into Lightswitch";
+        back.secondary = true; // (right-aligned)
+        back.interactive = true;
+        elements.push_back(back);
+    }
     y += 30.f;
 
     height = y;
@@ -1187,6 +1198,8 @@ std::wstring LightingPanel::TipAt(float x, float y) const
             return L"Save the whole lighting as a scene, or bring one back";
         if (e.action == Action::Setup)
             return L"LED counts, splitting a header, restarting OpenRGB, the log and the self-test";
+        if (e.action == Action::MoveBack)
+            return L"Put lighting back into the Lightswitch flyout";
         return {};
     case Kind::ModePrev:
     case Kind::ModeNext:
@@ -1455,6 +1468,8 @@ void LightingPanel::Activate(const Element& e)
     case Kind::Link:
         if (e.action == Action::Setup && callbacks.open_setup)
             callbacks.open_setup();
+        else if (e.action == Action::MoveBack && callbacks.move_back)
+            callbacks.move_back();
         else if (e.action == Action::Presets && callbacks.show_presets)
             callbacks.show_presets(e.rect.right - 200.f, e.rect.bottom);
         else if (e.action == Action::UseParent) {

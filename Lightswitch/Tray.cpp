@@ -8,16 +8,18 @@
 #include "Theme.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <cwchar>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <commctrl.h>
 #include <shellscalingapi.h>
 
 namespace {
 
-/// The program has one icon, so its number within the window is fixed
-constexpr UINT kIconNumber = 1;
 /// How often to try again while there is no notification area to add the icon to
 constexpr UINT kRetryMs = 5000;
 
@@ -43,8 +45,10 @@ UINT TaskbarDpi()
 
 } // namespace
 
-Tray::Tray(const Wiring& wiring_)
+Tray::Tray(const Wiring& wiring_, UINT number_, GlyphMaker glyph_maker)
     : wiring(wiring_)
+    , number(number_)
+    , make_glyph(std::move(glyph_maker))
 {
     // Explorer broadcasts this registered message when it (and so the taskbar) starts again
     taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
@@ -68,7 +72,7 @@ NOTIFYICONDATAW Tray::Base() const
     NOTIFYICONDATAW data {};
     data.cbSize = sizeof(data);
     data.hWnd = wiring.window;
-    data.uID = kIconNumber;
+    data.uID = number;
     // NIF_SHOWTIP: with version 4 the shell shows the standard tooltip only when asked to
     data.uFlags = NIF_MESSAGE | NIF_SHOWTIP;
     data.uCallbackMessage = wiring.callback_message;
@@ -93,12 +97,29 @@ void Tray::LoadGlyph()
     int width = GetSystemMetricsForDpi(SM_CXSMICON, glyph_dpi);
     int height = GetSystemMetricsForDpi(SM_CYSMICON, glyph_dpi);
     HICON fresh = nullptr;
-    int which = hdr_on ? (light_glyph ? ICO_TRAY_HDR_ON_DARK : ICO_TRAY_HDR_ON_LIGHT)
-                       : (light_glyph ? ICO_TRAY_HDR_OFF_DARK : ICO_TRAY_HDR_OFF_LIGHT);
-    LoadIconWithScaleDown(g_module, MAKEINTRESOURCEW(which), width, height, &fresh);
+    if (make_glyph) {
+        fresh = make_glyph(glyph_dpi, width, height, light_glyph);
+    } else {
+        int which = hdr_on ? (light_glyph ? ICO_TRAY_HDR_ON_DARK : ICO_TRAY_HDR_ON_LIGHT)
+                           : (light_glyph ? ICO_TRAY_HDR_OFF_DARK : ICO_TRAY_HDR_OFF_LIGHT);
+        if (level >= 0)
+            fresh = tray_glyph::Dimmed(which, width, height, tray_glyph::LevelAlpha(level));
+        if (!fresh)
+            LoadIconWithScaleDown(g_module, MAKEINTRESOURCEW(which), width, height, &fresh);
+    }
     if (glyph)
         DestroyIcon(glyph); // the shell keeps its own copy of whatever it was given
     glyph = fresh;
+}
+
+void Tray::SendGlyph()
+{
+    if (!shown)
+        return;
+    NOTIFYICONDATAW data = Base();
+    data.uFlags |= NIF_ICON;
+    data.hIcon = glyph;
+    Send(NIM_MODIFY, data);
 }
 
 bool Tray::AddToShell()
@@ -156,13 +177,16 @@ void Tray::SetTooltip(std::wstring_view tooltip)
     Send(NIM_MODIFY, data);
 }
 
-void Tray::Notify(std::wstring_view title, std::wstring_view text, DWORD kind)
+void Tray::Notify(std::wstring_view title, std::wstring_view text, DWORD kind, bool queue)
 {
     if (!shown)
         return;
     NOTIFYICONDATAW data = Base();
-    // NIF_REALTIME: a balloon that can't be shown now is dropped, not queued for later
-    data.uFlags |= NIF_INFO | NIF_REALTIME;
+    // NIF_REALTIME: a balloon that can't be shown now is dropped, not queued for later (the state
+    // it tells of may have changed again by then); one saying where something went is worth late
+    data.uFlags |= NIF_INFO;
+    if (!queue)
+        data.uFlags |= NIF_REALTIME;
     Fill(data.szInfoTitle, title);
     Fill(data.szInfo, text);
     data.dwInfoFlags = kind;
@@ -176,7 +200,7 @@ std::optional<RECT> Tray::Bounds() const
     NOTIFYICONIDENTIFIER which {};
     which.cbSize = sizeof(which);
     which.hWnd = wiring.window;
-    which.uID = kIconNumber;
+    which.uID = number;
     RECT area {};
     if (FAILED(Shell_NotifyIconGetRect(&which, &area)))
         return std::nullopt;
@@ -197,12 +221,30 @@ void Tray::SetHdrOn(bool on)
         return;
     hdr_on = on;
     LoadGlyph();
-    if (shown) {
-        NOTIFYICONDATAW data = Base();
-        data.uFlags |= NIF_ICON;
-        data.hIcon = glyph;
-        Send(NIM_MODIFY, data);
-    }
+    SendGlyph();
+}
+
+void Tray::SetLevel(int percent)
+{
+    percent = percent < 0 ? -1 : std::min(percent, 100);
+    if (percent == level)
+        return;
+    bool same_look = percent >= 0 && level >= 0 && tray_glyph::LevelAlpha(percent) == tray_glyph::LevelAlpha(level);
+    level = percent;
+    if (same_look)
+        return;
+    if (make_glyph)
+        return;
+    LoadGlyph();
+    SendGlyph();
+}
+
+void Tray::RefreshGlyph()
+{
+    if (!make_glyph)
+        return;
+    LoadGlyph();
+    SendGlyph();
 }
 
 void Tray::FollowTaskbarLook()
@@ -215,12 +257,7 @@ void Tray::FollowTaskbarLook()
     light_glyph = light;
     theme::MatchMenusToTaskbar(light_glyph);
     LoadGlyph();
-    if (shown) {
-        NOTIFYICONDATAW data = Base();
-        data.uFlags |= NIF_ICON;
-        data.hIcon = glyph;
-        Send(NIM_MODIFY, data);
-    }
+    SendGlyph();
 }
 
 void Tray::FollowTaskbarDpi()
@@ -228,12 +265,7 @@ void Tray::FollowTaskbarDpi()
     if (TaskbarDpi() == glyph_dpi)
         return;
     LoadGlyph();
-    if (shown) {
-        NOTIFYICONDATAW data = Base();
-        data.uFlags |= NIF_ICON;
-        data.hIcon = glyph;
-        Send(NIM_MODIFY, data);
-    }
+    SendGlyph();
 }
 
 bool Tray::Handles(UINT message, WPARAM wparam)
@@ -347,6 +379,8 @@ void FillSettings(HMENU menu, bool helper_busy)
     tick(CMD_SIGN_IN_START, settings::StartsAtSignIn());
     tick(CMD_BACKLIGHT_IN_HDR, settings::GetBacklightInHdr());
     tick(CMD_AUTO_DARK, settings::GetAutoDark());
+    tick(CMD_AUDIO_TRAY, settings::GetAudioTray());
+    tick(CMD_LIGHTING_TRAY, settings::GetLightingTray());
 
     // A menu item's text and state in one call (SetMenuItemInfoW copies the text)
     auto set_item = [menu](UINT id, std::wstring text, UINT state) {
@@ -387,3 +421,242 @@ void RemoveStatsPage(HMENU menu)
 }
 
 } // namespace tray_menu
+
+namespace tray_glyph {
+
+namespace {
+
+/// Windows' icon font at `em` pixels: Segoe Fluent Icons (Windows 11), else Segoe MDL2 Assets
+/// (Windows 10, which has nothing else). Greyscale smoothing: ClearType's colour fringes would
+/// end up in the alpha channel.
+HFONT IconFont(HDC dc, int em)
+{
+    for (const wchar_t* face : { L"Segoe Fluent Icons", L"Segoe MDL2 Assets" }) {
+        HFONT font = CreateFontW(-em, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                 ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face);
+        if (!font)
+            continue;
+        // For a face that isn't installed Windows gives another font: told by the name it reports
+        HGDIOBJ before = SelectObject(dc, font);
+        wchar_t got[LF_FACESIZE] = {};
+        GetTextFaceW(dc, LF_FACESIZE, got);
+        SelectObject(dc, before);
+        if (_wcsicmp(got, face) == 0)
+            return font;
+        DeleteObject(font);
+    }
+    return nullptr;
+}
+
+/// A 32-bit top-down DIB section, its pixels at `bits`
+HBITMAP MakeDib(HDC dc, int width, int height, uint32_t** bits)
+{
+    BITMAPINFO info {};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* pixels = nullptr;
+    HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    *bits = static_cast<uint32_t*>(pixels);
+    return bitmap;
+}
+
+/// Draws the glyph in white, its cell's top left corner at (x, y), into the DIB selected in `dc`
+void DrawGlyph(HDC dc, HFONT font, wchar_t glyph, int x, int y)
+{
+    HGDIOBJ before = SelectObject(dc, font);
+    SetTextColor(dc, RGB(255, 255, 255));
+    SetBkMode(dc, TRANSPARENT);
+    SetTextAlign(dc, TA_LEFT | TA_TOP | TA_NOUPDATECP);
+    ExtTextOutW(dc, x, y, 0, nullptr, &glyph, 1, nullptr);
+    SelectObject(dc, before);
+    GdiFlush(); // (the pixels are read straight from the section next)
+}
+
+/// The ink's bounds in a white-on-black DIB; false when nothing was drawn
+bool InkBounds(const uint32_t* bits, int width, int height, RECT& ink)
+{
+    ink = { width, height, -1, -1 };
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+            if (bits[size_t(y) * size_t(width) + size_t(x)] & 0xFFFFFFu) {
+                ink.left = std::min<LONG>(ink.left, x);
+                ink.top = std::min<LONG>(ink.top, y);
+                ink.right = std::max<LONG>(ink.right, x + 1);
+                ink.bottom = std::max<LONG>(ink.bottom, y + 1);
+            }
+    return ink.right > ink.left;
+}
+
+/// The level bar: a faint track the icon's height at its right edge, `bar_width` wide, filled
+/// from the bottom by `bar` percent (the DIB runs top down)
+void DrawBar(uint32_t* bits, int width, int height, int bar_width, int bar, uint32_t paint)
+{
+    int filled = (std::min(bar, 100) * height + 50) / 100;
+    if (bar > 0 && filled == 0)
+        filled = 1;
+    for (int row = 0; row < height; row++)
+        for (int col = width - bar_width; col < width; col++)
+            bits[size_t(row) * size_t(width) + size_t(col)] = (row >= height - filled ? 0xFFu << 24 : 0x55u << 24) | paint;
+}
+
+/// The bar's width for an icon `width` wide: an eighth of it, 2 pixels at least
+int BarWidth(int width)
+{
+    return std::max(2, (width + 4) / 8);
+}
+
+} // namespace
+
+HICON FromFont(wchar_t glyph, int width, int height, bool light, wchar_t frame, int bar, int alpha)
+{
+    if (width <= 0 || height <= 0)
+        return nullptr;
+    /* With a bar: a column at the right edge, an eighth of the icon wide (2 pixels at least), one
+     * pixel clear of the glyph, which fits in what is left */
+    int bar_width = bar >= 0 ? BarWidth(width) : 0;
+    int glyph_width = bar >= 0 ? std::max(1, width - bar_width - 1) : width;
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc)
+        return nullptr;
+
+    /* The size and place come from the frame glyph's ink: as large as fits the icon (Windows'
+     * own notification icons fill about its full height), centred. Every glyph drawn with the
+     * same frame then keeps the same size and place, as the volume levels' speaker does. The
+     * frame is measured on a scratch surface twice the icon's size, where it can't be cut off. */
+    int scratch_width = width * 2, scratch_height = height * 2;
+    uint32_t* scratch_bits = nullptr;
+    HBITMAP scratch = MakeDib(dc, scratch_width, scratch_height, &scratch_bits);
+    HFONT font = nullptr;
+    int x = 0, y = 0;
+    if (scratch) {
+        HGDIOBJ before = SelectObject(dc, scratch);
+        int smallest = std::max(1, height / 2);
+        for (int em = height; em >= smallest && !font; em--) {
+            HFONT candidate = IconFont(dc, em);
+            if (!candidate)
+                break;
+            std::memset(scratch_bits, 0, size_t(scratch_width) * size_t(scratch_height) * 4);
+            int origin_x = width / 2, origin_y = height / 2;
+            DrawGlyph(dc, candidate, frame ? frame : glyph, origin_x, origin_y);
+            RECT ink {};
+            if (!InkBounds(scratch_bits, scratch_width, scratch_height, ink)) {
+                // Not in the font: the cell's corner at the icon's, for want of anything better
+                font = candidate;
+                break;
+            }
+            int ink_width = ink.right - ink.left, ink_height = ink.bottom - ink.top;
+            if ((ink_width <= glyph_width && ink_height <= height) || em == smallest) {
+                font = candidate;
+                x = (glyph_width - ink_width) / 2 - (ink.left - origin_x);
+                y = (height - ink_height) / 2 - (ink.top - origin_y);
+                break;
+            }
+            DeleteObject(candidate);
+        }
+        SelectObject(dc, before);
+        DeleteObject(scratch);
+    }
+
+    HICON icon = nullptr;
+    uint32_t* bits = nullptr;
+    HBITMAP colour = font ? MakeDib(dc, width, height, &bits) : nullptr;
+    if (colour) {
+        HGDIOBJ before = SelectObject(dc, colour);
+        std::memset(bits, 0, size_t(width) * size_t(height) * 4);
+        DrawGlyph(dc, font, glyph, x, y);
+        SelectObject(dc, before);
+        // White on black: how bright a pixel is, is how much of it the glyph covers
+        uint32_t paint = light ? 0xFFFFFFu : 0u;
+        for (size_t i = 0, n = size_t(width) * size_t(height); i < n; i++) {
+            uint32_t p = bits[i];
+            uint32_t cover = std::max({ p & 0xFFu, (p >> 8) & 0xFFu, (p >> 16) & 0xFFu });
+            cover = cover * uint32_t(std::clamp(alpha, 0, 255)) / 255u;
+            bits[i] = cover ? (cover << 24) | paint : 0u;
+        }
+        if (bar >= 0)
+            DrawBar(bits, width, height, bar_width, bar, paint);
+        // The mask of an icon with an alpha channel is not used, but there has to be one
+        std::vector<BYTE> clear(size_t((width + 15) / 16 * 2) * size_t(height), 0);
+        HBITMAP mask = CreateBitmap(width, height, 1, 1, clear.data());
+        if (mask) {
+            ICONINFO parts {};
+            parts.fIcon = TRUE;
+            parts.hbmMask = mask;
+            parts.hbmColor = colour;
+            icon = CreateIconIndirect(&parts); // (copies both bitmaps)
+            DeleteObject(mask);
+        }
+        DeleteObject(colour);
+    }
+    if (font)
+        DeleteObject(font);
+    DeleteDC(dc);
+    return icon;
+}
+
+
+int LevelAlpha(int percent)
+{
+    // 0% still plainly there (about a third), then even steps to full
+    return 85 + std::clamp(percent, 0, 100) * 170 / 100;
+}
+
+HICON Dimmed(int resource, int width, int height, int alpha)
+{
+    if (width <= 0 || height <= 0)
+        return nullptr;
+    HICON source = nullptr;
+    if (FAILED(LoadIconWithScaleDown(g_module, MAKEINTRESOURCEW(resource), width, height, &source)) || !source)
+        return nullptr;
+    HDC dc = CreateCompatibleDC(nullptr);
+    if (!dc) {
+        DestroyIcon(source);
+        return nullptr;
+    }
+    HICON icon = nullptr;
+    uint32_t* bits = nullptr;
+    HBITMAP colour = MakeDib(dc, width, height, &bits);
+    ICONINFO parts {};
+    if (colour && GetIconInfo(source, &parts)) {
+        // The icon's own pixels (32-bit, alpha in the top byte, not premultiplied), the alpha scaled
+        BITMAPINFO info {};
+        info.bmiHeader.biSize = sizeof(info.bmiHeader);
+        info.bmiHeader.biWidth = width;
+        info.bmiHeader.biHeight = -height;
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        bool read = parts.hbmColor && GetDIBits(dc, parts.hbmColor, 0, UINT(height), bits, &info, DIB_RGB_COLORS) == height;
+        if (parts.hbmColor)
+            DeleteObject(parts.hbmColor);
+        if (parts.hbmMask)
+            DeleteObject(parts.hbmMask);
+        if (read) {
+            uint32_t scale = uint32_t(std::clamp(alpha, 0, 255));
+            for (size_t k = 0, n = size_t(width) * size_t(height); k < n; k++) {
+                uint32_t a = (bits[k] >> 24) * scale / 255u;
+                bits[k] = (a << 24) | (bits[k] & 0xFFFFFFu);
+            }
+            std::vector<BYTE> clear(size_t((width + 15) / 16 * 2) * size_t(height), 0);
+            if (HBITMAP mask = CreateBitmap(width, height, 1, 1, clear.data())) {
+                ICONINFO made {};
+                made.fIcon = TRUE;
+                made.hbmMask = mask;
+                made.hbmColor = colour;
+                icon = CreateIconIndirect(&made); // (copies both bitmaps)
+                DeleteObject(mask);
+            }
+        }
+    }
+    if (colour)
+        DeleteObject(colour);
+    DestroyIcon(source);
+    DeleteDC(dc);
+    return icon;
+}
+
+} // namespace tray_glyph

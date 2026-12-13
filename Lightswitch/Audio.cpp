@@ -1,0 +1,1908 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+
+#include "Audio.hpp"
+
+#include "ShellRun.hpp"
+#include "WinBuild.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cwctype>
+#include <map>
+#include <set>
+#include <utility>
+
+#include <objbase.h>
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
+#include <audioclient.h>
+#include <audiopolicy.h>
+#include <propsys.h>
+#include <inspectable.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shlwapi.h>
+#include <winver.h>
+#include <wrl/client.h>
+
+namespace audio {
+
+namespace {
+
+using Microsoft::WRL::ComPtr;
+
+template<typename T> void** Out(ComPtr<T>& p)
+{
+    return reinterpret_cast<void**>(p.ReleaseAndGetAddressOf());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Property keys and ids, defined here rather than taken from the SDK's DEFINE_PROPERTYKEY, which
+// needs one source file to own the definitions and a library to link them from
+
+constexpr GUID kDeviceKeys = { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } };
+constexpr GUID kInterfaceKeys = { 0x026e516e, 0xb814, 0x414b, { 0x83, 0xcd, 0x85, 0x6d, 0x6f, 0xef, 0x48, 0x22 } };
+constexpr GUID kEndpointKeys = { 0x1da5d803, 0xd492, 0x4edd, { 0x8c, 0x23, 0xe0, 0xc0, 0xff, 0xee, 0x7f, 0x0e } };
+constexpr GUID kEffectKeys = { 0xd04e05a6, 0x594b, 0x4fb6, { 0xa8, 0x0d, 0x01, 0xaf, 0x5e, 0xed, 0x7d, 0x1d } };
+/// The spatial sound formats Windows lists for an endpoint, one blob each from pid 2 on
+constexpr GUID kSpatialListKeys = { 0xa45429a4, 0xaa63, 0x4480, { 0xb7, 0xf8, 0x3f, 0x25, 0x52, 0xda, 0xee, 0x93 } };
+/// Changes when an endpoint's spatial sound setting changes (only watched, never read)
+constexpr GUID kSpatialStateKeys = { 0x8a845654, 0xd6c3, 0x4cd7, { 0xb4, 0xeb, 0x24, 0x3d, 0x4b, 0xd9, 0x90, 0x32 } };
+
+constexpr PROPERTYKEY kDeviceDesc = { kDeviceKeys, 2 };
+constexpr PROPERTYKEY kDeviceFriendlyName = { kDeviceKeys, 14 };
+/// The bus the device's hardware is found on ("HDAUDIO", "USB", "BTHENUM"); "ROOT" or "SWD" for a
+/// driver with no hardware (Steam's streaming devices, virtual cables)
+constexpr PROPERTYKEY kDeviceEnumerator = { kDeviceKeys, 24 };
+constexpr PROPERTYKEY kInterfaceFriendlyName = { kInterfaceKeys, 2 };
+constexpr PROPERTYKEY kFormFactor = { kEndpointKeys, 0 };
+constexpr PROPERTYKEY kDisableSysFx = { kEndpointKeys, 5 };
+constexpr PROPERTYKEY kSpatialState = { kSpatialStateKeys, 2 };
+/// Pre-mix and post-mix effect CLSIDs (Windows 7's LFX and GFX, which older drivers still
+/// register), stream, mode and endpoint effect CLSIDs, then their composite forms: a device that
+/// has any of them has enhancements to switch
+constexpr DWORD kEffectPids[] = { 1, 2, 5, 6, 7, 13, 14, 15 };
+
+/// The all-zero id (the SDK's GUID_NULL needs a library linked for it)
+constexpr GUID kNoGuid = {};
+
+/// Marks our own volume and mute changes, so the callback for the default devices can skip them
+/// (the snapshot is updated as they are made)
+constexpr GUID kOwnChange = { 0x6c1f3a52, 0x8e0b, 0x4d7a, { 0x9b, 0x35, 0x2f, 0x4e, 0x81, 0xc0, 0xd9, 0xa7 } };
+
+bool SameKey(const PROPERTYKEY& a, const PROPERTYKEY& b)
+{
+    return a.pid == b.pid && IsEqualGUID(a.fmtid, b.fmtid);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Interfaces the SDK headers here lack
+
+/// Core Audio's meter. llvm-mingw's endpointvolume.h only declares the name, so it is spelled out
+/// under a name of its own (a later header that defines the real one cannot clash with it).
+struct MeterInformation : IUnknown
+{
+    virtual HRESULT STDMETHODCALLTYPE GetPeakValue(float* peak) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetMeteringChannelCount(UINT* count) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetChannelsPeakValues(UINT32 count, float* peaks) = 0;
+    virtual HRESULT STDMETHODCALLTYPE QueryHardwareSupport(DWORD* mask) = 0;
+};
+constexpr IID kIMeterInformation = { 0xc02216f6, 0x8c67, 0x4b5b, { 0x9d, 0x00, 0xd0, 0x08, 0xe7, 0x3e, 0x00, 0x64 } };
+
+/**
+ * The interface Windows' own Sound control panel uses to set default devices, hide (disable)
+ * them and write their effect settings. Undocumented; its id and the order of its methods have
+ * not changed from Windows 7 through Windows 11. Only the last four methods are called; the
+ * others keep their places in the table and their parameters are left untyped.
+ */
+struct IPolicyConfig : IUnknown
+{
+    virtual HRESULT STDMETHODCALLTYPE GetMixFormat(PCWSTR, void**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat(PCWSTR, BOOL, void**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE ResetDeviceFormat(PCWSTR) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat(PCWSTR, void*, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod(PCWSTR, BOOL, INT64*, INT64*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod(PCWSTR, INT64*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetShareMode(PCWSTR, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetShareMode(PCWSTR, void*) = 0;
+    /// `fx_store`: the endpoint's effects store rather than its ordinary property store
+    virtual HRESULT STDMETHODCALLTYPE GetPropertyValue(PCWSTR id, BOOL fx_store, const PROPERTYKEY& key,
+                                                       PROPVARIANT* value) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetPropertyValue(PCWSTR id, BOOL fx_store, const PROPERTYKEY& key,
+                                                       PROPVARIANT* value) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint(PCWSTR id, ERole role) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility(PCWSTR id, INT visible) = 0;
+};
+constexpr CLSID kPolicyConfigClient = { 0x870af99c, 0x171d, 0x4f9e, { 0xaf, 0x0d, 0xe6, 0x3d, 0xf4, 0x0c, 0x2b, 0xc9 } };
+constexpr IID kIPolicyConfig = { 0xf8679f50, 0x850a, 0x41cf, { 0x9c, 0x72, 0x43, 0x0f, 0x29, 0x02, 0x90, 0xc8 } };
+
+/* Windows.Media.Audio.SpatialAudioDeviceConfiguration (Windows 10 1809 and later), through its
+ * ABI. The toolchain has no header for it, so the interfaces are declared here, their methods in
+ * slot order after IInspectable's six. */
+
+/// (Its id is {1c2aa511-1400-5e70-9ea9-ae151241e8ea}; it only comes from GetResults, typed, so
+/// the id is never asked for)
+struct ISetDefaultSpatialAudioFormatResult : IInspectable
+{
+    /// 0 succeeded, 1 access denied, 2 licence expired, 3 licence not valid for the endpoint,
+    /// 4 not supported on the endpoint, 5 unknown error
+    virtual HRESULT STDMETHODCALLTYPE get_Status(INT32* status) = 0;
+};
+
+/// AsyncOperationCompletedHandler<SetDefaultSpatialAudioFormatResult> (a delegate: IUnknown, then
+/// Invoke with the operation and its AsyncStatus)
+struct ISetSpatialFormatDone : IUnknown
+{
+    virtual HRESULT STDMETHODCALLTYPE Invoke(IUnknown* operation, INT32 status) = 0;
+};
+/// The id of that generic instance, as Windows derives it from the type's signature
+constexpr IID kISetSpatialFormatDone = { 0xb059d94d, 0x0c13, 0x5e6b, { 0x9c, 0xda, 0xb3, 0xcf, 0xa1, 0x5b, 0x5b, 0xe8 } };
+constexpr IID kIAgileObject = { 0x94ea2b94, 0xe9cc, 0x49e0, { 0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90 } };
+
+/// IAsyncOperation<SetDefaultSpatialAudioFormatResult>
+struct ISetSpatialFormatOperation : IInspectable
+{
+    virtual HRESULT STDMETHODCALLTYPE put_Completed(ISetSpatialFormatDone* handler) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_Completed(IUnknown** handler) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetResults(ISetDefaultSpatialAudioFormatResult** result) = 0;
+};
+
+/// Windows.Foundation.IAsyncInfo
+struct IAsyncInfoAbi : IInspectable
+{
+    virtual HRESULT STDMETHODCALLTYPE get_Id(UINT32* id) = 0;
+    /// 0 started, 1 completed, 2 cancelled, 3 error
+    virtual HRESULT STDMETHODCALLTYPE get_Status(INT32* status) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_ErrorCode(HRESULT* code) = 0;
+    virtual HRESULT STDMETHODCALLTYPE Cancel() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Close() = 0;
+};
+constexpr IID kIAsyncInfo = { 0x00000036, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+
+struct ISpatialAudioDeviceConfiguration : IInspectable
+{
+    virtual HRESULT STDMETHODCALLTYPE get_DeviceId(HSTRING* id) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_IsSpatialAudioSupported(boolean* supported) = 0;
+    virtual HRESULT STDMETHODCALLTYPE IsSpatialAudioFormatSupported(HSTRING format, boolean* supported) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_ActiveSpatialAudioFormat(HSTRING* format) = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_DefaultSpatialAudioFormat(HSTRING* format) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDefaultSpatialAudioFormatAsync(HSTRING format,
+                                                                        ISetSpatialFormatOperation** operation) = 0;
+    virtual HRESULT STDMETHODCALLTYPE add_ConfigurationChanged(IUnknown* handler, INT64* token) = 0;
+    virtual HRESULT STDMETHODCALLTYPE remove_ConfigurationChanged(INT64 token) = 0;
+};
+
+struct ISpatialAudioDeviceConfigurationStatics : IInspectable
+{
+    virtual HRESULT STDMETHODCALLTYPE GetForDeviceId(HSTRING device_id,
+                                                     ISpatialAudioDeviceConfiguration** configuration) = 0;
+};
+constexpr IID kISpatialAudioDeviceConfigurationStatics = {
+    0x3ec37f7b, 0x936d, 0x4e04, { 0x97, 0x28, 0x28, 0x27, 0xd9, 0xf7, 0x58, 0xc4 }
+};
+
+/// The WinRT string and activation functions, from combase.dll at run time: no new import
+/// library, and a Windows without them still runs the rest
+struct WinRt
+{
+    HRESULT(WINAPI* create)(PCWSTR, UINT32, HSTRING*) = nullptr;
+    HRESULT(WINAPI* remove)(HSTRING) = nullptr;
+    PCWSTR(WINAPI* raw)(HSTRING, UINT32*) = nullptr;
+    HRESULT(WINAPI* factory)(HSTRING, REFIID, void**) = nullptr;
+    bool ok = false;
+};
+
+template<typename F> void Load(HMODULE module, const char* name, F& fn)
+{
+    fn = reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(module, name)));
+}
+
+const WinRt& Combase()
+{
+    static const WinRt rt = [] {
+        WinRt r;
+        HMODULE combase = LoadLibraryExW(L"combase.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!combase)
+            return r;
+        Load(combase, "WindowsCreateString", r.create);
+        Load(combase, "WindowsDeleteString", r.remove);
+        Load(combase, "WindowsGetStringRawBuffer", r.raw);
+        Load(combase, "RoGetActivationFactory", r.factory);
+        r.ok = r.create && r.remove && r.raw && r.factory;
+        return r;
+    }();
+    return rt;
+}
+
+class HString
+{
+    HSTRING h = nullptr;
+
+public:
+    HString() = default;
+    explicit HString(const std::wstring& s)
+    {
+        if (Combase().ok && FAILED(Combase().create(s.c_str(), UINT32(s.size()), &h)))
+            h = nullptr;
+    }
+    ~HString() { Reset(); }
+    HString(const HString&) = delete;
+    HString& operator=(const HString&) = delete;
+    void Reset()
+    {
+        if (h)
+            Combase().remove(h);
+        h = nullptr;
+    }
+    HSTRING Get() const { return h; }
+    HSTRING* Put()
+    {
+        Reset();
+        return &h;
+    }
+    std::wstring Str() const
+    {
+        if (!h)
+            return {};
+        UINT32 length = 0;
+        PCWSTR text = Combase().raw(h, &length);
+        return text ? std::wstring(text, length) : std::wstring();
+    }
+};
+
+/// A PROPVARIANT that clears itself
+struct PropValue
+{
+    PROPVARIANT v;
+    PropValue() { PropVariantInit(&v); }
+    ~PropValue() { PropVariantClear(&v); }
+    PropValue(const PropValue&) = delete;
+    PropValue& operator=(const PropValue&) = delete;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Small helpers
+
+std::wstring ReadString(IPropertyStore* props, const PROPERTYKEY& key)
+{
+    PropValue value;
+    if (SUCCEEDED(props->GetValue(key, &value.v)) && value.v.vt == VT_LPWSTR && value.v.pwszVal)
+        return value.v.pwszVal;
+    return {};
+}
+
+bool ReadNumber(IPropertyStore* props, const PROPERTYKEY& key, DWORD& number)
+{
+    PropValue value;
+    if (FAILED(props->GetValue(key, &value.v)))
+        return false;
+    if (value.v.vt == VT_UI4 || value.v.vt == VT_UINT || value.v.vt == VT_I4 || value.v.vt == VT_INT) {
+        number = value.v.ulVal;
+        return true;
+    }
+    return false;
+}
+
+Kind KindOf(DWORD form_factor)
+{
+    switch (form_factor) {
+    case 1: return Kind::Speakers;
+    case 2: return Kind::LineLevel;
+    case 3: return Kind::Headphones;
+    case 4: return Kind::Microphone;
+    case 5:                       // headset
+    case 6: return Kind::Headset; // handset
+    case 7:                       // unknown digital passthrough
+    case 8: return Kind::Digital; // S/PDIF
+    case 9: return Kind::Display;
+    default: return Kind::Other; // remote network device, unknown
+    }
+}
+
+/// Compares names the way a person reads them: case ignored, numbers by value
+int CompareNames(const std::wstring& a, const std::wstring& b)
+{
+    int result = CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE | SORT_DIGITSASNUMBERS, a.c_str(),
+                                 int(a.size()), b.c_str(), int(b.size()), nullptr, nullptr, 0);
+    if (result == 0)
+        return _wcsicmp(a.c_str(), b.c_str());
+    return result - CSTR_EQUAL;
+}
+
+std::wstring Lower(std::wstring s)
+{
+    for (auto& c : s)
+        c = wchar_t(std::towlower(c));
+    return s;
+}
+
+std::wstring Trim(std::wstring s)
+{
+    while (!s.empty() && std::iswspace(s.back()))
+        s.pop_back();
+    size_t start = 0;
+    while (start < s.size() && std::iswspace(s[start]))
+        ++start;
+    return s.substr(start);
+}
+
+std::wstring GuidString(const GUID& guid)
+{
+    wchar_t text[40] = {};
+    return StringFromGUID2(guid, text, 40) ? std::wstring(text) : std::wstring();
+}
+
+bool ParseGuid(const std::wstring& text, GUID& guid)
+{
+    return !text.empty() && text.front() == L'{' && SUCCEEDED(IIDFromString(text.c_str(), &guid));
+}
+
+int Percent(float scalar)
+{
+    return std::clamp(int(std::lround(scalar * 100.f)), 0, 100);
+}
+
+/// Whether a value read from a store holds anything
+bool HasValue(const PROPVARIANT& v)
+{
+    switch (v.vt) {
+    case VT_EMPTY:
+    case VT_NULL: return false;
+    case VT_LPWSTR: return v.pwszVal && *v.pwszVal;
+    case VT_CLSID: return v.puuid && !IsEqualGUID(*v.puuid, kNoGuid);
+    default: return true;
+    }
+}
+
+/// The spatial formats Windows knows, by id and name
+struct KnownSpatial
+{
+    GUID id;
+    const wchar_t* name;
+};
+constexpr KnownSpatial kKnownSpatial[] = {
+    { { 0xb53d940c, 0xb846, 0x4831, { 0x9f, 0x76, 0xd1, 0x02, 0xb9, 0xb7, 0x25, 0xa0 } },
+      L"Windows Sonic for Headphones" },
+    { { 0x1459ac38, 0x3875, 0x49bf, { 0xbb, 0x59, 0x0f, 0xe8, 0x0f, 0x4d, 0x39, 0x5d } },
+      L"Dolby Atmos for Headphones" },
+    { { 0xa289735d, 0xfa3e, 0x4e35, { 0x9d, 0x7d, 0xb6, 0xf8, 0x96, 0xac, 0xb2, 0xe7 } },
+      L"Dolby Atmos for Home Theater" },
+    { { 0x4c81e564, 0xc8ef, 0x4ad9, { 0x9f, 0x2c, 0x9e, 0xf9, 0x95, 0x53, 0x37, 0x90 } },
+      L"Dolby Atmos for Speakers" },
+    { { 0x4444acb0, 0x8dc0, 0x4c2c, { 0xa0, 0xd8, 0x2c, 0x76, 0xdb, 0x47, 0x0f, 0x86 } }, L"DTS Headphone:X" },
+    { { 0xadafd3c6, 0xac4c, 0x404a, { 0x83, 0x6a, 0x96, 0x15, 0xe9, 0x06, 0x05, 0x64 } }, L"DTS:X Ultra" },
+    { { 0x10201b4a, 0x3322, 0x4967, { 0xbf, 0x40, 0x2c, 0xaa, 0x9b, 0xaf, 0xca, 0x44 } },
+      L"DTS:X for Home Theater" },
+};
+
+/// The name of a format Windows knows, for one whose list entry has none
+const wchar_t* KnownSpatialName(const GUID& format)
+{
+    for (const auto& k : kKnownSpatial)
+        if (IsEqualGUID(k.id, format))
+            return k.name;
+    return nullptr;
+}
+
+constexpr wchar_t kSpatialOff[] = L"{00000000-0000-0000-0000-000000000000}";
+
+/// SpatialAudioDeviceConfiguration wants the endpoint's device interface path: given the bare
+/// endpoint id it answers as though the device had no spatial sound
+std::wstring InterfacePath(const std::wstring& endpoint_id)
+{
+    return L"\\\\?\\SWD#MMDEVAPI#" + endpoint_id + L"#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
+}
+
+/// Whether the process still runs, and the path of its program where it can be read. A process
+/// we may not open (another user's, a protected one) still runs.
+bool ReadProcess(DWORD pid, std::wstring& path)
+{
+    path.clear();
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process)
+        return GetLastError() == ERROR_ACCESS_DENIED;
+    DWORD code = 0;
+    bool alive = !GetExitCodeProcess(process, &code) || code == STILL_ACTIVE;
+    if (alive) {
+        wchar_t buffer[1024];
+        DWORD size = 1024;
+        if (QueryFullProcessImageNameW(process, 0, buffer, &size)) {
+            path.assign(buffer, size);
+        } else if (GetLastError() == ERROR_INSUFFICIENT_BUFFER) {
+            std::wstring longer(32768, L'\0');
+            size = DWORD(longer.size());
+            if (QueryFullProcessImageNameW(process, 0, longer.data(), &size))
+                path.assign(longer.data(), size);
+        }
+    }
+    CloseHandle(process);
+    return alive;
+}
+
+/// The program's own description of itself ("Spotify", "Firefox"), from its version resource
+std::wstring FileDescription(const std::wstring& path)
+{
+    DWORD ignored = 0;
+    DWORD size = GetFileVersionInfoSizeW(path.c_str(), &ignored);
+    if (!size)
+        return {};
+    std::vector<BYTE> data(size);
+    if (!GetFileVersionInfoW(path.c_str(), 0, size, data.data()))
+        return {};
+    struct Translation
+    {
+        WORD language;
+        WORD codepage;
+    };
+    Translation* translation = nullptr;
+    UINT length = 0;
+    if (!VerQueryValueW(data.data(), L"\\VarFileInfo\\Translation", reinterpret_cast<void**>(&translation), &length) ||
+        !translation || length < sizeof(Translation))
+        return {};
+    wchar_t block[64];
+    std::swprintf(block, 64, L"\\StringFileInfo\\%04x%04x\\FileDescription", unsigned(translation->language),
+                  unsigned(translation->codepage));
+    wchar_t* text = nullptr;
+    if (!VerQueryValueW(data.data(), block, reinterpret_cast<void**>(&text), &length) || !text || !length)
+        return {};
+    return Trim(std::wstring(text, wcsnlen(text, length)));
+}
+
+/// "C:\Program Files\App\app.exe" -> "app"
+std::wstring FileStem(const std::wstring& path)
+{
+    size_t slash = path.find_last_of(L"\\/");
+    std::wstring name = slash == std::wstring::npos ? path : path.substr(slash + 1);
+    size_t dot = name.rfind(L'.');
+    return dot == std::wstring::npos || dot == 0 ? name : name.substr(0, dot);
+}
+
+/// A session's own display name; one of the form "@file,-id" is a string resource to look up
+std::wstring SessionName(IAudioSessionControl2* session)
+{
+    LPWSTR raw = nullptr;
+    if (FAILED(session->GetDisplayName(&raw)) || !raw)
+        return {};
+    std::wstring name = raw;
+    CoTaskMemFree(raw);
+    if (name.starts_with(L'@')) {
+        wchar_t text[512] = {};
+        name = SUCCEEDED(SHLoadIndirectString(name.c_str(), text, 512, nullptr)) ? text : L"";
+    }
+    return Trim(name);
+}
+
+/// Everything but letters, digits, '-' and '_' as %XX of its UTF-8 bytes
+std::wstring EscapeForUri(const std::wstring& text)
+{
+    std::wstring out;
+    int size = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), int(text.size()), nullptr, 0, nullptr, nullptr);
+    if (size <= 0)
+        return out;
+    std::string bytes(size_t(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.c_str(), int(text.size()), bytes.data(), size, nullptr, nullptr);
+    static const wchar_t hex[] = L"0123456789ABCDEF";
+    for (unsigned char c : bytes) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+            out += wchar_t(c);
+        } else {
+            out += L'%';
+            out += hex[c >> 4];
+            out += hex[c & 15];
+        }
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Notifications. Windows calls these on its own threads, sometimes after the service is gone:
+// they hold only the shared signal, set bits in it and post one message until Update takes them.
+
+struct Signal
+{
+    std::atomic<HWND> window { nullptr };
+    UINT message = 0;
+    std::atomic<unsigned> flags { 0 };
+    std::atomic<bool> posted { false };
+
+    void Raise(unsigned bits)
+    {
+        flags.fetch_or(bits);
+        HWND target = window.load();
+        if (target && !posted.exchange(true) && !PostMessageW(target, message, 0, 0))
+            posted = false;
+    }
+};
+
+class DeviceWatcher final : public IMMNotificationClient
+{
+    std::atomic<ULONG> refs { 1 };
+    std::shared_ptr<Signal> signal;
+
+public:
+    explicit DeviceWatcher(std::shared_ptr<Signal> s) : signal(std::move(s)) { }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override
+    {
+        if (!object)
+            return E_POINTER;
+        if (IsEqualIID(iid, __uuidof(IUnknown)) || IsEqualIID(iid, __uuidof(IMMNotificationClient))) {
+            *object = static_cast<IMMNotificationClient*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *object = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        ULONG left = --refs;
+        if (!left)
+            delete this;
+        return left;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override
+    {
+        signal->Raise(kDevices);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override
+    {
+        signal->Raise(kDevices);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override
+    {
+        signal->Raise(kDevices);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow, ERole, LPCWSTR) override
+    {
+        signal->Raise(kDevices);
+        return S_OK;
+    }
+    /// Only the names, the enhancements switch and spatial sound matter here: some drivers
+    /// report other properties many times a second
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY key) override
+    {
+        if (SameKey(key, kDeviceFriendlyName) || SameKey(key, kDeviceDesc) || SameKey(key, kDisableSysFx) ||
+            SameKey(key, kSpatialState))
+            signal->Raise(kDevices);
+        return S_OK;
+    }
+};
+
+class VolumeWatcher final : public IAudioEndpointVolumeCallback
+{
+    std::atomic<ULONG> refs { 1 };
+    std::shared_ptr<Signal> signal;
+
+public:
+    explicit VolumeWatcher(std::shared_ptr<Signal> s) : signal(std::move(s)) { }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override
+    {
+        if (!object)
+            return E_POINTER;
+        if (IsEqualIID(iid, __uuidof(IUnknown)) || IsEqualIID(iid, __uuidof(IAudioEndpointVolumeCallback))) {
+            *object = static_cast<IAudioEndpointVolumeCallback*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *object = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        ULONG left = --refs;
+        if (!left)
+            delete this;
+        return left;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnNotify(PAUDIO_VOLUME_NOTIFICATION_DATA data) override
+    {
+        // (Lightswitch's own changes too: the audio icon follows the flyout's slider)
+        (void)data;
+        signal->Raise(kLevels);
+        return S_OK;
+    }
+};
+
+/// Told by Windows when a spatial sound change (SetSpatial) is done. Agile, so Windows calls it
+/// on its own thread rather than queueing the call for the UI thread; Update ends the change and
+/// reads back what took.
+class SpatialDone final : public ISetSpatialFormatDone
+{
+    std::atomic<ULONG> refs { 1 };
+    std::shared_ptr<Signal> signal;
+
+public:
+    explicit SpatialDone(std::shared_ptr<Signal> s) : signal(std::move(s)) { }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** object) override
+    {
+        if (!object)
+            return E_POINTER;
+        if (IsEqualIID(iid, __uuidof(IUnknown)) || IsEqualIID(iid, kISetSpatialFormatDone) ||
+            IsEqualIID(iid, kIAgileObject)) {
+            *object = static_cast<ISetSpatialFormatDone*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *object = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        ULONG left = --refs;
+        if (!left)
+            delete this;
+        return left;
+    }
+
+    HRESULT STDMETHODCALLTYPE Invoke(IUnknown*, INT32) override
+    {
+        signal->Raise(kDevices);
+        return S_OK;
+    }
+};
+
+// ---------------------------------------------------------------------------------------------
+// What is kept between reads
+
+/// An active device's interfaces, for Poll and the setters
+struct DeviceLink
+{
+    ComPtr<IMMDevice> device;
+    ComPtr<IAudioEndpointVolume> volume;
+    ComPtr<MeterInformation> meter;
+    ComPtr<IAudioSessionManager2> sessions; ///< outputs only
+    /// A driver with no hardware behind it (Steam's streaming devices, a virtual cable)
+    bool software = false;
+};
+
+struct SessionLink
+{
+    ComPtr<IAudioSessionControl2> control;
+    ComPtr<ISimpleAudioVolume> volume;
+    ComPtr<MeterInformation> meter;
+};
+
+int FlowIndex(Flow flow)
+{
+    return flow == Flow::Output ? 0 : 1;
+}
+
+int RoleIndex(Role role)
+{
+    return role == Role::Audio ? 0 : 1;
+}
+
+/// How long a spatial sound change may take before it is given up
+constexpr ULONGLONG kSpatialTimeoutMs = 5000;
+
+/// The result status (see ISetDefaultSpatialAudioFormatResult) for a format only its provider's
+/// app may turn on: Windows answers it even where that app is installed and licensed
+constexpr INT32 kSpatialAccessDenied = 1;
+
+/// What to tell the user when Windows didn't make a spatial sound change, from the result's
+/// status; anything else, a cancel or a timeout included, is a plain refusal
+const wchar_t* SpatialRefusal(INT32 status)
+{
+    switch (status) {
+    case kSpatialAccessDenied:
+        return L"Only the format's own app, or Windows' Sound settings, can turn it on";
+    case 2: // licence expired
+    case 3: // licence not valid for this endpoint
+        return L"Its licence has run out or doesn't cover this device";
+    case 4: // not supported on this endpoint
+        return L"This device can't use that format";
+    default:
+        return L"Windows refused the change";
+    }
+}
+
+/// A failure that means the interface itself is dead (its device went away and came back, or the
+/// Windows Audio service restarted), not just that one call was refused
+bool InterfaceLost(HRESULT hr)
+{
+    return hr == AUDCLNT_E_DEVICE_INVALIDATED || hr == AUDCLNT_E_SERVICE_NOT_RUNNING || hr == RPC_E_DISCONNECTED ||
+           hr == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE);
+}
+
+/// The least time between two fresh reads asked for because of dead interfaces: should the new
+/// ones be dead too, Poll's thirty calls a second don't turn into thirty reads
+constexpr ULONGLONG kReconnectGapMs = 2000;
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+
+struct Service::Impl
+{
+    std::shared_ptr<Signal> signal = std::make_shared<Signal>();
+    Snapshot snapshot;
+
+    ComPtr<IMMDeviceEnumerator> enumerator;
+    ComPtr<DeviceWatcher> device_watcher;
+    bool device_watch_registered = false;
+    ComPtr<VolumeWatcher> volume_watcher;
+    /// The default output's and input's volume, on which volume_watcher is registered
+    ComPtr<IAudioEndpointVolume> watched[2];
+
+    ComPtr<IPolicyConfig> policy;
+    bool policy_tried = false;
+    ComPtr<ISpatialAudioDeviceConfigurationStatics> spatial;
+    bool spatial_tried = false;
+    /// The spatial sound change Windows is making (SetSpatial), until it ends or is given up: its
+    /// progress, the same operation for its result, and the device it is for
+    ComPtr<IAsyncInfoAbi> spatial_change;
+    ComPtr<ISetSpatialFormatOperation> spatial_operation;
+    std::wstring spatial_device;
+    std::wstring spatial_format;
+    ULONGLONG spatial_started = 0;
+    /// Formats Windows refused as only their own app's to turn on, by device id and format id:
+    /// not offered again on that device while the program runs, as trying again can't work
+    std::set<std::pair<std::wstring, std::wstring>> spatial_denied;
+    /// The last spatial change Windows didn't make, until TakeSpatialRefusal hands it out
+    std::wstring refused_device;
+    std::wstring refusal;
+    /// When a dead interface last asked for a fresh read (0: never)
+    ULONGLONG reconnect_asked = 0;
+    /// A fresh read was asked for inside the gap and not yet made: Poll and Check ask again once
+    /// the gap is over, so a read that ran while the service was still down is tried again
+    bool reread_wanted = false;
+
+    std::map<std::wstring, DeviceLink> links;                   ///< by device id (active devices)
+    std::map<std::wstring, std::vector<SessionLink>> app_links; ///< by app key
+    std::map<std::wstring, std::wstring> program_names;         ///< by program path, while running
+
+    /// [flow][role]: the default device last seen, and the one that had the role before it
+    std::wstring current[2][2];
+    std::wstring previous[2][2];
+
+    Impl(HWND window, UINT message)
+    {
+        signal->window = window;
+        signal->message = message;
+    }
+
+    ~Impl()
+    {
+        // A late call from Windows finds no window and posts nothing
+        signal->window = nullptr;
+        Unwatch();
+        if (enumerator && device_watcher && device_watch_registered)
+            enumerator->UnregisterEndpointNotificationCallback(device_watcher.Get());
+        app_links.clear();
+        links.clear();
+        spatial_change.Reset();
+        spatial_operation.Reset();
+        spatial.Reset();
+        policy.Reset();
+        volume_watcher.Reset();
+        device_watcher.Reset();
+        enumerator.Reset();
+    }
+
+    bool Connect()
+    {
+        if (enumerator)
+            return true;
+        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                    Out(enumerator)))) {
+            enumerator.Reset();
+            return false;
+        }
+        device_watcher.Attach(new DeviceWatcher(signal));
+        device_watch_registered = SUCCEEDED(enumerator->RegisterEndpointNotificationCallback(device_watcher.Get()));
+        return true;
+    }
+
+    IPolicyConfig* Policy()
+    {
+        if (!policy_tried) {
+            policy_tried = true;
+            if (FAILED(CoCreateInstance(kPolicyConfigClient, nullptr, CLSCTX_ALL, kIPolicyConfig, Out(policy))))
+                policy.Reset();
+        }
+        return policy.Get();
+    }
+
+    ISpatialAudioDeviceConfigurationStatics* Spatial()
+    {
+        if (!spatial_tried) {
+            spatial_tried = true;
+            HString name(L"Windows.Media.Audio.SpatialAudioDeviceConfiguration");
+            if (!name.Get() ||
+                FAILED(Combase().factory(name.Get(), kISpatialAudioDeviceConfigurationStatics, Out(spatial))))
+                spatial.Reset();
+        }
+        return spatial.Get();
+    }
+
+    /**
+     * Passes `hr` through. When it says the interface is dead, asks Update to read everything
+     * again, which activates new ones: Windows doesn't always report a device change when its
+     * audio service restarts, and until then sliders and meters would do nothing.
+     */
+    HRESULT Note(HRESULT hr)
+    {
+        if (InterfaceLost(hr))
+            AskReread();
+        return hr;
+    }
+
+    /// Asks Update to read everything again, at most once per kReconnectGapMs. Inside the gap the
+    /// ask is kept (reread_wanted) for RetryReread, rather than dropped: the read it would follow
+    /// usually runs while the service is still starting, and finds it down again.
+    void AskReread()
+    {
+        reread_wanted = true;
+        RetryReread();
+    }
+
+    void RetryReread()
+    {
+        if (!reread_wanted)
+            return;
+        ULONGLONG now = GetTickCount64();
+        if (reconnect_asked == 0 || now - reconnect_asked >= kReconnectGapMs) {
+            reconnect_asked = now;
+            reread_wanted = false;
+            signal->Raise(kDevices);
+        }
+    }
+
+    // ---- Reading
+
+    void Refresh()
+    {
+        // This is the read asked for; a failure from here on asks again
+        reread_wanted = false;
+        Snapshot next;
+        std::map<std::wstring, DeviceLink> next_links;
+        if (!Connect() || !ReadDevices(Flow::Output, next.outputs, next_links)) {
+            Unwatch();
+            app_links.clear();
+            links.clear();
+            snapshot = Snapshot();
+            // The enumerator may be what died (its service restarted): the next Connect makes a
+            // new one, and with it a new watch for device changes
+            if (enumerator && device_watcher && device_watch_registered)
+                enumerator->UnregisterEndpointNotificationCallback(device_watcher.Get());
+            device_watch_registered = false;
+            device_watcher.Reset();
+            enumerator.Reset();
+            /* Tried again, the first listing too: it fails only while Windows' audio services are
+             * down or still starting (a PC without audio devices lists fine, empty). The gap
+             * between tries keeps this slow, and only Poll (a page on screen) and Check (the
+             * audio icon) try again, so nothing runs while audio isn't shown. */
+            AskReread();
+            return;
+        }
+        next.available = true;
+        ReadDevices(Flow::Input, next.inputs, next_links);
+        ReadDefaults(Flow::Output, next.outputs);
+        ReadDefaults(Flow::Input, next.inputs);
+        Sort(next.outputs);
+        Sort(next.inputs);
+        links = std::move(next_links);
+        snapshot = std::move(next);
+        Watch();
+        ReadApps();
+    }
+
+    /// Every device in one direction that is on, switched off or waiting for something in its
+    /// jack; false when Windows can't list them. A device that goes away while it is read is left
+    /// out.
+    bool ReadDevices(Flow flow, std::vector<Device>& list, std::map<std::wstring, DeviceLink>& next_links)
+    {
+        // Unplugged ones are listed too: enabling a jack with nothing in it leaves it unplugged,
+        // and it must stay on the page to be disabled again
+        ComPtr<IMMDeviceCollection> collection;
+        if (FAILED(enumerator->EnumAudioEndpoints(flow == Flow::Output ? eRender : eCapture,
+                                                  DEVICE_STATE_ACTIVE | DEVICE_STATE_DISABLED | DEVICE_STATE_UNPLUGGED,
+                                                  collection.ReleaseAndGetAddressOf())))
+            return false;
+        UINT count = 0;
+        if (FAILED(collection->GetCount(&count)))
+            return false;
+        for (UINT i = 0; i < count; ++i) {
+            ComPtr<IMMDevice> endpoint;
+            if (FAILED(collection->Item(i, endpoint.ReleaseAndGetAddressOf())) || !endpoint)
+                continue;
+            Device device;
+            device.flow = flow;
+            DeviceLink link;
+            if (ReadDevice(endpoint.Get(), device, link)) {
+                if (device.state == State::Active)
+                    next_links[device.id] = std::move(link);
+                list.push_back(std::move(device));
+            }
+        }
+        return true;
+    }
+
+    bool ReadDevice(IMMDevice* endpoint, Device& device, DeviceLink& link)
+    {
+        LPWSTR raw = nullptr;
+        if (FAILED(endpoint->GetId(&raw)) || !raw)
+            return false;
+        device.id = raw;
+        CoTaskMemFree(raw);
+        DWORD state = 0;
+        if (FAILED(endpoint->GetState(&state)))
+            return false;
+        if (state & DEVICE_STATE_ACTIVE)
+            device.state = State::Active;
+        else if (state & DEVICE_STATE_DISABLED)
+            device.state = State::Disabled;
+        else if (state & DEVICE_STATE_UNPLUGGED)
+            device.state = State::Unplugged;
+        else
+            return false;
+
+        ComPtr<IPropertyStore> props;
+        if (SUCCEEDED(endpoint->OpenPropertyStore(STGM_READ, props.ReleaseAndGetAddressOf())) && props) {
+            device.name = ReadString(props.Get(), kDeviceDesc);
+            device.adapter = ReadString(props.Get(), kInterfaceFriendlyName);
+            device.full_name = ReadString(props.Get(), kDeviceFriendlyName);
+            DWORD form_factor = 10;
+            if (ReadNumber(props.Get(), kFormFactor, form_factor))
+                device.kind = KindOf(form_factor);
+        }
+        if (device.full_name.empty())
+            device.full_name = device.adapter.empty() ? device.name : device.name + L" (" + device.adapter + L")";
+        if (device.name.empty())
+            device.name = device.full_name;
+
+        if (device.state == State::Active) {
+            link.device = endpoint;
+            if (props) {
+                std::wstring bus = ReadString(props.Get(), kDeviceEnumerator);
+                link.software = _wcsicmp(bus.c_str(), L"ROOT") == 0 || _wcsicmp(bus.c_str(), L"SWD") == 0;
+            }
+            // Through Note: while the audio service is down these fail and leave nothing to call,
+            // so nothing else would find out and ask for another read
+            Note(endpoint->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, Out(link.volume)));
+            Note(endpoint->Activate(kIMeterInformation, CLSCTX_ALL, nullptr, Out(link.meter)));
+            if (device.flow == Flow::Output)
+                Note(endpoint->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, Out(link.sessions)));
+            ReadVolume(link, device);
+            float peak = 0.f;
+            if (link.meter && SUCCEEDED(link.meter->GetPeakValue(&peak)))
+                device.peak = peak;
+        }
+        ReadEnhancements(device.id, device.has_enhancements, device.enhancements);
+        if (device.flow == Flow::Output && device.state == State::Active && props)
+            ReadSpatial(props.Get(), device);
+        return true;
+    }
+
+    bool ReadVolume(const DeviceLink& link, Device& device)
+    {
+        float level = 0.f;
+        BOOL mute = FALSE;
+        if (!link.volume || FAILED(Note(link.volume->GetMasterVolumeLevelScalar(&level))) ||
+            FAILED(Note(link.volume->GetMute(&mute))))
+            return false;
+        device.has_volume = true;
+        device.volume = Percent(level);
+        device.muted = mute != FALSE;
+        return true;
+    }
+
+    /// Enhancements live in the endpoint's effects store, which only IPolicyConfig reaches. A
+    /// device without any effect has nothing to switch, whatever the switch says.
+    bool ReadEnhancements(const std::wstring& id, bool& has, bool& on)
+    {
+        has = on = false;
+        IPolicyConfig* config = Policy();
+        if (!config)
+            return false;
+        bool any = false;
+        for (DWORD pid : kEffectPids) {
+            PropValue value;
+            if (SUCCEEDED(config->GetPropertyValue(id.c_str(), TRUE, PROPERTYKEY { kEffectKeys, pid }, &value.v)) &&
+                HasValue(value.v)) {
+                any = true;
+                break;
+            }
+        }
+        if (!any)
+            return false;
+        // Absent or 0: on (Windows 11's "Device Default Effects" deletes the value); else off
+        PropValue disable;
+        bool off = false;
+        if (SUCCEEDED(config->GetPropertyValue(id.c_str(), TRUE, kDisableSysFx, &disable.v)) &&
+            (disable.v.vt == VT_UI4 || disable.v.vt == VT_UINT || disable.v.vt == VT_I4 || disable.v.vt == VT_INT))
+            off = disable.v.ulVal != 0;
+        has = true;
+        on = !off;
+        return true;
+    }
+
+    /**
+     * The spatial formats to offer. Windows' own setting reads them from the endpoint's
+     * property store, which lists every format Windows knows of, installed or not, one blob each:
+     * the name (256 characters) at its start, a Store link (128 characters), the format's id,
+     * then a number that is 1 when the format can be used now (Windows Sonic always; Dolby and DTS
+     * once their apps are installed). On Windows 11 (build 26200) a blob is 834 bytes; a longer
+     * one (an 842-byte form has been reported) is taken to have a header before the name, so its
+     * fields are read that much further in.
+     */
+    /// Whether a format is offered for the device: not one Windows refused as only its own app's
+    /// to turn on (see spatial_denied), unless it is the one in use, which always shows
+    bool Offered(const std::wstring& device_id, const GUID& format, const GUID& in_use) const
+    {
+        return IsEqualGUID(format, in_use) || !spatial_denied.contains({ device_id, GuidString(format) });
+    }
+
+    void ReadSpatial(IPropertyStore* props, Device& device)
+    {
+        ISpatialAudioDeviceConfigurationStatics* statics = Spatial();
+        if (!statics)
+            return;
+        ComPtr<ISpatialAudioDeviceConfiguration> config;
+        HString path(InterfacePath(device.id));
+        if (!path.Get() || FAILED(statics->GetForDeviceId(path.Get(), config.ReleaseAndGetAddressOf())) || !config)
+            return;
+        boolean supported = 0;
+        if (FAILED(config->get_IsSpatialAudioSupported(&supported)) || !supported)
+            return;
+        HString in_use_text;
+        GUID in_use = kNoGuid;
+        if (SUCCEEDED(config->get_DefaultSpatialAudioFormat(in_use_text.Put())) &&
+            !ParseGuid(in_use_text.Str(), in_use))
+            in_use = kNoGuid; // empty: off
+
+        std::vector<SpatialOption> options { { L"", L"Off" } };
+        std::wstring in_use_name;
+        int misses = 0;
+        for (DWORD pid = 2; pid < 32 && misses < 3; ++pid) {
+            PropValue value;
+            if (FAILED(props->GetValue(PROPERTYKEY { kSpatialListKeys, pid }, &value.v)) || value.v.vt != VT_BLOB ||
+                value.v.blob.cbSize < 834 || !value.v.blob.pBlobData) {
+                ++misses;
+                continue;
+            }
+            misses = 0;
+            const BYTE* blob = value.v.blob.pBlobData + (value.v.blob.cbSize - 834);
+            GUID format;
+            DWORD usable = 0;
+            wchar_t name[257] = {};
+            std::memcpy(&format, blob + 768, sizeof(format));
+            std::memcpy(&usable, blob + 784, sizeof(usable));
+            std::memcpy(name, blob, 512);
+            std::wstring label = Trim(std::wstring(name, wcsnlen(name, 256)));
+            if (label.empty() && KnownSpatialName(format))
+                label = KnownSpatialName(format);
+            if (label.empty())
+                label = GuidString(format);
+            if (IsEqualGUID(format, in_use))
+                in_use_name = label;
+            if (usable == 1 && !IsEqualGUID(format, kNoGuid) && Offered(device.id, format, in_use))
+                options.push_back({ GuidString(format), label });
+        }
+        // Where that list can't be read (its layout is undocumented and may change), the formats
+        // Windows knows by name are asked about one by one
+        if (options.size() == 1)
+            for (const auto& known : kKnownSpatial) {
+                std::wstring id = GuidString(known.id);
+                HString format(id);
+                boolean can = 0;
+                if (Offered(device.id, known.id, in_use) && format.Get() &&
+                    SUCCEEDED(config->IsSpatialAudioFormatSupported(format.Get(), &can)) && can)
+                    options.push_back({ id, known.name });
+            }
+
+        int index = 0;
+        if (!IsEqualGUID(in_use, kNoGuid)) {
+            std::wstring id = GuidString(in_use);
+            auto found = std::find_if(options.begin(), options.end(),
+                                      [&](const SpatialOption& o) { return _wcsicmp(o.id.c_str(), id.c_str()) == 0; });
+            if (found == options.end()) {
+                // Set, though not listed as usable now (its app was removed since): offered so
+                // the setting in force shows
+                if (in_use_name.empty())
+                    in_use_name = KnownSpatialName(in_use) ? KnownSpatialName(in_use) : id;
+                options.push_back({ id, in_use_name });
+                found = options.end() - 1;
+            }
+            index = int(found - options.begin());
+        }
+        // Off alone is nothing to choose: the device is left without spatial sound options
+        if (options.size() < 2)
+            return;
+        device.spatial = index;
+        device.spatial_options = std::move(options);
+    }
+
+    std::wstring DefaultId(Flow flow, ERole role)
+    {
+        ComPtr<IMMDevice> endpoint;
+        if (FAILED(enumerator->GetDefaultAudioEndpoint(flow == Flow::Output ? eRender : eCapture, role,
+                                                       endpoint.ReleaseAndGetAddressOf())) ||
+            !endpoint)
+            return {};
+        LPWSTR raw = nullptr;
+        if (FAILED(endpoint->GetId(&raw)) || !raw)
+            return {};
+        std::wstring id = raw;
+        CoTaskMemFree(raw);
+        return id;
+    }
+
+    void ReadDefaults(Flow flow, std::vector<Device>& list)
+    {
+        int f = FlowIndex(flow);
+        const ERole roles[2] = { eConsole, eCommunications };
+        for (int r = 0; r < 2; ++r) {
+            std::wstring now = DefaultId(flow, roles[r]);
+            if (now.empty())
+                continue;
+            // A move from one device to another remembers the first, for UnsetDefault. With no
+            // default for a moment (its device was unplugged) the last one is kept.
+            if (!current[f][r].empty() && current[f][r] != now)
+                previous[f][r] = current[f][r];
+            current[f][r] = now;
+            // (Windows only makes an active device the default; the check keeps it that way here)
+            for (auto& device : list)
+                if (device.id == now && device.state == State::Active)
+                    (r == 0 ? device.default_audio : device.default_comms) = true;
+        }
+    }
+
+    /// Active, then unplugged, then disabled, each by name. A default moving doesn't reorder
+    /// them, so the row under the mouse stays the one that was clicked.
+    static void Sort(std::vector<Device>& list)
+    {
+        auto rank = [](const Device& d) {
+            switch (d.state) {
+            case State::Active: return 0;
+            case State::Unplugged: return 1;
+            case State::Disabled: return 2;
+            }
+            return 2;
+        };
+        std::sort(list.begin(), list.end(), [&](const Device& a, const Device& b) {
+            if (rank(a) != rank(b))
+                return rank(a) < rank(b);
+            if (int c = CompareNames(a.name, b.name))
+                return c < 0;
+            if (int c = CompareNames(a.full_name, b.full_name))
+                return c < 0;
+            return a.id < b.id;
+        });
+    }
+
+    std::wstring ProgramName(const std::wstring& path)
+    {
+        auto found = program_names.find(path);
+        if (found != program_names.end())
+            return found->second;
+        std::wstring name = FileDescription(path);
+        if (name.empty())
+            name = FileStem(path);
+        program_names[path] = name;
+        return name;
+    }
+
+    /// The apps with sessions on the active outputs, each process's sessions on a device as one
+    void ReadApps()
+    {
+        std::vector<App> apps;
+        std::map<std::wstring, std::vector<SessionLink>> next;
+        std::map<std::wstring, size_t> index;
+        for (const auto& device : snapshot.outputs) {
+            if (device.state != State::Active)
+                continue;
+            auto link = links.find(device.id);
+            if (link == links.end() || !link->second.sessions)
+                continue;
+            ComPtr<IAudioSessionEnumerator> sessions;
+            int count = 0;
+            if (FAILED(Note(link->second.sessions->GetSessionEnumerator(sessions.ReleaseAndGetAddressOf()))) ||
+                !sessions ||
+                FAILED(sessions->GetCount(&count)))
+                continue;
+            for (int i = 0; i < count; ++i) {
+                ComPtr<IAudioSessionControl> control;
+                ComPtr<IAudioSessionControl2> control2;
+                AudioSessionState state = AudioSessionStateExpired;
+                if (FAILED(sessions->GetSession(i, control.ReleaseAndGetAddressOf())) || !control ||
+                    FAILED(control.As(&control2)) || FAILED(control2->GetState(&state)) ||
+                    state == AudioSessionStateExpired)
+                    continue;
+                bool system = control2->IsSystemSoundsSession() == S_OK;
+                // Windows keeps a system sounds session on every output, but plays them only on
+                // the default one: the others would be rows that change nothing heard
+                if (system && !device.default_audio)
+                    continue;
+                DWORD pid = 0;
+                if (FAILED(control2->GetProcessId(&pid)))
+                    pid = 0;
+                std::wstring path;
+                if (!system && (pid == 0 || !ReadProcess(pid, path)))
+                    continue; // its program has quit; Windows drops the session in a while
+                std::wstring key = device.id + L"|" + (system ? std::wstring(L"system") : std::to_wstring(pid));
+
+                SessionLink session;
+                session.control = control2;
+                control2.As(&session.volume);
+                control2->QueryInterface(kIMeterInformation, Out(session.meter));
+
+                auto at = index.find(key);
+                if (at == index.end()) {
+                    App app;
+                    app.key = key;
+                    app.device_id = device.id;
+                    app.pid = system ? 0 : pid;
+                    app.system_sounds = system;
+                    if (!system)
+                        app.exe_path = path;
+                    float level = 1.f;
+                    BOOL mute = FALSE;
+                    if (session.volume && SUCCEEDED(session.volume->GetMasterVolume(&level)))
+                        app.volume = Percent(level);
+                    if (session.volume && SUCCEEDED(session.volume->GetMute(&mute)))
+                        app.muted = mute != FALSE;
+                    at = index.emplace(key, apps.size()).first;
+                    apps.push_back(std::move(app));
+                }
+                App& app = apps[at->second];
+                if (state == AudioSessionStateActive)
+                    app.playing = true;
+                float peak = 0.f;
+                if (session.meter && SUCCEEDED(session.meter->GetPeakValue(&peak)))
+                    app.peak = std::max(app.peak, peak);
+                if (app.name.empty() && !system)
+                    app.name = SessionName(control2.Get());
+                next[key].push_back(std::move(session));
+            }
+        }
+        for (auto& app : apps) {
+            if (app.system_sounds)
+                app.name = L"System sounds";
+            else if (app.name.empty() && !app.exe_path.empty())
+                app.name = ProgramName(app.exe_path);
+            if (app.name.empty())
+                app.name = L"Process " + std::to_wstring(app.pid);
+        }
+        // By name, not by what plays: an app that starts or stops doesn't move under the mouse
+        std::sort(apps.begin(), apps.end(), [](const App& a, const App& b) {
+            if (a.system_sounds != b.system_sounds)
+                return b.system_sounds;
+            if (int c = CompareNames(a.name, b.name))
+                return c < 0;
+            return a.key < b.key;
+        });
+        snapshot.apps = std::move(apps);
+        app_links = std::move(next);
+    }
+
+    /// Volume and mute of every active device again (Windows reported a change)
+    void ReadLevels()
+    {
+        for (auto* list : { &snapshot.outputs, &snapshot.inputs })
+            for (auto& device : *list) {
+                if (device.state != State::Active)
+                    continue;
+                auto link = links.find(device.id);
+                if (link != links.end())
+                    ReadVolume(link->second, device);
+            }
+    }
+
+    // ---- Watching the default devices' volume
+
+    void Unwatch()
+    {
+        for (auto& volume : watched) {
+            if (volume && volume_watcher)
+                volume->UnregisterControlChangeNotify(volume_watcher.Get());
+            volume.Reset();
+        }
+    }
+
+    /// The interfaces are new after every read, so the watch moves to them each time
+    void Watch()
+    {
+        Unwatch();
+        if (!volume_watcher)
+            volume_watcher.Attach(new VolumeWatcher(signal));
+        for (Flow flow : { Flow::Output, Flow::Input }) {
+            const Device* device = Default(flow, Role::Audio);
+            if (!device)
+                continue;
+            auto link = links.find(device->id);
+            if (link == links.end() || !link->second.volume)
+                continue;
+            if (SUCCEEDED(link->second.volume->RegisterControlChangeNotify(volume_watcher.Get())))
+                watched[FlowIndex(flow)] = link->second.volume;
+        }
+    }
+
+    /// Service::Check: one call on a kept interface, so that a dead one is found (through Note)
+    /// even while no page reads them
+    void Check()
+    {
+        RetryReread();
+        if (!snapshot.available)
+            return;
+        // A default output read while the service was down has no volume interface (or no watch
+        // on it), so no call below can find it dead: that counts as lost too
+        if (const Device* output = Default(Flow::Output, Role::Audio); output && output->state == State::Active) {
+            auto link = links.find(output->id);
+            if (link == links.end() || !link->second.volume || !watched[FlowIndex(Flow::Output)])
+                AskReread();
+        }
+        IAudioEndpointVolume* volume = watched[FlowIndex(Flow::Output)].Get();
+        if (!volume)
+            for (const auto& device : snapshot.outputs) {
+                auto link = links.find(device.id);
+                if (device.state == State::Active && link != links.end() && link->second.volume) {
+                    volume = link->second.volume.Get();
+                    break;
+                }
+            }
+        BOOL mute = FALSE;
+        if (volume)
+            Note(volume->GetMute(&mute));
+    }
+
+    // ---- Lookups
+
+    const Device* Default(Flow flow, Role role) const
+    {
+        for (const auto& device : flow == Flow::Output ? snapshot.outputs : snapshot.inputs)
+            if (role == Role::Audio ? device.default_audio : device.default_comms)
+                return &device;
+        return nullptr;
+    }
+
+    Device* Find(const std::wstring& id)
+    {
+        for (auto* list : { &snapshot.outputs, &snapshot.inputs })
+            for (auto& device : *list)
+                if (device.id == id)
+                    return &device;
+        return nullptr;
+    }
+
+    App* FindApp(const std::wstring& key)
+    {
+        for (auto& app : snapshot.apps)
+            if (app.key == key)
+                return &app;
+        return nullptr;
+    }
+
+    /// Where UnsetDefault sends the role (the rules are in Audio.hpp); nullptr when nowhere, or
+    /// when the device doesn't have the role
+    const Device* UnsetTarget(const std::wstring& id, Role role)
+    {
+        const Device* device = Find(id);
+        if (!device || !(role == Role::Audio ? device->default_audio : device->default_comms))
+            return nullptr;
+        Flow flow = device->flow;
+        auto usable = [&](const std::wstring& other) -> const Device* {
+            if (other.empty() || other == id)
+                return nullptr;
+            const Device* d = Find(other);
+            return d && d->flow == flow && d->state == State::Active ? d : nullptr;
+        };
+        const Device* other_default = Default(flow, role == Role::Audio ? Role::Communications : Role::Audio);
+        const std::wstring other_id = other_default ? other_default->id : std::wstring();
+        const std::wstring before = previous[FlowIndex(flow)][RoleIndex(role)];
+        const Device* found = role == Role::Communications ? usable(other_id) : usable(before);
+        if (!found)
+            found = role == Role::Communications ? usable(before) : usable(other_id);
+        if (found)
+            return found;
+        // The first other active device, real hardware before a driver without any (Steam's
+        // streaming devices, a virtual cable), which sound rarely means to go to
+        const Device* fallback = nullptr;
+        for (const auto& d : flow == Flow::Output ? snapshot.outputs : snapshot.inputs) {
+            if (!usable(d.id))
+                continue;
+            auto link = links.find(d.id);
+            if (link == links.end() || !link->second.software)
+                return &d;
+            if (!fallback)
+                fallback = &d;
+        }
+        return fallback;
+    }
+
+    // ---- Writing (each reads everything again after, so Get shows the outcome at once)
+
+    bool SetDefault(const std::wstring& id, Role role)
+    {
+        const Device* device = Find(id);
+        IPolicyConfig* config = Policy();
+        if (!device || device->state != State::Active || !config)
+            return false;
+        bool ok;
+        if (role == Role::Audio) {
+            bool console = SUCCEEDED(config->SetDefaultEndpoint(id.c_str(), eConsole));
+            bool multimedia = SUCCEEDED(config->SetDefaultEndpoint(id.c_str(), eMultimedia));
+            ok = console && multimedia;
+        } else {
+            ok = SUCCEEDED(config->SetDefaultEndpoint(id.c_str(), eCommunications));
+        }
+        Refresh();
+        return ok;
+    }
+
+    bool SetEnabled(const std::wstring& id, bool enabled)
+    {
+        const Device* device = Find(id);
+        IPolicyConfig* config = Policy();
+        if (!device || !config)
+            return false;
+        // An unplugged device is enabled (nothing is in its jack): it can be disabled
+        if ((device->state != State::Disabled) == enabled)
+            return true;
+        bool ok = SUCCEEDED(config->SetEndpointVisibility(id.c_str(), enabled ? TRUE : FALSE));
+        Refresh();
+        return ok;
+    }
+
+    bool SetEnhancements(const std::wstring& id, bool on)
+    {
+        const Device* device = Find(id);
+        IPolicyConfig* config = Policy();
+        if (!device || !device->has_enhancements || !config)
+            return false;
+        PropValue value;
+        value.v.vt = VT_UI4;
+        value.v.ulVal = on ? 0 : 1;
+        bool ok = SUCCEEDED(config->SetPropertyValue(id.c_str(), TRUE, kDisableSysFx, &value.v));
+        // A write can be accepted and still not take: what counts is what reads back
+        bool has = false, now = false;
+        ok = ok && ReadEnhancements(id, has, now) && now == on;
+        Refresh();
+        return ok;
+    }
+
+    bool SpatialPending() const
+    {
+        return spatial_change && GetTickCount64() - spatial_started < kSpatialTimeoutMs;
+    }
+
+    /// Ends the spatial change when Windows is done with it, or gives it up once it has taken too
+    /// long; true when one ended (what took is then read again). One Windows didn't make is kept
+    /// for TakeSpatialRefusal.
+    bool FinishSpatial()
+    {
+        if (!spatial_change)
+            return false;
+        INT32 status = 0;
+        bool done = FAILED(spatial_change->get_Status(&status)) || status != 0;
+        if (!done && SpatialPending())
+            return false;
+        // The operation completes even when Windows says no (the format's app isn't licensed,
+        // the device can't take it): that answer is in its result. Cancelled, failed or given up
+        // counts as refused.
+        INT32 result = 5;
+        if (status == 1) {
+            ComPtr<ISetDefaultSpatialAudioFormatResult> outcome;
+            if (!spatial_operation ||
+                FAILED(spatial_operation->GetResults(outcome.ReleaseAndGetAddressOf())) || !outcome ||
+                FAILED(outcome->get_Status(&result)))
+                result = 5;
+        }
+        if (!done)
+            spatial_change->Cancel();
+        if (result != 0) {
+            refused_device = spatial_device;
+            refusal = SpatialRefusal(result);
+            if (result == kSpatialAccessDenied && !spatial_format.empty())
+                spatial_denied.emplace(spatial_device, spatial_format);
+        }
+        spatial_change->Close();
+        spatial_change.Reset();
+        spatial_operation.Reset();
+        spatial_device.clear();
+        spatial_format.clear();
+        return true;
+    }
+
+    bool TakeSpatialRefusal(std::wstring& id, std::wstring& reason)
+    {
+        if (refusal.empty())
+            return false;
+        id = std::move(refused_device);
+        reason = std::move(refusal);
+        refused_device.clear();
+        refusal.clear();
+        return true;
+    }
+
+    bool SetSpatial(const std::wstring& id, int option)
+    {
+        // One that has only just ended isn't read back yet, so `option` was chosen from the
+        // setting before it: refused, and read back first
+        if (FinishSpatial()) {
+            signal->Raise(kDevices);
+            return false;
+        }
+        const Device* device = Find(id);
+        if (SpatialPending() || !device || option < 0 || option >= int(device->spatial_options.size()))
+            return false;
+        const std::wstring& chosen = device->spatial_options[size_t(option)].id;
+        HString format(chosen.empty() ? std::wstring(kSpatialOff) : chosen);
+        HString path(InterfacePath(id));
+        ISpatialAudioDeviceConfigurationStatics* statics = Spatial();
+        ComPtr<ISpatialAudioDeviceConfiguration> config;
+        ComPtr<ISetSpatialFormatOperation> operation;
+        ComPtr<IAsyncInfoAbi> info;
+        if (!statics || !format.Get() || !path.Get() ||
+            FAILED(statics->GetForDeviceId(path.Get(), config.ReleaseAndGetAddressOf())) || !config ||
+            FAILED(config->SetDefaultSpatialAudioFormatAsync(format.Get(), operation.ReleaseAndGetAddressOf())) ||
+            !operation || FAILED(operation->QueryInterface(kIAsyncInfo, Out(info))))
+            return false;
+        // Windows restarts the device's audio engine for the change, which takes a moment: the
+        // page isn't held up for it. Windows says when it is done; should that call not come,
+        // Update and Poll see the change end, or give it up after five seconds. Either way
+        // Update reads back what took.
+        ComPtr<SpatialDone> done;
+        done.Attach(new SpatialDone(signal));
+        operation->put_Completed(done.Get());
+        spatial_change = info;
+        spatial_operation = operation;
+        spatial_device = id;
+        spatial_format = chosen;
+        spatial_started = GetTickCount64();
+        // A refusal not yet shown is about an earlier try: this one replaces it
+        refused_device.clear();
+        refusal.clear();
+        return true;
+    }
+
+    // ---- Polling
+
+    /// Level, volume and mute of the active devices; true when any of them changed
+    bool PollDevices()
+    {
+        bool changed = false;
+        for (auto* list : { &snapshot.outputs, &snapshot.inputs })
+            for (auto& device : *list) {
+                if (device.state != State::Active)
+                    continue;
+                auto link = links.find(device.id);
+                if (link == links.end())
+                    continue;
+                float peak = 0.f;
+                if (link->second.meter && SUCCEEDED(Note(link->second.meter->GetPeakValue(&peak))) &&
+                    peak != device.peak) {
+                    device.peak = peak;
+                    changed = true;
+                }
+                bool had = device.has_volume;
+                int volume = device.volume;
+                bool muted = device.muted;
+                if (ReadVolume(link->second, device) && (!had || volume != device.volume || muted != device.muted))
+                    changed = true;
+            }
+        return changed;
+    }
+
+    /// Level, volume and mute of the apps already known, through their kept sessions
+    bool PollApps()
+    {
+        bool changed = false;
+        for (auto& app : snapshot.apps) {
+            auto link = app_links.find(app.key);
+            if (link == app_links.end() || link->second.empty())
+                continue;
+            float peak = 0.f;
+            for (const auto& session : link->second) {
+                float level = 0.f;
+                if (session.meter && SUCCEEDED(Note(session.meter->GetPeakValue(&level))))
+                    peak = std::max(peak, level);
+            }
+            if (peak != app.peak) {
+                app.peak = peak;
+                changed = true;
+            }
+            const auto& first = link->second.front();
+            float level = 0.f;
+            BOOL mute = FALSE;
+            if (first.volume && SUCCEEDED(Note(first.volume->GetMasterVolume(&level))) &&
+                Percent(level) != app.volume) {
+                app.volume = Percent(level);
+                changed = true;
+            }
+            if (first.volume && SUCCEEDED(Note(first.volume->GetMute(&mute))) && (mute != FALSE) != app.muted) {
+                app.muted = mute != FALSE;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    /// The apps read again from Windows' sessions. `relayout` when the list is no longer the
+    /// same apps in the same order (one came or went).
+    bool PollAppList(bool& relayout)
+    {
+        std::vector<App> before = std::move(snapshot.apps);
+        ReadApps();
+        const auto& after = snapshot.apps;
+        relayout = before.size() != after.size();
+        for (size_t i = 0; !relayout && i < after.size(); ++i)
+            relayout = before[i].key != after[i].key;
+        if (relayout)
+            return true;
+        for (size_t i = 0; i < after.size(); ++i) {
+            const App& a = before[i];
+            const App& b = after[i];
+            if (a.name != b.name || a.volume != b.volume || a.muted != b.muted || a.playing != b.playing ||
+                a.peak != b.peak)
+                return true;
+        }
+        return false;
+    }
+};
+
+// ---------------------------------------------------------------------------------------------
+
+Service::Service(HWND window, UINT message) : impl(std::make_unique<Impl>(window, message))
+{
+    impl->Refresh();
+}
+
+Service::~Service() = default;
+
+const Snapshot& Service::Get() const
+{
+    return impl->snapshot;
+}
+
+unsigned Service::Update()
+{
+    // Cleared first: a change reported from here on posts a new message
+    impl->signal->posted = false;
+    unsigned bits = impl->signal->flags.exchange(0);
+    if (impl->FinishSpatial())
+        bits |= kDevices;
+    if (bits & kDevices)
+        impl->Refresh();
+    else if (bits & kLevels)
+        impl->ReadLevels();
+    return bits;
+}
+
+void Service::Refresh()
+{
+    impl->Refresh();
+}
+
+void Service::Check()
+{
+    impl->Check();
+}
+
+bool Service::Poll(bool with_apps, bool& relayout)
+{
+    relayout = false;
+    // A read asked for inside the gap, now due (it runs on the next Update)
+    impl->RetryReread();
+    if (!impl->snapshot.available)
+        return false;
+    // A spatial change whose end Windows didn't report: Update reads back what took
+    if (impl->FinishSpatial())
+        impl->signal->Raise(kDevices);
+    bool changed = impl->PollDevices();
+    if (with_apps)
+        changed = impl->PollAppList(relayout) || changed;
+    else
+        changed = impl->PollApps() || changed;
+    return changed;
+}
+
+const Device* Service::Default(Flow flow, Role role) const
+{
+    return impl->Default(flow, role);
+}
+
+const Device* Service::Find(const std::wstring& id) const
+{
+    return impl->Find(id);
+}
+
+bool Service::SetDefault(const std::wstring& id, Role role)
+{
+    return impl->SetDefault(id, role);
+}
+
+bool Service::UnsetDefault(const std::wstring& id, Role role)
+{
+    const Device* target = impl->UnsetTarget(id, role);
+    if (!target)
+        return false;
+    // A copy: SetDefault reads everything again, which replaces the device it points at
+    std::wstring target_id = target->id;
+    return impl->SetDefault(target_id, role);
+}
+
+const Device* Service::UnsetTarget(const std::wstring& id, Role role) const
+{
+    return impl->UnsetTarget(id, role);
+}
+
+bool Service::CanUnset(const std::wstring& id, Role role) const
+{
+    return impl->UnsetTarget(id, role) != nullptr;
+}
+
+bool Service::SetEnabled(const std::wstring& id, bool enabled)
+{
+    return impl->SetEnabled(id, enabled);
+}
+
+bool Service::SetVolume(const std::wstring& id, int percent)
+{
+    percent = std::clamp(percent, 0, 100);
+    Device* device = impl->Find(id);
+    auto link = impl->links.find(id);
+    if (!device || link == impl->links.end())
+        return false;
+    // Read while the service was down: nothing to call, so ask for a read that finds a working one
+    if (!link->second.volume) {
+        impl->AskReread();
+        return false;
+    }
+    if (FAILED(impl->Note(link->second.volume->SetMasterVolumeLevelScalar(float(percent) / 100.f, &kOwnChange))))
+        return false;
+    device->has_volume = true;
+    device->volume = percent;
+    return true;
+}
+
+bool Service::SetMute(const std::wstring& id, bool mute)
+{
+    Device* device = impl->Find(id);
+    auto link = impl->links.find(id);
+    if (!device || link == impl->links.end())
+        return false;
+    // As in SetVolume
+    if (!link->second.volume) {
+        impl->AskReread();
+        return false;
+    }
+    if (FAILED(impl->Note(link->second.volume->SetMute(mute ? TRUE : FALSE, &kOwnChange))))
+        return false;
+    device->muted = mute;
+    return true;
+}
+
+bool Service::SetAppVolume(const std::wstring& key, int percent)
+{
+    percent = std::clamp(percent, 0, 100);
+    App* app = impl->FindApp(key);
+    auto link = impl->app_links.find(key);
+    if (!app || link == impl->app_links.end())
+        return false;
+    bool ok = false;
+    for (const auto& session : link->second)
+        if (session.volume &&
+            SUCCEEDED(impl->Note(session.volume->SetMasterVolume(float(percent) / 100.f, &kOwnChange))))
+            ok = true;
+    if (ok)
+        app->volume = percent;
+    return ok;
+}
+
+bool Service::SetAppMute(const std::wstring& key, bool mute)
+{
+    App* app = impl->FindApp(key);
+    auto link = impl->app_links.find(key);
+    if (!app || link == impl->app_links.end())
+        return false;
+    bool ok = false;
+    for (const auto& session : link->second)
+        if (session.volume && SUCCEEDED(impl->Note(session.volume->SetMute(mute ? TRUE : FALSE, &kOwnChange))))
+            ok = true;
+    if (ok)
+        app->muted = mute;
+    return ok;
+}
+
+bool Service::SetEnhancements(const std::wstring& id, bool on)
+{
+    return impl->SetEnhancements(id, on);
+}
+
+bool Service::SetSpatial(const std::wstring& id, int option)
+{
+    return impl->SetSpatial(id, option);
+}
+
+bool Service::SpatialPending() const
+{
+    return impl->SpatialPending();
+}
+
+std::wstring Service::SpatialPendingId() const
+{
+    return impl->SpatialPending() ? impl->spatial_device : std::wstring();
+}
+
+bool Service::TakeSpatialRefusal(std::wstring& id, std::wstring& reason)
+{
+    return impl->TakeSpatialRefusal(id, reason);
+}
+
+// ---------------------------------------------------------------------------------------------
+
+HICON AppIcon(const std::wstring& exe_path, int size)
+{
+    if (exe_path.empty() || size <= 0)
+        return nullptr;
+    // UI thread only, like the rest of this file. A path without an icon is remembered too, so
+    // it isn't searched again.
+    static std::map<std::wstring, HICON> icons;
+    std::wstring key = std::to_wstring(size) + L"|" + Lower(exe_path);
+    auto found = icons.find(key);
+    if (found != icons.end())
+        return found->second;
+    HICON icon = nullptr;
+    if (SHDefExtractIconW(exe_path.c_str(), 0, 0, &icon, nullptr, MAKELONG(size, 16)) != S_OK)
+        icon = nullptr;
+    if (!icon) {
+        UINT id = 0;
+        UINT count = PrivateExtractIconsW(exe_path.c_str(), 0, size, size, &icon, &id, 1, 0);
+        if (count == 0 || count == 0xFFFFFFFF)
+            icon = nullptr;
+    }
+    if (!icon) {
+        HICON large = nullptr, small = nullptr;
+        if (ExtractIconExW(exe_path.c_str(), 0, &large, &small, 1) > 0) {
+            icon = size > 16 && large ? large : small ? small : large;
+            if (large && large != icon)
+                DestroyIcon(large);
+            if (small && small != icon)
+                DestroyIcon(small);
+        }
+    }
+    icons[key] = icon;
+    return icon;
+}
+
+bool OpenProperties(const Device& device)
+{
+    if (device.id.empty())
+        return false;
+    if (winbuild::AtLeast(winbuild::Win11_21H2))
+        return shell_run::OpenAsUser(L"ms-settings:sound-properties?endpointId=" + EscapeForUri(device.id));
+    // Windows 10 has no page per device: the Sound control panel, on the tab for its direction
+    wchar_t system[MAX_PATH] = {};
+    UINT length = GetSystemDirectoryW(system, MAX_PATH);
+    if (!length || length >= MAX_PATH)
+        return false;
+    return shell_run::OpenAsUser(std::wstring(system) + L"\\control.exe",
+                                 device.flow == Flow::Output ? L"mmsys.cpl,,0" : L"mmsys.cpl,,1");
+}
+
+bool OpenSoundSettings()
+{
+    return shell_run::OpenAsUser(L"ms-settings:sound");
+}
+
+bool OpenVolumeMixer()
+{
+    return shell_run::OpenAsUser(L"ms-settings:apps-volume");
+}
+
+} // namespace audio

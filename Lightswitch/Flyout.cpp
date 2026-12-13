@@ -3,6 +3,7 @@
 
 #include "Flyout.hpp"
 
+#include "AudioPanel.hpp"
 #include "FlyoutUI.hpp"
 #include "LightingPanel.hpp"
 #include "LightingSetup.hpp"
@@ -18,6 +19,7 @@
 #include <chrono>
 #include <cmath>
 #include <cwchar>
+#include <vector>
 
 #include <d2d1.h>
 #include <dwmapi.h>
@@ -48,6 +50,9 @@ using steady_clock = std::chrono::steady_clock;
 static const wchar_t flyout_class_name[] = L"LightswitchFlyout";
 
 static constexpr UINT_PTR TIMER_ANIMATE = 1;
+/// The page on screen wants Tick about 30 times a second (the Audio page's level meters)
+static constexpr UINT_PTR TIMER_PAGE = 2;
+static constexpr UINT page_tick_ms = 33;
 /// The Night light state value changed (posted by nightlight::Watch while the flyout is open)
 static constexpr UINT WM_NIGHT_LIGHT_CHANGED = WM_APP + 41;
 
@@ -83,6 +88,7 @@ static constexpr auto user_change_grace = std::chrono::milliseconds(1500);
 static constexpr wchar_t glyph_brightness[] = L"";
 static constexpr wchar_t glyph_settings[] = L"";
 static constexpr wchar_t glyph_monitor[] = L"";
+static constexpr wchar_t glyph_popout[] = L"\uE8A7"; // OpenInNewWindow
 static constexpr wchar_t glyph_laptop[] = L"";
 static constexpr wchar_t glyph_all_displays[] = L"";
 static constexpr wchar_t glyph_display_settings[] = L""; // a monitor (TVMonitor)
@@ -136,8 +142,9 @@ enum class Target
     ScreenRotation,   // screen page: the rotation (index -1 / 1 = the arrows, 0 = its name)
     ScreenBacklight,  // screen page: the LCD's backlight slider
     ScreenReconnect,  // screen page: restart the screen's USB hub (a frozen or lost LCD)
-    Tab,              // the Display / Lighting / Screen tabs (index = tab)
-    Panel,            // a control on the Lighting page (index = its place in the page's focus order)
+    Tab,              // the Display / Lighting / Audio / Screen tabs (index = the tab's place on the bar)
+    PopOut,           // the pop-out button at the Lighting or Audio tab's right end (index = the tab's number): the page to its own notification icon
+    Panel,            // a control on the Lighting or Audio page (index = its place in the page's focus order)
     LightingSwitch,   // bottom bar: the lighting master switch (the same as the Lighting page's)
     DisplaySettings,  // bottom bar: Windows' display settings
     LinkDisplays,     // display page: the Link displays switch
@@ -221,18 +228,39 @@ struct Flyout::Impl
     IDWriteTextFormat* fmt_menu_icon = nullptr; ///< ... their ticks and submenu arrows
     IDWriteInlineObject* ellipsis = nullptr;
 
-    // Lighting page
+    /// Lightswitch's flyout, or the audio or lighting notification icon's (that page alone)
+    Kind kind = Kind::Main;
+
+    // The Lighting and Audio pages, each a FlyoutPage in the scrolling viewport
     lighting::Engine* lighting = nullptr;
     std::unique_ptr<LightingPanel> panel;
-    int tab = 0;                 // 0 = displays, 1 = lighting, 2 = Universal Screen
-    int tab_hover = -1;
-    D2D1_RECT_F tab_rects[3] {};
+    std::unique_ptr<AudioPanel> audio_panel;
+    /// Kind::Main: the Audio tab is there (not while audio has its own notification icon)
+    bool audio_tab_shown = true;
+    /// Kind::Main: the Lighting tab is there (not while lighting has its own notification icon)
+    bool lighting_tab_shown = true;
+    int tab = kDisplayTab;       // the tab's number (kDisplayTab...); its place on the bar is worked out
+    int tab_hover = -1;          // a place on the bar
+    D2D1_RECT_F tab_rects[4] {}; // by place on the bar
+    /// The pop-out buttons, by tab number (Lighting and Audio): inside the tab, at its right end;
+    /// empty where there is none
+    D2D1_RECT_F popout_rects[4] {};
+    float tab_gap = 4.f;         // between a tab's icon and its name
+    bool tab_icons_only = false; // the names don't fit: every tab shows its icon alone
     float viewport_top = 0.f;
     float viewport_height = 0.f;
     float panel_height = 0.f;
     float scroll = 0.f;
     float max_height = 2000.f;   // available height on the monitor, DIPs
+    /* The viewport's height kept while the page changed by itself (apps came or went on the Audio
+     * page): the flyout, anchored at the taskbar, would otherwise move every row under the mouse.
+     * -1: none; the page's own height counts again after a relayout the user caused (a fold) and
+     * when another page or none is shown. */
+    float held_viewport = -1.f;
     bool panel_capture = false;
+    /// The page told it is on screen (FlyoutPage::Shown), and whether its tick timer runs
+    FlyoutPage* shown_page = nullptr;
+    bool page_timer = false;
 
     // Appearance
     Colors colors;
@@ -275,13 +303,16 @@ struct Flyout::Impl
 
     // The Universal Screen's tab, and the lighting buttons of the bottom bar
     bool show_screen = false;
+    /// The flyout was on the Screen tab when the screen went: if it is back before the flyout
+    /// opens again, the flyout opens on it
+    bool screen_tab_lost = false;
     bool preview_screen = false; // sample state for the design preview
     int screen_mode = 0;
     int screen_rotation = 0;
     int screen_backlight = 0;
     std::wstring screen_status;
-    /// The screen's LCD is on USB. When not, the tab stays (the screen belongs to this PC), its
-    /// controls are stored for when it is back, and a note line under the header says so.
+    /// The screen's LCD is on USB. When its ring is and its LCD is not (the LCD dropped off), the
+    /// tab stays, its controls are stored for when the LCD is back, and a note line says so.
     bool screen_on_usb = true;
     bool openrgb_installed = false;
     bool openrgb_service = false;
@@ -324,6 +355,13 @@ struct Flyout::Impl
     HWND tip_window = nullptr; ///< the tooltip (one tool: the whole flyout)
     std::wstring tip_text;     ///< what it says for the place under the pointer
     int wheel_accum = 0;
+    /* The wheel scrolled the page a moment ago, the pointer where it is now: the wheel goes on
+     * scrolling rather than turning the slider that has come under the pointer */
+    steady_clock::time_point wheel_scrolled_at {};
+    /// Until then, left clicks are ignored (IgnoreClicksFor: the second click of a double-click on
+    /// the other flyout's move button would land on this one, just opened under the pointer)
+    steady_clock::time_point ignore_clicks_until {};
+    POINT wheel_scrolled_pt { LONG_MIN, LONG_MIN };
 
     // Animation
     float toggle_pos = 0.f;    // 0 = off, 1 = on
@@ -345,9 +383,13 @@ struct Flyout::Impl
     RECT anchor {};
     bool positioning = false;
 
-    Impl(Flyout& owner, brightness::Service& service, Callbacks callbacks)
-        : owner(owner), service(service), callbacks(std::move(callbacks))
+    Impl(Flyout& owner, brightness::Service& service, Callbacks callbacks, Kind kind)
+        : owner(owner), service(service), callbacks(std::move(callbacks)), kind(kind)
     {
+        if (kind == Kind::Audio)
+            tab = kAudioTab;
+        else if (kind == Kind::Lighting)
+            tab = kLightingTab;
         D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr,
                           reinterpret_cast<void**>(&d2d_factory));
         DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
@@ -564,8 +606,13 @@ struct Flyout::Impl
     {
         if (dragging >= 0 || backlight_drag || panel_capture)
             return {};
-        if (panel && tab == 1 && InViewport(y))
-            return panel->TipAt(x, PanelY(y));
+        if (FlyoutPage* page = CurrentPage(); page && InViewport(y))
+            return page->TipAt(x, PanelY(y));
+        if (int t = PopOutAt(x, y); t >= 0)
+            return t == kAudioTab ? L"Pop out: audio gets its own tray icon" : L"Pop out: lighting gets its own tray icon";
+        // Tabs that show their icons alone say their names here
+        if (int at = TabAt(x, y); at >= 0 && tab_icons_only)
+            return TabText(Tabs()[at]);
         switch (HitTest(x, y).target) {
         case Target::Settings:
             return L"Settings and help";
@@ -801,21 +848,35 @@ struct Flyout::Impl
         if (preview_screen)
             return changed; // (--render-flyout: the Screen tab is staged)
         auto scr = lighting->GetScreen();
-        /* The tab is there once this PC has a Universal Screen (on USB now, or seen or set up
-         * before), switched off or not, on USB or not: Off is a state on the tab, and settings
-         * made while it is away are kept for when it is back */
-        bool new_show = st.screen_known || st.screen_lcd || scr.mode != screen::Mode::Off;
-        // (while Reconnect restarts its hub the LCD is away on purpose: no note line for that)
+        /* The tab is there while a Universal Screen is on USB (its ring or its LCD), switched
+         * off or not: Off is a state on the tab. Unplugged or not found, the tab goes; it comes
+         * back when the screen does, with its settings as they were. While Lightswitch brings it
+         * back after a short drop (Reconnect restarting its hub, the sensor helper resetting its
+         * port) the screen is away for a moment only, and the tab stays. */
+        bool new_show = st.ScreenShown();
+        // (its ring there and its LCD not: the LCD dropped off, said on a note line under the header)
         bool on_usb = st.screen_lcd || st.screen_reconnecting;
         changed |= new_show != show_screen || on_usb != screen_on_usb;
-        show_screen = new_show;
         screen_on_usb = on_usb;
-        if (!show_screen && tab == 2) {
-            // The screen has gone: back to the displays
-            tab = 0;
-            focus = -1;
-            hover = {};
-            backlight_drag = false;
+        if (new_show != show_screen) {
+            // The tabs after it move along the bar: the keyboard stays on the control it was on
+            FocusMark was = MarkFocus();
+            show_screen = new_show;
+            if (!show_screen && tab == kScreenTab) {
+                // The screen has gone: back to the displays, and back to it if it is back by the
+                // next time the flyout opens
+                tab = kDisplayTab;
+                hover = {};
+                backlight_drag = false;
+                screen_tab_lost = true;
+            } else if (show_screen && screen_tab_lost) {
+                if (!owner.IsVisible() && tab == kDisplayTab) {
+                    tab = kScreenTab;
+                    hover = {};
+                }
+                screen_tab_lost = false;
+            }
+            Refocus(was);
         }
         screen_mode = int(scr.mode);
         screen_rotation = int(scr.rotation);
@@ -904,6 +965,20 @@ struct Flyout::Impl
 
     void UpdateItems()
     {
+        /* The audio and lighting icons' flyouts have no Display page: no displays to read, and
+         * no Screen tab or bottom bar */
+        if (kind != Kind::Main) {
+            ready = true;
+            items.clear();
+            display_count = 0;
+            dragging = -1;
+            int focus_count = FocusCount();
+            if (focus >= focus_count)
+                focus = focus_count - 1;
+            Layout();
+            Invalidate();
+            return;
+        }
         ready = preview_displays ? true : service.IsReady();
         auto state = preview_displays ? *preview_displays : service.GetState();
         auto now = steady_clock::now();
@@ -957,7 +1032,7 @@ struct Flyout::Impl
         /* With more displays than the screen has room for (docks, capture cards, virtual
          * displays), the page would push the HDR switch and the menu button off screen: then
          * the linked view is shown instead, one "All displays" slider per kind. */
-        float needed = pad_top + pad_bottom + (panel ? tab_bar_height : 0.f) + footer_height + item_gap + control_height;
+        float needed = pad_top + pad_bottom + (TabBarShown() ? tab_bar_height : 0.f) + footer_height + item_gap + control_height;
         for (size_t i = 0; i < new_items.size(); i++)
             needed += ItemHeight(new_items[i], i > 0);
         forced_linked = !linked && state.size() > 1 && needed > max_height;
@@ -1094,19 +1169,22 @@ struct Flyout::Impl
         ReadLightingSwitch();
         float right = flyout_width - pad_x;
         float y = pad_top;
-        float below = (panel ? tab_bar_height : 0.f) + footer_height; // under the content
+        bool tab_bar = TabBarShown();
+        float below = (tab_bar ? tab_bar_height : 0.f) + FooterHeight(); // under the content
         if (OpenRgbRowShown())
             below += openrgb_row_height;
         openrgb_rect = {};
         link_row = link_toggle_rect = redetect_rect = {};
         if (ScreenTabShown()) {
             LayoutScreenTab(y, right);
-        } else if (tab == 1 && panel) {
+        } else if (FlyoutPage* page = CurrentPage()) {
+            // The Lighting or Audio page, in a viewport that scrolls when the page is taller
             y = 0.f;
-            panel_height = panel->Layout(flyout_width);
+            LayoutPage(page);
             viewport_top = 0.f;
-            viewport_height = std::max(80.f, std::min(panel_height, max_height - below));
-            scroll = std::clamp(scroll, 0.f, std::max(0.f, panel_height - viewport_height));
+            viewport_height = std::max(80.f, std::min(held_viewport >= 0.f ? held_viewport : panel_height, max_height - below));
+            float max_scroll = std::max(0.f, panel_height - viewport_height);
+            scroll = std::clamp(scroll, 0.f, max_scroll);
             y += viewport_height;
             /* "Restart OpenRGB", while OpenRGB has stopped answering or restarts: a row of its
              * own at the foot of the Lighting page (the bottom bar has no room for it) */
@@ -1115,7 +1193,7 @@ struct Flyout::Impl
                 openrgb_rect = D2D1::RectF(pad_x, top, right, top + control_height);
                 y += openrgb_row_height;
             }
-        } else {
+        } else if (kind == Kind::Main) {
             if (items.empty()) {
                 message_rect = D2D1::RectF(pad_x, y, right, y + message_height);
                 y += message_height;
@@ -1161,18 +1239,42 @@ struct Flyout::Impl
             redetect_rect = D2D1::RectF(right - redetect_w, y, right, y + control_height);
             y += control_height;
         }
-        if (tab != 1 || !panel)
+        // (a page has its own room at its foot)
+        if (!CurrentPage())
             y += pad_bottom;
-        if (panel) {
-            int tabs = TabCount();
+        for (auto& r : tab_rects)
+            r = {};
+        for (auto& r : popout_rects)
+            r = {};
+        if (tab_bar) {
+            int tabs = int(Tabs().size());
             float tab_w = (flyout_width - 2 * pad_x) / tabs;
             float ty = y + (tab_bar_height - control_height) / 2;
-            for (int i = 0; i < 3; i++)
-                tab_rects[i] = i < tabs ? D2D1::RectF(pad_x + i * tab_w, ty, pad_x + (i + 1) * tab_w, ty + control_height) : D2D1_RECT_F {};
+            for (int i = 0; i < tabs && i < int(std::size(tab_rects)); i++)
+                tab_rects[i] = D2D1::RectF(pad_x + i * tab_w, ty, pad_x + (i + 1) * tab_w, ty + control_height);
+            // The Lighting and Audio tabs of the Lightswitch flyout have a pop-out button at their right end
+            for (int t : { kLightingTab, kAudioTab }) {
+                int place = TabPlace(t);
+                if (kind != Kind::Main || place < 0 || place >= int(std::size(tab_rects)))
+                    continue;
+                const auto& r = tab_rects[place];
+                // (the tab's right end, inside its 2 margin: a square a little wider than tall)
+                float w = control_height - 2.f;
+                popout_rects[t] = D2D1::RectF(r.right - 2.f - w, r.top + 2.f, r.right - 2.f, r.bottom - 2.f);
+            }
+            LayoutTabLabels(tab_w - 4.f);
             y += tab_bar_height;
         }
         footer_top = y;
-        height = footer_top + footer_height;
+        height = footer_top + FooterHeight();
+
+        // The audio icon's flyout has no bottom bar: nothing there to hit, draw or focus
+        if (!HasBottomBar()) {
+            settings_rect = display_settings_rect = {};
+            hdr_cell = night_cell = lighting_cell = {};
+            toggle_rect = night_toggle_rect = lighting_toggle_rect = {};
+            return;
+        }
 
         /* Bottom bar: the switches at the left, HDR, Night light (where Windows' state can be
          * read) and Lighting (where there is lighting), each a cell with its name above it,
@@ -1201,6 +1303,35 @@ struct Flyout::Impl
             float ty = cell_top + cell_caption_height + 4.f;
             *toggles[i] = D2D1::RectF(cx - toggle_width / 2, ty, cx + toggle_width / 2, ty + toggle_height);
         }
+    }
+
+    /* The page laid out again, and the keyboard kept on the control it was on: the page is told
+     * which that is first (the focus may have moved since it was last drawn), and says where
+     * the control has gone (a re-sorted or re-built page moves it). Gone, nothing has the focus,
+     * rather than the control that has come to its place or one past the page's end. */
+    void LayoutPage(FlyoutPage* page)
+    {
+        // Where the page's stops start in FocusOrder: after the tabs and their pop-out buttons
+        int start = 0;
+        if (TabBarShown()) {
+            for (int t : Tabs())
+                start += HasPopOut(t) ? 2 : 1;
+        }
+        int count = page->FocusCount();
+        bool in_page = focus >= start && focus < start + count;
+        page->SetFocus(in_page ? focus - start : -1, show_focus);
+        panel_height = page->Layout(flyout_width);
+        if (!in_page) {
+            // Past the page (the bottom bar): moved along by the stops the page gained or lost
+            if (focus >= start + count)
+                focus += page->FocusCount() - count;
+            return;
+        }
+        int after = page->FocusAfterLayout();
+        if (after == FlyoutPage::kFocusUntracked)
+            return; // (the place is kept; the callers clamp it)
+        focus = after >= 0 && after < page->FocusCount() ? start + after : -1;
+        page->SetFocus(focus >= 0 ? after : -1, show_focus);
     }
 
     /* The Screen tab: the header like a display's, Off / Picture / Stats, the three pickers in one
@@ -1243,8 +1374,23 @@ struct Flyout::Impl
         y += control_height;
     }
 
+    /// The page changed by itself (FlyoutPage callbacks' relayout_in_place): laid out again in a
+    /// viewport of the same height, so nothing on screen moves; what no longer fits scrolls
+    void RelayoutInPlace()
+    {
+        if (!owner.IsVisible() || !CurrentPage()) {
+            Relayout();
+            return;
+        }
+        if (held_viewport < 0.f)
+            held_viewport = viewport_height;
+        Reposition(false);
+        Invalidate();
+    }
+
     void Relayout()
     {
+        held_viewport = -1.f;
         if (owner.IsVisible())
             Reposition(false);
         else
@@ -1271,43 +1417,131 @@ struct Flyout::Impl
         return ui;
     }
 
-    void DrawTabs()
+    /// A tab's icon and its name, by the tab's number
+    static const wchar_t* TabIcon(int t)
     {
-        if (!panel)
-            return;
-        UiContext ui = MakeUiContext();
-        int tabs = TabCount();
-        auto track = D2D1::RectF(tab_rects[0].left, tab_rects[0].top, tab_rects[tabs - 1].right, tab_rects[tabs - 1].bottom);
-        ui.FillRound(track, 6.f, colors.control_fill);
-        static const wchar_t* labels[2] = { L"\uE706  Display", L"\uEA80  Lighting" };
-        static const wchar_t* icons[3] = { L"\uE706", L"\uEA80", glyph_monitor };
-        static const wchar_t* texts[3] = { L"Display", L"Lighting", L"Screen" };
-        (void)labels;
-        for (int i = 0; i < tabs; i++) {
-            auto r = D2D1::RectF(tab_rects[i].left + 2.f, tab_rects[i].top + 2.f, tab_rects[i].right - 2.f, tab_rects[i].bottom - 2.f);
-            if (tab == i)
-                ui.FillRound(r, 5.f, colors.card.a > 0.f ? colors.thumb : colors.background);
-            else if (tab_hover == i)
-                ui.FillRound(r, 5.f, colors.hover_fill);
-            float text_w = ui.Measure(texts[i], fmt_small) + 24.f;
-            float cx = (r.left + r.right) / 2;
-            auto icon_r = D2D1::RectF(cx - text_w / 2, r.top, cx - text_w / 2 + 18.f, r.bottom);
-            auto text_r = D2D1::RectF(icon_r.right + 4.f, r.top, cx + text_w / 2 + 2.f, r.bottom);
-            D2D1_COLOR_F col = tab == i ? colors.text : colors.text_secondary;
-            ui.Text(icons[i], fmt_icon_small, icon_r, tab == i ? colors.accent : col);
-            ui.Text(texts[i], fmt_small, text_r, col);
-            if (show_focus && FocusTarget() == HitResult { Target::Tab, i })
-                DrawFocusRect(r, 5.f);
+        switch (t) {
+        case kLightingTab: return L"\uEA80";
+        case kScreenTab: return glyph_monitor;
+        case kAudioTab: return L"\uE767";
+        default: return L"\uE706";
+        }
+    }
+    static const wchar_t* TabText(int t)
+    {
+        switch (t) {
+        case kLightingTab: return L"Lighting";
+        case kScreenTab: return L"Screen";
+        case kAudioTab: return L"Audio";
+        default: return L"Display";
         }
     }
 
-    /// The focused control on the Lighting page into view
+    /* Each tab has its icon and its name side by side, centred. With four tabs on the bar a tab
+     * is narrow: where the widest name would not fit, the gap between icon and name narrows, and
+     * failing that every tab shows its icon alone (its name is then in its tooltip), so that no
+     * tab looks different from the others. `inner_w`: a tab's width inside its margins. */
+    void LayoutTabLabels(float inner_w)
+    {
+        float widest = 0.f;
+        for (int t : Tabs())
+            widest = std::max(widest, MeasureText(TabText(t), fmt_small, 1000.f));
+        // The icon (18), the gap, the name and its 2 to spare, and 4 clear of each rounded end
+        // (a tab with a pop-out button has its name left of it)
+        float popout_w = 0.f;
+        for (int t : { kLightingTab, kAudioTab })
+            if (HasPopOut(t))
+                popout_w = std::max(popout_w, MeasureText(TabText(t), fmt_small, 1000.f) + PopOutRoom(t));
+        auto fits = [&](float gap) {
+            return 18.f + gap + std::max(widest, popout_w) + 2.f + 8.f <= inner_w;
+        };
+        tab_icons_only = false;
+        if (fits(4.f))
+            tab_gap = 4.f;
+        else if (fits(1.f))
+            tab_gap = 1.f;
+        else
+            tab_icons_only = true;
+    }
+
+    bool HasPopOut(int t) const
+    {
+        return t >= 0 && t < int(std::size(popout_rects)) && popout_rects[t].right > popout_rects[t].left;
+    }
+    /// The width the pop-out button takes from its tab's name
+    float PopOutRoom(int t) const { return HasPopOut(t) ? popout_rects[t].right - popout_rects[t].left + 4.f : 0.f; }
+    /// The tab whose pop-out button is at this point; -1: none
+    int PopOutAt(float x, float y) const
+    {
+        for (int t : { kLightingTab, kAudioTab })
+            if (HasPopOut(t) && Contains(popout_rects[t], x, y))
+                return t;
+        return -1;
+    }
+
+    void DrawTabs()
+    {
+        if (!TabBarShown())
+            return;
+        UiContext ui = MakeUiContext();
+        auto tabs = Tabs();
+        int count = std::min(int(tabs.size()), int(std::size(tab_rects)));
+        auto track = D2D1::RectF(tab_rects[0].left, tab_rects[0].top, tab_rects[count - 1].right, tab_rects[count - 1].bottom);
+        ui.FillRound(track, 6.f, colors.control_fill);
+        for (int i = 0; i < count; i++) {
+            int t = tabs[i];
+            auto r = D2D1::RectF(tab_rects[i].left + 2.f, tab_rects[i].top + 2.f, tab_rects[i].right - 2.f, tab_rects[i].bottom - 2.f);
+            if (tab == t)
+                ui.FillRound(r, 5.f, colors.card.a > 0.f ? colors.thumb : colors.background);
+            else if (tab_hover == i)
+                ui.FillRound(r, 5.f, colors.hover_fill);
+            D2D1_COLOR_F col = tab == t ? colors.text : colors.text_secondary;
+            // (a tab's icon and name are centred in what its pop-out button leaves)
+            float content_right = HasPopOut(t) ? popout_rects[t].left : r.right;
+            float cx = (r.left + content_right) / 2;
+            if (tab_icons_only) {
+                ui.Text(TabIcon(t), fmt_icon_small, D2D1::RectF(cx - 9.f, r.top, cx + 9.f, r.bottom), tab == t ? colors.accent : col);
+            } else {
+                float text_w = ui.Measure(TabText(t), fmt_small) + 20.f + tab_gap;
+                auto icon_r = D2D1::RectF(cx - text_w / 2, r.top, cx - text_w / 2 + 18.f, r.bottom);
+                auto text_r = D2D1::RectF(icon_r.right + tab_gap, r.top, cx + text_w / 2 + 2.f, r.bottom);
+                ui.Text(TabIcon(t), fmt_icon_small, icon_r, tab == t ? colors.accent : col);
+                ui.Text(TabText(t), fmt_small, text_r, col);
+            }
+            if (show_focus && FocusTarget() == HitResult { Target::Tab, i })
+                DrawFocusRect(r, 5.f);
+        }
+        for (int t : { kLightingTab, kAudioTab }) {
+            if (!HasPopOut(t))
+                continue;
+            HitResult self { Target::PopOut, t };
+            bool hot = hover == self, down = pressed == self;
+            const auto& a = popout_rects[t];
+            /* An area of its own at the tab's end: a little darker than the tab, its left edge
+             * square with a faint line, its right corners rounded as the tab's are (the tab's
+             * rounded shape, clipped to the area) */
+            auto tab_shape = D2D1::RectF(a.left - 40.f, a.top, a.right, a.bottom);
+            render_target->PushAxisAlignedClip(&a, D2D1_ANTIALIAS_MODE_ALIASED);
+            ui.FillRound(tab_shape, 5.f, D2D1::ColorF(0.f, 0.f, 0.f, 0.18f));
+            if (down || hot)
+                ui.FillRound(tab_shape, 5.f, down ? colors.pressed_fill : colors.hover_fill);
+            render_target->PopAxisAlignedClip();
+            SetColor(WithAlpha(colors.text_secondary, 0.3f));
+            render_target->DrawLine(D2D1::Point2F(a.left + 0.5f, a.top + 5.f), D2D1::Point2F(a.left + 0.5f, a.bottom - 5.f), brush, 1.f);
+            ui.Text(glyph_popout, fmt_icon_small, a, hot || down ? colors.text : colors.text_secondary);
+            if (show_focus && FocusTarget() == self)
+                DrawFocusRect(a, 4.f);
+        }
+    }
+
+    /// The focused control on the Lighting or Audio page into view
     void ScrollToFocus()
     {
         auto ft = FocusTarget();
-        if (ft.target != Target::Panel || !panel)
+        FlyoutPage* page = CurrentPage();
+        if (ft.target != Target::Panel || !page)
             return;
-        auto r = panel->FocusRect(ft.index);
+        auto r = page->FocusRect(ft.index);
         float max_scroll = std::max(0.f, panel_height - viewport_height);
         if (r.top - 8.f < scroll)
             scroll = std::max(0.f, r.top - 8.f);
@@ -1315,17 +1549,17 @@ struct Flyout::Impl
             scroll = std::min(max_scroll, r.bottom + 8.f - viewport_height);
     }
 
-    void DrawPanel()
+    void DrawPage(FlyoutPage* page)
     {
         UiContext ui = MakeUiContext();
         {
             auto ft = FocusTarget();
-            panel->SetFocus(ft.target == Target::Panel ? ft.index : -1, show_focus);
+            page->SetFocus(ft.target == Target::Panel ? ft.index : -1, show_focus);
         }
         auto clip = D2D1::RectF(0, viewport_top, flyout_width, viewport_top + viewport_height);
         render_target->PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
         render_target->SetTransform(D2D1::Matrix3x2F::Translation(0, viewport_top - scroll));
-        panel->Draw(ui);
+        page->Draw(ui);
         render_target->SetTransform(D2D1::Matrix3x2F::Identity());
         render_target->PopAxisAlignedClip();
         // Scroll indicator
@@ -1338,17 +1572,91 @@ struct Flyout::Impl
         }
     }
 
-    bool InViewport(float y) const { return tab == 1 && panel && y >= viewport_top && y < viewport_top + viewport_height; }
+    /// The page in the viewport: the Lighting page or the Audio page, on their tabs (none on the others)
+    FlyoutPage* CurrentPage() const
+    {
+        if (tab == kLightingTab && panel && (kind == Kind::Lighting || lighting_tab_shown))
+            return panel.get();
+        if (tab == kAudioTab && audio_panel && (kind == Kind::Audio || audio_tab_shown))
+            return audio_panel.get();
+        return nullptr;
+    }
+
+    bool InViewport(float y) const { return CurrentPage() && y >= viewport_top && y < viewport_top + viewport_height; }
     float PanelY(float y) const { return y - viewport_top + scroll; }
+
+    /// A press on the page in the viewport ends (the tab changes under it): it is let go off the page
+    void EndPageCapture()
+    {
+        if (!panel_capture)
+            return;
+        panel_capture = false;
+        if (FlyoutPage* page = CurrentPage())
+            page->LButtonUp(-1000.f, -1000.f);
+        if (GetCapture() == hwnd())
+            ReleaseCapture();
+    }
+
+    /* The page on screen is told so (FlyoutPage::Shown), and the one that went; `page` is
+     * nullptr when none is (the flyout hid, or a tab without a page) */
+    void ShowPage(FlyoutPage* page)
+    {
+        if (page == shown_page)
+            return;
+        FlyoutPage* gone = shown_page;
+        shown_page = page;
+        held_viewport = -1.f;
+        if (gone)
+            gone->Shown(false);
+        if (page)
+            page->Shown(true);
+    }
+
+    /// The page's tick timer runs while the flyout shows a page that wants it (the level meters)
+    void UpdatePageTimer()
+    {
+        bool want = hwnd() && owner.IsVisible() && shown_page && shown_page == CurrentPage() && shown_page->WantsTicks();
+        if (want == page_timer)
+            return;
+        page_timer = want;
+        if (want)
+            SetTimer(hwnd(), TIMER_PAGE, page_tick_ms, nullptr);
+        else if (hwnd())
+            KillTimer(hwnd(), TIMER_PAGE);
+    }
+
+    void OnPageTick()
+    {
+        FlyoutPage* page = CurrentPage();
+        if (!page || page != shown_page) {
+            UpdatePageTimer();
+            return;
+        }
+        if (page->Tick())
+            Invalidate();
+    }
+
+    /// The tab changed: the page that went and the one that came are told, and the timer follows
+    void OnPageChanged()
+    {
+        if (owner.IsVisible())
+            ShowPage(CurrentPage());
+        UpdatePageTimer();
+    }
 
     void SetTab(int new_tab)
     {
-        if (!panel || new_tab == tab || new_tab < 0 || new_tab >= TabCount())
+        if (new_tab == tab || TabPlace(new_tab) < 0)
             return;
+        screen_tab_lost = false; // (a tab chosen: the flyout no longer goes back to the Screen tab)
+        EndPageCapture();
+        if (FlyoutPage* page = CurrentPage())
+            page->MouseLeave();
         tab = new_tab;
         scroll = 0.f;
         hover = {};
         focus = -1;
+        OnPageChanged();
         Relayout();
     }
 
@@ -1363,10 +1671,52 @@ struct Flyout::Impl
         return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
     }
 
-    /// The Screen tab is there only while there is a screen (and so a lighting engine)
-    int TabCount() const { return !panel ? 0 : show_screen ? 3 : 2; }
-    bool ScreenTabShown() const { return tab == 2 && panel && show_screen; }
-    bool OpenRgbRowShown() const { return tab == 1 && panel && lighting && openrgb_restartable; }
+    /* The tabs there are, by number, in their order on the bar: Display; Lighting where there is
+     * lighting; Audio where there is audio and it hasn't its own notification icon; Screen while
+     * there is a screen (and so a lighting engine). The audio icon's flyout is its Audio page alone. */
+    std::vector<int> Tabs() const
+    {
+        if (kind == Kind::Audio)
+            return { kAudioTab };
+        if (kind == Kind::Lighting)
+            return { kLightingTab };
+        std::vector<int> tabs = { kDisplayTab };
+        if (panel && lighting_tab_shown)
+            tabs.push_back(kLightingTab);
+        if (audio_panel && audio_tab_shown)
+            tabs.push_back(kAudioTab);
+        if (show_screen && panel)
+            tabs.push_back(kScreenTab);
+        return tabs;
+    }
+    /// A tab's place on the bar; -1 when it isn't there
+    int TabPlace(int t) const
+    {
+        auto tabs = Tabs();
+        auto it = std::find(tabs.begin(), tabs.end(), t);
+        return it == tabs.end() ? -1 : int(it - tabs.begin());
+    }
+    /// The place on the bar of the tab under a point; -1: none
+    int TabAt(float x, float y) const
+    {
+        if (!TabBarShown())
+            return -1;
+        // (a tab's pop-out button is a control of its own)
+        if (PopOutAt(x, y) >= 0)
+            return -1;
+        int count = std::min(int(Tabs().size()), int(std::size(tab_rects)));
+        for (int i = 0; i < count; i++)
+            if (UiContains(tab_rects[i], x, y))
+                return i;
+        return -1;
+    }
+    /// The bar is there when there is more than one tab to choose from
+    bool TabBarShown() const { return Tabs().size() >= 2; }
+    /// The audio and lighting icons' flyouts have no bottom bar
+    bool HasBottomBar() const { return kind == Kind::Main; }
+    float FooterHeight() const { return HasBottomBar() ? footer_height : 0.f; }
+    bool ScreenTabShown() const { return tab == kScreenTab && panel && show_screen; }
+    bool OpenRgbRowShown() const { return tab == kLightingTab && panel && lighting && openrgb_restartable; }
 
     static D2D1_RECT_F ToggleHitRect(D2D1_RECT_F r)
     {
@@ -1379,7 +1729,9 @@ struct Flyout::Impl
 
     HitResult HitTest(float x, float y) const
     {
-        for (size_t i = 0; tab == 0 && i < items.size(); i++) {
+        if (int t = PopOutAt(x, y); t >= 0)
+            return { Target::PopOut, t };
+        for (size_t i = 0; tab == kDisplayTab && i < items.size(); i++) {
             if (Contains(SliderHitRect(items[i]), x, y))
                 return { Target::Slider, static_cast<int>(i) };
         }
@@ -1402,7 +1754,7 @@ struct Flyout::Impl
             if (Contains(screen_reconnect_rect, x, y))
                 return { Target::ScreenReconnect, -1 };
         }
-        if (tab == 0) {
+        if (tab == kDisplayTab) {
             // (the switch's name is part of it)
             auto link_hit = D2D1::RectF(link_row.left, link_toggle_rect.top, link_toggle_rect.right, link_toggle_rect.bottom);
             if (Contains(ToggleHitRect(link_hit), x, y))
@@ -1412,6 +1764,8 @@ struct Flyout::Impl
         }
         if (OpenRgbRowShown() && Contains(openrgb_rect, x, y))
             return { Target::OpenRGB, -1 };
+        if (!HasBottomBar())
+            return {};
         // The bottom bar: a switch's whole cell, its name too
         if (Contains(hdr_cell, x, y))
             return { Target::Toggle, -1 };
@@ -1430,21 +1784,27 @@ struct Flyout::Impl
     std::vector<HitResult> FocusOrder() const
     {
         std::vector<HitResult> order;
-        if (panel) {
-            for (int i = 0; i < TabCount(); i++)
+        if (TabBarShown()) {
+            auto tabs = Tabs();
+            for (int i = 0, n = int(tabs.size()); i < n; i++) {
                 order.push_back({ Target::Tab, i });
-            // The Lighting page's own controls, in the order they are on the page
-            for (int i = 0; tab == 1 && i < panel->FocusCount(); i++)
-                order.push_back({ Target::Panel, i });
-            if (OpenRgbRowShown() && Enabled({ Target::OpenRGB, -1 }))
-                order.push_back({ Target::OpenRGB, -1 });
+                if (HasPopOut(tabs[i]))
+                    order.push_back({ Target::PopOut, tabs[i] });
+            }
         }
+        // The Lighting or Audio page's own controls, in the order they are on the page
+        if (FlyoutPage* page = CurrentPage()) {
+            for (int i = 0, n = page->FocusCount(); i < n; i++)
+                order.push_back({ Target::Panel, i });
+        }
+        if (OpenRgbRowShown() && Enabled({ Target::OpenRGB, -1 }))
+            order.push_back({ Target::OpenRGB, -1 });
         // (a note has nothing to focus, and Link displays where it can't be changed is skipped)
-        for (size_t i = 0; tab == 0 && i < items.size(); i++) {
+        for (size_t i = 0; tab == kDisplayTab && i < items.size(); i++) {
             if (items[i].enabled)
                 order.push_back({ Target::Slider, static_cast<int>(i) });
         }
-        if (tab == 0) {
+        if (tab == kDisplayTab) {
             if (Enabled({ Target::LinkDisplays, -1 }))
                 order.push_back({ Target::LinkDisplays, -1 });
             order.push_back({ Target::Redetect, -1 });
@@ -1461,6 +1821,8 @@ struct Flyout::Impl
             if (Enabled({ Target::ScreenReconnect, -1 }))
                 order.push_back({ Target::ScreenReconnect, -1 });
         }
+        if (!HasBottomBar())
+            return order;
         if (hdr_state != hdrctl::State::Unavailable)
             order.push_back({ Target::Toggle, -1 });
         if (night_supported)
@@ -1570,6 +1932,12 @@ struct Flyout::Impl
             if (callbacks.open_display_settings)
                 callbacks.open_display_settings();
             break;
+        case Target::PopOut:
+            if (hit.index == kAudioTab && callbacks.audio_to_tray)
+                callbacks.audio_to_tray();
+            else if (hit.index == kLightingTab && callbacks.lighting_to_tray)
+                callbacks.lighting_to_tray();
+            break;
         case Target::Settings:
             ShowMenu();
             break;
@@ -1600,16 +1968,23 @@ struct Flyout::Impl
             StepScreenRotation(hit.index < 0 ? -1 : 1);
             break;
         case Target::Panel:
-            if (panel)
-                panel->KeyActivate(hit.index);
+            if (FlyoutPage* page = CurrentPage()) {
+                page->KeyActivate(hit.index);
+            }
             break;
         case Target::Tab:
             {
+                auto tabs = Tabs();
+                if (hit.index < 0 || hit.index >= int(tabs.size()))
+                    break;
                 bool had_focus = show_focus;
-                SetTab(hit.index);
-                // Keep the keyboard on the tab just chosen
+                SetTab(tabs[hit.index]);
+                // Keep the keyboard on the tab just chosen (the tabs stay where they are)
                 show_focus = had_focus;
-                focus = hit.index;
+                auto order = FocusOrder();
+                for (size_t i = 0; i < order.size(); i++)
+                    if (order[i] == hit)
+                        focus = static_cast<int>(i);
                 Invalidate();
             }
             break;
@@ -1624,6 +1999,39 @@ struct Flyout::Impl
         if (focus < 0 || focus >= static_cast<int>(order.size()))
             return {};
         return order[focus];
+    }
+
+    /* The focus is a place in the focus order, which starts with the tabs: when a tab comes or
+     * goes, every later place moves. What has the focus is noted first and found again after
+     * (a tab by its number, as its place on the bar may change); gone, nothing has the focus. */
+    struct FocusMark
+    {
+        HitResult hit;
+        int tab = -1;
+    };
+    FocusMark MarkFocus() const
+    {
+        FocusMark mark { FocusTarget() };
+        if (mark.hit.target == Target::Tab) {
+            auto tabs = Tabs();
+            if (mark.hit.index >= 0 && mark.hit.index < int(tabs.size()))
+                mark.tab = tabs[mark.hit.index];
+        }
+        return mark;
+    }
+    void Refocus(const FocusMark& mark)
+    {
+        HitResult want = mark.hit;
+        if (want.target == Target::Tab)
+            want.index = TabPlace(mark.tab);
+        focus = -1;
+        tab_hover = -1; // (a place on the bar: the pointer finds it again when it moves)
+        if (want.target == Target::None)
+            return;
+        auto order = FocusOrder();
+        for (size_t i = 0; i < order.size(); i++)
+            if (order[i] == want)
+                focus = static_cast<int>(i);
     }
 
     //-----------------------------------------------------------------------
@@ -2086,7 +2494,9 @@ struct Flyout::Impl
             HitResult self { Target::DisplaySettings, -1 };
             UiContext ui = MakeUiContext();
             ui.ButtonBack(display_settings_rect, hover == self, pressed == self);
-            DrawTextIn(glyph_display_settings, fmt_icon, display_settings_rect, pressed == self ? c.text_secondary : c.text);
+            D2D1_COLOR_F ink = pressed == self ? c.text_secondary : c.text;
+            DrawTextIn(glyph_display_settings, fmt_icon, display_settings_rect, ink);
+            DrawWindowsLogo(display_settings_rect, ink);
         }
 
         // Settings button
@@ -2111,6 +2521,28 @@ struct Flyout::Impl
             else if (ft.target == Target::Settings)
                 DrawFocusRect(settings_rect, 4.f);
         }
+    }
+
+    /* A small Windows logo, four panes, in the screen of the monitor glyph of a button centred in
+     * `r` (fmt_icon's 16 px TVMonitor): the button opens Windows' own settings. The glyph's
+     * screen sits a little above its centre; the logo is snapped to whole pixels so its gaps stay
+     * sharp at every scale. */
+    void DrawWindowsLogo(const D2D1_RECT_F& r, const D2D1_COLOR_F& ink)
+    {
+        float s = Scale();
+        auto snap = [s](float v) { return std::round(v * s) / s; };
+        float pane = std::max(2.f, std::round(2.5f * s)) / s;  // each of the four squares
+        float gap = std::max(1.f, std::round(0.75f * s)) / s;
+        float size = 2 * pane + gap;
+        float cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2 - 1.5f;
+        float x0 = snap(cx - size / 2), y0 = snap(cy - size / 2);
+        SetColor(ink);
+        for (int row = 0; row < 2; row++)
+            for (int col = 0; col < 2; col++) {
+                float x = x0 + col * (pane + gap), y = y0 + row * (pane + gap);
+                auto sq = D2D1::RectF(x, y, x + pane, y + pane);
+                render_target->FillRectangle(&sq, brush);
+            }
     }
 
     /// A Windows 11 style toggle switch; pos animates 0 (off) to 1 (on), knob is its diameter
@@ -2285,18 +2717,19 @@ struct Flyout::Impl
         DrawTabs();
         if (ScreenTabShown()) {
             DrawScreenTab();
-        } else if (tab == 1 && panel) {
-            DrawPanel();
+        } else if (FlyoutPage* page = CurrentPage()) {
+            DrawPage(page);
             if (OpenRgbRowShown())
                 DrawButton(openrgb_rect, OpenRgbButtonText(), { Target::OpenRGB, -1 });
-        } else {
+        } else if (kind == Kind::Main) {
             if (items.empty())
                 DrawTextIn(ui_text::Get(ready ? TXT_NO_DISPLAYS : TXT_DETECTING), fmt_message, message_rect, colors.text_secondary);
             for (size_t i = 0; i < items.size(); i++)
                 DrawItem(i);
             DrawLinkRow();
         }
-        DrawFooter();
+        if (HasBottomBar())
+            DrawFooter();
 
         if (!is_win11 && colors.fill_background) {
             // Windows 10: no DWM border on popups, draw one
@@ -2666,20 +3099,17 @@ struct Flyout::Impl
             return;
         }
         // Tabs
-        int new_tab_hover = -1;
-        for (int i = 0; i < TabCount(); i++)
-            if (UiContains(tab_rects[i], pt.x, pt.y))
-                new_tab_hover = i;
+        int new_tab_hover = TabAt(pt.x, pt.y);
         if (new_tab_hover != tab_hover) {
             tab_hover = new_tab_hover;
             Invalidate();
         }
-        // Lighting page
-        if (panel && tab == 1) {
+        // The Lighting or Audio page
+        if (FlyoutPage* page = CurrentPage()) {
             if (panel_capture || InViewport(pt.y))
-                panel->MouseMove(pt.x, PanelY(pt.y));
+                page->MouseMove(pt.x, PanelY(pt.y));
             else
-                panel->MouseLeave();
+                page->MouseLeave();
             if (panel_capture)
                 return;
         }
@@ -2696,8 +3126,8 @@ struct Flyout::Impl
             tab_hover = -1;
             Invalidate();
         }
-        if (panel && !panel_capture)
-            panel->MouseLeave();
+        if (FlyoutPage* page = CurrentPage(); page && !panel_capture)
+            page->MouseLeave();
         if (dragging < 0 && !backlight_drag)
             SetHover({});
     }
@@ -2705,14 +3135,12 @@ struct Flyout::Impl
     void OnLButtonDown(LPARAM lParam)
     {
         auto pt = ToDips(lParam);
-        for (int i = 0; i < TabCount(); i++) {
-            if (UiContains(tab_rects[i], pt.x, pt.y)) {
-                SetTab(i);
-                return;
-            }
+        if (int at = TabAt(pt.x, pt.y); at >= 0) {
+            SetTab(Tabs()[at]);
+            return;
         }
         if (InViewport(pt.y)) {
-            if (panel->LButtonDown(pt.x, PanelY(pt.y))) {
+            if (CurrentPage()->LButtonDown(pt.x, PanelY(pt.y))) {
                 panel_capture = true;
                 SetCapture(hwnd());
             }
@@ -2751,19 +3179,19 @@ struct Flyout::Impl
         Invalidate();
     }
 
-    /// The Lighting page's saved-colour slots have a menu
+    /// The Lighting page's saved-colour slots have a menu, and the Audio page's devices
     void OnRButtonUp(LPARAM lParam)
     {
         auto pt = ToDips(lParam);
-        if (panel && tab == 1 && !panel_capture && InViewport(pt.y))
-            panel->RButtonUp(pt.x, PanelY(pt.y));
+        if (FlyoutPage* page = CurrentPage(); page && !panel_capture && InViewport(pt.y))
+            page->RButtonUp(pt.x, PanelY(pt.y));
     }
 
-    /// ...and take the current colour, or let go of it, on a middle click
+    /// ...and take the current colour, or let go of it, on a middle click (the Audio page: mute)
     void OnMButtonUp(LPARAM lParam)
     {
         auto pt = ToDips(lParam);
-        if (panel && tab == 1 && !panel_capture && InViewport(pt.y) && panel->MButtonUp(pt.x, PanelY(pt.y)))
+        if (FlyoutPage* page = CurrentPage(); page && !panel_capture && InViewport(pt.y) && page->MButtonUp(pt.x, PanelY(pt.y)))
             Invalidate();
     }
 
@@ -2774,7 +3202,9 @@ struct Flyout::Impl
             panel_capture = false;
             if (GetCapture() == hwnd())
                 ReleaseCapture();
-            panel->LButtonUp(pt.x, PanelY(pt.y));
+            if (FlyoutPage* page = CurrentPage()) {
+                page->LButtonUp(pt.x, PanelY(pt.y));
+            }
             return;
         }
         auto released = pressed;
@@ -2816,17 +3246,28 @@ struct Flyout::Impl
     void OnMouseWheel(WPARAM wParam, LPARAM lParam)
     {
         POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+        const POINT screen_pt = pt;
         ScreenToClient(hwnd(), &pt);
         float scale = Scale();
-        if (tab == 1 && panel) {
+        if (FlyoutPage* page = CurrentPage()) {
             float px = pt.x / scale, py = pt.y / scale;
-            if (InViewport(py) && panel->Wheel(px, PanelY(py), GET_WHEEL_DELTA_WPARAM(wParam)))
+            /* A scroll under way goes on: the page moves under a pointer that stays put, and a
+             * slider coming under it would otherwise take the next notches (the volume) */
+            auto now = steady_clock::now();
+            bool scrolling = screen_pt.x == wheel_scrolled_pt.x && screen_pt.y == wheel_scrolled_pt.y
+                && now - wheel_scrolled_at < std::chrono::milliseconds(400);
+            if (!scrolling && InViewport(py) && page->Wheel(px, PanelY(py), GET_WHEEL_DELTA_WPARAM(wParam)))
                 return;
             float max_scroll = std::max(0.f, panel_height - viewport_height);
             float new_scroll = std::clamp(scroll - GET_WHEEL_DELTA_WPARAM(wParam) / float(WHEEL_DELTA) * 56.f, 0.f, max_scroll);
+            // (at the end of the page it still counts as scrolling: the notches past it move nothing)
+            if (scrolling || new_scroll != scroll) {
+                wheel_scrolled_at = now;
+                wheel_scrolled_pt = screen_pt;
+            }
             if (new_scroll != scroll) {
                 scroll = new_scroll;
-                panel->MouseMove(px, PanelY(py));
+                page->MouseMove(px, PanelY(py));
                 Invalidate();
             }
             return;
@@ -2920,11 +3361,11 @@ struct Flyout::Impl
         case VK_HOME:
         case VK_END:
             show_focus = true;
-            if (ft.target == Target::Panel && panel && key != VK_UP && key != VK_DOWN) {
+            if (FlyoutPage* page = CurrentPage(); ft.target == Target::Panel && page && key != VK_UP && key != VK_DOWN) {
                 // Sliders, the effect choice and built-in modes step; other controls ignore it
                 int delta = key == VK_LEFT ? -1 : key == VK_RIGHT ? 1 : key == VK_PRIOR ? 10 : key == VK_NEXT ? -10
                     : key == VK_HOME ? -1000 : 1000;
-                panel->KeyStep(ft.index, delta);
+                page->KeyStep(ft.index, delta);
                 Invalidate();
                 return true;
             }
@@ -2977,8 +3418,9 @@ struct Flyout::Impl
             return true;
         case VK_APPS:
         case VK_DELETE:
-            // A saved-colour slot: its menu, or empty it
-            if (ft.target == Target::Panel && panel && (key == VK_APPS ? panel->KeyMenu(ft.index) : panel->KeyDelete(ft.index))) {
+            // A saved-colour slot: its menu, or empty it (an audio device: its menu)
+            if (FlyoutPage* page = CurrentPage();
+                ft.target == Target::Panel && page && (key == VK_APPS ? page->KeyMenu(ft.index) : page->KeyDelete(ft.index))) {
                 show_focus = true;
                 return true;
             }
@@ -2996,14 +3438,19 @@ struct Flyout::Impl
 
 //---------------------------------------------------------------------------
 
-Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, Callbacks callbacks)
+Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::Service* audio, Callbacks callbacks,
+               Kind kind)
 {
-    impl = std::make_unique<Impl>(*this, service, std::move(callbacks));
+    impl = std::make_unique<Impl>(*this, service, std::move(callbacks), kind);
     impl->lighting = lighting;
     if (lighting) {
         LightingPanel::Callbacks panel_callbacks;
         panel_callbacks.relayout = [this]() { impl->Relayout(); };
-        panel_callbacks.invalidate = [this]() { impl->Invalidate(); };
+        panel_callbacks.invalidate = [this]() {
+            impl->Invalidate();
+            if (impl->callbacks.lighting_redrawn)
+                impl->callbacks.lighting_redrawn();
+        };
         panel_callbacks.open_setup = [this]() {
             if (impl->callbacks.open_lighting_setup)
                 impl->callbacks.open_lighting_setup();
@@ -3081,7 +3528,34 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, Callbac
             if (impl->lighting)
                 lighting_setup::AskClosePrograms(nullptr, *impl->lighting, program);
         };
+        // The lighting icon's flyout: "Back into Lightswitch" at the page's foot
+        if (kind == Kind::Lighting)
+            panel_callbacks.move_back = [this]() {
+                if (impl->callbacks.lighting_to_flyout)
+                    impl->callbacks.lighting_to_flyout();
+            };
         impl->panel = std::make_unique<LightingPanel>(*lighting, std::move(panel_callbacks));
+    }
+    if (audio) {
+        AudioPanel::Callbacks audio_callbacks;
+        audio_callbacks.relayout = [this]() { impl->Relayout(); };
+        audio_callbacks.relayout_in_place = [this]() { impl->RelayoutInPlace(); };
+        audio_callbacks.invalidate = [this]() { impl->Invalidate(); };
+        audio_callbacks.to_screen = [this](float page_x, float page_y) {
+            // Page coordinates to the screen: the page scrolls inside its viewport
+            float scale = impl->Scale();
+            POINT pt = { LONG(std::lround(page_x * scale)), LONG(std::lround((page_y - impl->scroll + impl->viewport_top) * scale)) };
+            ClientToScreen(impl->hwnd(), &pt);
+            return pt;
+        };
+        audio_callbacks.owner = [this]() { return impl->hwnd(); };
+        audio_callbacks.hide = [this]() { Hide(); };
+        audio_callbacks.move_back = [this]() {
+            if (impl->callbacks.audio_to_flyout)
+                impl->callbacks.audio_to_flyout();
+        };
+        auto host = kind == Kind::Audio ? AudioPanel::Host::Tray : AudioPanel::Host::Tab;
+        impl->audio_panel = std::make_unique<AudioPanel>(*audio, host, std::move(audio_callbacks));
     }
 
     static bool class_registered = false;
@@ -3097,7 +3571,9 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, Callbac
         class_registered = true;
     }
 
-    auto title = std::wstring(ui_text::View(TXT_BRIGHTNESS));
+    auto title = kind == Kind::Audio      ? std::wstring(L"Audio")
+                 : kind == Kind::Lighting ? std::wstring(L"Lighting")
+                                          : std::wstring(ui_text::View(TXT_BRIGHTNESS));
     CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, flyout_class_name, title.c_str(), WS_POPUP, 0, 0, 360, 200,
                     nullptr, nullptr, g_module, this);
     if (hwnd) {
@@ -3118,12 +3594,25 @@ void Flyout::Show(const RECT& anchor)
     if (!hwnd)
         return;
     impl->anchor = anchor;
-    // Night light may have changed while the flyout was closed; watch it while it is open
-    impl->ReadNightLight();
-    impl->night_pos = impl->night_on ? 1.f : 0.f;
-    impl->night_watch = std::make_unique<nightlight::Watch>(hwnd, WM_NIGHT_LIGHT_CHANGED);
+    // (opened, or opened again: sized to its page, not to a height kept while it was open)
+    impl->held_viewport = -1.f;
+    // The Audio page opens at its top, where the volumes are
+    if (impl->CurrentPage() && impl->CurrentPage() == impl->audio_panel.get())
+        impl->scroll = 0.f;
+    // Night light may have changed while the flyout was closed; watch it while it is open (its
+    // switch is on the bottom bar, which the audio icon's flyout hasn't)
+    if (impl->HasBottomBar()) {
+        impl->ReadNightLight();
+        impl->night_pos = impl->night_on ? 1.f : 0.f;
+        impl->night_watch = std::make_unique<nightlight::Watch>(hwnd, WM_NIGHT_LIGHT_CHANGED);
+    }
+    // A page on screen reads its state now, so the first frame and the layout have it
+    impl->ShowPage(impl->CurrentPage());
     impl->Reposition(false); // the monitor's height first: it decides whether the displays fit
     impl->UpdateItems();
+    // Opened without the Screen tab: it isn't gone back to when the screen returns later
+    if (!impl->show_screen)
+        impl->screen_tab_lost = false;
     // The switches show their state at once, without sliding there
     impl->ReadLightingSwitch();
     impl->lighting_pos = impl->lighting_on ? 1.f : 0.f;
@@ -3149,6 +3638,7 @@ void Flyout::Show(const RECT& anchor)
     DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &cloak, sizeof(cloak));
     SetForegroundWindow(hwnd);
     SetFocus(hwnd);
+    impl->UpdatePageTimer();
     last_show_time = GetTickCount64();
 }
 
@@ -3169,6 +3659,9 @@ void Flyout::Hide()
     KillTimer(hwnd, TIMER_ANIMATE);
     impl->timer_running = false;
     impl->night_watch.reset();
+    // The page is off screen: its ticks stop, and it is told
+    impl->ShowPage(nullptr);
+    impl->UpdatePageTimer();
     last_hide_time = GetTickCount64();
 }
 
@@ -3219,7 +3712,13 @@ bool Flyout::RenderPreview(const wchar_t* path, UINT dpi, bool dark, HMENU menu)
     impl->ReadLightingSwitch();
     impl->lighting_pos = impl->lighting_on ? 1.f : 0.f;
     impl->link_pos = impl->LinkShownOn() ? 1.f : 0.f;
+    // A page drawn while the flyout is hidden is told it is on screen for the picture, so it has data
+    bool told = !IsVisible() && impl->CurrentPage() && impl->shown_page != impl->CurrentPage();
+    if (told)
+        impl->ShowPage(impl->CurrentPage());
     bool result = impl->RenderToFile(path, dpi, menu);
+    if (told)
+        impl->ShowPage(nullptr);
     impl->UpdateColors();
     return result;
 }
@@ -3228,8 +3727,8 @@ void Flyout::PreviewScreenSection(PreviewScreen state)
 {
     impl->preview_screen = true;
     impl->show_screen = state != PreviewScreen::Absent;
-    if (!impl->show_screen && impl->tab == 2)
-        impl->tab = 0;
+    if (!impl->show_screen && impl->tab == kScreenTab)
+        impl->tab = kDisplayTab;
     impl->screen_on_usb = state == PreviewScreen::On || state == PreviewScreen::Off;
     // (Reconnect has the screen's hub to restart whenever that hub is there: on USB, or its LCD dropped off it)
     impl->screen_can_reconnect = impl->screen_on_usb || state == PreviewScreen::LcdDropped;
@@ -3268,6 +3767,67 @@ void Flyout::OnLightingChanged()
     else
         impl->Invalidate();
     impl->StartAnimation(); // the bottom bar's lighting switch follows a hotkey, the menu, a scene
+}
+
+void Flyout::OnAudioChanged()
+{
+    // (the page lays itself out again through its relayout callback where it needs to)
+    if (impl->audio_panel)
+        impl->audio_panel->OnAudioChanged();
+}
+
+void Flyout::IgnoreClicksFor(unsigned ms)
+{
+    impl->ignore_clicks_until = steady_clock::now() + std::chrono::milliseconds(ms);
+}
+
+void Flyout::OnAudioLevels()
+{
+    /* Windows' notification has already been read into the service's snapshot, so the page's own
+     * reads (Tick) see no change and would not redraw: it is drawn from the snapshot here */
+    if (IsVisible() && impl->CurrentPage() && impl->CurrentPage() == impl->audio_panel.get())
+        impl->Invalidate();
+}
+
+void Flyout::SetAudioTab(bool shown)
+{
+    if (impl->kind != Kind::Main || impl->audio_tab_shown == shown)
+        return;
+    // (the Screen tab after it moves along the bar: the keyboard stays on the control it was on)
+    Impl::FocusMark was = impl->MarkFocus();
+    if (!shown && impl->tab == kAudioTab) {
+        // Audio has gone to its own notification icon: back to the displays
+        impl->EndPageCapture();
+        if (impl->audio_panel)
+            impl->audio_panel->MouseLeave();
+        impl->tab = kDisplayTab;
+        impl->scroll = 0.f;
+    }
+    impl->audio_tab_shown = shown;
+    impl->hover = {};
+    impl->Refocus(was);
+    impl->OnPageChanged();
+    impl->Relayout();
+}
+
+void Flyout::SetLightingTab(bool shown)
+{
+    if (impl->kind != Kind::Main || impl->lighting_tab_shown == shown)
+        return;
+    Impl::FocusMark was = impl->MarkFocus();
+    if (!shown && impl->tab == kLightingTab) {
+        // Lighting has gone to its own notification icon: back to the displays
+        impl->EndPageCapture();
+        if (impl->panel)
+            impl->panel->MouseLeave();
+        impl->tab = kDisplayTab;
+        impl->scroll = 0.f;
+    }
+    impl->lighting_tab_shown = shown;
+    impl->hover = {};
+    impl->Refocus(was);
+    impl->OnPageChanged();
+    impl->Relayout();
 }
 
 void Flyout::SetTab(int tab)
@@ -3343,10 +3903,12 @@ LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
         return 0;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
-        impl->OnLButtonDown(lParam);
+        if (steady_clock::now() >= impl->ignore_clicks_until)
+            impl->OnLButtonDown(lParam);
         return 0;
     case WM_LBUTTONUP:
-        impl->OnLButtonUp(lParam);
+        if (steady_clock::now() >= impl->ignore_clicks_until)
+            impl->OnLButtonUp(lParam);
         return 0;
     case WM_RBUTTONUP:
         impl->OnRButtonUp(lParam);
@@ -3358,7 +3920,8 @@ LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
         if (reinterpret_cast<HWND>(lParam) != hwnd) {
             if (impl->panel_capture) {
                 impl->panel_capture = false;
-                impl->panel->LButtonUp(-1000.f, -1000.f);
+                if (FlyoutPage* page = impl->CurrentPage())
+                    page->LButtonUp(-1000.f, -1000.f);
             }
             impl->dragging = -1;
             impl->backlight_drag = false;
@@ -3385,6 +3948,10 @@ LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
     case WM_TIMER:
         if (wParam == TIMER_ANIMATE) {
             impl->OnTimer();
+            return 0;
+        }
+        if (wParam == TIMER_PAGE) {
+            impl->OnPageTick();
             return 0;
         }
         break;

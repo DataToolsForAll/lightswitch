@@ -33,6 +33,16 @@ void SetBacklightInHdr(bool on);
 bool GetAutoDark();
 void SetAutoDark(bool on);
 
+/// Audio in a notification icon of its own instead of a tab of the flyout (off unless switched on)
+bool GetAudioTray();
+void SetAudioTray(bool on);
+/// The Audio page's sections folded to their heading: 1 output, 2 input, 4 the volume mixer
+unsigned GetAudioFolded();
+void SetAudioFolded(unsigned sections);
+/// Lighting in a notification icon of its own instead of a tab of the flyout (off unless switched on)
+bool GetLightingTray();
+void SetLightingTray(bool on);
+
 /// Whether the first-start guide has been shown
 bool GetGuideShown();
 void SetGuideShown();

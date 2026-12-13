@@ -4,6 +4,7 @@
 #include "App.hpp"
 
 #include "AppIds.h"
+#include "Audio.hpp"
 #include "Brightness.hpp"
 #include "FirstRun.hpp"
 #include "Flyout.hpp"
@@ -50,6 +51,10 @@ enum : UINT
     kMsgLighting,              ///< the lighting engine's devices or status changed
     kMsgSensorHelper,          ///< the memory sensor helper's install or uninstall returned
     kMsgSelfTestDone,          ///< the self-test started from the menu has written its report (or not)
+    kMsgAudio,                 ///< the audio service has news from Windows
+    kMsgAudioTrayIcon,         ///< the audio notification icon's callback
+    kMsgLightingTrayIcon,      ///< the lighting notification icon's callback
+    kMsgIconWheel,             ///< the wheel turned while the pointer is on an icon (wParam: its delta)
 };
 
 // Timers on the window
@@ -62,7 +67,41 @@ enum : UINT_PTR
     kTimerDevices,
     kTimerHdrPrograms,
     kTimerSceneTimes,
+    kTimerAudioTrayRetry,
+    kTimerAudioMove, ///< audio's move to or from its own icon, held back while a menu or dialog is open
+    kTimerAudioCheck, ///< while the audio icon is there: a cheap check that the audio service still answers
+    kTimerLightingTrayRetry,
+    kTimerLightingMove, ///< lighting's move to or from its own icon, held back as audio's is
+    kTimerIconWheel,    ///< while the wheel is watched over an icon: whether the pointer is still on it
 };
+
+/// The notification icons: the program's own (the sun), audio's and lighting's
+enum class Icon
+{
+    None,
+    Main,
+    Audio,
+    Lighting,
+};
+
+/// The audio notification icon's number (the program's own icon is 1)
+constexpr UINT kAudioIconNumber = 2;
+/// The lighting notification icon's number
+constexpr UINT kLightingIconNumber = 3;
+/// The lighting icon's glyph: the Lighting tab's
+constexpr wchar_t kLightingGlyph = 0xEA80;
+
+/// While the pointer rests on an icon, how often it is checked that it still does (the wheel over
+/// an icon is read only then)
+constexpr UINT kIconWheelCheckMs = 150;
+/// What a notch of the wheel over an icon changes: the volume (as Windows' own does), the
+/// displays' brightness, the lighting's brightness (as its hotkeys do)
+constexpr int kWheelVolumeStep = 2;
+constexpr int kWheelBrightnessStep = 5;
+constexpr int kWheelLightingStep = 10;
+
+/// How often the audio icon checks the audio service while its flyout is closed (kTimerAudioCheck)
+constexpr UINT kAudioCheckMs = 5000;
 
 /// Two events closer than this are one gesture (a click that closed the flyout, a double Enter)
 constexpr ULONGLONG kSameGestureMs = 300;
@@ -102,7 +141,36 @@ private:
     std::unique_ptr<lighting::Engine> lighting;
     std::wstring monitor_list; ///< the monitors Windows listed at the last detection (brightness::MonitorList)
     uint64_t devices_asked_monitors = 0; ///< when a USB change last asked the monitors again (GetTickCount64)
+    std::unique_ptr<audio::Service> audio;
     std::unique_ptr<Flyout> flyout;
+    // While audio has its own notification icon (the setting "AudioTray"): that icon and its flyout
+    std::unique_ptr<Tray> audio_tray;
+    std::unique_ptr<Flyout> audio_flyout;
+    wchar_t audio_glyph = 0; ///< the volume glyph the audio icon shows
+    int audio_bar = -1;      ///< ... and the volume its bar shows (0 muted)
+    // While lighting has its own notification icon (the setting "LightingTray"): that icon and its flyout
+    std::unique_ptr<Tray> lighting_tray;
+    std::unique_ptr<Flyout> lighting_flyout;
+    int lighting_icon_state = -1; ///< what the lighting icon's glyph shows: its opacity
+    /* The wheel over an icon. Windows sends a notification icon no wheel messages, so while the
+     * pointer rests on one a low-level mouse hook passes the wheel on (the taskbar has it), until
+     * the pointer leaves the icon. (Not raw input: a process registers for the mouse's raw input
+     * once, and the Razer wake watch has that registration.) The hook lives on a thread of its own
+     * that does nothing else: every mouse event in the system waits for the thread that holds the
+     * hook, and Windows drops a hook that keeps it waiting, so slow work on this thread (a flyout
+     * opening) must not hold it. */
+    Icon wheel_icon = Icon::None;
+    std::thread wheel_thread;
+    DWORD wheel_thread_id = 0;
+    RECT wheel_bounds {};           ///< where the icon was when the pointer came onto it
+    static inline HWND wheel_window = nullptr; ///< (for the hook, which has no context of its own)
+    int wheel_rest = 0;             ///< a part of a notch left over (fine-grained wheels)
+    int wheel_volume = -1;          ///< the volume the wheel set last, until Windows reports it back
+    ULONGLONG wheel_volume_until = 0;
+    /* The brightness the wheel set last (SDR content, backlight), held a while: the displays
+     * report back late, and a notch counted from an older report would go back */
+    int wheel_brightness[2] = { -1, -1 };
+    ULONGLONG wheel_brightness_until = 0;
 
     bool sensor_helper_busy = false;
     bool selftest_running = false;
@@ -136,8 +204,44 @@ private:
     std::wstring Tooltip() const;
     void RefreshTooltip();
     void Balloon(const std::wstring& text, DWORD kind = NIIF_INFO);
+    RECT AnchorAt(const Tray& icon, std::optional<POINT> click) const;
+    Flyout::Callbacks FlyoutCallbacks();
     void OpenFlyout(std::optional<POINT> click = std::nullopt);
-    void IconClicked(POINT at);
+    void IconClicked(Icon which, POINT at);
+    int DisplayLevel() const;
+    void DisplayLevelFollows();
+    int LightingAlpha() const;
+    void HideFlyouts(const Flyout* except = nullptr);
+    Tray* IconTray(Icon which);
+
+    // The wheel over an icon
+    void WatchWheel(Icon which);
+    void StopWheel();
+    void WheelTurned(int delta);
+    static LRESULT CALLBACK WheelHook(int code, WPARAM wparam, LPARAM lparam);
+    void IconWheel(Icon which, int notches);
+
+    // Audio's own notification icon
+    void BuildAudioIcon();
+    void MoveAudio(bool to_own_icon);
+    void OpenAudioFlyout(std::optional<POINT> click = std::nullopt);
+    void AudioIconMenu(POINT at);
+    void AudioChanged();
+    void AudioShown();
+    void AudioIconFollows();
+    wchar_t AudioGlyph() const;
+    int AudioBar() const;
+    std::wstring AudioTooltip() const;
+    void ToggleOutputMute();
+
+    // Lighting's own notification icon
+    void BuildLightingIcon();
+    void MoveLighting(bool to_own_icon);
+    void OpenLightingFlyout(std::optional<POINT> click = std::nullopt);
+    void LightingIconMenu(POINT at);
+    void LightingShown();
+    void LightingIconFollows();
+    std::wstring LightingTooltip() const;
 
     // Menus and commands
     void FillMenu(HMENU menu);
@@ -180,6 +284,7 @@ Controller::Controller(HWND window_)
     // Dark from the start when Windows' list of displays already says nobody can see the lights
     lighting = std::make_unique<lighting::Engine>(window, kMsgLighting, true, settings::GetAutoDark() && monitors_off);
     AwayChanged(); // (with Lighting off, the monitors are not asked)
+    audio = std::make_unique<audio::Service>(window, kMsgAudio);
     BuildFlyout();
     hotkeys::RegisterAll(window);
     // A rule that came into force while the program wasn't running
@@ -187,6 +292,10 @@ Controller::Controller(HWND window_)
 
     tray.SetHdrOn(hdr.Current() == hdrctl::State::On);
     tray.Show(Tooltip());
+    if (settings::GetAudioTray())
+        BuildAudioIcon();
+    if (lighting && settings::GetLightingTray())
+        BuildLightingIcon();
 
     // Told when the session is locked and when the displays go off, for "lights out"
     WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
@@ -265,7 +374,8 @@ void Controller::MonitorsChecked()
     AwayChanged();
 }
 
-void Controller::BuildFlyout()
+/// What the flyouts' controls do (the audio icon's flyout uses the few that apply to it)
+Flyout::Callbacks Controller::FlyoutCallbacks()
 {
     Flyout::Callbacks on;
     on.toggle_hdr = [this] { ToggleHdr("the flyout"); };
@@ -286,9 +396,22 @@ void Controller::BuildFlyout()
     on.toggle_link_displays = [this] { PostMessageW(window, WM_COMMAND, CMD_LINK_DISPLAYS, 0); };
     on.redetect_displays = [this] { PostMessageW(window, WM_COMMAND, CMD_REDETECT, 0); };
     on.open_display_settings = [this] { PostMessageW(window, WM_COMMAND, CMD_WINDOWS_DISPLAY_SETTINGS, 0); };
-    flyout = std::make_unique<Flyout>(*brightness, lighting.get(), std::move(on));
+    // Either way one flyout is destroyed, possibly the one asking: as a command, later
+    on.audio_to_tray = [this] { PostMessageW(window, WM_COMMAND, CMD_AUDIO_TRAY, 0); };
+    on.audio_to_flyout = [this] { PostMessageW(window, WM_COMMAND, CMD_AUDIO_TRAY, 0); };
+    on.lighting_to_tray = [this] { PostMessageW(window, WM_COMMAND, CMD_LIGHTING_TRAY, 0); };
+    on.lighting_to_flyout = [this] { PostMessageW(window, WM_COMMAND, CMD_LIGHTING_TRAY, 0); };
+    on.lighting_redrawn = [this] { LightingIconFollows(); };
+    return on;
+}
+
+void Controller::BuildFlyout()
+{
+    flyout = std::make_unique<Flyout>(*brightness, lighting.get(), audio.get(), FlyoutCallbacks());
     flyout->SetHdrState(hdr.Current(), false);
     flyout->SetLinked(settings::GetLinkDisplays());
+    flyout->SetAudioTab(!settings::GetAudioTray());
+    flyout->SetLightingTab(!settings::GetLightingTray());
 }
 
 /// Gives the devices back and ends the worker threads, in the order they depend on each other.
@@ -301,20 +424,37 @@ void Controller::BuildFlyout()
 void Controller::Stop(bool leave_dark)
 {
     stopped = true;
-    if (modal::Active()) {
+    bool in_loop = modal::Active();
+    if (in_loop) {
         (void)flyout.release();
+        (void)audio_flyout.release();
+        (void)lighting_flyout.release();
         leave_dark = true;
     } else {
         lighting_setup::Close();
     }
+    // The flyouts first: they use the services
     flyout.reset();
+    audio_flyout.reset();
+    lighting_flyout.reset();
     if (leave_dark) {
         (void)lighting.release();
         (void)brightness.release();
     }
+    // (the flyouts left as they are use the audio service too)
+    if (in_loop)
+        (void)audio.release();
     lighting.reset();
     brightness.reset();
+    audio.reset();
+    StopWheel();
     tray.Hide();
+    if (audio_tray) {
+        KillTimer(window, kTimerAudioCheck);
+        audio_tray->Hide();
+    }
+    if (lighting_tray)
+        lighting_tray->Hide();
 }
 
 /* Signing out or shutting down: Windows ends the process soon after this returns. With "Lights
@@ -444,6 +584,38 @@ std::wstring Controller::Tooltip() const
 void Controller::RefreshTooltip()
 {
     tray.SetTooltip(Tooltip());
+    DisplayLevelFollows();
+}
+
+/* How bright the sun is drawn: the brightness the wheel over it sets, the primary display's
+ * (else the first one's): SDR content where HDR is on, the monitor backlight where it is off.
+ * -1 (drawn full) while no display has a brightness Lightswitch can set. */
+int Controller::DisplayLevel() const
+{
+    if (!brightness)
+        return -1;
+    auto state = brightness->GetState();
+    const brightness::DisplayState* base = nullptr;
+    int level = -1;
+    bool held = GetTickCount64() < wheel_brightness_until;
+    for (const auto& d : state)
+        for (auto kind : { brightness::Kind::SdrContent, brightness::Kind::Backlight }) {
+            const auto& c = d.Of(kind);
+            if (c.method == brightness::Method::None || !c.applies || !c.percent)
+                continue;
+            if (!base || (d.primary && !base->primary)) {
+                base = &d;
+                int wheel = wheel_brightness[kind == brightness::Kind::SdrContent ? 0 : 1];
+                level = held && wheel >= 0 ? wheel : *c.percent;
+            }
+            break;
+        }
+    return level < 0 ? -1 : std::clamp(level, 0, 100);
+}
+
+void Controller::DisplayLevelFollows()
+{
+    tray.SetLevel(DisplayLevel());
 }
 
 void Controller::Balloon(const std::wstring& text, DWORD kind)
@@ -451,43 +623,593 @@ void Controller::Balloon(const std::wstring& text, DWORD kind)
     tray.Notify(ui_text::View(TXT_PRODUCT), text, kind);
 }
 
+/// Where a flyout opens: at its icon; when the shell can't say where that is, at the click (or
+/// the pointer)
+RECT Controller::AnchorAt(const Tray& icon, std::optional<POINT> click) const
+{
+    if (std::optional<RECT> bounds = icon.Bounds())
+        return *bounds;
+    POINT at {};
+    if (click)
+        at = *click;
+    else
+        GetCursorPos(&at);
+    return { at.x, at.y, at.x + 1, at.y + 1 };
+}
+
 void Controller::OpenFlyout(std::optional<POINT> click)
 {
     if (!flyout)
         return;
-    // Anchored to the icon; when the shell can't say where that is, to the click (or the pointer)
-    RECT anchor {};
-    if (std::optional<RECT> icon = tray.Bounds()) {
-        anchor = *icon;
-    } else {
-        POINT at {};
-        if (click)
-            at = *click;
-        else
-            GetCursorPos(&at);
-        anchor = { at.x, at.y, at.x + 1, at.y + 1 };
-    }
+    RECT anchor = AnchorAt(tray, click);
+    HideFlyouts(flyout.get());
     // The brightness may have been changed elsewhere (keys, the monitor's own buttons)
     brightness->Refresh(false);
     flyout->SetHdrState(hdr.Current(), hdr.Switching());
     flyout->Show(anchor);
+    // An Audio page on screen has just read the devices again: the audio icon matches it
+    AudioIconFollows();
 }
 
-void Controller::IconClicked(POINT at)
+/// Hides the flyouts, all of them or all but one
+void Controller::HideFlyouts(const Flyout* except)
 {
-    if (!flyout)
+    for (Flyout* f : { flyout.get(), audio_flyout.get(), lighting_flyout.get() })
+        if (f && f != except)
+            f->Hide();
+}
+
+Tray* Controller::IconTray(Icon which)
+{
+    switch (which) {
+    case Icon::Main:
+        return &tray;
+    case Icon::Audio:
+        return audio_tray.get();
+    case Icon::Lighting:
+        return lighting_tray.get();
+    default:
+        return nullptr;
+    }
+}
+
+/// A click on a notification icon, or Enter on it: its flyout opens, or closes
+void Controller::IconClicked(Icon icon, POINT at)
+{
+    Flyout* which = icon == Icon::Audio ? audio_flyout.get() : icon == Icon::Lighting ? lighting_flyout.get() : flyout.get();
+    if (!which)
         return;
     ULONGLONG now = GetTickCount64();
-    if (flyout->IsVisible()) {
+    if (which->IsVisible()) {
         // Enter on the focused icon arrives twice; the second is not a request to close
-        if (now - flyout->GetLastShowTime() >= kSameGestureMs)
-            flyout->Hide();
+        if (now - which->GetLastShowTime() >= kSameGestureMs)
+            which->Hide();
         return;
     }
     // A click on the icon while the flyout is open first takes the focus from it, which hides
     // it; that same click must not open it again
-    if (now - flyout->GetLastHideTime() >= kSameGestureMs)
+    if (now - which->GetLastHideTime() < kSameGestureMs)
+        return;
+    if (icon == Icon::Audio)
+        OpenAudioFlyout(at);
+    else if (icon == Icon::Lighting)
+        OpenLightingFlyout(at);
+    else
         OpenFlyout(at);
+}
+
+//---------------------------------------------------------------------------------------------
+// The wheel over a notification icon: the audio icon's volume, the program's icon the displays'
+// brightness (all of them, as Link displays sets them), the lighting icon the lighting's brightness
+
+/// The pointer is on an icon (its callback says so as it moves there): its wheel is read until
+/// the pointer leaves it
+void Controller::WatchWheel(Icon which)
+{
+    // (a late callback from an icon that has gone: nothing to turn)
+    if (!IconTray(which))
+        return;
+    POINT at {};
+    GetCursorPos(&at);
+    if (wheel_icon != which || !PtInRect(&wheel_bounds, at)) {
+        wheel_icon = which;
+        wheel_rest = 0;
+        // Asked once here, not at each turn: the shell can be slow to say, or not say for a moment
+        Tray* icon = IconTray(which);
+        std::optional<RECT> bounds = icon ? icon->Bounds() : std::nullopt;
+        if (bounds && PtInRect(&*bounds, at)) {
+            wheel_bounds = *bounds;
+        } else {
+            // (where the shell doesn't say: an icon's size around the pointer)
+            int half = MulDiv(12, GetDpiForWindow(window), 96);
+            wheel_bounds = { at.x - half, at.y - half, at.x + half, at.y + half };
+        }
+    }
+    if (!wheel_thread.joinable()) {
+        wheel_window = window;
+        HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!ready)
+            return;
+        wheel_thread = std::thread([this, ready] {
+            MSG msg;
+            // (the thread's message queue, so that WM_QUIT can reach it)
+            PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
+            wheel_thread_id = GetCurrentThreadId();
+            HHOOK hook = SetWindowsHookExW(WH_MOUSE_LL, WheelHook, GetModuleHandleW(nullptr), 0);
+            SetEvent(ready);
+            if (!hook)
+                return;
+            // The hook is called from this loop; it ends with StopWheel's WM_QUIT
+            while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+            }
+            UnhookWindowsHookEx(hook);
+        });
+        // (only as long as the thread takes to set the hook)
+        WaitForSingleObject(ready, INFINITE);
+        CloseHandle(ready);
+    }
+    SetTimer(window, kTimerIconWheel, kIconWheelCheckMs, nullptr);
+}
+
+void Controller::StopWheel()
+{
+    KillTimer(window, kTimerIconWheel);
+    if (wheel_thread.joinable()) {
+        PostThreadMessageW(wheel_thread_id, WM_QUIT, 0, 0);
+        wheel_thread.join();
+        wheel_thread_id = 0;
+    }
+    wheel_icon = Icon::None;
+    wheel_bounds = {};
+    wheel_rest = 0;
+}
+
+/// Every mouse event while the pointer is on an icon: the wheel's turns are posted on (the hook
+/// has to return at once), everything goes on to the rest of the system unchanged
+LRESULT CALLBACK Controller::WheelHook(int code, WPARAM wparam, LPARAM lparam)
+{
+    if (code == HC_ACTION && wparam == WM_MOUSEWHEEL && wheel_window) {
+        const auto* m = reinterpret_cast<const MSLLHOOKSTRUCT*>(lparam);
+        PostMessageW(wheel_window, kMsgIconWheel, WPARAM(static_cast<SHORT>(HIWORD(m->mouseData))), 0);
+    }
+    return CallNextHookEx(nullptr, code, wparam, lparam);
+}
+
+void Controller::WheelTurned(int delta)
+{
+    if (wheel_icon == Icon::None)
+        return;
+    // Only while the pointer is on the icon (the timer may not have seen it leave yet)
+    POINT at {};
+    if (!GetCursorPos(&at) || !PtInRect(&wheel_bounds, at)) {
+        StopWheel();
+        return;
+    }
+    wheel_rest += delta;
+    int notches = wheel_rest / WHEEL_DELTA;
+    if (notches == 0)
+        return;
+    wheel_rest -= notches * WHEEL_DELTA;
+    IconWheel(wheel_icon, notches);
+}
+
+void Controller::IconWheel(Icon which, int notches)
+{
+    if (which == Icon::Audio && audio) {
+        const audio::Device* output = audio->Default(audio::Flow::Output);
+        if (!output || !output->has_volume)
+            return;
+        // Several notches come faster than Windows reports each one back: from the last one set
+        ULONGLONG now = GetTickCount64();
+        int from = wheel_volume >= 0 && now < wheel_volume_until ? wheel_volume : output->volume;
+        int to = std::clamp(from + notches * kWheelVolumeStep, 0, 100);
+        wheel_volume = to;
+        wheel_volume_until = now + 700;
+        std::wstring id = output->id;
+        bool muted = output->muted;
+        if (to != output->volume)
+            audio->SetVolume(id, to);
+        // Turning it up unmutes, as Windows' own volume does
+        if (muted && notches > 0)
+            audio->SetMute(id, false);
+    } else if (which == Icon::Main && brightness) {
+        /* Every display, as Link displays sets them: SDR content where HDR is on, the monitor
+         * backlight where it is off (each from the primary display's value, else the first one's) */
+        auto state = brightness->GetState();
+        bool changed = false;
+        ULONGLONG now = GetTickCount64();
+        bool held = now < wheel_brightness_until;
+        for (auto kind : { brightness::Kind::SdrContent, brightness::Kind::Backlight }) {
+            int& wheel = wheel_brightness[kind == brightness::Kind::SdrContent ? 0 : 1];
+            const brightness::DisplayState* base = nullptr;
+            for (const auto& d : state) {
+                const auto& c = d.Of(kind);
+                if (c.method == brightness::Method::None || !c.applies || !c.percent)
+                    continue;
+                if (!base || (d.primary && !base->primary))
+                    base = &d;
+            }
+            if (!base) {
+                wheel = -1;
+                continue;
+            }
+            // From the last value the wheel set while that is fresh, not from a report that
+            // may not have caught up with it yet
+            int from = held && wheel >= 0 ? wheel : *base->Of(kind).percent;
+            int to = std::clamp(from + notches * kWheelBrightnessStep, 0, 100);
+            wheel = to;
+            if (to != from || to != *base->Of(kind).percent) {
+                brightness->SetBrightnessAll(kind, to);
+                changed = true;
+            }
+        }
+        wheel_brightness_until = now + 1500;
+        if (changed) {
+            if (flyout)
+                flyout->OnBrightnessChanged();
+            RefreshTooltip();
+        }
+    } else if (which == Icon::Lighting && lighting) {
+        lighting::Look look = lighting->GetLook();
+        int to = std::clamp(look.brightness + notches * kWheelLightingStep, 0, 100);
+        if (to == look.brightness)
+            return;
+        look.brightness = to;
+        lighting->SetLook(look);
+        LightingShown();
+        lighting_setup::Refresh();
+    }
+}
+
+//---------------------------------------------------------------------------------------------
+// Audio's own notification icon
+
+/// The audio icon and its flyout, made and shown (at the start with the setting on, or when
+/// audio moves to its own icon)
+void Controller::BuildAudioIcon()
+{
+    if (!audio_tray) {
+        // The glyph is drawn at run time: the volume of the default output, by level
+        auto draw = [this](UINT, int width, int height, bool light) {
+            return tray_glyph::FromFont(AudioGlyph(), width, height, light, 0xE995, AudioBar());
+        };
+        audio_tray = std::make_unique<Tray>(Tray::Wiring { window, kMsgAudioTrayIcon, kTimerAudioTrayRetry }, kAudioIconNumber,
+                                            std::move(draw));
+    }
+    if (!audio_flyout) {
+        Flyout::Callbacks on = FlyoutCallbacks();
+        on.return_focus = [this] {
+            if (audio_tray)
+                audio_tray->ReturnFocus();
+        };
+        audio_flyout = std::make_unique<Flyout>(*brightness, lighting.get(), audio.get(), std::move(on), Flyout::Kind::Audio);
+    }
+    audio_glyph = AudioGlyph();
+    audio_bar = AudioBar();
+    audio_tray->Show(AudioTooltip());
+    /* With the flyout closed only Windows' notifications move the icon, and where Windows' audio
+     * service restarted they stop without a word: a check now and then finds that and reads the
+     * devices again (see Service::Check) */
+    SetTimer(window, kTimerAudioCheck, kAudioCheckMs, nullptr);
+}
+
+/* Audio moves to a notification icon of its own: the Lightswitch flyout closes (it loses its
+ * Audio tab), the audio icon appears and its flyout opens at it, to show where audio went. Or
+ * back: the audio icon and its flyout go, and the Lightswitch flyout opens on the Audio tab. */
+void Controller::MoveAudio(bool to_own_icon)
+{
+    settings::SetAudioTray(to_own_icon);
+    hdrlog::Write("Audio: %s", to_own_icon ? "moved to its own notification icon" : "moved back into the flyout");
+    if (to_own_icon) {
+        if (flyout) {
+            flyout->Hide();
+            flyout->SetAudioTab(false);
+        }
+        BuildAudioIcon();
+        /* Only while Windows keeps the new icon under the ^ arrow does it need saying where it is
+         * (queued, not dropped, when Windows can't show it now: Do Not Disturb, a full-screen
+         * game). On the taskbar the flyout opening at the icon says it, and the balloon would
+         * cover that flyout. */
+        if (!audio_tray->Bounds())
+            audio_tray->Notify(L"Audio has its own icon",
+                               L"Audio is now in a notification icon of its own. Windows has put it under the ^ arrow: "
+                               L"drag it from there onto the taskbar.",
+                               NIIF_INFO, true);
+        // At the icon, or at the pointer while the icon is under the ^ arrow
+        OpenAudioFlyout();
+        if (audio_flyout)
+            audio_flyout->IgnoreClicksFor(GetDoubleClickTime());
+        return;
+    }
+    if (wheel_icon == Icon::Audio)
+        StopWheel();
+    audio_flyout.reset();
+    if (audio_tray) {
+        KillTimer(window, kTimerAudioCheck);
+        audio_tray->Hide();
+        audio_tray.reset();
+    }
+    if (flyout) {
+        flyout->SetAudioTab(true);
+        flyout->SetTab(Flyout::kAudioTab);
+        OpenFlyout();
+        flyout->IgnoreClicksFor(GetDoubleClickTime());
+    }
+}
+
+void Controller::OpenAudioFlyout(std::optional<POINT> click)
+{
+    if (!audio_flyout || !audio_tray)
+        return;
+    HideFlyouts(audio_flyout.get());
+    audio_flyout->Show(AnchorAt(*audio_tray, click));
+    // The Audio page has just read the devices again: the icon matches it
+    AudioIconFollows();
+}
+
+/// The audio icon's right-click menu: back into Lightswitch, Windows' own sound pages, Quit
+void Controller::AudioIconMenu(POINT at)
+{
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    AppendMenuW(menu, MF_STRING, CMD_AUDIO_TRAY, L"&Back into Lightswitch");
+    AppendMenuW(menu, MF_STRING, CMD_SOUND_SETTINGS, L"&Sound settings…");
+    AppendMenuW(menu, MF_STRING, CMD_VOLUME_MIXER, L"&Volume mixer…");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, CMD_QUIT, L"&Quit Lightswitch");
+    UINT chosen = 0;
+    {
+        modal::Scope menu_loop;
+        chosen = Tray::Track(menu, window, at, Tray::Anchor::AtPoint);
+    }
+    DestroyMenu(menu);
+    // Carried out later, as the main icon's menu does
+    if (chosen)
+        PostMessageW(window, WM_COMMAND, chosen, 0);
+}
+
+/// Windows reported a change in audio: the service takes it in, and what shows audio follows
+void Controller::AudioChanged()
+{
+    if (!audio)
+        return;
+    /* A volume or mute change alone (keys, another mixer, the flyout's own slider) is not laid
+     * out again, since doing that for every step of a dragged slider would make the drag stutter.
+     * A page on screen is only drawn again: the new values are in the service already, so its own
+     * reads about 30 times a second see no change and would not redraw it. */
+    if (audio->Update() & audio::kDevices) {
+        AudioShown();
+        return;
+    }
+    if (flyout)
+        flyout->OnAudioLevels();
+    if (audio_flyout)
+        audio_flyout->OnAudioLevels();
+    AudioIconFollows();
+}
+
+/// The flyouts and the audio icon show the audio service's state as it is now
+void Controller::AudioShown()
+{
+    if (flyout)
+        flyout->OnAudioChanged();
+    if (audio_flyout)
+        audio_flyout->OnAudioChanged();
+    AudioIconFollows();
+}
+
+/// The audio icon's glyph and tooltip, as the default output now is (each sent to the shell only
+/// when it changed)
+void Controller::AudioIconFollows()
+{
+    if (!audio_tray)
+        return;
+    wchar_t glyph = AudioGlyph();
+    int bar = AudioBar();
+    if (glyph != audio_glyph || bar != audio_bar) {
+        audio_glyph = glyph;
+        audio_bar = bar;
+        audio_tray->RefreshGlyph();
+    }
+    audio_tray->SetTooltip(AudioTooltip());
+}
+
+/// Windows' own volume glyphs: the speaker with no, one, two or three waves by level, crossed out
+/// when muted or when there is no output device
+wchar_t Controller::AudioGlyph() const
+{
+    const audio::Device* output = audio ? audio->Default(audio::Flow::Output) : nullptr;
+    if (!output || output->muted)
+        return 0xE74F;
+    if (!output->has_volume)
+        return 0xE995;
+    if (output->volume <= 0)
+        return 0xE992;
+    if (output->volume <= 33)
+        return 0xE993;
+    if (output->volume <= 66)
+        return 0xE994;
+    return 0xE995;
+}
+
+/// The volume the audio icon's bar shows: the default output's, 0 while muted or where there is
+/// none to read
+int Controller::AudioBar() const
+{
+    const audio::Device* output = audio ? audio->Default(audio::Flow::Output) : nullptr;
+    if (!output || output->muted || !output->has_volume)
+        return 0;
+    return std::clamp(output->volume, 0, 100);
+}
+
+/// "Speakers (Realtek(R) Audio): 64%", within the 127 characters a tooltip can hold (the device's
+/// name is shortened, never the volume)
+std::wstring Controller::AudioTooltip() const
+{
+    const audio::Device* output = audio ? audio->Default(audio::Flow::Output) : nullptr;
+    if (!output)
+        return L"No output device";
+    std::wstring state;
+    if (output->muted)
+        state = L": muted";
+    else if (output->has_volume)
+        state = L": " + std::to_wstring(output->volume) + L"%";
+    std::wstring name = output->full_name.empty() ? output->name : output->full_name;
+    constexpr size_t kLimit = 127;
+    if (name.size() + state.size() > kLimit)
+        name = name.substr(0, kLimit - state.size() - 1) + L"…";
+    return name + state;
+}
+
+/// A middle click on the audio icon: the default output's mute, on or off
+void Controller::ToggleOutputMute()
+{
+    const audio::Device* output = audio ? audio->Default(audio::Flow::Output) : nullptr;
+    if (!output)
+        return;
+    // (Windows reports the change too; the icon follows at once where the service has it already)
+    std::wstring id = output->id;
+    if (audio->SetMute(id, !output->muted))
+        AudioShown();
+}
+
+//---------------------------------------------------------------------------------------------
+// Lighting's own notification icon
+
+/// The lighting icon and its flyout, made and shown (at the start with the setting on, or when
+/// lighting moves to its own icon)
+void Controller::BuildLightingIcon()
+{
+    if (!lighting)
+        return;
+    if (!lighting_tray) {
+        // The Lighting tab's glyph, faint while the lighting is switched off
+        auto draw = [this](UINT, int width, int height, bool light) {
+            return tray_glyph::FromFont(kLightingGlyph, width, height, light, 0, -1, LightingAlpha());
+        };
+        lighting_tray = std::make_unique<Tray>(Tray::Wiring { window, kMsgLightingTrayIcon, kTimerLightingTrayRetry },
+                                               kLightingIconNumber, std::move(draw));
+    }
+    if (!lighting_flyout) {
+        Flyout::Callbacks on = FlyoutCallbacks();
+        on.return_focus = [this] {
+            if (lighting_tray)
+                lighting_tray->ReturnFocus();
+        };
+        lighting_flyout = std::make_unique<Flyout>(*brightness, lighting.get(), nullptr, std::move(on), Flyout::Kind::Lighting);
+    }
+    lighting_icon_state = LightingAlpha();
+    lighting_tray->Show(LightingTooltip());
+}
+
+/* Lighting moves to a notification icon of its own, or back, as audio does (MoveAudio) */
+void Controller::MoveLighting(bool to_own_icon)
+{
+    if (!lighting)
+        return;
+    settings::SetLightingTray(to_own_icon);
+    hdrlog::Write("Lighting: %s", to_own_icon ? "moved to its own notification icon" : "moved back into the flyout");
+    if (to_own_icon) {
+        if (flyout) {
+            flyout->Hide();
+            flyout->SetLightingTab(false);
+        }
+        BuildLightingIcon();
+        if (!lighting_tray->Bounds())
+            lighting_tray->Notify(L"Lighting has its own icon",
+                                  L"Lighting is now in a notification icon of its own. Windows has put it under the ^ arrow: "
+                                  L"drag it from there onto the taskbar.",
+                                  NIIF_INFO, true);
+        OpenLightingFlyout();
+        if (lighting_flyout)
+            lighting_flyout->IgnoreClicksFor(GetDoubleClickTime());
+        return;
+    }
+    lighting_flyout.reset();
+    if (lighting_tray) {
+        if (wheel_icon == Icon::Lighting)
+            StopWheel();
+        lighting_tray->Hide();
+        lighting_tray.reset();
+    }
+    if (flyout) {
+        flyout->SetLightingTab(true);
+        flyout->SetTab(Flyout::kLightingTab);
+        OpenFlyout();
+        flyout->IgnoreClicksFor(GetDoubleClickTime());
+    }
+}
+
+void Controller::OpenLightingFlyout(std::optional<POINT> click)
+{
+    if (!lighting_flyout || !lighting_tray)
+        return;
+    HideFlyouts(lighting_flyout.get());
+    lighting_flyout->Show(AnchorAt(*lighting_tray, click));
+}
+
+/// The lighting icon's right-click menu: back into Lightswitch, Lighting setup, Quit
+void Controller::LightingIconMenu(POINT at)
+{
+    HMENU menu = CreatePopupMenu();
+    if (!menu)
+        return;
+    AppendMenuW(menu, MF_STRING, CMD_LIGHTING_TRAY, L"&Back into Lightswitch");
+    AppendMenuW(menu, MF_STRING, CMD_LIGHTING_SETUP, L"Lighting &setup…");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, CMD_QUIT, L"&Quit Lightswitch");
+    UINT chosen = 0;
+    {
+        modal::Scope menu_loop;
+        chosen = Tray::Track(menu, window, at, Tray::Anchor::AtPoint);
+    }
+    DestroyMenu(menu);
+    if (chosen)
+        PostMessageW(window, WM_COMMAND, chosen, 0);
+}
+
+/// What shows the lighting follows a change made here (the flyouts, and the lighting icon)
+void Controller::LightingShown()
+{
+    if (flyout)
+        flyout->OnLightingChanged();
+    if (lighting_flyout)
+        lighting_flyout->OnLightingChanged();
+    LightingIconFollows();
+}
+
+void Controller::LightingIconFollows()
+{
+    if (!lighting_tray || !lighting)
+        return;
+    int state = LightingAlpha();
+    if (state != lighting_icon_state) {
+        lighting_icon_state = state;
+        lighting_tray->RefreshGlyph();
+    }
+    lighting_tray->SetTooltip(LightingTooltip());
+}
+
+/// How bright the bulb is drawn: as bright as the lighting (faint at 0%, full at 100%), and
+/// fainter still while the lighting is switched off
+int Controller::LightingAlpha() const
+{
+    if (!lighting)
+        return 255;
+    if (!lighting->GetMaster())
+        return 55;
+    return tray_glyph::LevelAlpha(lighting->GetLook().brightness);
+}
+
+/// "Lighting: on, 80%" or "Lighting: off"
+std::wstring Controller::LightingTooltip() const
+{
+    if (!lighting)
+        return L"Lighting";
+    if (!lighting->GetMaster())
+        return L"Lighting: off";
+    return L"Lighting: on, " + std::to_wstring(lighting->GetLook().brightness) + L"%";
 }
 
 //---------------------------------------------------------------------------------------------
@@ -522,14 +1244,13 @@ void Controller::FillMenu(HMENU menu)
                  (hdr.Current() == hdrctl::State::On ? MFS_CHECKED : MFS_UNCHECKED) | (hdr.Switching() ? MFS_DISABLED : MFS_ENABLED));
 }
 
-/// Whether this PC has a Universal Screen: on USB now, or seen or set up before, switched off or
-/// not (the flyout's Screen tab is there just as long)
+/// Whether a Universal Screen is on USB now, switched off or not, or on its way back after a
+/// short drop (the flyout's Screen tab is there just as long)
 bool Controller::HasScreen() const
 {
     if (!lighting)
         return false;
-    auto st = lighting->GetStatus();
-    return st.screen_known || st.screen_lcd || lighting->GetScreen().mode != screen::Mode::Off;
+    return lighting->GetStatus().ScreenShown();
 }
 
 void Controller::TrayMenu(HWND owner, POINT at, Tray::Anchor anchor)
@@ -541,6 +1262,20 @@ void Controller::TrayMenu(HWND owner, POINT at, Tray::Anchor anchor)
     bool stats_page = HasScreen();
     if (stats_page)
         tray_menu::AddStatsPage(menu);
+
+    // "Audio…" is left out while audio has its own icon (whose menu and flyout are the way to it
+    // then), and put back at its place after
+    UINT audio_at = 0;
+    wchar_t audio_label[64] = {};
+    if (settings::GetAudioTray()) {
+        for (int i = 0, n = GetMenuItemCount(menu); i < n; i++)
+            if (GetMenuItemID(menu, i) == CMD_AUDIO_PAGE)
+                audio_at = UINT(i + 1);
+        if (audio_at) {
+            GetMenuStringW(menu, CMD_AUDIO_PAGE, audio_label, int(std::size(audio_label)), MF_BYCOMMAND);
+            RemoveMenu(menu, CMD_AUDIO_PAGE, MF_BYCOMMAND);
+        }
+    }
 
     // "Scenes" (the saved lighting set-ups) goes right after "Lighting…", made fresh each time and
     // taken out after
@@ -565,6 +1300,8 @@ void Controller::TrayMenu(HWND owner, POINT at, Tray::Anchor anchor)
         RemoveMenu(menu, presets_at, MF_BYPOSITION);
         DestroyMenu(presets);
     }
+    if (audio_at)
+        InsertMenuW(menu, audio_at - 1, MF_BYPOSITION | MF_STRING, CMD_AUDIO_PAGE, audio_label);
     if (stats_page)
         tray_menu::RemoveStatsPage(menu);
     // Carried out later: the owner may be the flyout, which some commands destroy
@@ -616,19 +1353,15 @@ void Controller::Command(UINT id)
         if (!lighting)
             return;
         // A preset changes what the Lighting page shows; naming one opens a small dialog
-        if (flyout && flyout->IsVisible() && presets_ui::OpensDialog(id))
-            flyout->Hide();
+        if (presets_ui::OpensDialog(id))
+            HideFlyouts();
         presets_ui::Handle(id, window, *lighting);
-        if (flyout)
-            flyout->OnLightingChanged();
+        LightingShown();
         lighting_setup::Refresh();
         return;
     }
-    // Everything that opens a window of its own closes the flyout first
-    auto hide_flyout = [this] {
-        if (flyout)
-            flyout->Hide();
-    };
+    // Everything that opens a window of its own closes the flyouts first
+    auto hide_flyout = [this] { HideFlyouts(); };
     switch (id) {
     case CMD_HDR:
         ToggleHdr("the menu");
@@ -739,10 +1472,42 @@ void Controller::Command(UINT id)
             Quit();
         break;
     case CMD_LIGHTING_PAGE:
-        if (flyout) {
-            flyout->SetTab(1);
+        if (lighting_flyout) {
+            OpenLightingFlyout();
+        } else if (flyout) {
+            flyout->SetTab(Flyout::kLightingTab);
             OpenFlyout();
         }
+        break;
+    case CMD_AUDIO_PAGE:
+        if (audio_flyout) {
+            OpenAudioFlyout();
+        } else if (flyout) {
+            flyout->SetTab(Flyout::kAudioTab);
+            OpenFlyout();
+        }
+        break;
+    case CMD_AUDIO_TRAY:
+        // One of the flyouts goes: never while a menu or dialog (one of its own, perhaps) has its
+        // loop on the stack, so a moment later then
+        if (modal::Active())
+            SetTimer(window, kTimerAudioMove, 250, nullptr);
+        else
+            MoveAudio(!settings::GetAudioTray());
+        break;
+    case CMD_LIGHTING_TRAY:
+        if (modal::Active())
+            SetTimer(window, kTimerLightingMove, 250, nullptr);
+        else
+            MoveLighting(!settings::GetLightingTray());
+        break;
+    case CMD_SOUND_SETTINGS:
+        hide_flyout();
+        audio::OpenSoundSettings();
+        break;
+    case CMD_VOLUME_MIXER:
+        hide_flyout();
+        audio::OpenVolumeMixer();
         break;
     case CMD_QUIT:
         Quit();
@@ -759,8 +1524,12 @@ void Controller::Quit()
         modal::RequestQuit();
         return;
     }
-    // The icon goes at once; the devices are handed back within 6 s (see EndProcessAfter)
+    // The icons go at once; the devices are handed back within 6 s (see EndProcessAfter)
     tray.Hide();
+    if (audio_tray)
+        audio_tray->Hide();
+    if (lighting_tray)
+        lighting_tray->Hide();
     EndProcessAfter(6000, "Quit");
     DestroyWindow(window);
 }
@@ -802,8 +1571,7 @@ void Controller::HotkeyPressed(hotkeys::Action action)
     default:
         return;
     }
-    if (flyout)
-        flyout->OnLightingChanged();
+    LightingShown();
     lighting_setup::Refresh();
 }
 
@@ -812,8 +1580,7 @@ void Controller::SceneTimeCheck()
 {
     if (!lighting || !scenes_by_time.Check(*lighting))
         return;
-    if (flyout)
-        flyout->OnLightingChanged();
+    LightingShown();
     lighting_setup::Refresh();
 }
 
@@ -929,8 +1696,13 @@ void Controller::MemoryTemperaturesDone(bool wanted, bool started, unsigned long
 void Controller::LookChanged()
 {
     tray.FollowTaskbarLook();
-    if (flyout)
-        flyout->OnThemeChanged();
+    if (audio_tray)
+        audio_tray->FollowTaskbarLook();
+    if (lighting_tray)
+        lighting_tray->FollowTaskbarLook();
+    for (Flyout* f : { flyout.get(), audio_flyout.get(), lighting_flyout.get() })
+        if (f)
+            f->OnThemeChanged();
 }
 
 /// Display and device notifications come in bursts: one redetection after the last of them
@@ -943,7 +1715,13 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (stopped)
         return DefWindowProcW(window, message, wparam, lparam);
-    if (tray.Handles(message, wparam))
+    // Every icon sees "TaskbarCreated" (each is added again), so each is asked
+    bool for_icons = tray.Handles(message, wparam);
+    if (audio_tray && audio_tray->Handles(message, wparam))
+        for_icons = true;
+    if (lighting_tray && lighting_tray->Handles(message, wparam))
+        for_icons = true;
+    if (for_icons)
         return 0;
     if (show_flyout_message != 0 && message == show_flyout_message) {
         // A second start of the program asks for this
@@ -972,21 +1750,91 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         POINT at { GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam) };
         switch (LOWORD(lparam)) {
         case WM_CONTEXTMENU:
-            if (flyout)
-                flyout->Hide();
+            HideFlyouts();
             TrayMenu(window, at, Tray::Anchor::AtPoint);
             break;
         case NIN_SELECT:
         case NIN_KEYSELECT:
-            IconClicked(at);
+            IconClicked(Icon::Main, at);
             break;
         case WM_MBUTTONUP:
             // Middle click switches HDR straight away
             ToggleHdr("a middle click on the tray icon");
             break;
+        case WM_MOUSEMOVE:
+            WatchWheel(Icon::Main);
+            break;
         default:
             break;
         }
+        return 0;
+    }
+
+    case kMsgAudioTrayIcon: {
+        // Version 4 callbacks, as for the main icon
+        POINT at { GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam) };
+        switch (LOWORD(lparam)) {
+        case WM_CONTEXTMENU:
+            HideFlyouts();
+            AudioIconMenu(at);
+            break;
+        case NIN_SELECT:
+        case NIN_KEYSELECT:
+            IconClicked(Icon::Audio, at);
+            break;
+        case WM_MBUTTONUP:
+            // Middle click mutes or unmutes, as on Windows' own volume icon
+            ToggleOutputMute();
+            break;
+        case WM_MOUSEMOVE:
+            WatchWheel(Icon::Audio);
+            break;
+        default:
+            break;
+        }
+        return 0;
+    }
+
+    case kMsgLightingTrayIcon: {
+        // Version 4 callbacks, as for the main icon
+        POINT at { GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam) };
+        switch (LOWORD(lparam)) {
+        case WM_CONTEXTMENU:
+            HideFlyouts();
+            LightingIconMenu(at);
+            break;
+        case NIN_SELECT:
+        case NIN_KEYSELECT:
+            IconClicked(Icon::Lighting, at);
+            break;
+        case WM_MBUTTONUP:
+            // Middle click switches the lighting on or off, as the hotkey does
+            if (lighting) {
+                lighting->SetMaster(!lighting->GetMaster());
+                hdrlog::Write("Lighting icon: middle click, now %s", lighting->GetMaster() ? "on" : "off");
+                LightingShown();
+                lighting_setup::Refresh();
+            }
+            break;
+        case WM_MOUSEMOVE:
+            WatchWheel(Icon::Lighting);
+            break;
+        default:
+            break;
+        }
+        return 0;
+    }
+
+    case kMsgIconWheel:
+        WheelTurned(static_cast<int>(static_cast<SHORT>(wparam)));
+        return 0;
+
+    case kMsgAudio: {
+        // Only the newest state matters: drop any that queued up behind this one
+        MSG queued;
+        while (PeekMessageW(&queued, window, kMsgAudio, kMsgAudio, PM_REMOVE)) {
+        }
+        AudioChanged();
         return 0;
     }
 
@@ -997,9 +1845,12 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         }
         if (flyout)
             flyout->OnBrightnessChanged();
-        // While the flyout is open (a slider being dragged) the tooltip can't be seen anyway
+        // While the flyout is open (a slider being dragged) the tooltip can't be seen anyway; how
+        // bright the icon is drawn can
         if (!flyout || !flyout->IsVisible())
             RefreshTooltip();
+        else
+            DisplayLevelFollows();
         MonitorsChecked();
         return 0;
     }
@@ -1022,8 +1873,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         return 0;
 
     case kMsgLighting:
-        if (flyout)
-            flyout->OnLightingChanged();
+        LightingShown();
         lighting_setup::Refresh();
         AwayChanged(); // (Lighting switched on or off: the monitors are asked again, or no longer)
         return 0;
@@ -1033,6 +1883,10 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         // whatever the new layout is
         SetWindowPos(window, nullptr, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         tray.FollowTaskbarDpi();
+        if (audio_tray)
+            audio_tray->FollowTaskbarDpi();
+        if (lighting_tray)
+            lighting_tray->FollowTaskbarDpi();
         if (hdr.OnDisplayChange())
             HdrChanged();
         RedetectSoon(1000);
@@ -1136,6 +1990,26 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             break;
         case kTimerSceneTimes:
             SceneTimeCheck();
+            break;
+        case kTimerAudioMove:
+            KillTimer(window, kTimerAudioMove);
+            PostMessageW(window, WM_COMMAND, CMD_AUDIO_TRAY, 0);
+            break;
+        case kTimerLightingMove:
+            KillTimer(window, kTimerLightingMove);
+            PostMessageW(window, WM_COMMAND, CMD_LIGHTING_TRAY, 0);
+            break;
+        case kTimerIconWheel: {
+            // The pointer has left the icon: its wheel is no longer read
+            POINT at {};
+            if (!GetCursorPos(&at) || !PtInRect(&wheel_bounds, at))
+                StopWheel();
+            break;
+        }
+        case kTimerAudioCheck:
+            // (an open Audio page reads the devices itself, far more often)
+            if (audio && audio_tray && !(audio_flyout && audio_flyout->IsVisible()))
+                audio->Check();
             break;
         case kTimerRedetect:
             KillTimer(window, kTimerRedetect);

@@ -5,6 +5,7 @@
 #define FLYOUT_HPP_
 
 #include "WinSdk.h"
+#include "Audio.hpp"
 #include "Brightness.hpp"
 #include "DisplayHdr.h"
 #include "lighting/Lighting.hpp"
@@ -18,11 +19,28 @@
 
 /**
  * Brightness flyout: a Windows 11 style popup above the notification area
- * with a brightness slider per display and an HDR toggle.
+ * with a brightness slider per display and an HDR toggle, and tabs for the Lighting, Audio and
+ * Universal Screen pages.
+ *
+ * Kind::Audio is the flyout of the separate audio notification icon: the Audio page alone, no
+ * tabs and no bottom bar. Kind::Lighting is the same for the lighting notification icon.
  */
 class Flyout
 {
 public:
+    enum class Kind
+    {
+        Main,  ///< Lightswitch's flyout
+        Audio, ///< the audio notification icon's flyout
+        Lighting, ///< the lighting notification icon's flyout
+    };
+
+    /// The tabs, by number (the order on screen is Display, Lighting, Audio, Screen)
+    static constexpr int kDisplayTab = 0;
+    static constexpr int kLightingTab = 1;
+    static constexpr int kScreenTab = 2;
+    static constexpr int kAudioTab = 3;
+
     struct Callbacks
     {
         /// HDR toggle switch was clicked
@@ -47,9 +65,21 @@ public:
         std::function<void()> redetect_displays;
         /// The bottom bar's monitor button: Windows' display settings (the flyout hides first)
         std::function<void()> open_display_settings;
+        /// The Audio page's "Own icon": audio moves to its own notification icon
+        std::function<void()> audio_to_tray;
+        /// The audio icon's flyout: "Back into Lightswitch"
+        std::function<void()> audio_to_flyout;
+        /// The Lighting tab's pop-out button: lighting moves to its own notification icon
+        std::function<void()> lighting_to_tray;
+        /// The lighting icon's flyout: "Back into Lightswitch"
+        std::function<void()> lighting_to_flyout;
+        /// The Lighting page was drawn anew (its look may have changed: the lighting icon follows)
+        std::function<void()> lighting_redrawn;
     };
 
-    Flyout(brightness::Service& service, lighting::Engine* lighting, Callbacks callbacks);
+    /// `audio`: nullptr for no Audio page
+    Flyout(brightness::Service& service, lighting::Engine* lighting, audio::Service* audio, Callbacks callbacks,
+           Kind kind = Kind::Main);
     ~Flyout();
     Flyout(const Flyout&) = delete;
     Flyout& operator=(const Flyout&) = delete;
@@ -73,6 +103,18 @@ public:
     void OnThemeChanged();
     /// Lighting engine reports changed devices/status
     void OnLightingChanged();
+    /// The audio service has new state (Service::Update or Refresh ran)
+    void OnAudioChanged();
+    /// A volume or mute changed elsewhere (keys, a headset's dial, another mixer): the service
+    /// already holds the new values, so the Audio page, when on screen, is drawn again
+    void OnAudioLevels();
+    /// Left clicks do nothing for that long: a flyout opened under the pointer by a click on the
+    /// other one would otherwise take the second click of a double-click
+    void IgnoreClicksFor(unsigned ms);
+    /// Kind::Main: whether the Audio tab is there (not while audio has its own notification icon)
+    void SetAudioTab(bool shown);
+    /// Kind::Main: whether the Lighting tab is there (not while lighting has its own notification icon)
+    void SetLightingTab(bool shown);
     /// Design aid: open every group on the Lighting page
     void PreviewLightingExpanded(bool expanded);
     /// Design aid: show the Screen tab with a sample state, whatever the engine says (Absent: a PC
@@ -82,7 +124,8 @@ public:
     /// Design aid: these displays instead of the brightness service's, and Night light as given
     /// (nothing: not supported on this PC)
     void PreviewDisplays(std::vector<brightness::DisplayState> displays, std::optional<bool> night_light);
-    /// 0 = displays page, 1 = lighting page, 2 = Universal Screen page (only while there is one)
+    /// kDisplayTab, kLightingTab, kScreenTab (only while there is a screen), kAudioTab (only while
+    /// the Audio tab is there); a tab that isn't there is ignored
     void SetTab(int tab);
     int GetTab() const;
 

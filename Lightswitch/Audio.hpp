@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+
+#ifndef AUDIO_HPP_
+#define AUDIO_HPP_
+
+#include "WinSdk.h"
+
+#include <memory>
+#include <string>
+#include <vector>
+
+/**
+ * Windows' audio devices and the apps playing sound, through Core Audio: the output and input
+ * devices, which of them Windows uses by default for audio and for communications, their volume
+ * and mute, their level, the volume of each app, and each device's enhancements and spatial
+ * sound. Nothing is stored: everything is read from Windows and written back to it.
+ *
+ * Roles. Windows keeps a default device per direction for each of three roles: console and
+ * multimedia (together "the default device" in Windows' own Sound settings, the device sound
+ * plays through: here Role::Audio) and communications (calls: Role::Communications). Choosing a
+ * device as the one to use sets Role::Audio; communications is set on its own.
+ *
+ * Setting a default device, disabling or enabling one and writing its enhancements and spatial
+ * sound use the interface Windows' own Sound control panel uses (IPolicyConfig, undocumented,
+ * unchanged since Windows 7); no administrator rights are needed.
+ *
+ * Threading: UI thread only (an apartment-threaded COM thread). Windows' notifications arrive on
+ * its own threads; they only post `message` to `window`, at most one at a time until Update runs.
+ */
+namespace audio {
+
+enum class Flow
+{
+    Output, ///< render: speakers, headphones, a monitor's speakers
+    Input,  ///< capture: microphones, line in
+};
+
+enum class Role
+{
+    Audio,          ///< Windows' "default device" (its console and multimedia roles)
+    Communications, ///< Windows' "default communications device"
+};
+
+/// What the device is, for its icon (Windows' endpoint form factor)
+enum class Kind
+{
+    Speakers,
+    Headphones,
+    Headset,
+    Microphone,
+    Display, ///< a monitor or TV over HDMI / DisplayPort
+    Digital, ///< S/PDIF
+    LineLevel,
+    Other,
+};
+
+enum class State
+{
+    Active,
+    Disabled,  ///< switched off in Windows (here, or in Sound settings); can be enabled again
+    Unplugged, ///< enabled, but nothing is plugged into its jack: can't be used, can be disabled
+};
+
+struct SpatialOption
+{
+    std::wstring id;   ///< empty: Off
+    std::wstring name; ///< "Off", "Windows Sonic for Headphones", "Dolby Atmos for Headphones"
+};
+
+struct Device
+{
+    std::wstring id;        ///< Windows' endpoint id
+    std::wstring name;      ///< what the device is called in Windows ("Speakers", "Headphones")
+    std::wstring adapter;   ///< the hardware it is on ("Realtek(R) Audio"); may be empty
+    std::wstring full_name; ///< "Speakers (Realtek(R) Audio)"
+    Flow flow = Flow::Output;
+    Kind kind = Kind::Other;
+    State state = State::Active;
+    bool default_audio = false; ///< Windows' default device (console role) for its direction
+    bool default_comms = false; ///< Windows' default communications device for its direction
+    /// Active devices: the endpoint's master volume (0-100) and mute; has_volume false where it
+    /// could not be read
+    bool has_volume = false;
+    int volume = 0;
+    bool muted = false;
+    /// The level of what plays (an output) or what is recorded by an app (an input), 0-1;
+    /// updated by Poll
+    float peak = 0.f;
+    /// Audio enhancements ("Device Default Effects" in Windows 11): true on, false off;
+    /// has_enhancements false where the device has no such setting or it can't be read
+    bool has_enhancements = false;
+    bool enhancements = false;
+    /// Spatial sound formats Windows offers for this device, Off first; empty where it has none
+    /// (inputs, or a device that does not support it)
+    std::vector<SpatialOption> spatial_options;
+    int spatial = -1; ///< index into spatial_options; -1 not known
+};
+
+/// An app playing sound (or able to: its session is open) on an output device: all of its
+/// process's sessions on that device together, as Windows' volume mixer shows it
+struct App
+{
+    std::wstring key;       ///< stable while the app runs: the device id, '|', the process id ("system" for system sounds)
+    std::wstring name;      ///< the app's name ("Spotify", "System sounds")
+    std::wstring exe_path;  ///< for its icon; empty for system sounds or where it can't be read
+    std::wstring device_id; ///< the output device it plays on
+    DWORD pid = 0;
+    bool system_sounds = false;
+    int volume = 100; ///< 0-100 (where its sessions differ: the first one's)
+    bool muted = false;
+    float peak = 0.f; ///< 0-1, updated by Poll
+    bool playing = false; ///< a session of it is active (sound is going out or may at any moment)
+};
+
+struct Snapshot
+{
+    /// Core Audio answered (false: Windows Audio isn't running; everything else is empty)
+    bool available = false;
+    /// Active devices by name, then unplugged ones by name, then disabled ones by name: an order
+    /// that doesn't change when a default moves, so rows stay under the mouse. Absent devices
+    /// (driver gone) are left out.
+    std::vector<Device> outputs;
+    std::vector<Device> inputs;
+    /// Apps on active output devices by name (an order that doesn't change while they play or
+    /// pause), system sounds last; system sounds only for the default output (they play nowhere
+    /// else)
+    std::vector<App> apps;
+};
+
+/// What Update found changed (bits)
+enum Changed : unsigned
+{
+    kNothing = 0,
+    kDevices = 1, ///< devices came, went, were enabled or disabled, a default moved: re-read everything
+    kLevels = 2,  ///< volume or mute of a device changed
+};
+
+class Service
+{
+public:
+    /// Posts `message` (no parameters) to `window` when Windows reports a change; the receiver
+    /// calls Update
+    Service(HWND window, UINT message);
+    ~Service();
+    Service(const Service&) = delete;
+    Service& operator=(const Service&) = delete;
+
+    const Snapshot& Get() const;
+    /// Takes in what Windows reported since the last call (after `message`); returns Changed bits
+    unsigned Update();
+    /// Reads everything again (devices, defaults, volumes, effects, apps)
+    void Refresh();
+    /**
+     * For a page on screen, about 30 times a second: the level of every active device and app,
+     * and the volume and mute of devices and apps (changed elsewhere: keys, another mixer).
+     * `with_apps`: also look for apps that started or stopped playing (about once a second).
+     * Returns true when anything changed that is drawn; sets `relayout` when apps came or went.
+     */
+    bool Poll(bool with_apps, bool& relayout);
+    /**
+     * A cheap check, every few seconds while nothing else reads the devices (the separate audio
+     * icon with its flyout closed): reads the default output's mute. Where Windows' audio service
+     * restarted and the interfaces kept here are dead, it asks for a full re-read through `message`.
+     */
+    void Check();
+
+    /// The default device for audio (Role::Audio) in that direction; nullptr where there is none
+    const Device* Default(Flow flow, Role role = Role::Audio) const;
+    const Device* Find(const std::wstring& id) const;
+
+    /// Makes the device Windows' default for that role in its direction
+    bool SetDefault(const std::wstring& id, Role role);
+    /**
+     * Takes the role away from the device: Windows always has one, so it goes to another device.
+     * Communications goes to the default device for audio when that is another device, else to
+     * the one that had it before, else to the first other active device. Audio goes to the one
+     * that had it before, else the default communications device, else the first other active
+     * device. False (and nothing changes) when there is no other active device.
+     */
+    bool UnsetDefault(const std::wstring& id, Role role);
+    /// The device UnsetDefault would give the role to (for the page to say where it goes);
+    /// nullptr when there is none
+    const Device* UnsetTarget(const std::wstring& id, Role role) const;
+    /// Whether UnsetDefault has another device to give the role to
+    bool CanUnset(const std::wstring& id, Role role) const;
+    /// Disables or enables the device in Windows (as Sound settings' Disable / Allow does)
+    bool SetEnabled(const std::wstring& id, bool enabled);
+    bool SetVolume(const std::wstring& id, int percent);
+    bool SetMute(const std::wstring& id, bool mute);
+    bool SetAppVolume(const std::wstring& key, int percent);
+    bool SetAppMute(const std::wstring& key, bool mute);
+    /// Audio enhancements ("Device Default Effects") on or off
+    bool SetEnhancements(const std::wstring& id, bool on);
+    /**
+     * One of the device's spatial_options (an index). Starts the change and returns at once (true:
+     * started); Windows restarts the device's audio engine for it, which takes a moment. When it
+     * is done the service posts `message`, and Update returns kDevices with the new setting read
+     * back. Until then SpatialPending is true and further SetSpatial calls return false.
+     */
+    bool SetSpatial(const std::wstring& id, int option);
+    bool SpatialPending() const;
+    /// The device whose spatial sound is being switched (empty when none)
+    std::wstring SpatialPendingId() const;
+    /**
+     * After a spatial change Windows refused (the format's app isn't installed or licensed, or the
+     * device can't take it): the device and a short reason in plain words, handed out once; false
+     * when there is none. Read after Update.
+     */
+    bool TakeSpatialRefusal(std::wstring& id, std::wstring& reason);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+/// An app's icon from its executable, about `size` pixels square, kept for the life of the
+/// program (one per path); nullptr where it has none
+HICON AppIcon(const std::wstring& exe_path, int size);
+
+/// Opens Windows' own properties page for the device (its formats, levels and the rest of its
+/// settings), as the user: Windows 11's page in Settings for that device where Windows has one,
+/// else the device's tab in the Sound control panel. True when something was opened.
+bool OpenProperties(const Device& device);
+/// Opens Windows' Sound settings, or its volume mixer page
+bool OpenSoundSettings();
+bool OpenVolumeMixer();
+
+} // namespace audio
+
+#endif // AUDIO_HPP_

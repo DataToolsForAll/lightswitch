@@ -4,6 +4,7 @@
 #ifndef LIGHTINGPANEL_HPP_
 #define LIGHTINGPANEL_HPP_
 
+#include "FlyoutPage.hpp"
 #include "FlyoutUI.hpp"
 #include "lighting/Lighting.hpp"
 
@@ -23,7 +24,7 @@
  * SetFocus); Space or Enter presses the focused control, Left / Right move a slider or step
  * through choices.
  */
-class LightingPanel
+class LightingPanel : public FlyoutPage
 {
 public:
     struct Callbacks
@@ -31,6 +32,8 @@ public:
         std::function<void()> relayout;   ///< Content height may have changed
         std::function<void()> invalidate; ///< Needs repaint
         std::function<void()> open_setup; ///< "Lighting setup..." clicked
+        /// The lighting icon's flyout: "Back into Lightswitch" at the foot (none where unset)
+        std::function<void()> move_back;
         std::function<void()> install_openrgb; ///< "Install OpenRGB" clicked (asks the user first)
         /// "Close it"/"Close them" clicked on a program's notice (its place in
         /// vendor_programs::Table(); asks the user first)
@@ -49,46 +52,46 @@ public:
     };
 
     LightingPanel(lighting::Engine& engine, Callbacks callbacks);
-    ~LightingPanel();
+    ~LightingPanel() override;
 
     /// Lay out for the given width; returns the content height. Coordinates start at y = 0.
-    float Layout(float width);
-    void Draw(const UiContext& ui);
+    float Layout(float width) override;
+    void Draw(const UiContext& ui) override;
 
-    void MouseMove(float x, float y);
-    void MouseLeave();
+    void MouseMove(float x, float y) override;
+    void MouseLeave() override;
     /// Returns true if the press started an interaction (capture the mouse)
-    bool LButtonDown(float x, float y);
-    void LButtonUp(float x, float y);
+    bool LButtonDown(float x, float y) override;
+    void LButtonUp(float x, float y) override;
     /// Returns true if there was something to open a menu for (a saved-colour slot)
-    bool RButtonUp(float x, float y);
+    bool RButtonUp(float x, float y) override;
     /// A middle click on a saved-colour slot: the current colour goes into it, or, when it
     /// holds that colour already, the slot is emptied. Returns true if a slot was hit
-    bool MButtonUp(float x, float y);
+    bool MButtonUp(float x, float y) override;
     /// Returns true if the wheel was used (over a slider)
-    bool Wheel(float x, float y, int delta);
+    bool Wheel(float x, float y, int delta) override;
     bool IsDragging() const { return drag >= 0; }
     /// A line of help for what is at this point (a tooltip); empty where none is needed
-    std::wstring TipAt(float x, float y) const;
+    std::wstring TipAt(float x, float y) const override;
     /// Engine status changed (devices appeared/disappeared)
     void OnStatusChanged();
     /// Design aid (--render-flyout): every group open
     void ExpandAll(bool on);
 
     // Keyboard
-    int FocusCount() const;
+    int FocusCount() const override;
     /// -1: none
-    void SetFocus(int index, bool show);
+    void SetFocus(int index, bool show) override;
     /// Where the focused control is (to scroll it into view)
-    D2D1_RECT_F FocusRect(int index) const;
+    D2D1_RECT_F FocusRect(int index) const override;
     /// Space / Enter on the focused control
-    void KeyActivate(int index);
+    void KeyActivate(int index) override;
     /// The menu key and Delete on the focused control; false when it has no use for them
-    bool KeyMenu(int index);
-    bool KeyDelete(int index);
+    bool KeyMenu(int index) override;
+    bool KeyDelete(int index) override;
     /// Left / Right (+-1), Page Up / Down (+-10), Home / End (-1000 / +1000) on the focused
     /// control; false when it isn't something that steps
-    bool KeyStep(int index, int delta);
+    bool KeyStep(int index, int delta) override;
 
 private:
     enum class Kind
@@ -143,6 +146,7 @@ private:
         Presets,
         Rescan,     ///< look for every lighting device again (a notice's button)
         UseParent,
+        MoveBack, ///< "Back into Lightswitch"
         StartOpenRGB,
         InstallOpenRGB,
         DynamicLightingSettings,

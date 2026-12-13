@@ -15,6 +15,7 @@
 #include "SelfTest.hpp"
 
 #include "AppIds.h"
+#include "Audio.hpp"
 #include "Brightness.hpp"
 #include "MemorySensors.h"
 #include "Scrub.hpp"
@@ -410,8 +411,10 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     WaitReady(service, 20000);
     Flyout::Callbacks callbacks;
     lighting::Engine lighting_engine(nullptr, 0, false);
+    // This PC's audio devices and apps (it only reads; with no window its news go nowhere)
+    audio::Service audio_service(nullptr, WM_NULL);
     std::this_thread::sleep_for(std::chrono::milliseconds(8000)); // let it find the devices
-    Flyout flyout(service, &lighting_engine, callbacks);
+    Flyout flyout(service, &lighting_engine, &audio_service, callbacks);
     flyout.SetHdrState(hdrctl::SystemState(), false);
     flyout.OnBrightnessChanged();
     flyout.OnLightingChanged();
@@ -508,7 +511,7 @@ int RenderFlyoutPreviews(const std::wstring& dir)
             DestroyMenu(resource); // (the Scenes submenu with it)
     }
     flyout.SetLinked(false);
-    flyout.SetTab(2);
+    flyout.SetTab(Flyout::kScreenTab);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen.png").c_str(), 144, true);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen-light.png").c_str(), 144, false);
     // Switched off, and not on USB (switched off too): the tab stays
@@ -526,7 +529,25 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     flyout.PreviewScreenSection(Flyout::PreviewScreen::NotOnUsbGaveUp);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen-port-gave-up.png").c_str(), 144, true);
     flyout.PreviewScreenSection();
-    flyout.SetTab(1);
+    // The Audio page, as a tab and as the audio icon's own flyout (this PC's devices, read only)
+    audio_service.Refresh();
+    flyout.SetAudioTab(true);
+    flyout.OnAudioChanged();
+    flyout.SetTab(Flyout::kAudioTab);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-audio.png").c_str(), 144, true);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-audio-light.png").c_str(), 144, false);
+    {
+        Flyout audio_icon_flyout(service, &lighting_engine, &audio_service, callbacks, Flyout::Kind::Audio);
+        audio_icon_flyout.OnAudioChanged();
+        ok &= audio_icon_flyout.RenderPreview((dir + L"\\flyout-audio-icon.png").c_str(), 144, true);
+    }
+    {
+        // The Lighting page as the lighting icon's own flyout
+        Flyout lighting_icon_flyout(service, &lighting_engine, nullptr, callbacks, Flyout::Kind::Lighting);
+        lighting_icon_flyout.OnLightingChanged();
+        ok &= lighting_icon_flyout.RenderPreview((dir + L"\\flyout-lighting-icon.png").c_str(), 144, true);
+    }
+    flyout.SetTab(Flyout::kLightingTab);
     // This PC, as found (read only)
     ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-dark.png").c_str(), 144, true);
     ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-light.png").c_str(), 144, false);
@@ -774,7 +795,8 @@ int RunSelfTest(bool full, const std::wstring& requested_dir, bool from_switch)
     // Flyout previews
     Flyout::Callbacks callbacks;
     lighting::Engine lighting_engine(nullptr, 0, false);
-    Flyout flyout(service, &lighting_engine, callbacks);
+    audio::Service audio_service(nullptr, WM_NULL); // (reads only)
+    Flyout flyout(service, &lighting_engine, &audio_service, callbacks);
     flyout.SetHdrState(hdr_state, false);
     flyout.OnBrightnessChanged();
     bool dark_ok = flyout.RenderPreview((dir + L"\\selftest-flyout-dark.png").c_str(), 144, true);
@@ -802,10 +824,10 @@ int RunSelfTest(bool full, const std::wstring& requested_dir, bool from_switch)
         }
         OutText(f, LightingReport(lighting_engine));
         flyout.OnLightingChanged();
-        flyout.SetTab(1);
+        flyout.SetTab(Flyout::kLightingTab);
         bool ok = flyout.RenderPreview((dir + L"\\selftest-lighting-dark.png").c_str(), 144, true);
         ok &= flyout.RenderPreview((dir + L"\\selftest-lighting-light.png").c_str(), 144, false);
-        flyout.SetTab(0);
+        flyout.SetTab(Flyout::kDisplayTab);
         Out(f, "  Lighting preview rendering: %d\n", ok);
     }
     fflush(f);

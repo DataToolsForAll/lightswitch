@@ -1,0 +1,2222 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+
+#include "AudioPanel.hpp"
+
+#include "Modal.hpp"
+#include "Settings.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <d2d1.h>
+#include <dwrite.h>
+#include <wincodec.h>
+
+using audio::Device;
+using audio::Flow;
+using audio::Role;
+using audio::State;
+
+static constexpr float pad_x = 16.f;
+static constexpr float thumb_outer = 10.f;
+static constexpr float section_gap = 12.f;
+static constexpr float heading_h = 26.f;
+static constexpr float master_h = 36.f;
+static constexpr float effect_h = 36.f;
+static constexpr float chip_h = 28.f;
+static constexpr float device_h = 44.f;
+static constexpr float fold_h = 32.f;
+static constexpr float app_h = 52.f;
+static constexpr float button = 28.f;
+static constexpr float foot_h = 32.f;
+/// Where the text of a row and the rails of the sliders start: right of the glyph column
+static constexpr float text_left = pad_x + 40.f;
+/// What the buttons and values at the right keep from the edge
+static constexpr float right_inset = 4.f;
+/// How long a value just set here is shown in place of what Windows reports (it follows a moment later)
+static constexpr ULONGLONG override_ms = 700;
+/// A level below this is silence: no bar
+static constexpr float level_floor = 0.01f;
+
+// Glyphs in "Segoe Fluent Icons" / "Segoe MDL2 Assets"
+static constexpr wchar_t glyph_speakers[] = L"";
+static constexpr wchar_t glyph_headphones[] = L"";
+static constexpr wchar_t glyph_microphone[] = L"";
+static constexpr wchar_t glyph_microphone_off[] = L"";
+static constexpr wchar_t glyph_display[] = L"";
+static constexpr wchar_t glyph_mute[] = L"";
+static constexpr wchar_t glyph_calls[] = L""; // Headset: the default communications device
+static constexpr wchar_t glyph_more[] = L"";
+static constexpr wchar_t glyph_app[] = L"";
+static constexpr wchar_t glyph_chevron_left[] = L"";
+static constexpr wchar_t glyph_chevron_right[] = L"";
+static constexpr wchar_t glyph_chevron_down[] = L"";
+static constexpr wchar_t glyph_chevron_up[] = L"";
+static constexpr wchar_t glyph_check[] = L"\ue73e"; // CheckMark
+static constexpr wchar_t glyph_settings[] = L"";
+static constexpr wchar_t glyph_back[] = L"";
+
+static const wchar_t* VolumeGlyph(int volume, bool muted)
+{
+    if (muted)
+        return glyph_mute;
+    if (volume <= 0)
+        return L"";
+    if (volume <= 33)
+        return L"";
+    if (volume <= 66)
+        return L"";
+    return L"";
+}
+
+static const wchar_t* KindGlyph(const Device& d)
+{
+    switch (d.kind) {
+    case audio::Kind::Speakers:
+        return glyph_speakers;
+    case audio::Kind::Headphones:
+        return glyph_headphones;
+    case audio::Kind::Headset:
+        // (the headset glyph is the calls button's: a headset device shows the headphones)
+        return glyph_headphones;
+    case audio::Kind::Microphone:
+        return glyph_microphone;
+    case audio::Kind::Display:
+        return glyph_display;
+    default:
+        return d.flow == Flow::Output ? glyph_speakers : glyph_microphone;
+    }
+}
+
+namespace {
+
+/// Minimal COM pointer
+template<typename T>
+struct Com
+{
+    T* p = nullptr;
+    Com() = default;
+    Com(const Com&) = delete;
+    Com& operator=(const Com&) = delete;
+    Com(Com&& o) noexcept : p(o.p) { o.p = nullptr; }
+    Com& operator=(Com&& o) noexcept
+    {
+        if (this != &o) {
+            Reset();
+            p = o.p;
+            o.p = nullptr;
+        }
+        return *this;
+    }
+    ~Com() { Reset(); }
+    void Reset()
+    {
+        if (p) {
+            p->Release();
+            p = nullptr;
+        }
+    }
+    T** Put()
+    {
+        Reset();
+        return &p;
+    }
+    T* operator->() const { return p; }
+    explicit operator bool() const { return p != nullptr; }
+};
+
+enum class Kind
+{
+    Heading,      ///< a section's name; interactive where it folds the section (the mixer; `on`: open)
+    Message,      ///< a line of text (nothing to show, Windows Audio not running)
+    MasterMute,   ///< the default device's mute button
+    MasterSlider, ///< ... its volume
+    MasterValue,
+    Level,        ///< a level line or bar (index 0: under a master slider, 1: a device row's)
+    Enhancements, ///< the default device's enhancements: a button that switches them on or off
+    Spatial,      ///< ... its spatial sound: a button with a menu of the formats
+    Device,       ///< a device row: a click makes it the default device
+    DeviceMute,   ///< a device row's glyph, where it has a volume: mutes it (any device, in one click)
+    Phone,        ///< the default communications device, or not
+    More,         ///< the device's menu
+    Enable,       ///< a disabled device's "Enable"
+    Fold,         ///< "Disabled (3)": shows or hides the devices that can't be used now
+    ShowAll,      ///< under the devices: "2 more devices", or back to only the one in use (`on`: all shown)
+    AppName,
+    AppCaption,   ///< the device an app plays on, where that isn't the default output
+    AppMute,      ///< the app's icon: a button
+    AppSlider,
+    AppValue,
+    Foot,         ///< "Sound settings", and in the audio icon's flyout "Back into Lightswitch"
+};
+
+enum class Action
+{
+    None,
+    SoundSettings,
+    MoveBack,
+};
+
+struct Element
+{
+    Kind kind;
+    D2D1_RECT_F rect;
+    Flow flow = Flow::Output;
+    std::wstring id; ///< the device's id, or the app's key
+    std::wstring text;
+    std::wstring line;   ///< a device row's second line: the adapter
+    std::wstring status; ///< ... and after it, from `split` on, the device's state or roles
+    float split = 0.f;
+    const wchar_t* glyph = nullptr;
+    Action action = Action::None;
+    int index = 0;
+    float edge = 0.f; ///< a device row: where its text column ends (its buttons begin)
+    bool enabled = true;
+    bool interactive = false;
+    bool on = false;   ///< a device row: the default device (the selected row); a fold: open
+    bool off = false;  ///< a device row: the device can't be used (disabled, or nothing plugged in)
+    bool glyph_button = false; ///< a device row: its glyph is its mute button's (Kind::DeviceMute), drawn there
+    bool busy = false; ///< spatial sound: a change is under way (greyed, no input; keeps its focus)
+};
+
+/// A volume or mute just set here, shown until Windows reports it back
+struct Override
+{
+    int volume = -1;
+    int muted = -1;
+    ULONGLONG until = 0;
+};
+
+/// A spatial sound change Windows refused, shown where spatial sound is set until the flyout
+/// hides or another change starts. Kept here, not per page: the service hands it out once, and
+/// both pages (the Lightswitch flyout's and the audio icon's) are told of every change, the one
+/// on screen not necessarily first.
+struct Refusal
+{
+    std::wstring id;
+    std::wstring reason;
+};
+Refusal spatial_refusal;
+
+/// Compares names the way the service sorts devices: case ignored, numbers by value
+int CompareNames(const std::wstring& a, const std::wstring& b)
+{
+    int result = CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE | SORT_DIGITSASNUMBERS, a.c_str(),
+                                 int(a.size()), b.c_str(), int(b.size()), nullptr, nullptr, 0);
+    if (result == 0)
+        return _wcsicmp(a.c_str(), b.c_str());
+    return result - CSTR_EQUAL;
+}
+
+int Rank(State state)
+{
+    switch (state) {
+    case State::Active:
+        return 0;
+    case State::Unplugged:
+        return 1;
+    case State::Disabled:
+        return 2;
+    }
+    return 2;
+}
+
+} // namespace
+
+struct AudioPanel::Impl
+{
+    audio::Service& service;
+    Host host;
+    Callbacks callbacks;
+    std::vector<Element> elements;
+    float width = 360.f;
+    float height = 0.f;
+
+    int hover = -1;
+    /// Where the mouse was last seen over the page (page DIPs), while it is there: a new layout
+    /// highlights what is under it then, not the control the highlight was on, which may have moved
+    bool pointer_in = false;
+    float pointer_x = 0.f, pointer_y = 0.f;
+    int pressed = -1;
+    int drag = -1;
+    int wheel_accum = 0;
+    int focus = -1;
+    bool show_focus = false;
+    /// The control SetFocus last gave focus to, found again by what it is after a new layout
+    /// (rows re-sort when a default moves, apps come and go), and its index then
+    std::optional<Element> focused;
+    int focus_after = -1;
+    /// Whether the devices that can't be used now are shown, per direction (output, input)
+    bool unfolded[2] = {};
+    /// Sections folded to their heading (the setting "AudioFolded", shared by both pages): output
+    /// and input then show only the device in use, the mixer nothing
+    unsigned folded_sections = settings::GetAudioFolded();
+    /// False while the page is off screen: the levels Windows reported last are stale
+    bool levels_live = true;
+    unsigned ticks = 0;
+    std::map<std::wstring, Override> overrides;
+    /// Devices enabled or disabled here while the page is on screen, and the place their row had
+    /// then (in the list, or in the fold) and the state it was sorted by. They keep that place
+    /// until the page goes: otherwise an enabled device leaves the fold and the one above it moves
+    /// down under the mouse, Enable button and all, and a second click enables that one too.
+    struct Held
+    {
+        bool folded = false;
+        State was = State::Active;
+    };
+    std::map<std::wstring, Held> in_place;
+    /// Just after Enable or the phone button, until then: presses on any Enable, and on the row
+    /// and buttons of that device (an Enable becomes the phone and "…" buttons), do nothing. A
+    /// double-click arrives as two clicks, and the second must not do something else or undo the
+    /// first. Empty id (after the fold's line let held rows go and the rows moved): presses on
+    /// every device's row and buttons, and on the fold's lines, do nothing.
+    ULONGLONG enable_guard_until = 0;
+    std::wstring enable_guard_id;
+
+    // Text formats of the page's own: for measuring while laying out, and the trimmed small lines
+    Com<IDWriteFactory> dwrite;
+    Com<IDWriteInlineObject> ellipsis;
+    Com<IDWriteTextFormat> fmt_label;  ///< 14px, leading, trimmed
+    Com<IDWriteTextFormat> fmt_line;   ///< 12px, leading, trimmed
+    Com<IDWriteTextFormat> fmt_trail;  ///< 12px, trailing, trimmed
+    Com<IDWriteTextFormat> fmt_center; ///< 12px, centred, trimmed
+    Com<IDWriteTextFormat> fmt_badge;  ///< icon font 10px, centred
+
+    // The apps' icons, as bitmaps of the render target they were made for
+    Com<IWICImagingFactory> wic;
+    Com<ID2D1RenderTarget> icon_rt; ///< (held, so another target can't come at the same address)
+    float icon_scale = 0.f;
+    std::map<std::wstring, Com<ID2D1Bitmap>> icons;
+
+    Impl(audio::Service& service, Host host, Callbacks callbacks)
+        : service(service), host(host), callbacks(std::move(callbacks))
+    {
+        CreateFormats();
+    }
+
+    //-----------------------------------------------------------------------
+    // Resources
+
+    IDWriteTextFormat* MakeFormat(const wchar_t* family, float size, DWRITE_TEXT_ALIGNMENT align, bool trim)
+    {
+        IDWriteTextFormat* fmt = nullptr;
+        if (!dwrite
+            || FAILED(dwrite->CreateTextFormat(family, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                                               DWRITE_FONT_STRETCH_NORMAL, size, L"", &fmt)))
+            return nullptr;
+        fmt->SetTextAlignment(align);
+        fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        if (trim) {
+            if (!ellipsis)
+                dwrite->CreateEllipsisTrimmingSign(fmt, ellipsis.Put());
+            DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+            fmt->SetTrimming(&trimming, ellipsis.p);
+        }
+        return fmt;
+    }
+
+    void CreateFormats()
+    {
+        if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                       reinterpret_cast<IUnknown**>(dwrite.Put()))))
+            return;
+        const wchar_t* text_font = L"Segoe UI";
+        const wchar_t* icon_font = L"Segoe MDL2 Assets";
+        Com<IDWriteFontCollection> fonts;
+        if (SUCCEEDED(dwrite->GetSystemFontCollection(fonts.Put(), FALSE)) && fonts) {
+            UINT32 index = 0;
+            BOOL exists = FALSE;
+            fonts->FindFamilyName(L"Segoe UI Variable Text", &index, &exists);
+            if (exists)
+                text_font = L"Segoe UI Variable Text";
+            exists = FALSE;
+            fonts->FindFamilyName(L"Segoe Fluent Icons", &index, &exists);
+            if (exists)
+                icon_font = L"Segoe Fluent Icons";
+        }
+        fmt_label.p = MakeFormat(text_font, 14.f, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+        fmt_line.p = MakeFormat(text_font, 12.f, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+        fmt_trail.p = MakeFormat(text_font, 12.f, DWRITE_TEXT_ALIGNMENT_TRAILING, true);
+        fmt_center.p = MakeFormat(text_font, 12.f, DWRITE_TEXT_ALIGNMENT_CENTER, true);
+        fmt_badge.p = MakeFormat(icon_font, 10.f, DWRITE_TEXT_ALIGNMENT_CENTER, false);
+    }
+
+    float Measure(const std::wstring& text, IDWriteTextFormat* fmt) const
+    {
+        if (!dwrite || !fmt || text.empty())
+            return 0.f;
+        Com<IDWriteTextLayout> layout;
+        if (FAILED(dwrite->CreateTextLayout(text.c_str(), UINT32(text.size()), fmt, 1000.f, 100.f, layout.Put())))
+            return 0.f;
+        DWRITE_TEXT_METRICS m = {};
+        layout->GetMetrics(&m);
+        return m.widthIncludingTrailingWhitespace;
+    }
+
+    /// The app's icon as a bitmap of this render target; nullptr where it has none
+    ID2D1Bitmap* AppBitmap(const UiContext& ui, const std::wstring& exe_path)
+    {
+        if (exe_path.empty() || !ui.rt)
+            return nullptr;
+        // Bitmaps belong to the target they were made on: the flyout also draws into WIC targets
+        // for previews, and makes a new target when its device is lost
+        if (ui.rt != icon_rt.p || ui.scale != icon_scale) {
+            icons.clear();
+            icon_rt.Reset();
+            ui.rt->AddRef();
+            icon_rt.p = ui.rt;
+            icon_scale = ui.scale;
+        }
+        auto it = icons.find(exe_path);
+        if (it != icons.end())
+            return it->second.p;
+        Com<ID2D1Bitmap>& slot = icons[exe_path]; // (an empty one too: not tried again every frame)
+        int size = std::max(16, int(std::lround(20.f * ui.scale)));
+        HICON icon = audio::AppIcon(exe_path, size);
+        if (!icon)
+            return nullptr;
+        if (!wic
+            && FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory,
+                                       reinterpret_cast<void**>(wic.Put()))))
+            return nullptr;
+        Com<IWICBitmap> bitmap;
+        Com<IWICFormatConverter> converter;
+        if (FAILED(wic->CreateBitmapFromHICON(icon, bitmap.Put())) || FAILED(wic->CreateFormatConverter(converter.Put()))
+            || FAILED(converter->Initialize(bitmap.p, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                            WICBitmapPaletteTypeMedianCut))
+            || FAILED(ui.rt->CreateBitmapFromWicBitmap(converter.p, nullptr, slot.Put())))
+            slot.Reset();
+        return slot.p;
+    }
+
+    //-----------------------------------------------------------------------
+    // What is shown: Windows' values, or the one just set here while Windows catches up
+
+    static std::wstring DeviceKey(const std::wstring& id) { return L"d|" + id; }
+    static std::wstring AppKey(const std::wstring& key) { return L"a|" + key; }
+
+    const Override* LiveOverride(const std::wstring& key) const
+    {
+        auto it = overrides.find(key);
+        return it != overrides.end() && GetTickCount64() < it->second.until ? &it->second : nullptr;
+    }
+
+    int ShownVolume(const std::wstring& key, int actual) const
+    {
+        const Override* o = LiveOverride(key);
+        return o && o->volume >= 0 ? o->volume : actual;
+    }
+
+    bool ShownMuted(const std::wstring& key, bool actual) const
+    {
+        const Override* o = LiveOverride(key);
+        return o && o->muted >= 0 ? o->muted != 0 : actual;
+    }
+
+    const audio::App* FindApp(const std::wstring& key) const
+    {
+        for (const auto& a : service.Get().apps)
+            if (a.key == key)
+                return &a;
+        return nullptr;
+    }
+
+    /// What tells a device apart from others of the same name: "Speakers (Realtek(R) Audio)"
+    static std::wstring Label(const Device& d) { return d.full_name.empty() ? d.name : d.full_name; }
+
+    /// The device's Label by its id; empty where it is gone
+    std::wstring LabelOf(const std::wstring& id) const
+    {
+        const Device* d = id.empty() ? nullptr : service.Find(id);
+        return d ? Label(*d) : std::wstring();
+    }
+
+    /// An app and the device it plays on, whole: "Spotify on Speakers (Steam Streaming Speakers)"
+    std::wstring AppOn(const std::wstring& key) const
+    {
+        const audio::App* a = FindApp(key);
+        if (!a)
+            return {};
+        std::wstring device = LabelOf(a->device_id);
+        return device.empty() ? a->name : a->name + L" on " + device;
+    }
+
+    /// The name a section heading gives its default device: Windows' short one, or the full one
+    /// where another device of the section is called the same ("Speakers (Realtek(R) Audio)")
+    static std::wstring HeadingName(const Device& d, const std::vector<Device>& devices)
+    {
+        if (d.name.empty())
+            return Label(d);
+        for (const auto& other : devices)
+            if (other.id != d.id && CompareNames(other.name, d.name) == 0)
+                return Label(d);
+        return d.name;
+    }
+
+    /// Whether a device's volume is muted, as shown (false where it has none)
+    bool DeviceMuted(const Device& d) const
+    {
+        return d.state == State::Active && d.has_volume && ShownMuted(DeviceKey(d.id), d.muted);
+    }
+
+    /// Takes in a spatial change Windows refused, to show until the flyout hides
+    void TakeRefusal()
+    {
+        std::wstring id, reason;
+        if (service.TakeSpatialRefusal(id, reason))
+            spatial_refusal = { std::move(id), std::move(reason) };
+    }
+
+    /// Why Windows refused the last spatial change on this device, while that is still shown;
+    /// nullptr where there is nothing to say
+    static const std::wstring* RefusalFor(const std::wstring& id)
+    {
+        if (id.empty() || spatial_refusal.id != id || spatial_refusal.reason.empty())
+            return nullptr;
+        return &spatial_refusal.reason;
+    }
+
+    /// Whether Windows is switching this device's spatial sound now (a change under way can be
+    /// on any device: the default output's controls, or another one's menu)
+    bool SwitchingSpatial(const std::wstring& id) const
+    {
+        return !id.empty() && service.SpatialPending() && service.SpatialPendingId() == id;
+    }
+
+    /// Before a device is enabled or disabled here: its row stays where it is (see `in_place`)
+    void Hold(const std::wstring& id)
+    {
+        const Device* d = service.Find(id);
+        if (!d || in_place.contains(id))
+            return;
+        in_place[id] = { d->state != State::Active, d->state };
+    }
+
+    /// Where a device's row goes: false in the list, true in the fold
+    bool Folded(const Device& d) const
+    {
+        auto it = in_place.find(d.id);
+        return it != in_place.end() ? it->second.folded : d.state != State::Active;
+    }
+
+    /// The state a device's row is sorted by: the one it had when it was enabled or disabled here
+    State SortState(const Device& d) const
+    {
+        auto it = in_place.find(d.id);
+        return it != in_place.end() ? it->second.was : d.state;
+    }
+
+    /// The level a device's meter shows, 0-1
+    float ShownPeak(const Device* d) const
+    {
+        return levels_live && d && d->state == State::Active ? std::clamp(d->peak, 0.f, 1.f) : 0.f;
+    }
+
+    static bool IsApp(const Element& e)
+    {
+        return e.kind == Kind::AppSlider || e.kind == Kind::AppMute || e.kind == Kind::AppValue;
+    }
+
+    /// The volume and mute a slider, value or mute button shows; false where there is none
+    bool Values(const Element& e, int& volume, bool& muted) const
+    {
+        if (IsApp(e)) {
+            const audio::App* a = FindApp(e.id);
+            if (!a)
+                return false;
+            volume = ShownVolume(AppKey(e.id), a->volume);
+            muted = ShownMuted(AppKey(e.id), a->muted);
+            return true;
+        }
+        const Device* d = e.id.empty() ? nullptr : service.Find(e.id);
+        if (!d || d->state != State::Active || !d->has_volume)
+            return false;
+        volume = ShownVolume(DeviceKey(e.id), d->volume);
+        muted = ShownMuted(DeviceKey(e.id), d->muted);
+        return true;
+    }
+
+    void SetVolume(const Element& e, int volume)
+    {
+        int current = 0;
+        bool muted = false;
+        if (!Values(e, current, muted))
+            return;
+        volume = std::clamp(volume, 0, 100);
+        bool app = IsApp(e);
+        Override& o = overrides[app ? AppKey(e.id) : DeviceKey(e.id)];
+        o.until = GetTickCount64() + override_ms;
+        if (volume != current) {
+            o.volume = volume;
+            if (app)
+                service.SetAppVolume(e.id, volume);
+            else
+                service.SetVolume(e.id, volume);
+        }
+        // Moving the volume up unmutes, as Windows' own volume slider does
+        if (muted && volume > 0 && volume != current) {
+            o.muted = 0;
+            if (app)
+                service.SetAppMute(e.id, false);
+            else
+                service.SetMute(e.id, false);
+        }
+        Invalidate();
+    }
+
+    void ToggleMute(const Element& e)
+    {
+        int volume = 0;
+        bool muted = false;
+        if (!Values(e, volume, muted))
+            return;
+        bool app = IsApp(e);
+        Override& o = overrides[app ? AppKey(e.id) : DeviceKey(e.id)];
+        o.muted = muted ? 0 : 1;
+        o.until = GetTickCount64() + override_ms;
+        if (app)
+            service.SetAppMute(e.id, !muted);
+        else
+            service.SetMute(e.id, !muted);
+        Invalidate();
+    }
+
+    void Invalidate()
+    {
+        if (callbacks.invalidate)
+            callbacks.invalidate();
+    }
+
+    void Relayout()
+    {
+        if (callbacks.relayout)
+            callbacks.relayout();
+    }
+
+    /// After a change to devices, defaults or effects: read them back, so the page shows the
+    /// result at once
+    void Reread()
+    {
+        service.Refresh();
+        Relayout();
+    }
+
+    /// Starts a change of spatial sound. Windows takes a moment; the service says when it is done
+    /// (the page is laid out anew then), and meanwhile the controls show it is under way.
+    void SetSpatial(const std::wstring& id, int option)
+    {
+        if (service.SetSpatial(id, option)) {
+            // (a refusal said earlier is about the change before this one)
+            spatial_refusal = {};
+            Relayout();
+        }
+    }
+
+    //-----------------------------------------------------------------------
+    // Layout
+
+    /// (the reference lasts until the next Add)
+    Element& Add(Kind kind, const D2D1_RECT_F& rect)
+    {
+        Element e {};
+        e.kind = kind;
+        e.rect = rect;
+        elements.push_back(std::move(e));
+        return elements.back();
+    }
+
+    void AddMessage(float& y, const std::wstring& text)
+    {
+        Add(Kind::Message, D2D1::RectF(pad_x, y, width - pad_x, y + 28.f)).text = text;
+        y += 28.f;
+    }
+
+    /// The default device's mute button, volume, value and level
+    void AddMaster(float& y, Flow flow, const Device* def)
+    {
+        float right = width - pad_x;
+        float cy = y + master_h / 2;
+        std::wstring id = def ? def->id : std::wstring();
+        bool usable = def && def->state == State::Active && def->has_volume;
+        auto& mute = Add(Kind::MasterMute, D2D1::RectF(pad_x + 4.f, cy - 16.f, pad_x + 36.f, cy + 16.f));
+        mute.flow = flow;
+        mute.id = id;
+        mute.interactive = true;
+        mute.enabled = usable;
+        float x0 = text_left + 8.f, x1 = right - 56.f;
+        auto& slider = Add(Kind::MasterSlider, D2D1::RectF(x0, y, x1, y + master_h));
+        slider.flow = flow;
+        slider.id = id;
+        slider.interactive = true;
+        slider.enabled = usable;
+        auto& value = Add(Kind::MasterValue, D2D1::RectF(right - 40.f, y, right - right_inset, y + master_h));
+        value.flow = flow;
+        value.id = id;
+        value.enabled = usable;
+        // The level under the rail (the rail runs 8 DIPs past the thumb's travel at each end)
+        auto& level = Add(Kind::Level, D2D1::RectF(x0 - 8.f, cy + 12.f, x1 + 8.f, cy + 14.f));
+        level.flow = flow;
+        level.id = id;
+        level.index = 0;
+        y += master_h;
+    }
+
+    /// Enhancements and spatial sound of the default device, under its slider: two buttons,
+    /// Enhancements (on or off) and Spatial (a menu of the formats; outputs only). A button stays
+    /// (greyed) where the device has no such setting, so the rows below don't move when another
+    /// device becomes the default.
+    void AddEffects(float& y, Flow flow, const Device& def)
+    {
+        float right = width - pad_x;
+        float top = y + (effect_h - chip_h) / 2, bottom = top + chip_h;
+        std::wstring enh = L"Enhancements";
+        float enh_w = 10.f + 16.f + 6.f + Measure(enh, fmt_line.p) + 14.f;
+        auto& e = Add(Kind::Enhancements, D2D1::RectF(text_left, top, text_left + enh_w, bottom));
+        e.flow = flow;
+        e.id = def.id;
+        e.text = enh;
+        e.on = def.has_enhancements && def.enhancements;
+        e.interactive = true; // (greyed, still for its tooltip)
+        e.enabled = def.has_enhancements;
+        if (flow == Flow::Output) {
+            int n = int(def.spatial_options.size());
+            // While Windows restarts the device's audio for a change, or after it said no (the
+            // format's app isn't installed or licensed): said in place, the reason in the tooltip
+            std::wstring name = n <= 1                    ? std::wstring(L"not offered")
+                : SwitchingSpatial(def.id)                ? std::wstring(L"switching…")
+                : RefusalFor(def.id)                      ? std::wstring(L"not allowed")
+                : def.spatial == 0                        ? std::wstring(L"off")
+                : def.spatial > 0 && def.spatial < n      ? ShortSpatialName(def.spatial_options[def.spatial].name)
+                                                          : std::wstring(L"not known");
+            auto& sp = Add(Kind::Spatial, D2D1::RectF(e.rect.right + 8.f, top, right - right_inset, bottom));
+            sp.flow = flow;
+            sp.id = def.id;
+            sp.text = L"Spatial: " + name;
+            sp.interactive = true;
+            sp.enabled = n > 1;
+            sp.busy = service.SpatialPending();
+        }
+        y += effect_h;
+    }
+
+    /// A spatial format's name as the button has room for it: "Windows Sonic" for "Windows Sonic
+    /// for Headphones" (the menu and the tooltip have it whole)
+    static std::wstring ShortSpatialName(const std::wstring& name)
+    {
+        const std::wstring tail = L" for Headphones";
+        if (name.size() > tail.size() && name.compare(name.size() - tail.size(), tail.size(), tail) == 0)
+            return name.substr(0, name.size() - tail.size());
+        return name;
+    }
+
+    /// What a device row says after its adapter: why it can't be used, or the roles it has
+    static std::wstring Status(const Device& d)
+    {
+        switch (d.state) {
+        case State::Disabled:
+            return L"Disabled";
+        case State::Unplugged:
+            return L"Not plugged in";
+        case State::Active:
+            break;
+        }
+        if (d.default_audio && d.default_comms)
+            return L"Default, and for calls";
+        if (d.default_audio)
+            return L"Default";
+        if (d.default_comms)
+            return L"Default for calls";
+        return {};
+    }
+
+    void AddDevice(float& y, const Device& d)
+    {
+        float right = width - pad_x;
+        float cy = y + device_h / 2;
+        bool active = d.state == State::Active;
+        bool disabled = d.state == State::Disabled;
+        float more_left = right - right_inset - button;
+        float phone_left = more_left - 4.f - button;
+        float enable_w = Measure(L"Enable", fmt_center.p) + 24.f;
+        float enable_left = right - right_inset - enable_w;
+        // (a disabled device has Enable; one with nothing plugged in only its "…": it can't take calls)
+        float text_right = (disabled ? enable_left : active ? phone_left : more_left) - 6.f;
+
+        auto& row = Add(Kind::Device, D2D1::RectF(pad_x, y, right, y + device_h));
+        row.flow = d.flow;
+        row.id = d.id;
+        row.text = d.name.empty() ? d.full_name : d.name;
+        row.glyph = KindGlyph(d);
+        row.edge = text_right;
+        row.interactive = true;
+        row.on = active && d.default_audio;
+        row.off = !active;
+        /* The glyph is a mute button only where muting is what it's needed for: the devices in
+         * use (the default, the one for calls: often a headset's microphone that isn't the default
+         * the section's mute button acts on) and a muted one, to unmute it in place. On the
+         * others a click on the glyph, as on the rest of the row, makes the device the one used;
+         * they mute from their menu. */
+        row.glyph_button = active && d.has_volume && (d.default_audio || d.default_comms || d.muted);
+        // Second line: the adapter, the one thing that tells two "Speakers" apart, then the state
+        // or roles. Where both don't fit the adapter is trimmed, not what the device is doing.
+        std::wstring status = Status(d);
+        // A spatial sound change (from its menu) on a device that isn't the default output, whose
+        // controls aren't on the page: said here while Windows switches it, and where Windows
+        // refused it until the flyout hides (the reason in the row's tooltip). After its roles,
+        // not in their place: "Default for calls" stays.
+        auto append = [&](const wchar_t* first, const wchar_t* after) {
+            status = status.empty() ? std::wstring(first) : status + after;
+        };
+        if (active && !d.default_audio && SwitchingSpatial(d.id))
+            append(L"Switching spatial sound", L" · switching spatial sound");
+        if (active && !d.default_audio && RefusalFor(d.id))
+            append(L"Spatial sound refused", L" · spatial sound refused");
+        row.split = text_right;
+        if (d.adapter.empty()) {
+            row.line = status;
+        } else {
+            row.line = d.adapter;
+            if (!status.empty()) {
+                row.status = L" · " + status;
+                float status_w = Measure(row.status, fmt_line.p) + 1.f;
+                row.split = std::max(text_left, std::min(text_left + Measure(d.adapter, fmt_line.p) + 1.f, text_right - status_w));
+            }
+        }
+        if (row.glyph_button) {
+            // (After the row: it is hit first, so a click on it doesn't also make the device the
+            // default.)
+            auto& mute = Add(Kind::DeviceMute, D2D1::RectF(pad_x + 4.f, y, pad_x + 36.f, y + device_h));
+            mute.flow = d.flow;
+            mute.id = d.id;
+            mute.glyph = KindGlyph(d);
+            mute.on = active && d.default_audio;
+            mute.interactive = true;
+        }
+
+        if (disabled) {
+            auto& enable = Add(Kind::Enable, D2D1::RectF(enable_left, cy - button / 2, right - right_inset, cy + button / 2));
+            enable.flow = d.flow;
+            enable.id = d.id;
+            enable.text = L"Enable";
+            enable.interactive = true;
+        } else {
+            if (active) {
+                auto& phone = Add(Kind::Phone, D2D1::RectF(phone_left, cy - button / 2, phone_left + button, cy + button / 2));
+                phone.flow = d.flow;
+                phone.id = d.id;
+                phone.on = d.default_comms;
+                phone.interactive = true;
+            }
+            // (an unplugged device's menu: to disable it, its properties)
+            auto& more = Add(Kind::More, D2D1::RectF(more_left, cy - button / 2, more_left + button, cy + button / 2));
+            more.flow = d.flow;
+            more.id = d.id;
+            more.interactive = true;
+            if (active) {
+                // The level along the row's bottom edge, the width of the text column, while sound
+                // goes through it (right under the adapter it read as the name's underline)
+                auto& level = Add(Kind::Level, D2D1::RectF(text_left, y + device_h - 3.f, text_right, y + device_h - 1.f));
+                level.flow = d.flow;
+                level.id = d.id;
+                level.index = 1;
+            }
+        }
+        y += device_h;
+    }
+
+    /// The bit of `folded_sections` for a section: output, input, the mixer
+    static unsigned FoldBit(const std::wstring& section)
+    {
+        return section == L"output" ? 1u : section == L"input" ? 2u : 4u;
+    }
+    bool SectionOpen(const wchar_t* section) const { return (folded_sections & FoldBit(section)) == 0; }
+
+    /// A section's heading: a button that folds the section (its arrow at the right end). The
+    /// highlight reaches 8 to the left of the text, so the text stays in line with the page.
+    void AddHeading(float& y, Flow flow, const wchar_t* section, const std::wstring& text)
+    {
+        auto& h = Add(Kind::Heading, D2D1::RectF(pad_x - 8.f, y, width - pad_x + 4.f, y + heading_h));
+        h.flow = flow;
+        h.id = section;
+        h.text = text;
+        h.on = SectionOpen(section);
+        h.interactive = std::wstring_view(section) == L"mixer"; // (Output and Input fold under their devices)
+        y += heading_h;
+    }
+
+    void AddSection(float& y, Flow flow, const std::vector<Device>& devices)
+    {
+        float right = width - pad_x;
+        const Device* def = service.Default(flow, Role::Audio);
+        const wchar_t* section = flow == Flow::Output ? L"output" : L"input";
+        // The volume, mute and effects under the heading act on the default device, which the
+        // name sort puts anywhere in the list below: the heading names it
+        std::wstring heading = flow == Flow::Output ? L"Output · " : L"Input · ";
+        heading += def ? HeadingName(*def, devices) : std::wstring(L"none");
+        AddHeading(y, flow, section, heading);
+        AddMaster(y, flow, def);
+        if (def && def->state == State::Active)
+            AddEffects(y, flow, *def);
+        y += 4.f;
+        if (devices.empty())
+            AddMessage(y, flow == Flow::Output ? L"No output devices" : L"No input devices");
+        /* Folded: only the device in use, with its calls button and menu, and under it a line
+         * that shows the others. Open, the same line ends the list of usable devices. (Nothing to
+         * fold where no other device can be used.) */
+        int others = 0;
+        for (const auto& d : devices)
+            if (!Folded(d) && !(def && d.id == def->id))
+                others++;
+        auto add_show_all = [&](bool open) {
+            auto& row = Add(Kind::ShowAll, D2D1::RectF(pad_x, y, right, y + fold_h));
+            row.flow = flow;
+            row.id = section;
+            row.on = open;
+            row.text = open ? std::wstring(L"Show only the device in use")
+                            : std::to_wstring(others) + (others == 1 ? L" more device" : L" more devices");
+            row.interactive = true;
+            y += fold_h;
+        };
+        if (others > 0 && !SectionOpen(section)) {
+            if (def && def->state == State::Active)
+                AddDevice(y, *def);
+            add_show_all(false);
+            return;
+        }
+        // The service's order, except that a device enabled or disabled here keeps its place
+        std::vector<const Device*> rows;
+        for (const auto& d : devices)
+            rows.push_back(&d);
+        if (!in_place.empty())
+            std::stable_sort(rows.begin(), rows.end(), [&](const Device* a, const Device* b) {
+                int ra = Rank(SortState(*a)), rb = Rank(SortState(*b));
+                if (ra != rb)
+                    return ra < rb;
+                if (int c = CompareNames(a->name, b->name))
+                    return c < 0;
+                if (int c = CompareNames(a->full_name, b->full_name))
+                    return c < 0;
+                return a->id < b->id;
+            });
+        // The devices that can't be used now (switched off, or nothing in their jack) fold into one
+        // line, so the ones in use stay together under the volume; opened, each is one click from
+        // Enable or its menu
+        // (counted by what the devices are now: one just enabled here keeps its place under the
+        // line until the line is next clicked, but isn't counted as disabled)
+        int folded = 0, disabled = 0, unplugged = 0;
+        for (const Device* d : rows) {
+            if (!Folded(*d)) {
+                AddDevice(y, *d);
+                continue;
+            }
+            folded++;
+            if (d->state == State::Unplugged)
+                unplugged++;
+            else if (d->state == State::Disabled)
+                disabled++;
+        }
+        if (others > 0)
+            add_show_all(true);
+        if (folded == 0)
+            return;
+        bool open = unfolded[flow == Flow::Output ? 0 : 1];
+        // (only devices just enabled left under it: say so rather than "Disabled (0)")
+        std::wstring text = disabled + unplugged == 0 ? L"Just enabled"
+                            : unplugged == 0          ? L"Disabled"
+                            : disabled == 0           ? L"Not plugged in"
+                                                      : L"Disabled or not plugged in";
+        int count = disabled + unplugged == 0 ? folded : disabled + unplugged;
+        auto& fold = Add(Kind::Fold, D2D1::RectF(pad_x, y, right, y + fold_h));
+        fold.flow = flow;
+        fold.text = text + L" (" + std::to_wstring(count) + L")";
+        fold.on = open;
+        fold.interactive = true;
+        y += fold_h;
+        if (open)
+            for (const Device* d : rows)
+                if (Folded(*d))
+                    AddDevice(y, *d);
+    }
+
+    void AddMixer(float& y)
+    {
+        const auto& snap = service.Get();
+        float right = width - pad_x;
+        bool open = SectionOpen(L"mixer");
+        std::wstring heading = L"Volume mixer";
+        // (folded: how many apps it holds)
+        if (!open && !snap.apps.empty())
+            heading += L" · " + std::to_wstring(snap.apps.size()) + (snap.apps.size() == 1 ? L" app" : L" apps");
+        AddHeading(y, Flow::Output, L"mixer", heading);
+        if (!open)
+            return;
+        if (snap.apps.empty()) {
+            AddMessage(y, L"No apps are playing sound");
+            return;
+        }
+        const Device* def = service.Default(Flow::Output, Role::Audio);
+        for (const auto& a : snap.apps) {
+            // First line: the name, and the device where that isn't the default output (its full
+            // name: several are called "Speakers"; trimmed where it is long)
+            float caption_left = right - right_inset;
+            if (!def || a.device_id != def->id) {
+                const Device* on = service.Find(a.device_id);
+                std::wstring caption = on ? Label(*on) : std::wstring();
+                if (!caption.empty()) {
+                    float w = std::min(Measure(caption, fmt_trail.p) + 2.f, (right - text_left) * 0.5f);
+                    caption_left = right - right_inset - w;
+                    auto& cap = Add(Kind::AppCaption, D2D1::RectF(caption_left, y + 4.f, right - right_inset, y + 22.f));
+                    cap.id = a.key;
+                    cap.text = caption;
+                }
+            }
+            auto& name = Add(Kind::AppName, D2D1::RectF(text_left, y + 4.f, caption_left - 8.f, y + 22.f));
+            name.id = a.key;
+            name.text = a.name;
+            // Second line: the icon (a mute button), the slider and the value
+            float top = y + 22.f, cy = top + (app_h - 22.f) / 2;
+            auto& mute = Add(Kind::AppMute, D2D1::RectF(pad_x + 6.f, cy - button / 2, pad_x + 6.f + button, cy + button / 2));
+            mute.id = a.key;
+            mute.text = a.exe_path;
+            mute.glyph = a.system_sounds ? glyph_speakers : nullptr;
+            mute.interactive = true;
+            auto& slider = Add(Kind::AppSlider, D2D1::RectF(text_left + 8.f, top, right - 56.f, y + app_h));
+            slider.id = a.key;
+            slider.interactive = true;
+            Add(Kind::AppValue, D2D1::RectF(right - 40.f, top, right - right_inset, y + app_h)).id = a.key;
+            y += app_h;
+        }
+    }
+
+    void AddFoot(float& y)
+    {
+        float right = width - pad_x;
+        auto measure = [&](const std::wstring& text) { return 8.f + 16.f + 8.f + Measure(text, fmt_label.p) + 12.f; };
+        std::wstring settings = L"Sound settings";
+        float w1 = measure(settings);
+        auto& s = Add(Kind::Foot, D2D1::RectF(pad_x, y, pad_x + w1, y + foot_h));
+        s.text = settings;
+        s.glyph = glyph_settings;
+        s.action = Action::SoundSettings;
+        s.interactive = true;
+        // (as a tab, the pop-out button on the Audio tab moves it to its own icon)
+        if (host == Host::Tab) {
+            y += foot_h;
+            return;
+        }
+        std::wstring move = L"Back into Lightswitch";
+        float w2 = measure(move);
+        // Side by side where they fit, else one under the other
+        if (w1 + 8.f + w2 > right - pad_x)
+            y += foot_h + 6.f;
+        float left = std::max(pad_x, right - w2);
+        auto& m = Add(Kind::Foot, D2D1::RectF(left, y, left + w2, y + foot_h));
+        m.text = move;
+        m.glyph = glyph_back;
+        m.action = Action::MoveBack;
+        m.interactive = true;
+        y += foot_h;
+    }
+
+    static bool Same(const Element& a, const Element& b)
+    {
+        return a.kind == b.kind && a.flow == b.flow && a.id == b.id && a.action == b.action;
+    }
+
+    float Layout(float new_width)
+    {
+        width = new_width;
+        // What is held, dragged or under the mouse stays so across a new layout (apps come and go
+        // while the page is open)
+        auto keep = [&](int index) -> std::optional<Element> {
+            if (index >= 0 && index < int(elements.size()))
+                return elements[index];
+            return std::nullopt;
+        };
+        auto held = keep(pressed), dragged = keep(drag), hovered = keep(hover);
+        elements.clear();
+
+        const auto& snap = service.Get();
+        float y = 8.f;
+        if (!snap.available) {
+            AddMessage(y, L"Windows Audio isn't running");
+        } else {
+            AddSection(y, Flow::Output, snap.outputs);
+            y += section_gap;
+            AddSection(y, Flow::Input, snap.inputs);
+            y += section_gap;
+            AddMixer(y);
+        }
+        y += section_gap;
+        AddFoot(y);
+        height = y + 10.f;
+
+        auto find = [&](const std::optional<Element>& was) -> int {
+            if (!was)
+                return -1;
+            for (int i = 0; i < int(elements.size()); i++)
+                if (elements[i].interactive && elements[i].enabled && Same(elements[i], *was))
+                    return i;
+            return -1;
+        };
+        pressed = find(held);
+        drag = find(dragged);
+        // The highlight goes to what is under the mouse now: a click can move rows (a device
+        // enabled, another default), and the highlight would otherwise follow its control away
+        // from the mouse until the mouse moves. (While a slider is dragged, it stays on that.)
+        if (drag >= 0 || !pointer_in)
+            hover = find(hovered);
+        else
+            hover = HoverAt(pointer_x, pointer_y);
+
+        // The focused control is found again by what it is, so Space or Enter next time presses
+        // the same thing and not whatever took its place. A device just enabled here loses its
+        // Enable: the focus goes to its row; one just disabled goes to its Enable where that
+        // shows, else to the fold's line it went under.
+        focus_after = -1;
+        if (focused) {
+            auto list = Focusable();
+            auto find_focus = [&](const Element& was) {
+                for (int i = 0; i < int(list.size()); i++)
+                    if (Same(elements[list[i]], was))
+                        return i;
+                return -1;
+            };
+            focus_after = find_focus(*focused);
+            if (focus_after < 0 && focused->kind == Kind::Enable) {
+                Element row = *focused;
+                row.kind = Kind::Device;
+                focus_after = find_focus(row);
+            }
+            if (focus_after < 0
+                && (focused->kind == Kind::More || focused->kind == Kind::Phone || focused->kind == Kind::DeviceMute)) {
+                Element enable = *focused;
+                enable.kind = Kind::Enable;
+                focus_after = find_focus(enable);
+                if (focus_after < 0) {
+                    Element fold {};
+                    fold.kind = Kind::Fold;
+                    fold.flow = focused->flow;
+                    focus_after = find_focus(fold);
+                }
+            }
+        }
+        int count = FocusCount();
+        if (focus_after >= 0)
+            focus = focus_after;
+        else if (focus >= count)
+            focus = count - 1;
+        return height;
+    }
+
+    void SetFocus(int index, bool show)
+    {
+        focus = index;
+        show_focus = show;
+        const Element* e = Focused(index);
+        focused = e ? std::optional<Element>(*e) : std::nullopt;
+    }
+
+    //-----------------------------------------------------------------------
+    // Drawing
+
+    /// A standard button: "Enable", the foot's buttons
+    void DrawButtonFace(const UiContext& ui, const D2D1_RECT_F& r, bool hot, bool down) const
+    {
+        const auto& c = *ui.c;
+        ui.FillRound(r, 4.f, down ? c.pressed_fill : (hot ? c.hover_fill : c.control_fill));
+        ui.StrokeRound(D2D1::RectF(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f), 4.f, c.thumb_border);
+    }
+
+    void DrawLevel(const UiContext& ui, const Element& e) const
+    {
+        const auto& c = *ui.c;
+        const Device* d = e.id.empty() ? nullptr : service.Find(e.id);
+        float peak = ShownPeak(d);
+        // Only the filled part, in grey: a rail in the slider's colours under the volume slider
+        // read as a second slider. (The line under a master slider keeps its place when silent,
+        // so its tooltip still says why the microphone's is empty.)
+        if (peak <= level_floor)
+            return;
+        bool muted = d && ShownMuted(DeviceKey(d->id), d->muted);
+        float w = e.rect.right - e.rect.left;
+        // A device row's: on a faint track the width of the row's text, so a short one reads as a
+        // meter and not as a line under the text
+        if (e.index == 1)
+            ui.FillRound(e.rect, 1.f, UiAlpha(c.text_secondary, 0.2f));
+        auto fill = D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + std::max(2.f, w * peak), e.rect.bottom);
+        ui.FillRound(fill, 1.f, muted ? c.text_disabled : c.text_secondary);
+    }
+
+    /// A device row's glyph (`left`: the row's left edge). A muted device (any of them: its glyph
+    /// and its "…" menu mute it without making it the default): in grey, with the mute glyph small
+    /// at its corner.
+    void DrawDeviceGlyph(const UiContext& ui, const Element& e, float left, float cy) const
+    {
+        const auto& c = *ui.c;
+        const Device* d = e.off ? nullptr : service.Find(e.id);
+        bool muted = d && DeviceMuted(*d);
+        ui.Text(e.glyph, ui.fmt_icon, D2D1::RectF(left + 8.f, e.rect.top, left + 32.f, e.rect.bottom),
+                e.off ? c.text_disabled : muted ? c.text_secondary : (e.on ? c.accent : c.text));
+        if (muted) {
+            float bx = left + 27.f, by = cy + 7.f;
+            ui.FillCircle(bx, by, 6.5f, e.on ? c.card : c.background);
+            ui.Text(d->flow == Flow::Output ? glyph_mute : glyph_microphone_off, fmt_badge.p,
+                    D2D1::RectF(bx - 7.f, by - 7.f, bx + 7.f, by + 7.f), c.text);
+        }
+    }
+
+    void Draw(const UiContext& ui)
+    {
+        const auto& c = *ui.c;
+        auto focusable = Focusable();
+        int focused = show_focus && focus >= 0 && focus < int(focusable.size()) ? focusable[focus] : -1;
+
+        for (size_t i = 0; i < elements.size(); i++) {
+            const auto& e = elements[i];
+            bool hot = int(i) == hover && e.enabled && !e.busy;
+            bool down = int(i) == pressed && e.enabled && !e.busy;
+            float cy = (e.rect.top + e.rect.bottom) / 2;
+            switch (e.kind) {
+            case Kind::Heading:
+                if (e.interactive) {
+                    ui.ButtonBack(e.rect, hot, down);
+                    ui.Text(e.on ? glyph_chevron_up : glyph_chevron_down, ui.fmt_icon_small,
+                            D2D1::RectF(e.rect.right - 28.f, e.rect.top, e.rect.right - 4.f, e.rect.bottom), c.text_secondary);
+                }
+                ui.Text(e.text, ui.fmt_name, D2D1::RectF(e.rect.left + 8.f, e.rect.top, e.rect.right - 32.f, e.rect.bottom), c.text);
+                break;
+            case Kind::Message:
+                ui.Text(e.text, fmt_label.p, e.rect, c.text_secondary);
+                break;
+            case Kind::MasterMute:
+                {
+                    int volume = 0;
+                    bool muted = false;
+                    bool known = Values(e, volume, muted);
+                    ui.ButtonBack(e.rect, hot, down);
+                    // (no device, or no volume to read: the muted glyph, greyed)
+                    bool silent = muted || !known;
+                    const wchar_t* glyph = e.flow == Flow::Output ? VolumeGlyph(volume, silent)
+                                                                  : (silent ? glyph_microphone_off : glyph_microphone);
+                    ui.Text(glyph, ui.fmt_icon, e.rect, e.enabled ? c.text : c.text_disabled);
+                }
+                break;
+            case Kind::MasterSlider:
+            case Kind::AppSlider:
+                {
+                    int volume = 0;
+                    bool muted = false;
+                    bool known = Values(e, volume, muted);
+                    float r = int(i) == drag ? 5.f : (hot ? 7.f : 6.f);
+                    // Muted: the filled part in grey (the volume comes back as it was)
+                    D2D1_COLOR_F fill = muted ? c.text_secondary : c.accent;
+                    ui.Slider(e.rect.left, e.rect.right, cy, known ? volume / 100.f : 0.f, e.enabled && known, r, &fill);
+                }
+                break;
+            case Kind::MasterValue:
+            case Kind::AppValue:
+                {
+                    int volume = 0;
+                    bool muted = false;
+                    if (Values(e, volume, muted))
+                        ui.Text(std::to_wstring(volume), ui.fmt_value, e.rect, muted ? c.text_secondary : c.text);
+                    else
+                        ui.Text(L"—", ui.fmt_value, e.rect, c.text_disabled);
+                }
+                break;
+            case Kind::Level:
+                DrawLevel(ui, e);
+                break;
+            case Kind::Enhancements:
+            case Kind::Spatial:
+                {
+                    // Pill buttons: Enhancements tinted with a tick while on; Spatial outlined,
+                    // with the headphones glyph, the format and a menu's arrow
+                    float radius = chip_h / 2;
+                    auto inner = D2D1::RectF(e.rect.left + 0.5f, e.rect.top + 0.5f, e.rect.right - 0.5f, e.rect.bottom - 0.5f);
+                    bool live = e.enabled && !e.busy;
+                    if (e.on)
+                        ui.FillRound(e.rect, radius, UiAlpha(c.accent, down ? 0.4f : hot ? 0.32f : 0.24f));
+                    else if (live && (hot || down))
+                        ui.FillRound(e.rect, radius, down ? c.pressed_fill : c.hover_fill);
+                    if (!e.on)
+                        ui.StrokeRound(inner, radius - 0.5f, live ? c.thumb_border : UiAlpha(c.text_disabled, 0.5f));
+                    D2D1_COLOR_F ink = live ? c.text : c.text_disabled;
+                    float x = e.rect.left + 10.f;
+                    // (the tick only while on; off, the name sits in the middle of the same width)
+                    const wchar_t* glyph = e.kind == Kind::Spatial ? glyph_headphones : e.on ? glyph_check : nullptr;
+                    if (glyph)
+                        ui.Text(glyph, ui.fmt_icon_small, D2D1::RectF(x, e.rect.top, x + 16.f, e.rect.bottom), e.on ? c.accent : ink);
+                    float text_right = e.kind == Kind::Spatial ? e.rect.right - 30.f : e.rect.right - 8.f;
+                    if (glyph) {
+                        x += 22.f;
+                    } else {
+                        float w = Measure(e.text, fmt_line.p);
+                        x = (e.rect.left + e.rect.right - w) / 2;
+                        text_right = x + w + 2.f;
+                    }
+                    ui.Text(e.text, fmt_line.p, D2D1::RectF(x, e.rect.top, text_right, e.rect.bottom), ink);
+                    if (e.kind == Kind::Spatial)
+                        ui.Text(glyph_chevron_down, ui.fmt_icon_small, D2D1::RectF(e.rect.right - 28.f, e.rect.top, e.rect.right - 8.f, e.rect.bottom),
+                                live ? c.text_secondary : c.text_disabled);
+                }
+                break;
+            case Kind::Device:
+                {
+                    if (e.on)
+                        ui.FillRound(e.rect, 4.f, c.card);
+                    if (!e.off)
+                        ui.ButtonBack(e.rect, hot, down);
+                    if (e.on) {
+                        // Windows' mark of the selected item: a short accent bar at the left edge
+                        auto bar = D2D1::RectF(e.rect.left, cy - 9.f, e.rect.left + 3.f, cy + 9.f);
+                        ui.FillRound(bar, 1.5f, c.accent);
+                    }
+                    // (where the glyph is the mute button, that draws it, over its own highlight)
+                    if (!e.glyph_button)
+                        DrawDeviceGlyph(ui, e, e.rect.left, cy);
+                    // (a little above the middle: the level runs along the row's bottom edge)
+                    ui.Text(e.text, ui.fmt_message, D2D1::RectF(text_left, e.rect.top + 3.f, e.edge, e.rect.top + 22.f),
+                            e.off ? c.text_disabled : c.text);
+                    D2D1_COLOR_F line = e.off ? c.text_disabled : c.text_secondary;
+                    ui.Text(e.line, fmt_line.p, D2D1::RectF(text_left, e.rect.top + 21.f, e.split, e.rect.top + 37.f), line);
+                    ui.Text(e.status, fmt_line.p, D2D1::RectF(e.split, e.rect.top + 21.f, e.edge, e.rect.top + 37.f), line);
+                }
+                break;
+            case Kind::DeviceMute:
+                // (highlighted as the mixer's app icons are: a button the size of the glyph's)
+                ui.ButtonBack(D2D1::RectF(e.rect.left, cy - 16.f, e.rect.right, cy + 16.f), hot, down);
+                DrawDeviceGlyph(ui, e, e.rect.left - 4.f, cy);
+                break;
+            case Kind::ShowAll:
+                ui.ButtonBack(e.rect, hot, down);
+                ui.Text(e.on ? glyph_chevron_up : glyph_chevron_down, ui.fmt_icon_small,
+                        D2D1::RectF(e.rect.left + 8.f, e.rect.top, e.rect.left + 32.f, e.rect.bottom), c.text_secondary);
+                ui.Text(e.text, fmt_label.p, D2D1::RectF(text_left, e.rect.top, e.rect.right - 4.f, e.rect.bottom), c.text_secondary);
+                break;
+            case Kind::Fold:
+                ui.ButtonBack(e.rect, hot, down);
+                ui.Text(e.on ? glyph_chevron_down : glyph_chevron_right, ui.fmt_icon_small,
+                        D2D1::RectF(e.rect.left + 8.f, e.rect.top, e.rect.left + 32.f, e.rect.bottom), c.text_secondary);
+                ui.Text(e.text, fmt_label.p, D2D1::RectF(text_left, e.rect.top, e.rect.right - 4.f, e.rect.bottom), c.text_secondary);
+                break;
+            case Kind::Phone:
+                {
+                    const Device* d = service.Find(e.id);
+                    bool comms = d ? d->default_comms : e.on;
+                    ui.ButtonBack(e.rect, hot, down);
+                    ui.Text(glyph_calls, ui.fmt_icon_small, e.rect, comms ? c.accent : c.text_secondary);
+                }
+                break;
+            case Kind::More:
+                ui.ButtonBack(e.rect, hot, down);
+                ui.Text(glyph_more, ui.fmt_icon_small, e.rect, c.text_secondary);
+                break;
+            case Kind::Enable:
+                DrawButtonFace(ui, e.rect, hot, down);
+                ui.Text(e.text, fmt_center.p, e.rect, c.text);
+                break;
+            case Kind::Foot:
+                DrawButtonFace(ui, e.rect, hot, down);
+                ui.Text(e.glyph, ui.fmt_icon, D2D1::RectF(e.rect.left + 8.f, e.rect.top, e.rect.left + 24.f, e.rect.bottom), c.text);
+                ui.Text(e.text, fmt_label.p, D2D1::RectF(e.rect.left + 32.f, e.rect.top, e.rect.right - 4.f, e.rect.bottom), c.text);
+                break;
+            case Kind::AppName:
+                ui.Text(e.text, ui.fmt_message, e.rect, c.text);
+                break;
+            case Kind::AppCaption:
+                ui.Text(e.text, fmt_trail.p, e.rect, c.text_secondary);
+                break;
+            case Kind::AppMute:
+                {
+                    int volume = 0;
+                    bool muted = false;
+                    Values(e, volume, muted);
+                    ui.ButtonBack(e.rect, hot, down);
+                    float cx = (e.rect.left + e.rect.right) / 2;
+                    auto icon_rect = D2D1::RectF(cx - 10.f, cy - 10.f, cx + 10.f, cy + 10.f);
+                    float opacity = muted ? 0.4f : 1.f;
+                    ID2D1Bitmap* bitmap = e.glyph ? nullptr : AppBitmap(ui, e.text);
+                    if (bitmap)
+                        ui.rt->DrawBitmap(bitmap, &icon_rect, opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
+                    else
+                        ui.Text(e.glyph ? e.glyph : glyph_app, ui.fmt_icon, icon_rect, UiAlpha(c.text, opacity));
+                    if (muted) {
+                        // The mute glyph small over the icon's corner, on a disc so it reads on any icon
+                        float bx = icon_rect.right - 1.f, by = icon_rect.bottom - 1.f;
+                        ui.FillCircle(bx, by, 6.5f, c.background);
+                        ui.Text(glyph_mute, fmt_badge.p, D2D1::RectF(bx - 7.f, by - 7.f, bx + 7.f, by + 7.f), c.text);
+                    }
+                }
+                break;
+            }
+            if (int(i) == focused) {
+                auto r = e.rect;
+                float radius = 4.f;
+                if (e.kind == Kind::MasterSlider || e.kind == Kind::AppSlider) {
+                    r.left -= thumb_outer;
+                    r.right += thumb_outer;
+                    r.top = cy - 12.f;
+                    r.bottom = cy + 12.f;
+                } else if (e.kind == Kind::Enhancements || e.kind == Kind::Spatial) {
+                    radius = chip_h / 2;
+                } else if (e.kind == Kind::DeviceMute) {
+                    r.top = cy - 16.f;
+                    r.bottom = cy + 16.f;
+                }
+                ui.FocusRect(r, radius);
+            }
+        }
+    }
+
+    //-----------------------------------------------------------------------
+    // Input
+
+    int HitTest(float x, float y) const
+    {
+        for (int i = int(elements.size()) - 1; i >= 0; i--) {
+            const auto& e = elements[i];
+            if (!e.interactive)
+                continue;
+            auto r = e.rect;
+            if (e.kind == Kind::MasterSlider || e.kind == Kind::AppSlider) {
+                r.left -= thumb_outer + 4.f;
+                r.right += thumb_outer + 4.f;
+                float mid = (r.top + r.bottom) / 2;
+                r.top = std::min(r.top, mid - 14.f);
+                r.bottom = std::max(r.bottom, mid + 14.f);
+            }
+            if (UiContains(r, x, y))
+                return i;
+        }
+        return -1;
+    }
+
+    /// The level line or bar at this point, where one shows
+    int LevelAt(float x, float y) const
+    {
+        for (int i = 0; i < int(elements.size()); i++) {
+            const auto& e = elements[i];
+            if (e.kind != Kind::Level)
+                continue;
+            auto r = D2D1::RectF(e.rect.left, e.rect.top - 3.f, e.rect.right, e.rect.bottom + 3.f);
+            if (!UiContains(r, x, y))
+                continue;
+            // (only where a level shows; the microphone's line also while empty, to say why)
+            bool says_why = e.index == 0 && e.flow == Flow::Input;
+            if (!says_why && ShownPeak(service.Find(e.id)) <= level_floor)
+                continue;
+            return i;
+        }
+        return -1;
+    }
+
+    std::wstring TipAt(float x, float y) const
+    {
+        if (drag >= 0)
+            return {};
+        // (the microphone's line stays empty until an app records: it says why)
+        if (int level = LevelAt(x, y); level >= 0)
+            return elements[level].index == 0 && elements[level].flow == Flow::Input
+                ? L"The level shows while an app uses the microphone"
+                : L"Sound is going through this device now";
+        int hit = HitTest(x, y);
+        if (hit < 0) {
+            // An app's name and the device it plays on are trimmed where long (two Steam outputs
+            // trim to the same "Speakers (Steam Strea…"): the tooltip has them whole
+            for (const auto& e : elements)
+                if ((e.kind == Kind::AppName || e.kind == Kind::AppCaption) && UiContains(e.rect, x, y))
+                    return AppOn(e.id);
+            return {};
+        }
+        const auto& e = elements[hit];
+        switch (e.kind) {
+        case Kind::MasterMute:
+        case Kind::DeviceMute:
+        case Kind::AppMute:
+            {
+                int volume = 0;
+                bool muted = false;
+                if (!e.enabled || !Values(e, volume, muted))
+                    return {};
+                // (the master button acts on the default device, which may not be the row under
+                // it: named; an app by its name and its device's)
+                std::wstring tip = muted ? L"Unmute " : L"Mute ";
+                return tip + (e.kind == Kind::AppMute ? AppOn(e.id) : LabelOf(e.id));
+            }
+        case Kind::MasterSlider:
+            if (!e.enabled)
+                return {};
+            return L"Volume of " + LabelOf(e.id);
+        case Kind::AppSlider:
+            return L"Volume of " + AppOn(e.id);
+        case Kind::Phone:
+            {
+                const Device* d = service.Find(e.id);
+                if (!d)
+                    return {};
+                if (!d->default_comms)
+                    return L"Use for calls (default communications device)";
+                // Windows always has one: a click gives the role to another device, named here as
+                // it may not be the one expected; with no other device to take it, it stays
+                if (const Device* target = service.UnsetTarget(e.id, Role::Communications))
+                    return L"Default communications device. Click to stop: calls will move to " + Label(*target);
+                return L"Default communications device";
+            }
+        case Kind::More:
+            {
+                const Device* d = service.Find(e.id);
+                if (d && d->state == State::Unplugged)
+                    return L"Disable, properties";
+                return L"Defaults, mute, enhancements, spatial sound, disable, properties";
+            }
+        case Kind::Device:
+            {
+                // The full name first: the row shows Windows' short one, which several devices share
+                const Device* d = service.Find(e.id);
+                if (!d)
+                    return {};
+                std::wstring name = Label(*d);
+                switch (d->state) {
+                case State::Disabled:
+                    return name + L". Disabled in Windows";
+                case State::Unplugged:
+                    return name + L". Nothing is plugged into it";
+                case State::Active:
+                    break;
+                }
+                if (DeviceMuted(*d))
+                    name += L". Muted";
+                // (a spatial change Windows refused on a device that isn't the default output,
+                // whose controls aren't on the page: said here)
+                const std::wstring* why = d->default_audio ? nullptr : RefusalFor(d->id);
+                if (why)
+                    name += L". Windows didn't change its spatial sound. " + *why;
+                else if (!d->default_audio && SwitchingSpatial(d->id))
+                    name += L". Windows is switching its spatial sound";
+                if (d->default_audio)
+                    return name + (d->flow == Flow::Output ? L". Sound plays through this device" : L". Apps record from this device");
+                return name + (d->flow == Flow::Output ? L". Click to play sound through this device" : L". Click to record from this device");
+            }
+        case Kind::Fold:
+            return e.on ? L"Hide the devices that can't be used now"
+                        : L"Show the devices that are disabled or have nothing plugged in";
+        case Kind::Enable:
+            return L"Switch this device back on in Windows";
+        case Kind::Heading:
+            return e.on ? L"Hide the volume mixer" : L"Show the volume mixer";
+        case Kind::ShowAll:
+            if (e.on)
+                return L"Hide the other devices";
+            return e.flow == Flow::Output ? L"Show every output device" : L"Show every input device";
+        case Kind::Enhancements:
+            if (!e.enabled)
+                return LabelOf(e.id) + L" has no audio enhancements";
+            return std::wstring(e.on ? L"Audio enhancements are on for " : L"Audio enhancements are off for ") + LabelOf(e.id)
+                + L". Click to switch them " + (e.on ? L"off" : L"on");
+        case Kind::Spatial:
+            {
+                const Device* d = service.Find(e.id);
+                if (!e.enabled)
+                    return LabelOf(e.id) + L" has no spatial sound";
+                const std::wstring* current = d && d->spatial >= 0 && d->spatial < int(d->spatial_options.size())
+                    ? &d->spatial_options[d->spatial].name
+                    : nullptr;
+                if (const std::wstring* why = RefusalFor(e.id))
+                    return L"Windows didn't change spatial sound. " + *why;
+                if (SwitchingSpatial(e.id))
+                    return L"Windows is switching spatial sound on " + LabelOf(e.id);
+                std::wstring tip = L"Spatial sound of " + LabelOf(e.id) + (current ? L": " + *current : std::wstring());
+                if (service.SpatialPending())
+                    return tip + L". Waiting for Windows to finish switching spatial sound on " + LabelOf(service.SpatialPendingId());
+                return tip;
+            }
+        case Kind::Foot:
+            if (e.action == Action::MoveBack)
+                return L"Put audio back into the Lightswitch flyout";
+            return {};
+        default:
+            return {};
+        }
+    }
+
+    /// The control the mouse highlights at this point: one that does something now
+    int HoverAt(float x, float y) const
+    {
+        int hit = HitTest(x, y);
+        if (hit >= 0 && (!elements[hit].enabled || elements[hit].busy || (elements[hit].kind == Kind::Device && elements[hit].off)))
+            return -1;
+        return hit;
+    }
+
+    void MouseMove(float x, float y)
+    {
+        pointer_in = true;
+        pointer_x = x;
+        pointer_y = y;
+        if (drag >= 0 && drag < int(elements.size())) {
+            DragTo(elements[drag], x);
+            return;
+        }
+        int hit = HoverAt(x, y);
+        if (hit != hover) {
+            hover = hit;
+            Invalidate();
+        }
+    }
+
+    void MouseLeave()
+    {
+        pointer_in = false;
+        if (hover != -1 && drag < 0) {
+            hover = -1;
+            Invalidate();
+        }
+    }
+
+    void DragTo(const Element& held, float x)
+    {
+        Element e = held;
+        float t = std::clamp((x - e.rect.left) / std::max(1.f, e.rect.right - e.rect.left), 0.f, 1.f);
+        SetVolume(e, int(std::lround(t * 100.f)));
+    }
+
+    bool LButtonDown(float x, float y)
+    {
+        pointer_in = true;
+        pointer_x = x;
+        pointer_y = y;
+        int hit = HitTest(x, y);
+        if (hit < 0 || !elements[hit].enabled || elements[hit].busy)
+            return false;
+        const Element& e = elements[hit];
+        if (GetTickCount64() < enable_guard_until) {
+            // (an empty id: a fold's line or heading just opened or closed, the page grew or shrank,
+            // and the flyout, anchored at the taskbar, moved everything under the mouse: no press
+            // counts, not even on a slider or mute button that has come to where the line was)
+            bool any = enable_guard_id.empty();
+            if (any || (OpensMenu(e) && (e.kind == Kind::Enable || e.id == enable_guard_id)))
+                return false;
+        }
+        pressed = hit;
+        show_focus = false;
+        if (elements[hit].kind == Kind::MasterSlider || elements[hit].kind == Kind::AppSlider) {
+            drag = hit;
+            DragTo(elements[hit], x);
+        }
+        Invalidate();
+        return true;
+    }
+
+    void LButtonUp(float x, float y)
+    {
+        int was_pressed = pressed;
+        bool was_drag = drag >= 0;
+        pressed = -1;
+        drag = -1;
+        if (!was_drag && was_pressed >= 0 && was_pressed < int(elements.size()) && HitTest(x, y) == was_pressed)
+            Activate(elements[was_pressed]);
+        else
+            Invalidate();
+    }
+
+    /// A device's row and its buttons have the device's menu
+    static bool OpensMenu(const Element& e)
+    {
+        return e.kind == Kind::Device || e.kind == Kind::DeviceMute || e.kind == Kind::Phone || e.kind == Kind::More
+            || e.kind == Kind::Enable;
+    }
+
+    bool RButtonUp(float x, float y)
+    {
+        int hit = HitTest(x, y);
+        if (hit < 0 || drag >= 0 || !OpensMenu(elements[hit]))
+            return false;
+        DeviceMenu(elements[hit], x, y, false);
+        return true;
+    }
+
+    bool MButtonUp(float x, float y)
+    {
+        int hit = HitTest(x, y);
+        if (hit < 0 || !elements[hit].enabled)
+            return false;
+        Kind k = elements[hit].kind;
+        if (k != Kind::MasterSlider && k != Kind::AppSlider && k != Kind::MasterMute && k != Kind::AppMute
+            && k != Kind::DeviceMute)
+            return false;
+        Element e = elements[hit];
+        ToggleMute(e);
+        return true;
+    }
+
+    bool Wheel(float x, float y, int delta)
+    {
+        int hit = HitTest(x, y);
+        if (hit < 0 || !elements[hit].enabled
+            || (elements[hit].kind != Kind::MasterSlider && elements[hit].kind != Kind::AppSlider))
+            return false;
+        wheel_accum += delta;
+        int steps = wheel_accum / WHEEL_DELTA;
+        if (steps == 0)
+            return true;
+        wheel_accum -= steps * WHEEL_DELTA;
+        Step(elements[hit], steps * 2);
+        return true;
+    }
+
+    void Step(const Element& held, int delta)
+    {
+        Element e = held; // (a change lays the page out anew)
+        switch (e.kind) {
+        case Kind::MasterSlider:
+        case Kind::AppSlider:
+            {
+                int volume = 0;
+                bool muted = false;
+                if (Values(e, volume, muted))
+                    SetVolume(e, volume + delta);
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    void Activate(const Element& held)
+    {
+        Element e = held; // (an action lays the page out anew)
+        if (!e.enabled || e.busy)
+            return;
+        switch (e.kind) {
+        case Kind::MasterMute:
+        case Kind::DeviceMute:
+        case Kind::AppMute:
+            ToggleMute(e);
+            break;
+        case Kind::Device:
+            {
+                // The device sound goes through (or comes from): Windows' default device
+                const Device* d = service.Find(e.id);
+                if (!d || d->state != State::Active || d->default_audio) {
+                    Invalidate();
+                    break;
+                }
+                service.SetDefault(e.id, Role::Audio);
+                Reread();
+            }
+            break;
+        case Kind::Phone:
+            {
+                const Device* d = service.Find(e.id);
+                // (as its tooltip says: with no device to move calls to, it stays)
+                if (!d || d->state != State::Active || (d->default_comms && !service.UnsetTarget(e.id, Role::Communications))) {
+                    Invalidate();
+                    break;
+                }
+                // The button toggles, and a double-click arrives as two clicks: the second would
+                // take the role away again, and Windows gives it to the default device, not back
+                // to the one that had it
+                enable_guard_until = GetTickCount64() + GetDoubleClickTime();
+                enable_guard_id = e.id;
+                if (d->default_comms)
+                    service.UnsetDefault(e.id, Role::Communications);
+                else
+                    service.SetDefault(e.id, Role::Communications);
+                Reread();
+            }
+            break;
+        case Kind::More:
+            DeviceMenu(e, 0.f, 0.f, true);
+            break;
+        case Kind::Enable:
+            Hold(e.id);
+            enable_guard_until = GetTickCount64() + GetDoubleClickTime();
+            enable_guard_id = e.id;
+            service.SetEnabled(e.id, true);
+            Reread();
+            break;
+        case Kind::Enhancements:
+            if (const Device* d = service.Find(e.id)) {
+                service.SetEnhancements(e.id, !d->enhancements);
+                Reread();
+            }
+            break;
+        case Kind::Spatial:
+            SpatialMenu(e);
+            break;
+        case Kind::Heading:
+        case Kind::ShowAll:
+            {
+                // Folding moves every row under it: the second click of a double-click must not
+                // land on whatever moved there
+                folded_sections ^= FoldBit(e.id);
+                settings::SetAudioFolded(folded_sections);
+                enable_guard_until = GetTickCount64() + GetDoubleClickTime();
+                enable_guard_id.clear();
+                Relayout();
+            }
+            break;
+        case Kind::Fold:
+            {
+                // Closing: the devices of this direction enabled or disabled here take their usual
+                // places now (see `in_place`), so the line doesn't hide a device just switched on,
+                // nor leave one just switched off outside. Opening keeps them where they are: the
+                // line then stays under the mouse, and those under it show anyway.
+                bool& open = unfolded[e.flow == Flow::Output ? 0 : 1];
+                if (open)
+                    std::erase_if(in_place, [&](const auto& item) {
+                        const Device* d = service.Find(item.first);
+                        return !d || d->flow == e.flow;
+                    });
+                /* Either way rows may move under the mouse: released ones above the line, the
+                 * scroll pulled back when a scrolled page gets shorter, the rows revealed when it
+                 * opens. The second click of a double-click, or a quick one on the line again,
+                 * must not land on whatever moved there and make it the default. */
+                enable_guard_until = GetTickCount64() + GetDoubleClickTime();
+                enable_guard_id.clear();
+                open = !open;
+                Relayout();
+            }
+            break;
+        case Kind::Foot:
+            if (e.action == Action::SoundSettings) {
+                if (callbacks.hide)
+                    callbacks.hide();
+                audio::OpenSoundSettings();
+            } else if (e.action == Action::MoveBack && callbacks.move_back) {
+                callbacks.move_back();
+            }
+            break;
+        default:
+            Invalidate();
+            break;
+        }
+    }
+
+    /// The Spatial button's menu: the spatial sound formats Windows offers, the one in use ticked
+    void SpatialMenu(const Element& held)
+    {
+        Element e = held; // (the menu runs a message loop: the page may be laid out anew meanwhile)
+        const Device* found = service.Find(e.id);
+        HWND owner = callbacks.owner ? callbacks.owner() : nullptr;
+        if (!found || !owner || !callbacks.to_screen || service.SpatialPending())
+            return;
+        Device d = *found;
+        UINT n = UINT(d.spatial_options.size());
+        if (n <= 1)
+            return;
+        HMENU menu = CreatePopupMenu();
+        if (!menu)
+            return;
+        constexpr UINT cmd_spatial = 100;
+        for (UINT i = 0; i < n; i++)
+            AppendMenuW(menu, MF_STRING, cmd_spatial + i, d.spatial_options[i].name.c_str());
+        if (d.spatial >= 0 && UINT(d.spatial) < n)
+            CheckMenuRadioItem(menu, cmd_spatial, cmd_spatial + n - 1, cmd_spatial + UINT(d.spatial), MF_BYCOMMAND);
+        POINT pt = callbacks.to_screen(e.rect.left, e.rect.bottom + 2.f);
+        UINT chosen;
+        {
+            modal::Scope menu_loop;
+            chosen = UINT(TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN,
+                                           pt.x, pt.y, owner, nullptr));
+        }
+        DestroyMenu(menu);
+        pressed = -1;
+        if (chosen >= cmd_spatial && chosen < cmd_spatial + n && int(chosen - cmd_spatial) != d.spatial)
+            SetSpatial(d.id, int(chosen - cmd_spatial));
+        Invalidate();
+    }
+
+    /// The device's menu: its defaults, mute, enhancements and spatial sound, disable or enable,
+    /// and its Windows properties. From its "…" button (below the button) or a right-click (at the
+    /// point).
+    void DeviceMenu(const Element& held, float x, float y, bool from_button)
+    {
+        Element e = held; // (the menu runs a message loop: the page may be laid out anew meanwhile)
+        const Device* found = service.Find(e.id);
+        HWND owner = callbacks.owner ? callbacks.owner() : nullptr;
+        if (!found || !owner || !callbacks.to_screen)
+            return;
+        Device d = *found;
+        HMENU menu = CreatePopupMenu();
+        if (!menu)
+            return;
+        enum : UINT
+        {
+            cmd_default = 1,
+            cmd_comms,
+            cmd_enhancements,
+            cmd_enable,
+            cmd_properties,
+            cmd_mute,
+            cmd_spatial = 100,
+        };
+        bool active = d.state == State::Active;
+        bool enabled = d.state != State::Disabled; // (unplugged too: it can be disabled)
+        // While it has the role, the item takes it away; Windows always has a default, so the role
+        // goes to another device, which the item names (it may not be the one expected). Greyed
+        // where there is no other.
+        auto role_item = [&](UINT cmd, bool is_default, Role role, const wchar_t* set, const wchar_t* unset) {
+            if (!is_default) {
+                AppendMenuW(menu, MF_STRING, cmd, set);
+                return;
+            }
+            std::wstring text = unset;
+            const Device* target = service.UnsetTarget(d.id, role);
+            if (target) {
+                text += L" (moves to ";
+                for (wchar_t ch : Label(*target))
+                    text += ch == L'&' ? std::wstring(L"&&") : std::wstring(1, ch); // (no accelerator)
+                text += L")";
+            }
+            AppendMenuW(menu, MF_STRING | (target ? 0u : MF_GRAYED), cmd, text.c_str());
+        };
+        if (active) {
+            role_item(cmd_default, d.default_audio, Role::Audio, L"Use as the &default device", L"Stop using as &default");
+            role_item(cmd_comms, d.default_comms, Role::Communications, L"Use as the default &communications device",
+                      L"Stop using for &calls");
+        }
+        // Mute for any device, not only the default one the page's mute button acts on: the
+        // headset's microphone used for calls can be muted without making it the default
+        bool can_mute = active && d.has_volume;
+        if (active && (can_mute || d.has_enhancements || !d.spatial_options.empty()))
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        if (can_mute)
+            AppendMenuW(menu, MF_STRING, cmd_mute, DeviceMuted(d) ? L"Un&mute" : L"&Mute");
+        if (active && d.has_enhancements)
+            AppendMenuW(menu, MF_STRING | (d.enhancements ? MF_CHECKED : 0u), cmd_enhancements, L"Audio &enhancements");
+        if (active && !d.spatial_options.empty()) {
+            if (HMENU spatial = CreatePopupMenu()) {
+                UINT n = UINT(d.spatial_options.size());
+                for (UINT i = 0; i < n; i++)
+                    AppendMenuW(spatial, MF_STRING, cmd_spatial + i, d.spatial_options[i].name.c_str());
+                if (d.spatial >= 0 && UINT(d.spatial) < n)
+                    CheckMenuRadioItem(spatial, cmd_spatial, cmd_spatial + n - 1, cmd_spatial + UINT(d.spatial), MF_BYCOMMAND);
+                // (greyed while a change is under way: it would step from the old setting)
+                AppendMenuW(menu, MF_POPUP | (service.SpatialPending() ? MF_GRAYED : 0u), reinterpret_cast<UINT_PTR>(spatial),
+                            L"&Spatial sound");
+            }
+        }
+        if (active)
+            AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, cmd_enable, enabled ? L"D&isable" : L"&Enable");
+        AppendMenuW(menu, MF_STRING, cmd_properties, L"&Properties…");
+
+        POINT pt = from_button ? callbacks.to_screen(e.rect.right, e.rect.bottom + 2.f) : callbacks.to_screen(x, y);
+        UINT align = from_button ? TPM_RIGHTALIGN : TPM_LEFTALIGN;
+        UINT chosen;
+        {
+            modal::Scope menu_loop;
+            chosen = UINT(TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | align | TPM_TOPALIGN, pt.x,
+                                           pt.y, owner, nullptr));
+        }
+        DestroyMenu(menu); // (and the submenu with it)
+        pressed = -1;
+
+        switch (chosen) {
+        case 0:
+            Invalidate();
+            return;
+        case cmd_default:
+            if (d.default_audio)
+                service.UnsetDefault(d.id, Role::Audio);
+            else
+                service.SetDefault(d.id, Role::Audio);
+            break;
+        case cmd_comms:
+            if (d.default_comms)
+                service.UnsetDefault(d.id, Role::Communications);
+            else
+                service.SetDefault(d.id, Role::Communications);
+            break;
+        case cmd_enhancements:
+            service.SetEnhancements(d.id, !d.enhancements);
+            break;
+        case cmd_mute:
+            {
+                // (as the mute buttons do: shown at once, Windows' own value a moment later)
+                Element m {};
+                m.kind = Kind::Device;
+                m.id = d.id;
+                ToggleMute(m);
+            }
+            return;
+        case cmd_enable:
+            Hold(d.id);
+            service.SetEnabled(d.id, !enabled);
+            break;
+        case cmd_properties:
+            if (callbacks.hide)
+                callbacks.hide();
+            audio::OpenProperties(d);
+            return;
+        default:
+            if (chosen >= cmd_spatial && chosen < cmd_spatial + d.spatial_options.size()) {
+                SetSpatial(d.id, int(chosen - cmd_spatial));
+                Invalidate();
+                return;
+            }
+            break;
+        }
+        Reread();
+    }
+
+    //-----------------------------------------------------------------------
+    // Keyboard
+
+    std::vector<int> Focusable() const
+    {
+        std::vector<int> list;
+        for (int i = 0; i < int(elements.size()); i++) {
+            const auto& e = elements[i];
+            // (the row of a device that can't be used does nothing, its Enable or its "…" is the stop)
+            if (e.interactive && e.enabled && !(e.kind == Kind::Device && e.off))
+                list.push_back(i);
+        }
+        return list;
+    }
+
+    int FocusCount() const { return int(Focusable().size()); }
+
+    const Element* Focused(int index) const
+    {
+        auto list = Focusable();
+        if (index < 0 || index >= int(list.size()))
+            return nullptr;
+        return &elements[list[index]];
+    }
+
+    D2D1_RECT_F FocusRect(int index) const
+    {
+        const Element* e = Focused(index);
+        return e ? e->rect : D2D1_RECT_F {};
+    }
+
+    void KeyActivate(int index)
+    {
+        const Element* e = Focused(index);
+        if (!e || e->kind == Kind::MasterSlider || e->kind == Kind::AppSlider)
+            return;
+        Activate(*e);
+    }
+
+    bool KeyMenu(int index)
+    {
+        const Element* e = Focused(index);
+        if (e && e->kind == Kind::Spatial) {
+            SpatialMenu(*e);
+            return true;
+        }
+        if (!e || !OpensMenu(*e))
+            return false;
+        // (below the row's "…" where it has one, else below the control)
+        for (const auto& m : elements)
+            if (m.kind == Kind::More && m.id == e->id && m.flow == e->flow) {
+                DeviceMenu(m, 0.f, 0.f, true);
+                return true;
+            }
+        DeviceMenu(*e, 0.f, 0.f, true);
+        return true;
+    }
+
+    bool KeyStep(int index, int delta)
+    {
+        const Element* e = Focused(index);
+        if (!e)
+            return false;
+        switch (e->kind) {
+        case Kind::MasterSlider:
+        case Kind::AppSlider:
+            Step(*e, delta);
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    //-----------------------------------------------------------------------
+    // Ticks
+
+    bool Tick()
+    {
+        bool with_apps = ticks++ % 30 == 0;
+        bool relayout = false;
+        bool changed = service.Poll(with_apps, relayout);
+        // A value set here gives way to Windows' own once its time is up
+        ULONGLONG now = GetTickCount64();
+        bool expired = false;
+        for (auto it = overrides.begin(); it != overrides.end();) {
+            if (now >= it->second.until) {
+                it = overrides.erase(it);
+                expired = true;
+            } else {
+                ++it;
+            }
+        }
+        // (apps came or went: nothing the user did, so nothing moves under the mouse)
+        if (relayout) {
+            if (callbacks.relayout_in_place)
+                callbacks.relayout_in_place();
+            else
+                Relayout();
+        }
+        return changed || expired || relayout;
+    }
+
+    void Shown(bool visible)
+    {
+        drag = -1;
+        pressed = -1;
+        wheel_accum = 0;
+        pointer_in = false;
+        if (!visible) {
+            hover = -1;
+            // (a refused spatial change was said until now)
+            spatial_refusal = {};
+            // (the levels stop being read: what was read last doesn't stay up, frozen)
+            levels_live = false;
+            // Devices enabled or disabled while it was open take their usual places next time
+            in_place.clear();
+            enable_guard_until = 0;
+            return;
+        }
+        // (the other page, the tab's or the audio icon's, may have folded a section since)
+        folded_sections = settings::GetAudioFolded();
+        // Read everything again now (devices, defaults, volumes, effects, apps, then the levels),
+        // so the flyout opens laid out and drawn with what changed while the page was away, not
+        // with what was there when it last closed and then a jump. All of it, not only the
+        // levels: after Windows Audio restarted, what was read before no longer answers, and
+        // Windows may not have said anything.
+        service.Refresh();
+        TakeRefusal();
+        bool relayout = false;
+        service.Poll(true, relayout);
+        levels_live = true;
+        ticks = 1; // (the apps were just looked for)
+        Relayout();
+    }
+};
+
+//---------------------------------------------------------------------------
+
+AudioPanel::AudioPanel(audio::Service& service, Host host, Callbacks callbacks)
+    : impl(std::make_unique<Impl>(service, host, std::move(callbacks)))
+{
+}
+
+AudioPanel::~AudioPanel() = default;
+
+void AudioPanel::OnAudioChanged()
+{
+    impl->TakeRefusal();
+    impl->Relayout();
+}
+
+float AudioPanel::Layout(float width)
+{
+    return impl->Layout(width);
+}
+
+void AudioPanel::Draw(const UiContext& ui)
+{
+    impl->Draw(ui);
+}
+
+void AudioPanel::MouseMove(float x, float y)
+{
+    impl->MouseMove(x, y);
+}
+
+void AudioPanel::MouseLeave()
+{
+    impl->MouseLeave();
+}
+
+bool AudioPanel::LButtonDown(float x, float y)
+{
+    return impl->LButtonDown(x, y);
+}
+
+void AudioPanel::LButtonUp(float x, float y)
+{
+    impl->LButtonUp(x, y);
+}
+
+bool AudioPanel::RButtonUp(float x, float y)
+{
+    return impl->RButtonUp(x, y);
+}
+
+bool AudioPanel::MButtonUp(float x, float y)
+{
+    return impl->MButtonUp(x, y);
+}
+
+bool AudioPanel::Wheel(float x, float y, int delta)
+{
+    return impl->Wheel(x, y, delta);
+}
+
+std::wstring AudioPanel::TipAt(float x, float y) const
+{
+    return impl->TipAt(x, y);
+}
+
+int AudioPanel::FocusCount() const
+{
+    return impl->FocusCount();
+}
+
+void AudioPanel::SetFocus(int index, bool show)
+{
+    impl->SetFocus(index, show);
+}
+
+int AudioPanel::FocusAfterLayout() const
+{
+    return impl->focus_after;
+}
+
+D2D1_RECT_F AudioPanel::FocusRect(int index) const
+{
+    return impl->FocusRect(index);
+}
+
+void AudioPanel::KeyActivate(int index)
+{
+    impl->KeyActivate(index);
+}
+
+bool AudioPanel::KeyMenu(int index)
+{
+    return impl->KeyMenu(index);
+}
+
+bool AudioPanel::KeyDelete(int /*index*/)
+{
+    return false;
+}
+
+bool AudioPanel::KeyStep(int index, int delta)
+{
+    return impl->KeyStep(index, delta);
+}
+
+bool AudioPanel::Tick()
+{
+    return impl->Tick();
+}
+
+void AudioPanel::Shown(bool visible)
+{
+    impl->Shown(visible);
+}

@@ -26,11 +26,14 @@
 #define CMD_LINK_DISPLAYS             0x4020
 #define CMD_REDETECT                  0x4023
 #define CMD_WINDOWS_DISPLAY_SETTINGS  0x4024
+#define CMD_SOUND_SETTINGS            0x4025 /* Windows' Sound settings, from the audio icon's menu */
+#define CMD_VOLUME_MIXER              0x4026 /* Windows' volume mixer, from the audio icon's menu */
 #define CMD_LIGHTING_PAGE             0x4030
 #define CMD_LIGHTING_SETUP            0x4031
 #define CMD_SCREEN_PICTURE            0x4032
 #define CMD_SCREEN_BACKGROUND         0x4033
 #define CMD_SCREEN_STATS              0x4034
+#define CMD_AUDIO_PAGE                0x4035 /* the Audio tab, or the audio icon's flyout while audio has its own icon */
 #define CMD_ZONE_SETUP                0x4038 /* the devices window, at the zone a flyout row asked for */
 #define CMD_GUIDE                     0x4040
 #define CMD_OPEN_LOG                  0x4041
@@ -44,6 +47,8 @@
 #define CMD_SCENE_TIMES               0x4056
 #define CMD_AUTO_DARK                 0x4057
 #define CMD_BACKLIGHT_IN_HDR          0x4058
+#define CMD_AUDIO_TRAY                0x4059 /* audio in a notification icon of its own, or back */
+#define CMD_LIGHTING_TRAY             0x405A /* lighting in a notification icon of its own, or back */
 
 // Strings, by where they are shown
 #define TXT_PRODUCT                   300

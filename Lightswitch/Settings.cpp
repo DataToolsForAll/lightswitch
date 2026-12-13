@@ -124,6 +124,36 @@ void SetAutoDark(bool on)
     WriteDword(L"AutoDark", on ? 1 : 0);
 }
 
+bool GetAudioTray()
+{
+    return ReadDword(L"AudioTray", 0) != 0;
+}
+
+void SetAudioTray(bool on)
+{
+    WriteDword(L"AudioTray", on ? 1 : 0);
+}
+
+unsigned GetAudioFolded()
+{
+    return ReadDword(L"AudioFolded", 0) & 7u;
+}
+
+void SetAudioFolded(unsigned sections)
+{
+    WriteDword(L"AudioFolded", sections & 7u);
+}
+
+bool GetLightingTray()
+{
+    return ReadDword(L"LightingTray", 0) != 0;
+}
+
+void SetLightingTray(bool on)
+{
+    WriteDword(L"LightingTray", on ? 1 : 0);
+}
+
 bool GetGuideShown()
 {
     return ReadDword(L"GuideShown", 0) != 0;
