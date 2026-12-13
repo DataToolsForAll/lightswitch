@@ -34,7 +34,7 @@ static constexpr float device_h = 44.f;
 static constexpr float fold_h = 32.f;
 static constexpr float app_h = 52.f;
 static constexpr float button = 28.f;
-static constexpr float foot_h = 32.f;
+static constexpr float foot_h = 24.f;
 /// Where the text of a row and the rails of the sliders start: right of the glyph column
 static constexpr float text_left = pad_x + 40.f;
 /// What the buttons and values at the right keep from the edge
@@ -59,8 +59,6 @@ static constexpr wchar_t glyph_chevron_right[] = L"";
 static constexpr wchar_t glyph_chevron_down[] = L"";
 static constexpr wchar_t glyph_chevron_up[] = L"";
 static constexpr wchar_t glyph_check[] = L"\ue73e"; // CheckMark
-static constexpr wchar_t glyph_settings[] = L"";
-static constexpr wchar_t glyph_back[] = L"";
 
 static const wchar_t* VolumeGlyph(int volume, bool muted)
 {
@@ -998,12 +996,12 @@ struct AudioPanel::Impl
     void AddFoot(float& y)
     {
         float right = width - pad_x;
-        auto measure = [&](const std::wstring& text) { return 8.f + 16.f + 8.f + Measure(text, fmt_label.p) + 12.f; };
+        // Links in the accent colour, as at the foot of the Lighting page
+        auto measure = [&](const std::wstring& text) { return Measure(text, fmt_label.p) + 2.f; };
         std::wstring settings = L"Sound settings";
         float w1 = measure(settings);
         auto& s = Add(Kind::Foot, D2D1::RectF(pad_x, y, pad_x + w1, y + foot_h));
         s.text = settings;
-        s.glyph = glyph_settings;
         s.action = Action::SoundSettings;
         s.interactive = true;
         // (as a tab, the pop-out button on the Audio tab moves it to its own icon)
@@ -1019,7 +1017,6 @@ struct AudioPanel::Impl
         float left = std::max(pad_x, right - w2);
         auto& m = Add(Kind::Foot, D2D1::RectF(left, y, left + w2, y + foot_h));
         m.text = move;
-        m.glyph = glyph_back;
         m.action = Action::MoveBack;
         m.interactive = true;
         y += foot_h;
@@ -1325,9 +1322,7 @@ struct AudioPanel::Impl
                 ui.Text(e.text, fmt_center.p, e.rect, c.text);
                 break;
             case Kind::Foot:
-                DrawButtonFace(ui, e.rect, hot, down);
-                ui.Text(e.glyph, ui.fmt_icon, D2D1::RectF(e.rect.left + 8.f, e.rect.top, e.rect.left + 24.f, e.rect.bottom), c.text);
-                ui.Text(e.text, fmt_label.p, D2D1::RectF(e.rect.left + 32.f, e.rect.top, e.rect.right - 4.f, e.rect.bottom), c.text);
+                ui.Text(e.text, fmt_label.p, e.rect, hot ? UiAlpha(c.accent, 0.8f) : c.accent);
                 break;
             case Kind::AppName:
                 ui.Text(e.text, ui.fmt_message, e.rect, c.text);
