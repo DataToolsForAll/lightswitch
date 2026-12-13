@@ -1621,6 +1621,8 @@ void Service::PublishState(std::vector<DisplayState> new_state)
                     control.percent = it->second;
                 else if (auto all = pending_all.find(kind); all != pending_all.end())
                     control.percent = all->second;
+                else if (auto flying = in_flight.find({ s.key, kind }); flying != in_flight.end())
+                    control.percent = flying->second;
             }
         }
         state = std::move(new_state);
@@ -1872,8 +1874,17 @@ void Service::ThreadFunc()
                     missed.insert({ d.key, kind });
             }
         }
+        {
+            std::lock_guard lock(mutex);
+            in_flight = sets;
+        }
         for (const auto& [target, percent] : sets) {
             bool ok = worker->Apply(target.first, target.second, percent, missed.contains(target));
+            {
+                // Written (or refused): what the worker now knows of it counts
+                std::lock_guard lock(mutex);
+                in_flight.erase(target);
+            }
             if (auto it = linked_sets.find(target.second); it != linked_sets.end() && ok)
                 it->second.waiting.erase(target.first);
             /* Publish after each slow change (DDC/CI or WMI, up to a fraction of a second each),

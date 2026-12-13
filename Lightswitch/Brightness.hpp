@@ -153,6 +153,9 @@ private:
     bool want_refresh = true;
     std::map<std::pair<std::wstring, Kind>, int> pending; // (key, kind) -> percent
     std::map<Kind, int> pending_all;
+    /// Taken by the worker for the round under way and not yet written: until each is written
+    /// (or fails), a state published mid-round shows it, not the display's level from before
+    std::map<std::pair<std::wstring, Kind>, int> in_flight;
     std::vector<DisplayState> state;
     bool ready = false;
     bool backlight_in_hdr = false;
