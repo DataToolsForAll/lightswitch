@@ -2,7 +2,7 @@
 
 Lightswitch puts an HDR switch, a brightness slider for every display, a Night light switch,
 audio controls and your PC's RGB lighting behind one tray icon. It can also show a live stats
-page on a Lian Li Universal Screen.
+page on a small USB display.
 
 It is free and open source, with no account, no ads and no internet connection of its own.
 Version 0.10 is a beta, tested on one PC. [Download it](#download-and-install).
@@ -30,7 +30,7 @@ The Lighting page and Lighting setup show the developer's own PC.
 - **Lights out.** The lights go dark when the PC is locked or asleep or the displays go off, and
   come back when you return. Signing out and shutting down leave them dark too.
 - **Hotkeys** for lighting, HDR and scenes, in every program.
-- **Lian Li Universal Screen.** Show a picture, a GIF or a live stats page.
+- **Small USB display.** Show a picture, a GIF or a live stats page.
 - **Export and import** all your settings as one text file.
 - **Hands devices back.** Quit, and each device goes back to its own software.
 - **`lsw` command** to switch HDR from scripts: `lsw hdr on`, `off`, `toggle` or `status`.
@@ -44,7 +44,7 @@ The Lighting page and Lighting setup show the developer's own PC.
 New in 0.10: the Audio page with its volume mixer, and Audio or Lighting in a tray icon of their
 own. The mouse wheel over an icon sets the volume, the lighting or the displays' brightness.
 
-<img src="docs/images/stats-page.jpg" width="700" alt="The stats page on the Lian Li Universal Screen, with sample readings: clock, CPU, graphics card, memory and network">
+<img src="docs/images/stats-page.jpg" width="700" alt="The stats page on a small USB display, with sample readings: clock, CPU, graphics card, memory and network">
 
 The stats page, with sample readings.
 
@@ -57,7 +57,7 @@ or newer) or Windows 11.
   once. It upgrades an earlier version in place.
 - **`Lightswitch-<version>-portable.zip`** installs nothing: extract all its files to a folder
   and run `Lightswitch.exe`. It lacks only the sensor helper, which reads the memory and
-  mainboard sensors for the stats page and resets the Universal Screen's USB port when the
+  mainboard sensors for the stats page and resets the display's USB port when the
   screen drops off.
 
 **Windows will warn you.** The files are not code-signed yet, so SmartScreen shows "Windows
@@ -119,7 +119,7 @@ Lightswitch itself never runs with administrator rights. These ask for them:
 - the installer and the uninstaller;
 - **Memory temperatures and CPU fan**, an optional sensor helper (installed copy only), when you
   switch it on or off;
-- **Reconnect** for the Universal Screen, **Restart OpenRGB** for an OpenRGB service, and
+- **Reconnect** for the USB display, **Restart OpenRGB** for an OpenRGB service, and
   **Close them** for a lighting program's services, each time;
 - **Install OpenRGB**, through winget, which asks for its own rights.
 
