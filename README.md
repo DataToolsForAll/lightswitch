@@ -1,11 +1,11 @@
 # Lightswitch
 
-Lightswitch puts an HDR switch, a brightness slider for every display, a Night light switch and
-your PC's RGB lighting behind one tray icon. It can also show a live stats page on a Lian Li
-Universal Screen.
+Lightswitch puts an HDR switch, a brightness slider for every display, a Night light switch,
+audio controls and your PC's RGB lighting behind one tray icon. It can also show a live stats
+page on a Lian Li Universal Screen.
 
 It is free and open source, with no account, no ads and no internet connection of its own.
-Version 0.9 is a beta, tested on one PC. [Download it](#download-and-install).
+Version 0.10 is a beta, tested on one PC. [Download it](#download-and-install).
 
 <p>
   <a href="docs/images/display-page-dark.png"><img src="docs/images/display-page-dark.png" height="220" align="top" alt="The Display page: each monitor with its brightness slider, and the HDR, Night light and Lighting switches"></a>
@@ -22,6 +22,8 @@ The Lighting page and Lighting setup show the developer's own PC.
 - **Brightness for every display.** Laptop screens, and monitors with DDC/CI. One slider each,
   or one for all.
 - **Night light switch** for the Night light built into Windows.
+- **Audio in the tray.** Volume, mute, default devices, enhancements, spatial sound and each
+  app's volume. In the flyout or in an icon of its own.
 - **RGB lighting in one place.** Every device, grouped by type, with its own switch and colour.
   Six effects, among them **Heat**, which follows the graphics card's temperature.
 - **Scenes.** Save a lighting set-up and bring it back from the menu or at a set time.

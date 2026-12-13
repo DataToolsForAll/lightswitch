@@ -8,6 +8,7 @@ the [README](../README.md).
 - [The features in detail](#the-features-in-detail)
 - [The Lighting page](#the-lighting-page)
 - [The colour editor](#the-colour-editor)
+- [The Audio tab](#the-audio-tab)
 - [The Screen tab](#the-screen-tab)
 - [The stats page](#the-stats-page)
 - [If the screen freezes or is not found](#if-the-screen-freezes-or-is-not-found)
@@ -49,11 +50,15 @@ it is off.
 
 - **Click** the icon to open the flyout. The **Display** page has the brightness sliders,
   Link displays and Redetect. The **Lighting** page lists the lighting devices that were found.
-  A **Screen** tab appears once a Lian Li Universal Screen has been seen on this PC (see
+  The **Audio** page has the volume, devices and apps (see [The Audio tab](#the-audio-tab)).
+  A **Screen** tab appears while a Lian Li Universal Screen is on USB (see
   [The Screen tab](#the-screen-tab)). The bar at the bottom has the HDR, Night light and
   Lighting switches, a button for Windows' display settings and the gear, which opens the
   settings menu.
 - **Middle-click** switches HDR on or off.
+- **The mouse wheel** over the icon sets the brightness of every display, as Link displays does
+  (SDR content where HDR is on, the monitor backlight where it is off), 5% a notch. The sun is
+  drawn brighter or dimmer with the primary display's brightness.
 - **Right-click** opens the menu.
 
 **Nothing is controlled until you switch it on.** On first start the master Lighting switch and
@@ -89,6 +94,9 @@ saved-colour slot, the gear) and a tooltip says what it does.
   `bluelightreductionstate`). It only touches the value when it matches the layout known from
   Windows 11, and hides the switch otherwise, so a future Windows update may make the switch
   disappear. On some displays Night light has no visible effect while HDR is on.
+- **Audio.** The volume of the default output and microphone, default devices, enhancements,
+  spatial sound and each app's volume, on the Audio tab or in an icon of its own (see
+  [The Audio tab](#the-audio-tab)).
 - **One place for RGB lighting.** Devices are listed by type (motherboard, memory, graphics
   card, fans and strips, keyboard, mouse and so on), each with its own switch. Six effects:
   Static, Breathe, Cycle, Rainbow, Gradient and Heat. **Gradient** runs from a first colour to
@@ -177,14 +185,61 @@ before the restart (the message stays for ten seconds), or that OpenRGB did not 
 the effect. Windows offers no CPU temperature, so Heat follows the graphics card only. When
 there is no reading, the first colour shows, and the editor says so.
 
+## The Audio tab
+
+Everything Windows' own sound settings and volume mixer offer most often, read from Windows and
+written back to it; Lightswitch stores none of it.
+
+- **Output.** The default output device is named in the heading, with its volume, mute button,
+  level, and an **Enhancements** and a **Spatial** button. Below it, every output device. A click
+  on a device makes it the default (the one sound plays through). Its icon mutes it when it is the default or the communications
+  device, or is muted; on another device it makes it the default. The headset button makes it
+  the default communications device (for calls), or no longer: then the role goes to another
+  device, which the tooltip names.
+- **Enhancements** switches the device's audio enhancements on (tinted, with a tick) or off.
+  **Spatial** names the spatial sound format in use; a click opens a menu of the formats Windows
+  offers. A button is greyed where the device has no such setting.
+- **The … menu** of a device sets or unsets either default, mutes it, switches enhancements and
+  spatial sound, disables it, and opens its properties in Windows.
+- **Devices that can't be used now** (disabled, or with nothing plugged into their jack) fold
+  into one line under the others. Opened, a disabled one has **Enable**.
+- **Input.** The same for microphones.
+- **Volume mixer.** Each app playing sound, with its volume and mute.
+- **Folding.** Under the devices of Output and Input, **Show only the device in use** folds the
+  list to that device, with a line under it for the others (**2 more devices**) that opens it
+  again. A click on **Volume mixer** folds the mixer to its heading, which then says how many apps
+  it holds. Lightswitch remembers what is folded.
+- **Sound settings** at the foot opens Windows' Sound settings.
+
+Setting a default device, disabling or enabling one, and switching enhancements and spatial sound
+use the interface Windows' own Sound control panel uses. It is undocumented, unchanged since
+Windows 7, and needs no administrator rights. A spatial format whose app is not installed or
+licensed (Dolby Atmos, DTS) is refused by Windows, and the page says so.
+
+**Its own icon.** The button at the right end of the Audio tab, or **Audio in its own
+notification icon** in the Settings menu, moves the page to a tray icon of its own. Windows puts
+a new icon under the ^ arrow next to the clock; drag it onto the taskbar to keep it in sight.
+The icon's tooltip names the default output and its volume, and a bar at its right edge shows the
+volume, empty while muted. With the pointer on the icon, the mouse wheel sets the volume (2% a
+notch) and a middle click mutes or unmutes. Its right-click menu has **Back into Lightswitch**,
+**Sound settings…**, **Volume mixer…** and **Quit Lightswitch**.
+
+**Lighting in its own icon.** The Lighting tab has the same pop-out button, and the Settings menu
+**Lighting in its own notification icon**. The bulb is drawn as bright as the lighting, and
+fainter still while the lighting is off.
+A middle click switches the lighting on or off, and the mouse wheel sets its brightness (10% a
+notch, as the hotkeys do). **Back into Lightswitch** is at the foot of its page and in its
+right-click menu. Display, and Screen while there is one, stay with the sun icon.
+
 ## The Screen tab
 
 For the Lian Li Universal Screen: **Off**, **Picture** or **Stats**; **Picture…** to choose a
 picture or GIF; **Background…** for the picture behind the stats page; **Stats page…** to
 choose what the stats page shows and in what order, °C or °F, the clock and the colours;
 **Rotation**; and **Backlight**. On the Lighting page, the screen's LCD row has only its
-switch. The tab stays once the screen has been seen on this PC: switched Off, or not on USB
-(a line under its name says so, and what you set then applies when it is back).
+switch. The tab is there while the screen is on USB, also when it is switched Off, and through
+a short drop that Lightswitch is bringing back (Reconnect, or the sensor helper's port reset). A
+line under the screen's name says what is going on.
 
 <img src="images/screen-tab-dark.png" width="300" alt="The Screen tab: Off, Picture or Stats, the picture, background and stats page buttons, rotation, backlight and Reconnect">
 
@@ -244,17 +299,18 @@ do it, since the USB ports keep their power.
 The gear in the flyout's bottom bar opens the settings menu: every settings window and switch,
 and help, one click away.
 
-- Lighting setup, Stats page (when there is a Universal Screen), HDR for programs, Scenes by
+- Lighting setup, Stats page (while a Universal Screen is on USB), HDR for programs, Scenes by
   time, Hotkeys.
-- Start when signing in, Lights out when locked or asleep, Monitor backlight while HDR is on,
-  Memory temperatures and CPU fan. See [Settings](#settings).
+- Start when signing in, Lights out when locked or asleep, Audio in its own notification icon,
+  Lighting in its own notification icon, Monitor backlight while HDR is on, Memory temperatures
+  and CPU fan. See [Settings](#settings).
 - Export settings, Import settings.
 - Quick guide, Run the self-test, Open diagnostics log.
 - Quit Lightswitch.
 
 A right-click on the tray icon opens the icon's menu: **Use HDR**, **Lighting…** (the flyout at
-its Lighting page) and **Scenes** (your saved scenes, and saving, updating, renaming and
-deleting them), then the same items as the gear's menu under **Settings** and **Help and
+its Lighting page), **Audio…** (its Audio page, while audio has no icon of its own) and
+**Scenes** (your saved scenes, and saving, updating, renaming and deleting them), then the same items as the gear's menu under **Settings** and **Help and
 troubleshooting**, and **Quit Lightswitch**.
 
 ## Settings
@@ -282,6 +338,9 @@ In the order of the settings menu. **Lighting setup…** is described under
   cannot be told apart from one that is on, so while one is connected the lights stay on when
   the displays go off. How a display counts as off, and what happens at sign-out and shut-down,
   is in [DEVICES.md](DEVICES.md).
+- **Audio in its own notification icon** and **Lighting in its own notification icon** are off at
+  first. On, that page leaves the flyout for a tray icon of its own (see
+  [The Audio tab](#the-audio-tab)).
 - **Monitor backlight while HDR is on** is off at first. Most monitors ignore their backlight
   setting in HDR mode, so while HDR is on only the SDR content slider is shown. Tick this for a
   monitor that does act on it: its Monitor backlight slider is then shown in HDR too, under SDR

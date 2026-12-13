@@ -337,6 +337,8 @@ None of this needs administrator rights.
 | What | When | What is seen, and nothing more |
 |---|---|---|
 | **Hotkeys** | Only for the shortcuts you set in **Hotkeys…** | Each is registered with Windows' `RegisterHotKey`, so Windows tells Lightswitch when that key combination is pressed. Nothing else you type is seen: there is no keyboard hook. A new shortcut is first tried with Windows under a spare id, to find out whether another program holds it. While the Hotkeys window is open, all the shortcuts are unregistered |
+| **The mouse wheel over an icon** | Only while the pointer rests on one of Lightswitch's notification icons (checked every 150 ms; it stops as soon as the pointer leaves) | A low-level mouse hook (`WH_MOUSE_LL`), because Windows sends a notification icon no wheel messages. Only the wheel's turns are used; every mouse event goes on to the rest of the system unchanged, and nothing is kept |
+| **Audio page** | While the Audio page or the audio icon's flyout is open (levels about 30 times a second, apps about once a second); the audio icon alone checks the default output's mute every few seconds | Windows' audio devices, their defaults, volume, mute, level, enhancements and spatial sound, and the apps with an audio session: their name, process id and file path (for the icon), volume, mute and level, from Windows' audio service (Core Audio). Each app's process is opened briefly for its file path (`PROCESS_QUERY_LIMITED_INFORMATION`). Nothing of it is stored |
 | **HDR for programs** | Every three seconds, only while the list is not empty (or while HDR is still to be switched back) | The file names of the running processes in your own Windows session, with the session of each from Windows' process list (`WTSEnumerateProcessesW`; when that fails, every process's name from a Toolhelp snapshot), compared with the list. No process is opened, and nothing is read from any of them |
 | **Add a running program…** (in HDR for programs) | While that window is open | The titles of the open windows and the file names of their programs, to show in the list. Only the file name of the one you pick is kept |
 | **Add a file…** (in HDR for programs) | When you pick a file | Only its file name is kept. The file is not opened |
@@ -416,6 +418,8 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
 
 | Value | What |
 |---|---|
+| `AudioTray`, `LightingTray` | 1 or 0: **Audio in its own notification icon** and **Lighting in its own notification icon** on or off, written when you change them (off when the value is missing) |
+| `AudioFolded` | Which sections of the Audio page are folded (1 Output, 2 Input, 4 the volume mixer, added up), written when you fold or open one |
 | `AutoDark` | 1 or 0: **Lights out when locked or asleep** on or off, written when you change it (on when the value is missing) |
 | `BacklightInHdr` | 1 or 0: **Monitor backlight while HDR is on** on or off, written when you change it (off when the value is missing) |
 | `HotkeyLightingOnOff`, `HotkeyHdrOnOff`, `HotkeyNextScene`, `HotkeyPreviousScene`, `HotkeyBrighter`, `HotkeyDimmer` | The shortcut you set for each (key and Ctrl, Alt, Shift); removed when you clear it |
@@ -445,6 +449,12 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
 - Quitting hands every device back to its own software. Signing out or shutting down with
   **Lights out when locked or asleep** on is the exception: everything that is switched on is
   left dark and nothing is handed back (see [DEVICES.md](DEVICES.md#how-each-route-works)).
+- Audio devices are changed only when you do it on the Audio page: the default device, the
+  default communications device, volume and mute (of a device or an app), enabled or disabled,
+  enhancements and spatial sound. Lightswitch asks Windows' audio service, as you, without
+  administrator rights; Windows stores the result as it does for its own Sound settings.
+  Default devices, enabling and enhancements go through IPolicyConfig, the undocumented interface
+  Windows' Sound control panel uses. Lightswitch stores none of it.
 
 ## Install and uninstall
 

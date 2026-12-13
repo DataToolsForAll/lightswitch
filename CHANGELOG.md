@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.10.0 (beta) - 2026-12-12
+
+### Added
+
+- **Audio tab.** Sound one click from the tray: the volume, mute, level, enhancements and
+  spatial sound of the default output and the default microphone; every device, with a click to
+  make it the default and a headset button for the default communications device; disable and
+  enable devices; and a volume mixer with each app playing sound. Output and Input can show only
+  the device in use, with a line under it for the others ("2 more devices"); the mixer folds to
+  its heading. Nothing about the devices is stored: everything is read from Windows and written
+  back to it.
+- **Audio in its own notification icon.** The pop-out button at the end of the Audio tab, or
+  **Audio in its own notification icon** in the Settings menu, moves the page to a tray icon of
+  its own, with its own menu (**Sound settings…**, **Volume mixer…**). **Back into Lightswitch**
+  returns it. A bar at the icon's right edge shows the volume; the mouse wheel over the icon
+  sets it, and a middle click mutes.
+- **Lighting in its own notification icon.** The same for the Lighting page: the pop-out button
+  on the Lighting tab, or **Lighting in its own notification icon** in the Settings menu. The
+  bulb is drawn as bright as the lighting, and fainter still while it is off; a middle click
+  switches the lighting on or off, and the mouse wheel over it sets its brightness. Display and
+  Screen stay with the sun icon.
+- **The mouse wheel over the sun icon sets the displays' brightness**, all of them as Link
+  displays does: SDR content where HDR is on, the monitor backlight where it is off. The sun is
+  drawn brighter or dimmer to match.
+
+### Changed
+
+- **The Screen tab shows only while the Universal Screen is on USB.** It also stays through a
+  short drop that Lightswitch is bringing back (Reconnect, or the sensor helper's port reset).
+  **Stats page…** in the menu follows the same rule. Before, both stayed once the screen had
+  been seen on this PC.
+- **The display settings button shows a Windows logo** on its monitor.
+
+### Fixed
+
+- **Brightness no longer flicks back while several displays are being set.** While Link
+  displays (or the wheel over the sun) set every display, a display not yet reached showed its
+  level from before for a moment, then the new one. A monitor set over DDC/CI can take a second
+  or more, so the slider and the sun could jump back and forth. Each display now shows the value
+  being written to it until it is written.
+
 ## 0.9.2 (beta) - 2026-12-05
 
 If you run 0.9.1 or 0.9.0, update: see Security below.
