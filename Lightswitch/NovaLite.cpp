@@ -1,0 +1,251 @@
+#include "NovaLite.hpp"
+
+#include "lighting/Log.hpp"
+
+#include <mutex>
+#include <thread>
+
+#include <windows.h>
+
+namespace nova
+{
+
+namespace
+{
+
+constexpr wchar_t kPipe[] = L"\\\\.\\pipe\\NovaLite.Volume";
+/// How long to wait before trying the pipe again while it is missing
+constexpr DWORD kRetryMs = 2500;
+/// The shortest gap between two volumes sent while a slider is dragged
+constexpr ULONGLONG kSetGapMs = 40;
+/// How long the volume set here is shown in place of Nova Lite's reports after the last Set
+constexpr ULONGLONG kHoldMs = 600;
+/// A line longer than this is not one of Nova Lite's: what came is thrown away
+constexpr size_t kLongestLine = 64 * 1024;
+
+} // namespace
+
+struct Client::Impl
+{
+    std::function<void()> changed;
+
+    mutable std::mutex mutex;
+    bool connected = false;
+    std::optional<Report> report;
+    std::optional<int> pending;   ///< a volume to send, the latest one asked for
+    ULONGLONG last_sent = 0;      ///< when the last volume went
+    int held = -1;                ///< the volume Set last asked for, shown until hold_until
+    ULONGLONG hold_until = 0;
+    bool hold_ending = false;     ///< the hold's end is still to be told (`changed`)
+
+    HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    std::thread thread;
+
+    explicit Impl(std::function<void()> on_change) : changed(std::move(on_change))
+    {
+        thread = std::thread([this] { Run(); });
+    }
+
+    ~Impl()
+    {
+        SetEvent(stop);
+        if (thread.joinable())
+            thread.join();
+        CloseHandle(stop);
+        CloseHandle(wake);
+    }
+
+    bool Stopping() const
+    {
+        return WaitForSingleObject(stop, 0) == WAIT_OBJECT_0;
+    }
+
+    void Run()
+    {
+        while (!Stopping()) {
+            /* SECURITY_IDENTIFICATION: whatever owns the pipe can't act as this user (only see who
+             * it is), in case something else took the name */
+            HANDLE pipe = CreateFileW(kPipe, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                      FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+            if (pipe == INVALID_HANDLE_VALUE) {
+                // Busy: Nova Lite is between two clients, so soon again; missing: not running
+                WaitForSingleObject(stop, GetLastError() == ERROR_PIPE_BUSY ? 250 : kRetryMs);
+                continue;
+            }
+            hdrlog::Write("Nova Lite: connected to its volume pipe");
+            {
+                std::lock_guard lock(mutex);
+                connected = true;
+            }
+            Session(pipe);
+            CloseHandle(pipe);
+            {
+                std::lock_guard lock(mutex);
+                connected = false;
+                report.reset();
+                pending.reset();
+                held = -1;
+                hold_ending = false;
+            }
+            changed();
+            if (!Stopping()) {
+                hdrlog::Write("Nova Lite: its volume pipe closed");
+                WaitForSingleObject(stop, kRetryMs);
+            }
+        }
+    }
+
+    /// Writes a whole line; false when the pipe is gone (or takes more than a second)
+    bool Write(HANDLE pipe, const std::string& line)
+    {
+        OVERLAPPED o {};
+        o.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!o.hEvent)
+            return false;
+        DWORD done = 0;
+        bool ok = WriteFile(pipe, line.data(), DWORD(line.size()), nullptr, &o) || GetLastError() == ERROR_IO_PENDING;
+        if (ok && WaitForSingleObject(o.hEvent, 1000) != WAIT_OBJECT_0) {
+            CancelIoEx(pipe, &o);
+            ok = false;
+        }
+        ok = GetOverlappedResult(pipe, &o, &done, TRUE) && ok && done == line.size();
+        CloseHandle(o.hEvent);
+        return ok;
+    }
+
+    /// Sends what is due; sets `wait` to when to look again. False when the pipe is gone.
+    bool Send(HANDLE pipe, DWORD& wait)
+    {
+        wait = INFINITE;
+        ULONGLONG now = GetTickCount64();
+        std::optional<int> send;
+        bool tell = false;
+        {
+            std::lock_guard lock(mutex);
+            if (pending) {
+                if (now - last_sent >= kSetGapMs) {
+                    send = pending;
+                    pending.reset();
+                    last_sent = now;
+                } else {
+                    wait = DWORD(kSetGapMs - (now - last_sent));
+                }
+            }
+            if (hold_ending) {
+                if (now >= hold_until) {
+                    hold_ending = false;
+                    tell = true;
+                } else {
+                    wait = std::min<DWORD>(wait, DWORD(hold_until - now));
+                }
+            }
+        }
+        if (send && !Write(pipe, SetLine(*send)))
+            return false;
+        if (tell)
+            changed();
+        return true;
+    }
+
+    /// Takes in each whole line that came
+    void Lines(std::string& text)
+    {
+        size_t start = 0;
+        for (size_t end; (end = text.find('\n', start)) != std::string::npos; start = end + 1) {
+            auto r = ParseState(text.substr(start, end - start));
+            if (!r)
+                continue;
+            bool was_active = false;
+            {
+                std::lock_guard lock(mutex);
+                was_active = report && report->active;
+                report = std::move(*r);
+                // (logged only when it changes: a report comes with every step of the volume)
+                if (report->active != was_active)
+                    hdrlog::Write(report->active ? "Nova Lite: sets the volume of an endpoint" : "Nova Lite: sets no volume now");
+            }
+            changed();
+        }
+        text.erase(0, start);
+        if (text.size() > kLongestLine)
+            text.clear();
+    }
+
+    /// Reads reports and sends volumes until the pipe goes or the client stops
+    void Session(HANDLE pipe)
+    {
+        OVERLAPPED read {};
+        read.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!read.hEvent)
+            return;
+        char buffer[4096];
+        std::string text;
+        bool reading = false;
+        // (Nova Lite reports when a client comes; asked too, in case)
+        bool alive = Write(pipe, GetLine());
+        while (alive) {
+            if (!reading) {
+                ResetEvent(read.hEvent);
+                if (!ReadFile(pipe, buffer, sizeof buffer, nullptr, &read) && GetLastError() != ERROR_IO_PENDING &&
+                    GetLastError() != ERROR_MORE_DATA)
+                    break;
+                reading = true;
+            }
+            DWORD wait = INFINITE;
+            if (!Send(pipe, wait))
+                break;
+            HANDLE events[3] = { stop, read.hEvent, wake };
+            DWORD which = WaitForMultipleObjects(3, events, FALSE, wait);
+            if (which == WAIT_OBJECT_0)
+                break;
+            if (which == WAIT_OBJECT_0 + 1) {
+                DWORD got = 0;
+                reading = false;
+                // (a pipe of messages: a part of one came, the rest at the next read)
+                if (!GetOverlappedResult(pipe, &read, &got, FALSE) && GetLastError() != ERROR_MORE_DATA)
+                    break;
+                text.append(buffer, got);
+                Lines(text);
+            }
+        }
+        if (reading) {
+            DWORD got = 0;
+            CancelIoEx(pipe, &read);
+            GetOverlappedResult(pipe, &read, &got, TRUE);
+        }
+        CloseHandle(read.hEvent);
+    }
+};
+
+Client::Client(std::function<void()> changed) : impl(std::make_unique<Impl>(std::move(changed))) {}
+
+Client::~Client() = default;
+
+std::optional<Report> Client::Current() const
+{
+    std::lock_guard lock(impl->mutex);
+    if (!impl->connected || !impl->report)
+        return std::nullopt;
+    Report r = *impl->report;
+    if (impl->held >= 0 && GetTickCount64() < impl->hold_until)
+        r.percent = impl->held;
+    return r;
+}
+
+void Client::Set(int percent)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        if (!impl->connected)
+            return;
+        percent = std::clamp(percent, 0, 100);
+        impl->pending = percent;
+        impl->held = percent;
+        impl->hold_until = GetTickCount64() + kHoldMs;
+        impl->hold_ending = true;
+    }
+    SetEvent(impl->wake);
+}
+
+} // namespace nova

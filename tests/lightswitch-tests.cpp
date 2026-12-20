@@ -11,6 +11,7 @@
  * touches nothing on the PC. */
 
 #include "AudioChoices.hpp"
+#include "NovaLiteProtocol.hpp"
 #include "MemorySensors.h"
 #include "ScreenPortMemory.h"
 #include "Scrub.hpp"
@@ -410,6 +411,30 @@ static void ScreenPortTests()
     Check(LaterOnPort(hub, receiver) != nullptr, "a hub with the screen's hub's ids that is not taken for the screen's counts");
 }
 
+/// Nova Lite's volume pipe lines (NovaLiteProtocol.hpp)
+static void NovaLiteTests()
+{
+    using namespace nova;
+    auto r = ParseState(R"j({"type":"state","version":1,"active":true,"isDefault":true,)j"
+                        R"j("endpointId":"{0.0.0.00000000}.{623D5D01-aaaa}","endpointName":"Headphones (4- Arctis \"Nova\")",)j"
+                        R"j("percent":54,"muted":false})j");
+    Check(r && r->active && r->percent == 54 && !r->muted && r->endpoint == "{0.0.0.00000000}.{623D5D01-aaaa}",
+          "a state line is read");
+    r = ParseState(R"j( { "type" : "state", "active" : false, "endpointId" : "x\u00e9", "percent" : 100.4, "muted" : true } )j");
+    Check(r && !r->active && r->percent == 100 && r->muted && r->endpoint == "x\xc3\xa9", "spaces, escapes and a fraction");
+    Check(!ParseState(R"({"type":"hello","percent":3})"), "another type is not a state");
+    Check(!ParseState(R"({"type":"state","active":true})"), "a state without its percent is not read");
+    Check(!ParseState(R"({"type":"state","percent":5)"), "a cut-off line is not read");
+    Check(!ParseState(R"({"type":"state","percent":5,"extra":{"a":1}})"), "a nested object is not read");
+    Check(!ParseState(""), "an empty line is not read");
+    Check(ParseState(R"({"type":"state","percent":-7})")->percent == 0, "the percent is kept to 0-100");
+    Check(SameEndpoint("SWD\\MMDEVAPI\\{0.0.0.00000000}.{623D5D01-AAAA}", "{0.0.0.00000000}.{623d5d01-aaaa}"),
+          "an endpoint id matches with its prefix, in either case");
+    Check(!SameEndpoint("{0.0.0.00000000}.{623d5d01-aaaa}", "{0.0.0.00000000}.{623d5d01-bbbb}"), "another endpoint does not");
+    Check(!SameEndpoint("", ""), "no endpoint matches none");
+    Check(SetLine(140) == "{\"type\":\"set\",\"percent\":100}\n", "a set line, kept to 100");
+}
+
 /// The default audio devices chosen, as they come and go (AudioChoices.hpp)
 static void AudioChoiceTests()
 {
@@ -453,6 +478,7 @@ int main()
 {
     ScrubTests();
     AudioChoiceTests();
+    NovaLiteTests();
     SensorTests();
     VendorTests();
     SdrNoticeTests();

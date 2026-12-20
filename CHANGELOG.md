@@ -23,6 +23,11 @@
   the sound away), so Windows shows its microphone-in-use icon. Bluetooth microphones are left
   alone: listening would switch the headset to call quality.
 
+- **Nova Lite.** For the Arctis Nova Pro Wireless, whose base station Windows can't set the
+  volume of (it always reads 100%): while Nova Lite runs and sets the headset's volume, the
+  Output slider and the audio icon show the real volume and set it through Nova Lite's volume
+  pipe. Turning the base station's knob moves them too.
+
 ### Changed
 
 - **The Audio page, laid out again.** Output, Input and the volume mixer each sit on a card under

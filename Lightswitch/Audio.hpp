@@ -86,6 +86,9 @@ struct Device
     bool has_volume = false;
     int volume = 0;
     bool muted = false;
+    /// The volume is Nova Lite's (a SteelSeries headset whose volume Windows can't set): read
+    /// from it and set through it (the default output only, while Nova Lite runs and says so)
+    bool nova_lite = false;
     /// The level of what plays (an output) or what the microphone hears (an input), 0-1; updated
     /// by Poll. An input's shows only while something records from it: an app, or this service
     /// while Listen is on.

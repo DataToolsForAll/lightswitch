@@ -4,6 +4,7 @@
 #include "Audio.hpp"
 
 #include "AudioChoices.hpp"
+#include "NovaLite.hpp"
 #include "Settings.hpp"
 #include "lighting/Log.hpp"
 
@@ -820,14 +821,22 @@ struct Service::Impl
     std::set<std::wstring> returning;
     std::map<std::wstring, int> returning_tries;
 
+    /// Nova Lite's volume pipe; and the default output for media (eMultimedia), the one whose
+    /// volume Nova Lite may own
+    std::unique_ptr<nova::Client> nova;
+    std::wstring media_output;
+
     Impl(HWND window, UINT message)
     {
         signal->window = window;
         signal->message = message;
+        // (a report is a volume change: Update reads the volumes again, Nova Lite's among them)
+        nova = std::make_unique<nova::Client>([s = signal] { s->Raise(kLevels); });
     }
 
     ~Impl()
     {
+        nova.reset();
         SaveVolumes();
         // A late call from Windows finds no window and posts nothing
         signal->window = nullptr;
@@ -945,6 +954,11 @@ struct Service::Impl
         }
         next.available = true;
         ReadDevices(Flow::Input, next.inputs, next_links);
+        // (the outputs' volumes were read before this, so Nova Lite's goes on them now)
+        media_output = DefaultId(Flow::Output, eMultimedia);
+        for (auto& device : next.outputs)
+            if (auto link = next_links.find(device.id); device.state == State::Active && link != next_links.end())
+                ReadVolume(link->second, device);
         ReadDefaults(Flow::Output, next.outputs);
         ReadDefaults(Flow::Input, next.inputs);
         Sort(next.outputs);
@@ -1058,7 +1072,28 @@ struct Service::Impl
         device.has_volume = true;
         device.volume = Percent(level);
         device.muted = mute != FALSE;
+        // Mute stays Windows' own (it works for these headsets, and Nova Lite reports Windows' too)
+        auto owned = NovaVolume(device.id);
+        device.nova_lite = owned.has_value();
+        if (owned)
+            device.volume = *owned;
         return true;
+    }
+
+    /// Nova Lite's volume of this device, where Nova Lite says it owns the volume of the
+    /// default output for media and this is it
+    std::optional<int> NovaVolume(const std::wstring& id) const
+    {
+        if (!nova || id.empty() || id != media_output)
+            return std::nullopt;
+        auto report = nova->Current();
+        if (!report || !report->active)
+            return std::nullopt;
+        // (an endpoint id is plain ASCII)
+        std::string narrow(id.begin(), id.end());
+        if (!nova::SameEndpoint(narrow, report->endpoint))
+            return std::nullopt;
+        return report->percent;
     }
 
     /// Enhancements live in the endpoint's effects store, which only IPolicyConfig reaches. A
@@ -1302,6 +1337,11 @@ struct Service::Impl
             for (auto& device : *list) {
                 if (!returning.count(device.id))
                     continue;
+                // (Windows can't set it: Nova Lite keeps its own)
+                if (device.nova_lite) {
+                    returning.erase(device.id);
+                    continue;
+                }
                 if (device.state != State::Active) {
                     returning.erase(device.id);
                     continue;
@@ -1326,7 +1366,7 @@ struct Service::Impl
             }
         for (const auto* list : { &snapshot.outputs, &snapshot.inputs })
             for (const auto& device : *list) {
-                if (device.state != State::Active || !device.has_volume || returning.count(device.id))
+                if (device.state != State::Active || !device.has_volume || device.nova_lite || returning.count(device.id))
                     continue;
                 int* kept = KeptVolume(device.id);
                 if (kept && *kept == device.volume)
@@ -2152,6 +2192,13 @@ bool Service::SetVolume(const std::wstring& id, int percent)
     auto link = impl->links.find(id);
     if (!device || link == impl->links.end())
         return false;
+    /* Nova Lite's: sent to it, not to Windows (which would put it back to 100% at once, and
+     * which Nova Lite would follow as well) */
+    if (device->nova_lite && impl->NovaVolume(id)) {
+        impl->nova->Set(percent);
+        device->volume = percent;
+        return true;
+    }
     // Read while the service was down: nothing to call, so ask for a read that finds a working one
     if (!link->second.volume) {
         impl->AskReread();

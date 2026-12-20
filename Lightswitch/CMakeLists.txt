@@ -24,6 +24,9 @@ add_executable(Lightswitch
                FlyoutPage.hpp
                Audio.hpp
                AudioChoices.hpp
+               NovaLite.hpp
+               NovaLite.cpp
+               NovaLiteProtocol.hpp
                Audio.cpp
                AudioPanel.hpp
                AudioPanel.cpp

@@ -5,6 +5,7 @@
 add_executable(lightswitch-tests
                lightswitch-tests.cpp
                ../Lightswitch/AudioChoices.hpp
+               ../Lightswitch/NovaLiteProtocol.hpp
                ../Lightswitch/Scrub.cpp
                ../Lightswitch/Scrub.hpp
                ../Lightswitch/SdrNotice.hpp

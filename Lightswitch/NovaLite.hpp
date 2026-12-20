@@ -1,0 +1,44 @@
+#pragma once
+
+#include "NovaLiteProtocol.hpp"
+
+#include <functional>
+#include <memory>
+#include <string>
+
+namespace nova
+{
+
+/**
+ * A connection to Nova Lite's volume pipe (\\.\pipe\NovaLite.Volume), kept on a thread of its
+ * own. Some headsets (the Arctis Nova Pro Wireless base station) tell Windows their volume range
+ * is 0 dB to 0 dB, so Windows' volume of that endpoint always reads 100% and setting it does
+ * nothing; Nova Lite sets the real volume and reports it here. While the pipe is missing (Nova
+ * Lite not running) the thread tries again every few seconds, and Current says nothing is known.
+ *
+ * `changed` is called on the client's thread whenever what Current returns may have changed
+ * (a report came, the pipe went or came back, a hold after Set ended).
+ */
+class Client
+{
+public:
+    explicit Client(std::function<void()> changed);
+    ~Client();
+    Client(const Client&) = delete;
+    Client& operator=(const Client&) = delete;
+
+    /// Nova Lite's latest report while connected; nullopt while not connected or not yet told.
+    /// For a moment after Set, the percent is the one set (reports of the steps on the way to it
+    /// would move a slider back and forth).
+    std::optional<Report> Current() const;
+
+    /// Sends the volume (while connected); while it changes fast (a dragged slider), the latest
+    /// at most every 40 ms. Mute is left to Windows, where it works for these headsets too.
+    void Set(int percent);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+} // namespace nova

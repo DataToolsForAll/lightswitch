@@ -221,6 +221,13 @@ written back to it. Lightswitch keeps only which devices you chose and their vol
   it holds. Lightswitch remembers what is folded.
 - **Sound settings** at the foot opens Windows' Sound settings.
 
+**Nova Lite.** The SteelSeries Arctis Nova Pro Wireless base station tells Windows that its
+volume can't change, so Windows' volume for it always reads 100% and setting it does nothing.
+While Nova Lite (a controller program for that headset) runs and says it sets the volume of the
+default output, the Output slider and the audio icon show the headset's real volume, and the
+slider and the wheel over the icon set it through Nova Lite. Mute stays Windows' own. Without
+Nova Lite, Windows' volume is used as before.
+
 **Remembering devices.** When the device you chose as the default (or for calls) is unplugged,
 disabled or leaves Bluetooth range, Windows hands its role to another device, and often doesn't
 give it back when the device returns. Lightswitch remembers the devices you choose, here or in

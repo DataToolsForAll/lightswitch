@@ -22,7 +22,7 @@ to. To report a security problem, see [SECURITY.md](../SECURITY.md).
   service, **Reconnect** for the Universal Screen, and **Close them** when a lighting program it
   closes runs as Windows services (see [What it starts](#what-it-starts)).
 - Lightswitch makes no internet connections. It connects only to OpenRGB on this PC
-  (127.0.0.1). The only download it can start is an OpenRGB install that you confirm, which
+  (127.0.0.1) and, while it runs, to Nova Lite's volume pipe on this PC. The only download it can start is an OpenRGB install that you confirm, which
   Windows' package manager (winget) does.
 - Nothing is sent to a lighting device until you switch that device on.
 
@@ -325,6 +325,11 @@ programs can write, such as Downloads.
   server Lightswitch did not start, Windows' lists of TCP connections and listening ports are
   read once per connection (nothing is changed); if the process at the other end of that
   connection listens on all networks, the log and the Lighting page say so.
+- **Nova Lite's volume pipe on this PC:** `\\.\pipe\NovaLite.Volume`, a local named pipe,
+  opened so that the program at the other end can't act as you (`SECURITY_IDENTIFICATION`).
+  Lightswitch reads Nova Lite's reports of the headset volume (one JSON line each) and sends the
+  volume you set. A line longer than 64 KB is thrown away. While the pipe is missing, it is
+  tried again every 2.5 seconds.
 - Nothing else. There is no update check, no telemetry and no crash upload.
 
 The OpenRGB install that you can start from the Lighting page is done by winget, which
