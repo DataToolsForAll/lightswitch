@@ -25,6 +25,24 @@ struct Report
     bool muted = false;
 };
 
+/// The headset itself, as Nova Lite reads it from the base station ("headset" lines). What it
+/// hasn't read yet is left out.
+struct Headset
+{
+    bool station = false;                 ///< the base station is on USB
+    std::optional<bool> on;               ///< the headset is on and linked to it
+    std::optional<int> battery;           ///< 0-100
+    std::optional<bool> charging;
+    std::optional<int> spare;             ///< the spare battery in the station, 0-100
+    bool spare_empty = false;             ///< ... said to be out of its slot
+    std::optional<std::string> anc;       ///< "off", "transparency" or "anc"
+    std::optional<int> transparency;      ///< 1-10
+    std::optional<int> sidetone;          ///< 0 (off) to 3
+    std::optional<int> mic_volume;        ///< 1-10
+    std::optional<bool> mic_muted;
+    bool operator==(const Headset&) const = default;
+};
+
 /// One value of a flat JSON object
 struct Value
 {
@@ -227,6 +245,47 @@ inline std::optional<Report> ParseState(const std::string& line)
     return r;
 }
 
+/// A "headset" line; nullopt for any other line
+inline std::optional<Headset> ParseHeadset(const std::string& line)
+{
+    auto members = ParseObject(line);
+    if (!members)
+        return std::nullopt;
+    auto get = [&](const char* name, Value::Kind kind) -> const Value* {
+        auto it = members->find(name);
+        return it != members->end() && it->second.kind == kind ? &it->second : nullptr;
+    };
+    const Value* type = get("type", Value::Kind::String);
+    if (!type || type->text != "headset")
+        return std::nullopt;
+    auto number = [&](const char* name, int lo, int hi) -> std::optional<int> {
+        if (const Value* v = get(name, Value::Kind::Number))
+            return std::clamp(int(v->number + (v->number < 0 ? -0.5 : 0.5)), lo, hi);
+        return std::nullopt;
+    };
+    auto flag = [&](const char* name) -> std::optional<bool> {
+        if (const Value* v = get(name, Value::Kind::Bool))
+            return v->flag;
+        return std::nullopt;
+    };
+    Headset h;
+    h.station = flag("station").value_or(false);
+    if (!h.station)
+        return h;
+    h.on = flag("headsetOn");
+    h.battery = number("battery", 0, 100);
+    h.charging = flag("charging");
+    h.spare = number("spare", 0, 100);
+    h.spare_empty = get("spare", Value::Kind::Null) != nullptr;
+    if (const Value* v = get("anc", Value::Kind::String); v && (v->text == "off" || v->text == "transparency" || v->text == "anc"))
+        h.anc = v->text;
+    h.transparency = number("transparency", 1, 10);
+    h.sidetone = number("sidetone", 0, 3);
+    h.mic_volume = number("micVolume", 1, 10);
+    h.mic_muted = flag("micMuted");
+    return h;
+}
+
 /// The part of an endpoint id that names it ("{0.0.0.00000000}.{guid}"), lower-cased: some APIs
 /// put "SWD\MMDEVAPI\" in front of it
 inline std::string EndpointKey(const std::string& id)
@@ -251,6 +310,19 @@ inline std::string SetLine(int percent)
 inline std::string GetLine()
 {
     return "{\"type\":\"get\"}\n";
+}
+
+/// Noise control: "off", "transparency" or "anc" (anything else: empty, nothing to send)
+inline std::string SetAncLine(const std::string& mode)
+{
+    if (mode != "off" && mode != "transparency" && mode != "anc")
+        return {};
+    return "{\"type\":\"setAnc\",\"mode\":\"" + mode + "\"}\n";
+}
+
+inline std::string SetSidetoneLine(int level)
+{
+    return "{\"type\":\"setSidetone\",\"level\":" + std::to_string(std::clamp(level, 0, 3)) + "}\n";
 }
 
 } // namespace nova

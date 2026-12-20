@@ -27,23 +27,23 @@ void Show(HWND owner, bool first_time, lighting::Engine* engine, std::function<v
     const std::wstring name = app_ids::product;
     const bool lighting_off = engine && !engine->OutputsEnabled();
     const std::wstring content = name
-        + L" lives in the notification area, next to the clock.\n\n"
-          L"•  Click the icon for the flyout: the HDR switch, a brightness slider for every display, and lighting. "
-          L"Middle-click switches HDR; right-click opens the menu.\n"
-          L"•  Lighting is left exactly as it is until you switch it on. The flyout's Lighting page lists the devices "
-          L"found, grouped by what they are, each with its own switch: "
+        + L" runs in the notification area, next to the clock.\n\n"
+          L"•  Click the icon to open the flyout with the HDR switch, a brightness slider for each display, and lighting. "
+          L"Middle-click switches HDR. Right-click opens the menu.\n"
+          L"•  Lighting stays as it is until you turn it on. The flyout's Lighting page lists the devices found, "
+          L"grouped by type, each with its own switch. "
         + name
-        + L" drives only what you switch on. It reaches devices that support Windows Dynamic Lighting, the lighting "
-          L"hardware it has its own drivers for, and, when OpenRGB is installed, what OpenRGB supports (motherboard, "
-          L"memory, graphics card, fans and strips). The Lighting page lists what was found on this PC.\n"
-          L"•  The lights go dark while the PC is locked, asleep or its displays are off. The menu's Settings can "
-          L"switch that off, and has hotkeys, scenes by time of day, and HDR for chosen programs.\n"
-          L"•  Quitting hands the devices back to their own software.\n\n"
+        + L" only controls the devices you turn on. It supports Windows Dynamic Lighting devices, hardware it has "
+          L"built-in support for, and, if OpenRGB is installed, the devices OpenRGB supports (motherboard, memory, "
+          L"graphics card, fans and strips).\n"
+          L"•  Lighting turns off while the PC is locked, asleep or its displays are off. You can change this in "
+          L"Settings in the menu, which also has hotkeys, scenes by time of day, and HDR for chosen programs.\n"
+          L"•  When you quit, the devices go back to their own software.\n\n"
         + name
-        + L" never runs with administrator rights. The optional memory temperatures and CPU fan speed (in the menu, "
-          L"for the Lian Li Universal Screen's stats page) use a small separate helper that asks for them once.";
+        + L" never runs with administrator rights. The optional memory temperatures and CPU fan speed for the Lian Li "
+          L"Universal Screen's stats page (in the menu) use a small separate helper that asks for administrator rights once.";
     (void)has_screen; // (said on every PC: they are shown nowhere else)
-    const std::wstring title = first_time ? L"Welcome to " + name : name + L" in short";
+    const std::wstring title = first_time ? L"Welcome to " + name : name + L" quick guide";
     const std::wstring autostart_text = L"Start " + name + L" when I sign in";
 
     TASKDIALOG_BUTTON buttons[3];
@@ -67,7 +67,7 @@ void Show(HWND owner, bool first_time, lighting::Engine* engine, std::function<v
     cfg.nDefaultButton = BTN_CLOSE;
     // Offered, never pre-ticked: ticked only when autostart is already on
     cfg.pszVerificationText = autostart_text.c_str();
-    cfg.pszFooter = L"This guide stays in the icon's menu as “Quick guide…”. The diagnostics log is there too.";
+    cfg.pszFooter = L"To see this guide again, choose “Quick guide…” in the icon's menu. The diagnostics log is there too.";
     cfg.cxWidth = 0;
     // The program's icon in the title bar, as the settings windows have it
     cfg.pfCallback = [](HWND hwnd, UINT note, WPARAM, LPARAM, LONG_PTR) -> HRESULT {

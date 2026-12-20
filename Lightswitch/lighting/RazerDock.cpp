@@ -72,9 +72,9 @@ enum class Mode : uint8_t
     Unknown = 0,
     Matrix,         ///< extended custom frames: 0F 03 rows, then 0F 02 08
     ClassicMatrix,  ///< classic custom frames: 03 0B rows, then 03 0A 05
-    Static,         ///< one colour: extended static effect 0F 02 01
-    ClassicStatic,  ///< one colour: classic static effect 03 0A 06
-    LegacyStatic,   ///< one colour: LED colour 03 01 after LED effect 03 02 (old mice)
+    Static,         ///< one color: extended static effect 0F 02 01
+    ClassicStatic,  ///< one color: classic static effect 03 0A 06
+    LegacyStatic,   ///< one color: LED color 03 01 after LED effect 03 02 (old mice)
     Unsupported,    ///< answers commands but accepts no lighting command we know
 };
 
@@ -86,11 +86,11 @@ static const wchar_t* ModeName(Mode m)
     case Mode::ClassicMatrix:
         return L"classic matrix";
     case Mode::Static:
-        return L"one colour";
+        return L"one color";
     case Mode::ClassicStatic:
-        return L"one colour (classic)";
+        return L"one color (classic)";
     case Mode::LegacyStatic:
-        return L"one colour (legacy)";
+        return L"one color (legacy)";
     case Mode::Unsupported:
         return L"unsupported";
     default:
@@ -303,7 +303,7 @@ struct Dev
     /* A device on USB whose frames have taken seconds (busy with something else: Synapse
      * talking through a dock to a mouse that is away). Its unchanged frame is sent again only
      * every `refresh_pause_s` seconds instead of every second (0: every second), until ten
-     * minutes go by without a slow one; new colours still go at once. */
+     * minutes go by without a slow one; new colors still go at once. */
     int refresh_pause_s = 0;
     clock::time_point refresh_after {}, last_slow {};
     /* Until then its frame is sent again every second whatever `refresh_pause_s` says, and a slow
@@ -315,7 +315,7 @@ struct Dev
      * meanwhile puts the next one off by five seconds (`reassert_next`) instead of every second:
      * each of those holds the dock, which Synapse is asking its mouse through. */
     clock::time_point reassert_until {}, reassert_next {};
-    std::vector<uint32_t> shown; // the colours it last took (empty: none since it was let go)
+    std::vector<uint32_t> shown; // the colors it last took (empty: none since it was let go)
     bool first_frame_logged = false;
     int failures = 0;
     bool prepared = false;    // brightness checked (and raised when the device was dark)
@@ -360,11 +360,11 @@ struct Dev
         info.probed = profile.mode != Mode::Unknown;
         wchar_t d[64];
         if (OneColour(profile.mode))
-            wcscpy(d, L"one colour");
+            wcscpy(d, L"one color");
         else if (profile.mode == Mode::Unsupported)
-            wcscpy(d, L"no lighting command accepted");
+            wcscpy(d, L"doesn't accept lighting commands");
         else if (profile.mode == Mode::Unknown)
-            wcscpy(d, L"not yet probed");
+            wcscpy(d, L"not checked yet");
         else
             swprintf(d, 64, L"%ux%u %s", info.rows, info.cols, ModeName(profile.mode));
         info.detail = d;
@@ -410,7 +410,7 @@ struct Shared
  * They all used to share one thread, which sent their frames one after the other. A wireless
  * mouse that has gone to sleep doesn't answer, and each command for it then sat in Windows
  * for five seconds before failing; it was tried again every five seconds. So whenever the
- * mouse slept, the keyboard, the mat and the dock got their colours seconds late, or looked
+ * mouse slept, the keyboard, the mat and the dock got their colors seconds late, or looked
  * as if a change hadn't taken. Now a device that stalls only holds up itself. */
 struct Unit
 {
@@ -644,7 +644,7 @@ struct Unit
 
     /* Exchange on the Mouse Dock Pro's handles (the dock's own, and the mouse's reached through
      * it). Its writes go as they are: a write waits only behind another program's held read,
-     * and it still delivers the colours. Each read is cut after cut_read_ms. A cut read (error
+     * and it still delivers the colors. Each read is cut after cut_read_ms. A cut read (error
      * 995, ERROR_OPERATION_ABORTED, or one that came back after the cut) is no answer, and the
      * polling goes on within the same patience; the next read needs a cut of its own if the
      * dock holds that one too. The answer is read 5 ms after the write and then every 10 ms
@@ -1069,7 +1069,7 @@ struct Unit
             r.args[0] = 0x00; // storage: RAM
             r.args[1] = 0x00; // all LEDs
             r.args[2] = 0x01; // static
-            r.args[5] = 0x01; // one colour
+            r.args[5] = 0x01; // one color
             break;
         case Mode::ClassicStatic:
             r = Make(d, 0x03, 0x0A, 0x04);
@@ -1089,7 +1089,7 @@ struct Unit
             else if (st != STATUS_SUCCESS)
                 return STATUS_UNSUPPORTED;
             timing::Pause(3);
-            r = Make(d, 0x03, 0x01, 0x05); // LED colour
+            r = Make(d, 0x03, 0x01, 0x05); // LED color
             r.args[0] = 0x00;
             r.args[1] = 0x00;
             r.args[2] = uint8_t(rgb >> 16);
@@ -1166,7 +1166,7 @@ struct Unit
         }
         if (silent) {
             /* Frames go in without a word back (the BlackWidow V4 Pro does this), so there is
-             * nothing to measure: a hint, else the standard keyboard matrix, else one colour
+             * nothing to measure: a hint, else the standard keyboard matrix, else one color
              * sent blind, which every current Razer device understands. */
             p.silent = true;
             if (hint) {
@@ -1182,7 +1182,7 @@ struct Unit
             }
             return;
         }
-        // No custom frames: one colour, whichever static command it takes
+        // No custom frames: one color, whichever static command it takes
         for (Mode s : { Mode::Static, Mode::ClassicStatic, Mode::LegacyStatic }) {
             int st = StaticStatus(d, s, 0x000000);
             if (st == STATUS_SUCCESS) {
@@ -1551,7 +1551,7 @@ struct Unit
             }
             int st = StaticStatus(d, d.profile.mode, rgb);
             if (!d.mode_logged)
-                hdrlog::Write("Razer direct: %ls %s the one-colour command (status %d)", d.info.name.c_str(),
+                hdrlog::Write("Razer direct: %ls %s the one-color command (status %d)", d.info.name.c_str(),
                               st == STATUS_SUCCESS ? "accepted" : st == STATUS_NEW ? "didn't answer" : "rejected", st);
             d.mode_logged = true;
             return st == STATUS_SUCCESS || (!wait && st == STATUS_NEW);
@@ -1759,7 +1759,7 @@ struct Unit
             }
             not_on_cable.erase(id);
             if (set_aside.erase(id)) {
-                hdrlog::Write("Razer direct: %ls is no longer on USB directly; it is sent its colours through the %ls again",
+                hdrlog::Write("Razer direct: %ls is no longer on USB directly; it is sent its colors through the %ls again",
                               d.info.name.c_str(), label.c_str());
                 // (as if fresh: it is back on the dock's radio a moment after the cable goes)
                 d.failures = 0;
@@ -1958,7 +1958,7 @@ struct Unit
                     bool ok = may && Send(d, colors);
                     DWORD err = ok ? 0 : GetLastError();
                     // A slow frame holds up the next ones for this device (and for what is reached
-                    // through it): worth a line, once a minute, since it is what a lagging colour
+                    // through it): worth a line, once a minute, since it is what a lagging color
                     // change looks like
                     auto send_took = std::chrono::duration_cast<std::chrono::milliseconds>(
                         clock::now() - (d.relayed ? prepare_started : send_started)).count();
@@ -2193,7 +2193,7 @@ struct Unit
                     not_on_cable.insert(id);
                     auto cable = on_cable.find(Model(d.info.pid));
                     hdrlog::Write("Razer direct: a mouse moved through the %ls while %ls is on USB directly: another one, "
-                                  "so %ls is sent its colours through the dock again", label.c_str(),
+                                  "so %ls is sent its colors through the dock again", label.c_str(),
                                   cable != on_cable.end() ? cable->second.c_str() : L"one of its model", d.info.name.c_str());
                     d.failures = 0;
                     d.sent.clear();

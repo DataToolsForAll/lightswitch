@@ -33,6 +33,7 @@
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -76,6 +77,8 @@ enum : UINT_PTR
     kTimerLightingTrayRetry,
     kTimerLightingMove, ///< lighting's move to or from its own icon, held back as audio's is
     kTimerIconWheel,    ///< while the wheel is watched over an icon: whether the pointer is still on it
+    kTimerNotice,       ///< a short notice by an icon (the microphone muted by the hotkey) goes
+    kTimerScenePrograms, ///< while scenes wait for programs: a look at what runs
 };
 
 /// The notification icons: the program's own (the sun), audio's and lighting's
@@ -140,6 +143,8 @@ private:
     HdrWatch hdr;
     hdr_programs::Watcher hdr_for_programs;
     scene_times::Scheduler scenes_by_time;
+    std::set<std::wstring> scene_devices; ///< the audio devices usable at the last look (scenes on a device connecting)
+    bool scene_devices_known = false;
     std::unique_ptr<brightness::Service> brightness;
     std::unique_ptr<lighting::Engine> lighting;
     std::wstring monitor_list; ///< the monitors Windows listed at the last detection (brightness::MonitorList)
@@ -151,6 +156,11 @@ private:
     std::unique_ptr<Flyout> audio_flyout;
     wchar_t audio_glyph = 0; ///< the volume glyph the audio icon shows
     int audio_bar = -1;      ///< ... and the volume its bar shows (0 muted)
+    /// The default microphone muted, as the lights and the audio icon's badge show it
+    bool mic_muted_shown = false;
+    int mic_light_shown = -1; ///< ... on which lights (settings::GetMicMuteLight), -1 not yet
+    /// A short notice by an icon (TrayTip), gone after a moment
+    std::unique_ptr<TrayTip> notice_tip;
     // While lighting has its own notification icon (the setting "LightingTray"): that icon and its flyout
     std::unique_ptr<Tray> lighting_tray;
     std::unique_ptr<Flyout> lighting_flyout;
@@ -245,6 +255,14 @@ private:
     int AudioBar() const;
     std::wstring AudioTooltip() const;
     void ToggleOutputMute();
+    /// The hotkey: every active microphone muted, or (all of them muted already) on again
+    void ToggleMicMute();
+    /// Whether the default microphone is muted
+    bool MicMuted() const;
+    /// The lights and the audio icon's badge as the default microphone's mute is now
+    void MicIndicatorFollows();
+    /// Says `text` for a moment by the icon that shows audio
+    void ShowNotice(const std::wstring& text);
 
     // Lighting's own notification icon
     void BuildLightingIcon();
@@ -265,6 +283,8 @@ private:
     void Quit();
     void HotkeyPressed(hotkeys::Action action);
     void SceneTimeCheck();
+    void SceneApplied();
+    void SceneDevicesChanged();
 
     void MemoryTemperaturesClicked();
     void SelfTestClicked();
@@ -281,7 +301,7 @@ Controller::Controller(HWND window_)
     , tray({ window_, kMsgTrayIcon, kTimerTrayRetry })
     , hdr({ window_, kMsgHdrSwitched, kTimerHdrSettle, kTimerHdrPoll })
     , hdr_for_programs({ window_, kTimerHdrPrograms })
-    , scenes_by_time({ window_, kTimerSceneTimes })
+    , scenes_by_time({ window_, kTimerSceneTimes, kTimerScenePrograms })
 {
     modal::SetQuitTarget(window, WM_COMMAND, CMD_QUIT);
     show_flyout_message = RegisterWindowMessageW(app_ids::show_flyout_message);
@@ -299,6 +319,8 @@ Controller::Controller(HWND window_)
     audio = std::make_unique<audio::Service>(window, kMsgAudio);
     // (what changed while the program wasn't running is put right now)
     audio->Remember(settings::GetAudioRemember(), false);
+    // (what is connected now: a scene on a device connecting waits for the next one)
+    SceneDevicesChanged();
     BuildFlyout();
     hotkeys::RegisterAll(window);
     // A rule that came into force while the program wasn't running
@@ -929,7 +951,7 @@ void Controller::BuildAudioIcon()
     if (!audio_tray) {
         // The glyph is drawn at run time: the volume of the default output, by level
         auto draw = [this](UINT, int width, int height, bool light) {
-            return tray_glyph::FromFont(AudioGlyph(), width, height, light, 0xE995, AudioBar());
+            return tray_glyph::FromFont(AudioGlyph(), width, height, light, 0xE995, AudioBar(), 255, MicMuted() ? 0xE81123u : 0u);
         };
         audio_tray = std::make_unique<Tray>(Tray::Wiring { window, kMsgAudioTrayIcon, kTimerAudioTrayRetry }, kAudioIconNumber,
                                             std::move(draw));
@@ -970,8 +992,8 @@ void Controller::MoveAudio(bool to_own_icon)
          * cover that flyout. */
         if (!audio_tray->Bounds())
             audio_tray->Notify(L"Audio has its own icon",
-                               L"Audio is now in a notification icon of its own. Windows has put it under the ^ arrow: "
-                               L"drag it from there onto the taskbar.",
+                               L"Audio now has its own notification icon. Windows put it under the ^ arrow. "
+                               L"Drag it onto the taskbar to keep it in view.",
                                NIIF_INFO, true);
         // At the icon, or at the pointer while the icon is under the ^ arrow
         OpenAudioFlyout();
@@ -1037,6 +1059,7 @@ void Controller::AudioChanged()
      * A page on screen is only drawn again: the new values are in the service already, so its own
      * reads about 30 times a second see no change and would not redraw it. */
     if (audio->Update() & audio::kDevices) {
+        SceneDevicesChanged();
         AudioShown();
         return;
     }
@@ -1061,6 +1084,7 @@ void Controller::AudioShown()
 /// when it changed)
 void Controller::AudioIconFollows()
 {
+    MicIndicatorFollows();
     if (!audio_tray)
         return;
     wchar_t glyph = AudioGlyph();
@@ -1113,11 +1137,81 @@ std::wstring Controller::AudioTooltip() const
         state = L": muted";
     else if (output->has_volume)
         state = L": " + std::to_wstring(output->volume) + L"%";
+    // Nova Lite's headset: its battery too
+    if (output->nova_lite)
+        if (auto h = audio->NovaHeadset(); h && h->station && h->on != false && h->battery)
+            state += L", battery " + std::to_wstring(*h->battery) + L"%" + (h->charging == true ? L" (charging)" : L"");
     std::wstring name = output->full_name.empty() ? output->name : output->full_name;
     constexpr size_t kLimit = 127;
     if (name.size() + state.size() > kLimit)
         name = name.substr(0, kLimit - state.size() - 1) + L"…";
     return name + state;
+}
+
+bool Controller::MicMuted() const
+{
+    const audio::Device* input = audio ? audio->Default(audio::Flow::Input) : nullptr;
+    return input && input->has_volume && input->muted;
+}
+
+void Controller::MicIndicatorFollows()
+{
+    bool muted = MicMuted();
+    int light = settings::GetMicMuteLight();
+    if (muted == mic_muted_shown && light == mic_light_shown)
+        return;
+    bool badge_changed = muted != mic_muted_shown;
+    mic_muted_shown = muted;
+    mic_light_shown = light;
+    if (lighting) {
+        std::optional<lighting::Group> group;
+        if (muted && light == settings::mic_light_everything)
+            group = lighting::Group::Count;
+        else if (muted && light > 0 && light <= lighting::GroupCount)
+            group = lighting::Group(light - 1);
+        lighting->SetAlert(group, 0xFF0000);
+    }
+    if (badge_changed && audio_tray)
+        audio_tray->RefreshGlyph();
+}
+
+void Controller::ToggleMicMute()
+{
+    if (!audio)
+        return;
+    const audio::Snapshot& now = audio->Get();
+    std::vector<std::wstring> active;
+    bool all_muted = true;
+    for (const audio::Device& d : now.inputs)
+        if (d.state == audio::State::Active && d.has_volume) {
+            active.push_back(d.id);
+            all_muted &= d.muted;
+        }
+    if (active.empty()) {
+        ShowNotice(L"No microphone");
+        return;
+    }
+    bool mute = !all_muted;
+    int done = 0;
+    for (const std::wstring& id : active)
+        done += audio->SetMute(id, mute) ? 1 : 0;
+    hdrlog::Write("Hotkeys: microphone mute, %d of %zu inputs now %s", done, active.size(), mute ? "muted" : "on");
+    // (Windows reports the change as well; the lights and the badge follow at once)
+    MicIndicatorFollows();
+    ShowNotice(mute ? L"Microphone muted" : L"Microphone on");
+}
+
+void Controller::ShowNotice(const std::wstring& text)
+{
+    Tray* icon = audio_tray && audio_tray->Visible() ? audio_tray.get() : &tray;
+    std::optional<RECT> at = icon->Bounds();
+    if (!at)
+        return;
+    if (!notice_tip)
+        notice_tip = std::make_unique<TrayTip>(window);
+    notice_tip->Hide(); // (placed again, by the icon as it is now)
+    notice_tip->Show(text, *at, icon->DarkTaskbar());
+    SetTimer(window, kTimerNotice, 1500, nullptr);
 }
 
 /// A middle click on the audio icon: the default output's mute, on or off
@@ -1176,8 +1270,8 @@ void Controller::MoveLighting(bool to_own_icon)
         BuildLightingIcon();
         if (!lighting_tray->Bounds())
             lighting_tray->Notify(L"Lighting has its own icon",
-                                  L"Lighting is now in a notification icon of its own. Windows has put it under the ^ arrow: "
-                                  L"drag it from there onto the taskbar.",
+                                  L"Lighting now has its own notification icon. Windows put it under the ^ arrow. "
+                                  L"Drag it onto the taskbar to keep it in view.",
                                   NIIF_INFO, true);
         OpenLightingFlyout();
         if (lighting_flyout)
@@ -1407,6 +1501,11 @@ void Controller::PresetsMenu(HWND owner, POINT at)
 
 void Controller::Command(UINT id)
 {
+    if (id >= CMD_MIC_LIGHT_BASE && id <= CMD_MIC_LIGHT_LAST) {
+        settings::SetMicMuteLight(int(id - CMD_MIC_LIGHT_BASE));
+        MicIndicatorFollows();
+        return;
+    }
     if (id >= presets_ui::first_id && id <= presets_ui::last_id) {
         if (!lighting)
             return;
@@ -1613,6 +1712,10 @@ void Controller::Quit()
 void Controller::HotkeyPressed(hotkeys::Action action)
 {
     using hotkeys::Action;
+    if (action == Action::MicMute) {
+        ToggleMicMute();
+        return;
+    }
     if (action == Action::HdrOnOff) {
         hdrlog::Write("Hotkeys: %s", hotkeys::LogName(action));
         ToggleHdr("the hotkey");
@@ -1655,9 +1758,40 @@ void Controller::SceneTimeCheck()
 {
     if (!lighting || !scenes_by_time.Check(*lighting, audio.get()))
         return;
+    SceneApplied();
+}
+
+void Controller::SceneApplied()
+{
     AudioShown();
     LightingShown();
     lighting_setup::Refresh();
+}
+
+/// Scenes on events: an audio device that has become usable since the last look sets off its rules
+void Controller::SceneDevicesChanged()
+{
+    std::set<std::wstring> now;
+    for (const auto* list : { &audio->Get().outputs, &audio->Get().inputs })
+        for (const auto& d : *list)
+            if (d.state == audio::State::Active)
+                now.insert(d.id);
+    // (the first look only learns what is there; Windows Audio not answering is no look)
+    if (!audio->Get().available)
+        return;
+    bool first = !scene_devices_known;
+    scene_devices_known = true;
+    std::vector<std::wstring> arrived;
+    for (const auto& id : now)
+        if (!first && !scene_devices.count(id))
+            arrived.push_back(id);
+    scene_devices = std::move(now);
+    bool applied = false;
+    for (const auto& id : arrived)
+        if (lighting)
+            applied |= scenes_by_time.Happened(scene_times::Trigger::DeviceConnects, id, *lighting, audio.get());
+    if (applied)
+        SceneApplied();
 }
 
 /* Memory temperatures and CPU fan on or off: the helper beside this program installs or removes its own
@@ -1699,7 +1833,7 @@ void Controller::SelfTestClicked()
         return;
     selftest_running = true;
     hdrlog::Write("Self-test: started from the menu");
-    Balloon(L"The self-test is running. It only reads: nothing is sent to any device. Its report opens in about half a minute.");
+    Balloon(L"The self-test is running. It only reads data and doesn't change any device. The report opens in about 30 seconds.");
     HWND reply_to = window;
     std::wstring exe = settings::ExePath();
     std::thread([reply_to, exe] {
@@ -1728,43 +1862,43 @@ void Controller::MemoryTemperaturesDone(bool wanted, bool started, unsigned long
     // Done only when the helper says so (exit code 0) and the setting it keeps in HKLM agrees
     if (exit_code == 0 && wanted == now_on) {
         // (said on every PC: they are shown nowhere else, and without the screen they are of no use)
-        Balloon(now_on ? L"Memory temperatures and CPU fan are on. They appear on the Lian Li Universal Screen's stats page "
-                         L"within a few seconds. The sensor helper also resets the screen's USB port when it drops off USB."
-                       : L"Memory temperatures and CPU fan are off; the sensor helper and its task are removed.");
+        Balloon(now_on ? L"Memory temperatures and CPU fan are on. They'll appear on the Lian Li Universal Screen's stats page "
+                         L"within a few seconds. The sensor helper also resets the screen's USB connection if it drops out."
+                       : L"Memory temperatures and CPU fan are off. The sensor helper and its scheduled task were removed.");
         return;
     }
     if (exit_code == ~0ul && started) {
-        Balloon(L"The sensor helper did not finish within a minute, so it is not known whether Memory temperatures and CPU fan were "
+        Balloon(L"The sensor helper didn't finish within a minute. Memory temperatures and CPU fan may not have been "
                 L"switched " + std::wstring(wanted ? L"on." : L"off."),
                 NIIF_WARNING);
         return;
     }
     // (install: the setting could not be stored, and the task it had registered could not be removed)
     if (exit_code == 9) {
-        Balloon(L"Memory temperatures and CPU fan could not be switched on: their setting could not be stored, and the sensor helper's "
-                L"task, already registered, could not be removed. Choose it again to retry.",
+        Balloon(L"Memory temperatures and CPU fan couldn't be switched on. The setting couldn't be saved, and the sensor helper's "
+                L"scheduled task couldn't be removed. Choose it again to retry.",
                 NIIF_WARNING);
         return;
     }
     // (uninstall: the task is gone, but the setting that shows the tick could not be deleted)
     if (exit_code == 8 && !wanted) {
-        Balloon(L"The sensor helper's task is removed, but its setting could not be deleted, so the menu still shows Memory "
+        Balloon(L"The sensor helper's task was removed, but its setting couldn't be deleted, so the menu still shows Memory "
                 L"temperatures and CPU fan as on. Choose it again to retry.",
                 NIIF_WARNING);
         return;
     }
-    std::wstring reason = L"They need administrator rights, which were not given.";
+    std::wstring reason = L"Administrator rights were not granted.";
     if (exit_code == 4)
-        reason = L"The program folder can be changed by accounts other than administrators, so the helper refused.";
+        reason = L"The helper refused because non-administrators can change the program folder.";
     else if (exit_code == 5)
         reason = L"The Task Scheduler refused the change.";
     else if (exit_code == 8)
-        reason = L"Their setting could not be stored.";
+        reason = L"The setting couldn't be saved.";
     else if (exit_code == 0)
-        reason = L"Their setting did not change.";
+        reason = L"The setting didn't change.";
     else if (exit_code != ~0ul)
-        reason = L"The sensor helper ended with code " + std::to_wstring(exit_code) + L".";
-    Balloon(std::wstring(now_on ? L"Memory temperatures and CPU fan are still on. " : L"Memory temperatures and CPU fan stay off. ")
+        reason = L"The sensor helper exited with code " + std::to_wstring(exit_code) + L".";
+    Balloon(std::wstring(now_on ? L"Memory temperatures and CPU fan are still on. " : L"Memory temperatures and CPU fan are still off. ")
                 + reason,
             NIIF_WARNING);
 }
@@ -1953,7 +2087,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         if (wparam)
             shell_run::OpenAsUser((wparam == 2 ? SelfTestTempFolder() : hdrlog::Folder()) + L"\\selftest.txt");
         else
-            Balloon(L"The self-test did not write its report. The diagnostics log may say why.", NIIF_WARNING);
+            Balloon(L"The self-test didn't produce a report. Check the diagnostics log for details.", NIIF_WARNING);
         return 0;
 
     case kMsgSensorHelper:
@@ -2021,6 +2155,10 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             session_locked = wparam == WTS_SESSION_LOCK;
             hdr_for_programs.SessionLocked(session_locked);
             AwayChanged();
+            if (lighting
+                && scenes_by_time.Happened(session_locked ? scene_times::Trigger::Locked : scene_times::Trigger::Unlocked, {},
+                                           *lighting, audio.get()))
+                SceneApplied();
         }
         return 0;
 
@@ -2079,6 +2217,10 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         case kTimerSceneTimes:
             SceneTimeCheck();
             break;
+        case kTimerScenePrograms:
+            if (lighting && scenes_by_time.LookAtPrograms(*lighting, audio.get()))
+                SceneApplied();
+            break;
         case kTimerAudioMove:
             KillTimer(window, kTimerAudioMove);
             PostMessageW(window, WM_COMMAND, CMD_AUDIO_TRAY, 0);
@@ -2086,6 +2228,11 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         case kTimerLightingMove:
             KillTimer(window, kTimerLightingMove);
             PostMessageW(window, WM_COMMAND, CMD_LIGHTING_TRAY, 0);
+            break;
+        case kTimerNotice:
+            KillTimer(window, kTimerNotice);
+            if (notice_tip)
+                notice_tip->Hide();
             break;
         case kTimerIconWheel: {
             // The pointer has left the icon: its wheel is no longer read

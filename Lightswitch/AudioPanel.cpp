@@ -11,6 +11,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -163,6 +164,10 @@ enum class Kind
     AppSlider,
     AppValue,
     Card,         ///< a section's background: Output, Input, the mixer
+    HeadsetInfo,  ///< Nova Lite's headset: a line of text (a row's name; "Headset off")
+    Battery,      ///< ... a battery: its icon filled to `index` percent, then `text` ("Headset 88%"); `on` charging
+    ChoiceWell,   ///< ... the track a choice's segments sit in
+    Choice,       ///< ... one segment (`id` "anc" or "sidetone", `index` its value, `on` chosen)
     Foot,         ///< "Sound settings", and in the audio icon's flyout "Back into Lightswitch"
 };
 
@@ -672,7 +677,7 @@ struct AudioPanel::Impl
 
     /**
      * The default device's mute, volume and value, then after a dot its glyph and name in the
-     * slider's colour: "🔊 ━━━━━● 100 · 🎧 Arctis Nova Pro Wireless". The name's room is the
+     * slider's color: "🔊 ━━━━━● 100 · 🎧 Arctis Nova Pro Wireless". The name's room is the
      * longer of the two sections' names (up to master_name_max), so both sliders end in line.
      */
     void AddMaster(float& y, Flow flow, const Device* def)
@@ -734,12 +739,12 @@ struct AudioPanel::Impl
             int n = int(def.spatial_options.size());
             // While Windows restarts the device's audio for a change, or after it said no (the
             // format's app isn't installed or licensed): said in place, the reason in the tooltip
-            std::wstring name = n <= 1                    ? std::wstring(L"not offered")
+            std::wstring name = n <= 1                    ? std::wstring(L"not available")
                 : SwitchingSpatial(def.id)                ? std::wstring(L"switching…")
                 : RefusalFor(def.id)                      ? std::wstring(L"not allowed")
                 : def.spatial == 0                        ? std::wstring(L"off")
                 : def.spatial > 0 && def.spatial < n      ? ShortSpatialName(def.spatial_options[def.spatial].name)
-                                                          : std::wstring(L"not known");
+                                                          : std::wstring(L"unknown");
             auto& sp = Add(Kind::Spatial, D2D1::RectF(e.rect.right + 8.f, top, right - right_inset, bottom));
             sp.flow = flow;
             sp.id = def.id;
@@ -925,6 +930,8 @@ struct AudioPanel::Impl
         if (def && def->state == State::Active)
             AddEffects(heading_top, effects_left, flow, *def);
         AddMaster(y, flow, def);
+        if (flow == Flow::Output && def && def->nova_lite)
+            AddHeadset(y);
         y += 4.f;
         if (devices.empty())
             AddMessage(y, flow == Flow::Output ? L"No output devices" : L"No input devices");
@@ -1006,6 +1013,94 @@ struct AudioPanel::Impl
                     AddDevice(y, *d);
     }
 
+    /// Nova Lite's headset under the output's volume, while Nova Lite reports it: the battery,
+    /// and the noise control and sidetone to choose from
+    void AddHeadset(float& y)
+    {
+        std::optional<nova::Headset> h = service.NovaHeadset();
+        if (!h || !h->station)
+            return;
+        // The headset's rows, centred on the card: the span the volume's slider row has, moved
+        // to the middle
+        float right = width - pad_x - right_inset;
+        float block_w = right - (text_left + 8.f);
+        float left = (width - block_w) / 2;
+        right = left + block_w;
+        /* The batteries: each an icon filled to its charge and its name with the percentage,
+         * side by side, centred over the noise control and sidetone below (the same span) */
+        struct Cell
+        {
+            std::wstring text;
+            int percent = -1; ///< -1: no icon (a line of text only)
+            bool charging = false;
+        };
+        std::vector<Cell> cells;
+        if (h->on == false)
+            cells.push_back({ L"Headset off" });
+        else if (h->battery)
+            cells.push_back({ L"Headset " + std::to_wstring(*h->battery) + L"%", *h->battery, h->charging == true });
+        // The spare battery sits in the base station, which charges it
+        if (h->spare)
+            cells.push_back({ L"Base Station " + std::to_wstring(*h->spare) + L"%", *h->spare, true });
+        else if (h->spare_empty)
+            cells.push_back({ L"No spare battery" });
+        if (!cells.empty()) {
+            constexpr float icon_w = 26.f, icon_gap = 8.f, cell_gap = 28.f, row = 30.f;
+            std::vector<float> widths;
+            float total = 0.f;
+            for (const auto& cell : cells) {
+                float w = Measure(cell.text, fmt_label.p) + 2.f + (cell.percent >= 0 ? icon_w + icon_gap : 0.f);
+                widths.push_back(w);
+                total += w;
+            }
+            total += cell_gap * float(cells.size() - 1);
+            float span_left = left;
+            float x = std::max(span_left, (span_left + right - total) / 2);
+            for (size_t i = 0; i < cells.size(); i++) {
+                auto& e = Add(cells[i].percent >= 0 ? Kind::Battery : Kind::HeadsetInfo, D2D1::RectF(x, y, x + widths[i], y + row));
+                e.text = cells[i].text;
+                e.index = cells[i].percent;
+                e.on = cells[i].charging;
+                x += widths[i] + cell_gap;
+            }
+            y += row;
+        }
+        if (h->on == false)
+            return;
+        auto choice = [&](const char* id, const wchar_t* label, std::vector<std::wstring> options, int chosen) {
+            float label_w = 92.f;
+            auto& name = Add(Kind::HeadsetInfo, D2D1::RectF(left, y, left + label_w, y + 30.f));
+            name.text = label;
+            float x0 = left + label_w, x1 = right;
+            Add(Kind::ChoiceWell, D2D1::RectF(x0, y + 3.f, x1, y + 27.f));
+            // Each segment as wide as its word, the room left shared out evenly, so every word has
+            // the same space around it ("Transparency" isn't squeezed beside a wide "Off")
+            std::vector<float> text_w;
+            float total = 0.f;
+            for (const auto& o : options)
+                total += text_w.emplace_back(Measure(o, fmt_center.p));
+            float extra = std::max(0.f, (x1 - x0 - 4.f - total) / float(options.size()));
+            float at = x0 + 2.f;
+            for (size_t i = 0; i < options.size(); i++) {
+                float w = text_w[i] + extra;
+                auto& seg = Add(Kind::Choice, D2D1::RectF(at, y + 5.f, at + w, y + 25.f));
+                at += w;
+                seg.id = std::wstring(id, id + strlen(id));
+                seg.index = int(i);
+                seg.text = options[i];
+                seg.on = int(i) == chosen;
+                seg.interactive = true;
+            }
+            y += 30.f;
+        };
+        if (h->anc) {
+            int chosen = *h->anc == "off" ? 0 : *h->anc == "transparency" ? 1 : 2;
+            choice("anc", L"Noise control", { L"Off", L"Transparency", L"ANC" }, chosen);
+        }
+        if (h->sidetone)
+            choice("sidetone", L"Sidetone", { L"Off", L"Low", L"Medium", L"High" }, *h->sidetone);
+    }
+
     void AddMixer(float& y)
     {
         const auto& snap = service.Get();
@@ -1059,7 +1154,7 @@ struct AudioPanel::Impl
     void AddFoot(float& y)
     {
         float right = width - pad_x;
-        // Links in the accent colour, as at the foot of the Lighting page
+        // Links in the accent color, as at the foot of the Lighting page
         auto measure = [&](const std::wstring& text) { return Measure(text, fmt_label.p) + 2.f; };
         std::wstring settings = L"Sound settings";
         float w1 = measure(settings);
@@ -1251,6 +1346,72 @@ struct AudioPanel::Impl
                 break;
             case Kind::Card:
                 ui.Card(e.rect);
+                break;
+            case Kind::HeadsetInfo:
+                if (e.glyph) {
+                    ui.Text(e.glyph, ui.fmt_icon_small, D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + 18.f, e.rect.bottom), c.text_secondary);
+                    ui.Text(e.text, fmt_line.p, D2D1::RectF(e.rect.left + 24.f, e.rect.top, e.rect.right, e.rect.bottom), c.text_secondary);
+                } else {
+                    ui.Text(e.text, fmt_line.p, e.rect, c.text);
+                }
+                break;
+            case Kind::Battery:
+                {
+                    // A battery: a rounded body with a nub, filled from the left to the charge, in
+                    // the toggles' green (amber at 20% and under, red at 10% and under)
+                    float h = ui.Hair() * 1.5f;
+                    auto body = D2D1::RectF(e.rect.left, cy - 6.5f, e.rect.left + 23.f, cy + 6.5f);
+                    ui.StrokeRound(D2D1::RectF(body.left + h / 2, body.top + h / 2, body.right - h / 2, body.bottom - h / 2), 3.5f,
+                                   c.text_secondary, h);
+                    ui.FillRound(D2D1::RectF(body.right + 1.f, cy - 2.5f, body.right + 3.f, cy + 2.5f), 1.f, c.text_secondary);
+                    float charge = std::clamp(e.index, 0, 100) / 100.f;
+                    D2D1_COLOR_F fill = e.index <= 10 ? D2D1::ColorF(0xE5484D) : e.index <= 20 ? D2D1::ColorF(0xE8A33D) : c.toggle_on;
+                    float inner_w = (body.right - body.left) - 5.f;
+                    if (charge > 0.f)
+                        ui.FillRound(D2D1::RectF(body.left + 2.5f, body.top + 2.5f, body.left + 2.5f + std::max(2.f, inner_w * charge),
+                                                 body.bottom - 2.5f),
+                                     1.5f, fill);
+                    // Charging: a bolt over the body, outlined in the card's color so it reads over
+                    // both the fill and the empty part
+                    if (e.on) {
+                        ID2D1Factory* factory = nullptr;
+                        ui.rt->GetFactory(&factory);
+                        ID2D1PathGeometry* bolt = nullptr;
+                        if (factory && SUCCEEDED(factory->CreatePathGeometry(&bolt))) {
+                            ID2D1GeometrySink* sink = nullptr;
+                            if (SUCCEEDED(bolt->Open(&sink))) {
+                                float bx = (body.left + body.right) / 2, by = cy;
+                                const D2D1_POINT_2F pts[] = {
+                                    { bx + 1.5f, by - 7.5f }, { bx - 4.f, by + 1.f }, { bx - 0.3f, by + 1.f },
+                                    { bx - 1.5f, by + 7.5f }, { bx + 4.f, by - 1.f }, { bx + 0.3f, by - 1.f },
+                                };
+                                sink->BeginFigure(pts[0], D2D1_FIGURE_BEGIN_FILLED);
+                                sink->AddLines(pts + 1, 5);
+                                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                                sink->Close();
+                                sink->Release();
+                                ID2D1SolidColorBrush* brush = nullptr;
+                                if (SUCCEEDED(ui.rt->CreateSolidColorBrush(c.card, &brush))) {
+                                    ui.rt->DrawGeometry(bolt, brush, 2.f);
+                                    brush->SetColor(c.text);
+                                    ui.rt->FillGeometry(bolt, brush);
+                                    brush->Release();
+                                }
+                            }
+                            bolt->Release();
+                        }
+                        if (factory)
+                            factory->Release();
+                    }
+                    ui.Text(e.text, fmt_label.p, D2D1::RectF(e.rect.left + 34.f, e.rect.top, e.rect.right + 2.f, e.rect.bottom), c.text);
+                }
+                break;
+            case Kind::ChoiceWell:
+                ui.Well(e.rect, 6.f);
+                break;
+            case Kind::Choice:
+                ui.Segment(e.rect, e.on, hot && !e.on, 4.f);
+                ui.Text(e.text, fmt_center.p, e.rect, e.on ? c.text : c.text_secondary);
                 break;
             case Kind::Message:
                 ui.Text(e.text, fmt_label.p, e.rect, c.text_secondary);
@@ -1511,7 +1672,7 @@ struct AudioPanel::Impl
             const auto& e = elements[level];
             if (e.flow == Flow::Output)
                 return L"Sound is going through this device now";
-            return service.Listening(e.id) ? L"What the microphone hears now" : L"An app is recording from this microphone";
+            return service.Listening(e.id) ? L"Microphone input level" : L"An app is recording from this microphone";
         }
         // The device in use, whole; for a microphone whose level only an app's recording shows,
         // why
@@ -1521,8 +1682,8 @@ struct AudioPanel::Impl
             std::wstring tip = (e.flow == Flow::Output ? L"Sound plays through " : L"Apps record from ") + LabelOf(e.id);
             if (const Device* d = service.Find(e.id); d && d->flow == Flow::Input && d->state == State::Active && !service.Listening(e.id))
                 tip += d->bluetooth
-                    ? L". Its level shows while an app uses it (listening here would switch the headset to call quality)"
-                    : L". Its level shows while an app uses it";
+                    ? L". The level shows only while an app uses it. Measuring it here would switch the headset to call quality"
+                    : L". The level shows only while an app uses it";
             return tip;
         }
         int hit = HitTest(x, y);
@@ -1531,7 +1692,7 @@ struct AudioPanel::Impl
             // trim to the same "Speakers (Steam Strea…"): the tooltip has them whole
             for (const auto& e : elements)
                 if ((e.kind == Kind::AppName || e.kind == Kind::AppCaption) && UiContains(e.rect, x, y))
-                    return AppOn(e.id);
+                    return AppOn(e.id) + (service.AppDevicesSupported() ? L". Right-click to choose its devices" : L"");
             return {};
         }
         const auto& e = elements[hit];
@@ -1562,10 +1723,10 @@ struct AudioPanel::Impl
                     return {};
                 bool out = d->flow == Flow::Output;
                 if (!d->default_audio)
-                    return out ? L"Make this the default device: sound plays through it"
-                               : L"Make this the default device: apps record from it";
+                    return out ? L"Set as the default output device"
+                               : L"Set as the default input device";
                 if (const Device* target = service.UnsetTarget(e.id, Role::Audio))
-                    return std::wstring(L"Default device. Click to stop: ") + (out ? L"sound" : L"recording") + L" will move to "
+                    return std::wstring(L"Default device. Click to unset and move ") + (out ? L"sound" : L"recording") + L" to "
                         + Label(*target);
                 return L"Default device";
             }
@@ -1575,19 +1736,19 @@ struct AudioPanel::Impl
                 if (!d)
                     return {};
                 if (!d->default_comms)
-                    return L"Use for calls (default communications device)";
+                    return L"Set as the default device for calls";
                 // Windows always has one: a click gives the role to another device, named here as
                 // it may not be the one expected; with no other device to take it, it stays
                 if (const Device* target = service.UnsetTarget(e.id, Role::Communications))
-                    return L"Default communications device. Click to stop: calls will move to " + Label(*target);
-                return L"Default communications device";
+                    return L"Default device for calls. Click to unset and move calls to " + Label(*target);
+                return L"Default device for calls";
             }
         case Kind::More:
             {
                 const Device* d = service.Find(e.id);
                 if (d && d->state == State::Unplugged)
-                    return L"Disable, properties";
-                return L"Defaults, mute, enhancements, spatial sound, disable, properties";
+                    return L"More options: disable, properties";
+                return L"More options: defaults, mute, enhancements, spatial sound, disable, properties";
             }
         case Kind::Device:
             {
@@ -1600,7 +1761,7 @@ struct AudioPanel::Impl
                 case State::Disabled:
                     return name + L". Disabled in Windows";
                 case State::Unplugged:
-                    return name + L". Nothing is plugged into it";
+                    return name + L". Not plugged in";
                 case State::Active:
                     break;
                 }
@@ -1617,11 +1778,16 @@ struct AudioPanel::Impl
                     return name + (d->flow == Flow::Output ? L". Sound plays through this device" : L". Apps record from this device");
                 return name + (d->flow == Flow::Output ? L". Click to play sound through this device" : L". Click to record from this device");
             }
+        case Kind::Choice:
+            if (e.id == L"anc")
+                return e.index == 0 ? L"Noise control off" : e.index == 1 ? L"Transparency: hear your surroundings" : L"Active noise cancelling";
+            return e.index == 0 ? L"Sidetone off: you don't hear your own voice"
+                                : L"Sidetone: how loudly you hear your own voice";
         case Kind::Fold:
-            return e.on ? L"Hide the devices that can't be used now"
-                        : L"Show the devices that are disabled or have nothing plugged in";
+            return e.on ? L"Hide disabled and unplugged devices"
+                        : L"Show disabled and unplugged devices";
         case Kind::Enable:
-            return L"Switch this device back on in Windows";
+            return L"Enable this device in Windows";
         case Kind::Heading:
             return e.on ? L"Hide the volume mixer" : L"Show the volume mixer";
         case Kind::ShowAll:
@@ -1645,7 +1811,7 @@ struct AudioPanel::Impl
                     return L"Windows didn't change spatial sound. " + *why;
                 if (SwitchingSpatial(e.id))
                     return L"Windows is switching spatial sound on " + LabelOf(e.id);
-                std::wstring tip = L"Spatial sound of " + LabelOf(e.id) + (current ? L": " + *current : std::wstring());
+                std::wstring tip = L"Spatial sound for " + LabelOf(e.id) + (current ? L": " + *current : std::wstring());
                 if (service.SpatialPending())
                     return tip + L". Waiting for Windows to finish switching spatial sound on " + LabelOf(service.SpatialPendingId());
                 return tip;
@@ -1750,10 +1916,78 @@ struct AudioPanel::Impl
     bool RButtonUp(float x, float y)
     {
         int hit = HitTest(x, y);
-        if (hit < 0 || drag >= 0 || !OpensMenu(elements[hit]))
+        if (hit < 0 && drag < 0)
+            for (size_t i = 0; i < elements.size(); i++)
+                if ((elements[i].kind == Kind::AppName || elements[i].kind == Kind::AppCaption) && UiContains(elements[i].rect, x, y))
+                    hit = int(i);
+        if (hit < 0 || drag >= 0)
             return false;
-        DeviceMenu(elements[hit], x, y, false);
+        const Element& e = elements[hit];
+        if (e.kind == Kind::AppName || e.kind == Kind::AppCaption || e.kind == Kind::AppMute || e.kind == Kind::AppSlider
+            || e.kind == Kind::AppValue) {
+            AppMenu(e, x, y);
+            return true;
+        }
+        if (!OpensMenu(e))
+            return false;
+        DeviceMenu(e, x, y, false);
         return true;
+    }
+
+    /// An app's menu in the mixer: the device it plays through and the one it records from
+    void AppMenu(const Element& held, float x, float y)
+    {
+        std::wstring key = held.id;
+        HWND owner = callbacks.owner ? callbacks.owner() : nullptr;
+        const auto& snap = service.Get();
+        auto app = std::find_if(snap.apps.begin(), snap.apps.end(), [&](const audio::App& a) { return a.key == key; });
+        if (app == snap.apps.end() || !owner || !callbacks.to_screen)
+            return;
+        bool system = app->system_sounds;
+        std::wstring app_name = app->name;
+        HMENU menu = CreatePopupMenu();
+        if (!menu)
+            return;
+        enum : UINT
+        {
+            cmd_output = 1,  ///< + 0 the default, + 1 + index into the outputs
+            cmd_input = 500, ///< the same for the inputs
+        };
+        std::vector<std::wstring> outputs, inputs;
+        bool supported = service.AppDevicesSupported() && !system;
+        for (auto [flow, ids, base, title] : { std::tuple { Flow::Output, &outputs, UINT(cmd_output), L"&Play through" },
+                                               std::tuple { Flow::Input, &inputs, UINT(cmd_input), L"&Record from" } }) {
+            HMENU sub = CreatePopupMenu();
+            std::wstring chosen = supported ? service.AppDevice(key, flow) : std::wstring();
+            AppendMenuW(sub, MF_STRING | (chosen.empty() ? MF_CHECKED : 0u), base, L"&Default device");
+            AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
+            const auto& list = flow == Flow::Output ? snap.outputs : snap.inputs;
+            for (const auto& d : list) {
+                if (d.state != State::Active)
+                    continue;
+                ids->push_back(d.id);
+                std::wstring text = Label(d);
+                for (size_t at = 0; (at = text.find(L'&', at)) != std::wstring::npos; at += 2)
+                    text.insert(at, 1, L'&');
+                AppendMenuW(sub, MF_STRING | (_wcsicmp(chosen.c_str(), d.id.c_str()) == 0 ? MF_CHECKED : 0u),
+                            base + UINT(ids->size()), text.c_str());
+            }
+            AppendMenuW(menu, MF_POPUP | (supported ? 0u : MF_GRAYED), reinterpret_cast<UINT_PTR>(sub), title);
+        }
+        POINT pt = callbacks.to_screen(x, y);
+        UINT chosen;
+        {
+            modal::Scope menu_loop;
+            chosen = UINT(TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x,
+                                           pt.y, owner, nullptr));
+        }
+        DestroyMenu(menu);
+        pressed = -1;
+        if (chosen >= cmd_input && chosen <= cmd_input + inputs.size())
+            service.SetAppDevice(key, Flow::Input, chosen == cmd_input ? std::wstring() : inputs[chosen - cmd_input - 1]);
+        else if (chosen >= cmd_output && chosen <= cmd_output + outputs.size())
+            service.SetAppDevice(key, Flow::Output, chosen == cmd_output ? std::wstring() : outputs[chosen - cmd_output - 1]);
+        Reread();
     }
 
     bool MButtonUp(float x, float y)
@@ -1882,6 +2116,13 @@ struct AudioPanel::Impl
             break;
         case Kind::Spatial:
             SpatialMenu(e);
+            break;
+        case Kind::Choice:
+            if (e.id == L"anc")
+                service.SetNovaAnc(e.index == 0 ? "off" : e.index == 1 ? "transparency" : "anc");
+            else
+                service.SetNovaSidetone(e.index);
+            Relayout();
             break;
         case Kind::Heading:
         case Kind::ShowAll:
@@ -2042,7 +2283,7 @@ struct AudioPanel::Impl
         bool order_items = false;
         if (service.Remembering()) {
             const Role roles[2] = { Role::Audio, Role::Communications };
-            const wchar_t* titles[2] = { L"&Order as the default device", L"Orde&r for calls" };
+            const wchar_t* titles[2] = { L"Default device &order", L"Device orde&r for calls" };
             for (int r = 0; r < 2; r++) {
                 std::vector<std::wstring> order = service.Choices(d.flow, roles[r]);
                 if (order.empty())
@@ -2057,7 +2298,7 @@ struct AudioPanel::Impl
                     const auto& same = d.flow == Flow::Output ? service.Get().outputs : service.Get().inputs;
                     std::wstring name = other ? DeviceRowName(*other, same) : service.NameOf(order[i]);
                     if (name.empty())
-                        name = L"A device Windows no longer knows";
+                        name = L"Unknown device";
                     std::wstring text = std::to_wstring(i + 1) + L".  ";
                     for (wchar_t ch : name)
                         text += ch == L'&' ? std::wstring(L"&&") : std::wstring(1, ch);

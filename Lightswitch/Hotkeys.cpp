@@ -37,6 +37,7 @@ const ActionInfo kActions[kCount] = {
     { L"HotkeyPreviousScene", L"Previous scene", "previous scene", false },
     { L"HotkeyBrighter", L"Lighting brighter", "lighting brighter", true },
     { L"HotkeyDimmer", L"Lighting dimmer", "lighting dimmer", true },
+    { L"HotkeyMicMute", L"Microphone mute on / off", "microphone mute", false },
 };
 
 /// RegisterHotKey ids: the action's index plus one; the Hotkeys window tries a new shortcut
@@ -202,8 +203,8 @@ struct Window
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
         font = CreateFontIndirectW(&ncm.lfMessageFont);
         Child(L"STATIC",
-              L"Click a box and press the keys. Use Ctrl or Alt with a key; F13 to F24 also work on their own. "
-              L"The shortcuts work in every program while Lightswitch runs.",
+              L"Click a box and press the keys. Include Ctrl or Alt, or use F13 to F24 on their own. "
+              L"The shortcuts work in any program while Lightswitch is running.",
               0, ID_INTRO);
         field = window_parts::Measure(hwnd, font);
         // Created in tab order: each row's box, then its Clear button
@@ -303,14 +304,14 @@ struct Window
     std::wstring Problem(int row, WORD key) const
     {
         if (!Allowed(key))
-            return L"Add Ctrl or Alt; without them the key is needed for typing.";
+            return L"Add Ctrl or Alt so the key still works for typing.";
         for (int i = 0; i < kCount; i++)
             if (i != row && keys[i] == key)
-                return std::wstring(L"Already the shortcut for ") + kActions[i].label + L".";
+                return std::wstring(L"Already used for ") + kActions[i].label + L".";
         // Tried with Windows first: one another program holds is refused there
         if (!RegisterHotKey(hwnd, kTestId, Modifiers(key, kActions[row].repeats), LOBYTE(key))) {
             if (GetLastError() == ERROR_HOTKEY_ALREADY_REGISTERED)
-                return L"Another program uses " + KeyName(key) + L" already.";
+                return L"Another program already uses " + KeyName(key) + L".";
             return L"Windows refused " + KeyName(key) + L".";
         }
         UnregisterHotKey(hwnd, kTestId);

@@ -9,7 +9,7 @@ Version 0.10 is a beta, tested on one PC. [Download it](#download-and-install).
 
 <p>
   <a href="docs/images/display-page-dark.png"><img src="docs/images/display-page-dark.png" height="220" align="top" alt="The Display page: each monitor with its brightness slider, and the HDR, Night light and Lighting switches"></a>
-  <a href="docs/images/lighting-page-dark.png"><img src="docs/images/lighting-page-top-dark.png" height="220" align="top" alt="The Lighting page: colours, effects and the first group of devices"></a>
+  <a href="docs/images/lighting-page-dark.png"><img src="docs/images/lighting-page-top-dark.png" height="220" align="top" alt="The Lighting page: colors, effects and the first group of devices"></a>
   <a href="docs/images/lighting-setup.png"><img src="docs/images/lighting-setup.png" height="220" align="top" alt="The Lighting setup window: every device and zone with its switch and LED count"></a>
 </p>
 
@@ -24,7 +24,7 @@ The Lighting page and Lighting setup show the developer's own PC.
 - **Night light switch** for the Night light built into Windows.
 - **Audio in the tray.** Volume, mute, default devices, enhancements, spatial sound and each
   app's volume. In the flyout or in an icon of its own.
-- **RGB lighting in one place.** Every device, grouped by type, with its own switch and colour.
+- **RGB lighting in one place.** Every device, grouped by type, with its own switch and color.
   Six effects, among them **Heat**, which follows the graphics card's temperature.
 - **Scenes.** Save a lighting set-up and bring it back from the menu or at a set time.
 - **Lights out.** The lights go dark when the PC is locked or asleep or the displays go off, and

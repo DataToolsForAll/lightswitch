@@ -48,7 +48,7 @@ const std::vector<Program>& Table()
         { L"ASRock Polychrome RGB", L"ASRock motherboard lighting", L"Quit Polychrome RGB, then press Rescan.", {}, {},
           L"polychrome", { L"asrock" }, true, false, false, nullptr, Home::None, nullptr },
         { L"Razer Synapse", L"Razer keyboards, mice, mats and headsets",
-          L"Synapse also repaints its devices; switch Razer to Synapse's Chroma SDK in Lighting setup, or quit Synapse.",
+          L"Synapse also controls these devices. In Lighting setup, turn off “Drive Razer devices directly”, or quit Synapse.",
           { L"Razer Synapse 3.exe", L"Razer Synapse Service.exe", L"RazerAppEngine.exe", L"RzSynapse.exe", L"Razer Central.exe" },
           { { L"Razer Synapse Service", L"Razer Synapse Service", nullptr } }, nullptr, { L"razer" }, false, false, false, nullptr,
           Home::None, nullptr },
@@ -71,7 +71,7 @@ const std::vector<Program>& Table()
           { { L"LConnectServiceWatcher", L"L-Connect Service Watcher", L"L-Connect-Service-Watcher.exe" },
             { L"LConnectService", L"L-Connect Service", L"L-Connect-Service.exe" } },
           nullptr, { L"lian li", L"strimer", L"universal screen", L"uni fan" }, false, false, true,
-          L"L-Connect's fan and pump curves stop with it: until it runs again, the fans don't follow them.", Home::ProgramFiles,
+          L"Closing L-Connect also stops its fan and pump curves until it runs again.", Home::ProgramFiles,
           L"Lian-Li\\L-Connect 3" },
         /* Other L-Connect versions, whose file names aren't known for certain: any with "l-connect "
          * in it, as advice only (never closed), and not next to L-Connect 3 found above */

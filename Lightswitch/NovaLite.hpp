@@ -36,6 +36,14 @@ public:
     /// at most every 40 ms. Mute is left to Windows, where it works for these headsets too.
     void Set(int percent);
 
+    /// What Nova Lite last said about the headset itself (battery, noise control, sidetone);
+    /// nullopt while not connected, or from a Nova Lite that doesn't say
+    std::optional<Headset> CurrentHeadset() const;
+    /// The headset's noise control ("off", "transparency", "anc") and sidetone (0-3), through
+    /// Nova Lite (while connected; one that doesn't know these commands ignores them)
+    void SetAnc(const std::string& mode);
+    void SetSidetone(int level);
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl;

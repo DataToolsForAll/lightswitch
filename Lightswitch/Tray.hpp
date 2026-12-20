@@ -31,7 +31,7 @@ public:
     };
 
     /// Makes the icon's glyph at run time: for the taskbar's DPI, exactly `width` by `height`
-    /// pixels, light (for a dark or coloured taskbar) or dark. The tray destroys what it returns.
+    /// pixels, light (for a dark or colored taskbar) or dark. The tray destroys what it returns.
     using GlyphMaker = std::function<HICON(UINT dpi, int width, int height, bool light_glyph)>;
 
     /// `number`: the icon's number within the window (each icon of a window has its own).
@@ -58,7 +58,7 @@ public:
      * value. Let go, the shell has the latest text again.
      */
     void HoldTooltip(bool hold);
-    /// Whether the taskbar is dark (or coloured): the glyph is drawn light
+    /// Whether the taskbar is dark (or colored): the glyph is drawn light
     bool DarkTaskbar() const { return light_glyph; }
     /// A balloon notification (NIIF_INFO, NIIF_WARNING or NIIF_ERROR). One that can't be shown
     /// now is dropped; with `queue`, Windows keeps it for when it can.
@@ -75,7 +75,7 @@ public:
     /// With a glyph maker: makes the glyph again (what it shows has changed) and, while the icon
     /// is shown, gives it to the shell
     void RefreshGlyph();
-    /// The taskbar's colours or settings changed: picks the matching glyph and menu colours
+    /// The taskbar's colors or settings changed: picks the matching glyph and menu colors
     void FollowTaskbarLook();
     /// The display layout changed: loads the glyph again if the taskbar's DPI is new
     void FollowTaskbarDpi();
@@ -154,7 +154,10 @@ namespace tray_glyph {
 /// nullptr when it could not be made. The caller destroys it. `bar` 0-100: a level bar at the
 /// right edge, filled from the bottom by that much (the glyph made narrower for it); -1 none.
 /// `alpha`: the glyph's opacity, 0-255 (a state that is off, drawn faint).
-HICON FromFont(wchar_t glyph, int width, int height, bool light, wchar_t frame = 0, int bar = -1, int alpha = 255);
+/// `badge`: a dot of that color (0xRRGGBB) in the lower left corner, for a state that wants
+/// noticing (a muted microphone); 0 for none
+HICON FromFont(wchar_t glyph, int width, int height, bool light, wchar_t frame = 0, int bar = -1, int alpha = 255,
+               uint32_t badge = 0);
 /// An icon of the resources (`resource`) at exactly `width` by `height` pixels, its opacity
 /// scaled by `alpha` (0-255). The caller destroys it.
 HICON Dimmed(int resource, int width, int height, int alpha);

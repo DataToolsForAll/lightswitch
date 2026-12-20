@@ -7,7 +7,7 @@ the [README](../README.md).
 - [First start](#first-start)
 - [The features in detail](#the-features-in-detail)
 - [The Lighting page](#the-lighting-page)
-- [The colour editor](#the-colour-editor)
+- [The color editor](#the-color-editor)
 - [The Audio tab](#the-audio-tab)
 - [The Screen tab](#the-screen-tab)
 - [The stats page](#the-stats-page)
@@ -68,8 +68,8 @@ sign in, and that box is not ticked.
 
 <img src="images/lighting-first-start-dark.png" width="300" alt="The Lighting page on first start, with sample devices: devices grouped by type, every switch off">
 
-Hold the pointer over a control that has only an icon (the colour dot of a group or zone, a
-saved-colour slot, the gear) and a tooltip says what it does.
+Hold the pointer over a control that has only an icon (the color dot of a group or zone, a
+saved-color slot, the gear) and a tooltip says what it does.
 
 ## The features in detail
 
@@ -98,13 +98,15 @@ saved-colour slot, the gear) and a tooltip says what it does.
   spatial sound and each app's volume, on the Audio tab or in an icon of its own (see
   [The Audio tab](#the-audio-tab)).
 - **One place for RGB lighting.** Devices are listed by type (motherboard, memory, graphics
-  card, fans and strips, keyboard, mouse and so on), each with its own switch. Six effects:
-  Static, Breathe, Cycle, Rainbow, Gradient and Heat. **Gradient** runs from a first colour to
-  a second along each zone. **Heat** follows the graphics card's temperature (NVIDIA or
-  Radeon): the first colour at 40 °C or cooler, the second from 85 °C, in steps between.
-  To make something dark, switch it off or set its brightness to 0. A colour can be set for
-  everything, for a group or for one zone. See [The colour editor](#the-colour-editor).
-- **Scenes.** A scene is a saved lighting set-up: colours, effects and which devices are on.
+  card, fans and strips, keyboard, mouse and so on), each with its own switch. Seven effects:
+  Static, Breathe, Cycle, Rainbow, Gradient, Heat and Screen. **Gradient** runs from a first
+  color to a second along each zone. **Heat** follows the GPU or CPU temperature: the first
+  color at 40 °C and below, the second at 70 °C and above, blended in between. Both
+  temperatures can be changed under the effect.
+  **Screen** follows the colors of the main display, left to right along each zone.
+  To make something dark, switch it off or set its brightness to 0. A color can be set for
+  everything, for a group or for one zone. See [The color editor](#the-color-editor).
+- **Scenes.** A scene is a saved lighting set-up: colors, effects and which devices are on.
   Save one under a name and bring it back with **Scenes…** on the Lighting page, from the
   tray menu, with a hotkey, or at a time of day.
 - **Lights out when nobody is looking.** When the PC is locked, the displays switch off, the
@@ -112,8 +114,8 @@ saved-colour slot, the gear) and a tooltip says what it does.
   buttons, or only a streaming program's virtual display left), everything that is switched
   on goes dark, and it comes back when you return. Signing out and shutting down leave the
   lights dark too. It is on at first; switch it off in the Settings menu.
-- **Hotkeys** for lighting on or off, HDR on or off, the next and the previous scene, and
-  lighting brighter or dimmer. They work in every program.
+- **Hotkeys** for lighting on or off, HDR on or off, the next and the previous scene,
+  lighting brighter or dimmer, and microphone mute. They work in every program.
 - **Lian Li Universal Screen.** Show a picture, a GIF or a live stats page (clock, CPU, graphics
   card, memory, network) on the 8.8 inch screen, from its own **Screen** tab in the flyout.
 - **Export and import** of all your settings, as one text file, for a reinstall or a second
@@ -131,8 +133,8 @@ saved-colour slot, the gear) and a tooltip says what it does.
 
 The Lighting card at the top has the master switch, and **Scenes…** next to it to save the
 lighting as a scene or bring one back. Below it, devices are grouped by type. Each group,
-device and zone has its own switch. A group's or a zone's colour dot opens a colour editor for
-it alone; a small dot on it means it has a colour of its own. The switches stay as you set them
+device and zone has its own switch. A group's or a zone's color dot opens a color editor for
+it alone; a small dot on it means it has a color of its own. The switches stay as you set them
 when Windows numbers a USB device anew (after it goes into another port, or a hub or driver
 above it changes).
 
@@ -145,12 +147,12 @@ button, or the menu key with it in focus, opens the same menu):
 - **Number of LEDs…**, on a zone whose LED count can be set, such as an addressable header
   (most fans have 12 LEDs each).
 - **Split into parts…**, to divide a header that chains several fans into a row per fan, each
-  with its own switch and colour.
+  with its own switch and color.
 
 The last two open **Lighting setup** at that zone (**Split into parts…** with its Split window
 open). The link at the bottom of the page opens it too, and so does the gear's menu. It lists
 every device and zone with its switch, LED count, connection and notes, and has the buttons to
-switch a zone on or off, identify it, use the group's colour, set its LED count (**Set**) and
+switch a zone on or off, identify it, use the group's color, set its LED count (**Set**) and
 split it (**Split…**), and the buttons **Rescan**, **Open the log** and **Run the self-test**.
 What only some PCs have is shown only on those: a status line for OpenRGB, Razer and Lian Li
 where they are there, the tick box **Drive Razer devices directly (not through Synapse’s Chroma
@@ -164,26 +166,31 @@ Lighting page. A restart says how far it is: closing, starting again, "Initializ
 number of devices found so far, and "Restart complete" once OpenRGB has as many devices as
 before the restart (the message stays for ten seconds), or that OpenRGB did not come back.
 
-## The colour editor
+## The color editor
 
-- **Ten base colours** in a row. A click on one makes it the colour, at full saturation.
-- **A second row**, the same in every colour editor, with a name and two arrows above it. It
-  shows **My colours**, ten slots for colours of your own, or one of eight ready-made
+- **Ten base colors** in a row. A click on one makes it the color, at full saturation.
+- **A second row**, the same in every color editor, with a name and two arrows above it. It
+  shows **My colors**, ten slots for colors of your own, or one of eight ready-made
   palettes: Pastel, Neon, Gothic, Sunset, Ocean, Forest, Ice and White tones (from
   candlelight to daylight). The arrows go from one to the next.
-- **My colours:** click an empty slot to save the current colour; click a saved one to use
-  it. A middle click on a slot puts the current colour there, or empties the slot when it
-  already holds that colour. A right-click opens a menu with the same two choices.
-- **A colour bar** for any colour, and **a saturation slider** that takes it from white to the
-  full colour.
+- **My colors:** click an empty slot to save the current color; click a saved one to use
+  it. A middle click on a slot puts the current color there, or empties the slot when it
+  already holds that color. A right-click opens a menu with the same two choices.
+- **A color bar** for any color, and **a saturation slider** that takes it from white to the
+  full color.
 - **The effects**, in two rows of three: Static, Breathe, Cycle, Rainbow, Gradient, Heat. When
-  the effect uses two colours (Gradient and Heat), a **First colour / Second colour** choice
-  sits on top, and the colour tools work on the one chosen.
-- **Brightness**, and **Speed** for the effects that move.
+  the effect uses two colors (Gradient and Heat), a **First color / Second color** choice
+  sits on top, and the color tools work on the one chosen.
+- **Brightness**, and **Speed** for the effects that move (Screen follows the display instead).
 
 **Heat** reads the graphics card's temperature every two seconds, and only while a look uses
 the effect. Windows offers no CPU temperature, so Heat follows the graphics card only. When
-there is no reading, the first colour shows, and the editor says so.
+there is no reading, the first color shows, and the editor says so.
+
+**Screen** copies the main display's picture about 30 times a second, only while a look uses
+the effect and the lights are on, and keeps nothing of it: each zone shows the colors from the
+left of the picture to the right, the vivid parts counting most, eased so they don't flicker.
+With HDR on, the picture is read in HDR and brought down to the display's SDR white.
 
 ## The Audio tab
 
@@ -205,8 +212,8 @@ written back to it. Lightswitch keeps only which devices you chose and their vol
   **Spatial** names the spatial sound format in use; a click opens a menu of the formats Windows
   offers. A button is greyed where the device has no such setting.
 - **The … menu** of a device sets or unsets either default, mutes it, switches enhancements and
-  spatial sound, disables it, and opens its properties in Windows. **Order as the default
-  device** and **Order for calls** show the order the role comes back in (see below), this
+  spatial sound, disables it, and opens its properties in Windows. **Default device
+  order** and **Device order for calls** show the order the role comes back in (see below), this
   device ticked, with **Move up**, **Move down** and **Forget this device**.
 - **Devices that can't be used now** (disabled, or with nothing plugged into their jack) fold
   into one line under the others. Opened, a disabled one has **Enable**.
@@ -214,7 +221,10 @@ written back to it. Lightswitch keeps only which devices you chose and their vol
   microphone so its level shows what it hears (Windows shows its microphone-in-use icon
   meanwhile). Bluetooth microphones are left alone: listening would switch the headset to call
   quality.
-- **Volume mixer.** Each app playing sound, with its volume and mute.
+- **Volume mixer.** Each app playing sound, with its volume and mute. A right-click on an app
+  has **Play through** and **Record from**, to send that app to another device than the
+  default, or back. Windows keeps the choice for the program, as its own "App volume and device
+  preferences" page does (the same undocumented interface).
 - **Folding.** Under the devices of Output and Input, **Show only the device in use** folds the
   list to that device, with a line under it for the others (**2 more devices**) that opens it
   again. A click on **Volume mixer** folds the mixer to its heading, which then says how many apps
@@ -226,7 +236,9 @@ volume can't change, so Windows' volume for it always reads 100% and setting it 
 While Nova Lite (a controller program for that headset) runs and says it sets the volume of the
 default output, the Output slider and the audio icon show the headset's real volume, and the
 slider and the wheel over the icon set it through Nova Lite. Mute stays Windows' own. Without
-Nova Lite, Windows' volume is used as before.
+Nova Lite, Windows' volume is used as before. Where Nova Lite also reports the headset, the
+Output card shows its battery and the spare's, with **Noise control** (Off, Transparency, ANC)
+and **Sidetone** (Off, Low, Medium, High), and the audio icon's tooltip says the battery.
 
 **Remembering devices.** When the device you chose as the default (or for calls) is unplugged,
 disabled or leaves Bluetooth range, Windows hands its role to another device, and often doesn't
@@ -262,7 +274,7 @@ right-click menu. Display, and Screen while there is one, stay with the sun icon
 
 For the Lian Li Universal Screen: **Off**, **Picture** or **Stats**; **Picture…** to choose a
 picture or GIF; **Background…** for the picture behind the stats page; **Stats page…** to
-choose what the stats page shows and in what order, °C or °F, the clock and the colours;
+choose what the stats page shows and in what order, °C or °F, the clock and the colors;
 **Rotation**; and **Backlight**. On the Lighting page, the screen's LCD row has only its
 switch. The tab is there while the screen is on USB, also when it is switched Off, and through
 a short drop that Lightswitch is bringing back (Reconnect, or the sensor helper's port reset). A
@@ -277,7 +289,7 @@ graphics card, memory and network.
 
 - **Clock and date.** The time, in a 12-hour or 24-hour clock, and the date.
 - **CPU, graphics card, memory.** Two rings: load, and temperature. The temperature stays in the
-  tile's colour while the part is calm, turns amber when warm and red when hot. Under it: the fan
+  tile's color while the part is calm, turns amber when warm and red when hot. Under it: the fan
   speed as a percentage with a fan mark, or in RPM, or the word "Temp" when only the temperature
   is known. On the CPU tile that is the fans and the pump (a drop mark); on the graphics card
   tile the fastest fan its driver lists; on the memory tile the case fans (a fan in a square
@@ -328,7 +340,7 @@ and help, one click away.
 
 - Lighting setup, Stats page (while a Universal Screen is on USB), HDR for programs, Scenes by
   time, Hotkeys.
-- Start when signing in, Lights out when locked or asleep, Audio in its own notification icon,
+- Start when signing in, Lighting off when locked or asleep, Audio in its own notification icon,
   Remember audio devices, Lighting in its own notification icon, Monitor backlight while HDR is on, Memory temperatures
   and CPU fan. See [Settings](#settings).
 - Export settings, Import settings.
@@ -351,18 +363,23 @@ In the order of the settings menu. **Lighting setup…** is described under
   your Windows session, HDR is switched on. When the last of them has ended, HDR goes back off,
   unless you switched HDR yourself in between or it was on already. With an empty list, nothing
   is looked at.
-- **Scenes by time…** sets times of day at which a scene comes on, for example 07:00 Day and
-  22:30 Night, with a sound device and a microphone to make the defaults then (**Sound** and
-  **Mic**; either, both, or only those without a scene). Each comes on once when its time is
+- **Scenes by time and event…** sets times of day at which a scene comes on, for example 07:00
+  Day and 22:30 Night, with a sound device and a microphone to make the defaults then (**Sound**
+  and **Mic**; either, both, or only those without a scene). Each comes on once when its time is
   reached, also when the PC was asleep or off at that moment. What you change by hand afterwards
-  stays until the next time. A device that isn't connected at that time is left out.
+  stays until the next time. A device that isn't connected at that time is left out. **When**
+  can also be an event: a program starting or closing (pick a running one or type its file
+  name, such as game.exe), the PC locking or unlocking, or an audio device connecting. Programs
+  are looked for every two seconds, and only while a rule waits for one.
 - **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next
-  scene, previous scene, lighting brighter, lighting dimmer (in steps of 10). None is set at
-  first. A shortcut needs Ctrl or Alt; F13 to F24 also work alone. A shortcut that another
+  scene, previous scene, lighting brighter, lighting dimmer (in steps of 10), microphone mute.
+  None is set at first. Microphone mute mutes every microphone, or unmutes them all when all
+  are muted; while muted, the audio icon has a red dot and the lights picked under **Muted
+  microphone lights up** in the Settings menu (the keyboard at first) turn red. A shortcut needs Ctrl or Alt; F13 to F24 also work alone. A shortcut that another
   program uses already is refused. They work in every program while Lightswitch runs.
 - **Start when signing in** is off at first (the guide shown on first start offers it too).
   It starts Lightswitch when you sign in to Windows, for your account only.
-- **Lights out when locked or asleep** is on at first; what it does is described under
+- **Lighting off when locked or asleep** is on at first; what it does is described under
   [The features in detail](#the-features-in-detail). A monitor that has never answered DDC/CI
   cannot be told apart from one that is on, so while one is connected the lights stay on when
   the displays go off. How a display counts as off, and what happens at sign-out and shut-down,
@@ -379,7 +396,7 @@ In the order of the settings menu. **Lighting setup…** is described under
   the stats page, and resets the Universal Screen's USB port when the screen drops off USB. See
   [Administrator rights in detail](#administrator-rights-in-detail).
 - **Export settings…** writes everything Lightswitch stores for you to one text file: the
-  switches, colours, scenes, hotkeys, the HDR for programs list, the scenes by time and the
+  switches, colors, scenes, hotkeys, the HDR for programs list, the scenes by time and the
   other options. **Import settings…** reads such a file, replaces the current settings with it
   and restarts Lightswitch. The settings it replaces are first written to
   `%LOCALAPPDATA%\Lightswitch\Settings before import.txt` (a message says so when they cannot
@@ -412,7 +429,7 @@ server yourself). An OpenRGB you started yourself, or one that runs as a Windows
 running.
 
 **Is it an OpenRGB problem or a Lightswitch problem?** Quit Lightswitch and open OpenRGB's own
-window. If the device is missing there, or does not change colour from there, report it to
+window. If the device is missing there, or does not change color from there, report it to
 [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB/-/work_items). If it works in OpenRGB but
 not in Lightswitch, report it
 [here](https://github.com/DataToolsForAll/lightswitch/issues/new/choose).

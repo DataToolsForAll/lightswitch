@@ -6,6 +6,8 @@
 
 #include "WinSdk.h"
 
+#include "NovaLiteProtocol.hpp"
+
 #include <memory>
 #include <string>
 #include <vector>
@@ -233,9 +235,26 @@ public:
     /// Disables or enables the device in Windows (as Sound settings' Disable / Allow does)
     bool SetEnabled(const std::wstring& id, bool enabled);
     bool SetVolume(const std::wstring& id, int percent);
+    /// What Nova Lite says about the headset (battery, noise control, sidetone), while it runs
+    /// and says it; nullopt otherwise
+    std::optional<nova::Headset> NovaHeadset() const;
+    /// The headset's noise control ("off", "transparency", "anc") and sidetone (0-3), through Nova Lite
+    void SetNovaAnc(const std::string& mode);
+    void SetNovaSidetone(int level);
     bool SetMute(const std::wstring& id, bool mute);
     bool SetAppVolume(const std::wstring& key, int percent);
     bool SetAppMute(const std::wstring& key, bool mute);
+    /**
+     * The device an app plays through (Flow::Output) or records from (Flow::Input), as Windows'
+     * "App volume and device preferences" keeps it: `device_id` a device's id, or empty for the
+     * default. Windows keeps it for the program, across restarts. Undocumented in Windows: false
+     * where this Windows has no such setting or refused.
+     */
+    bool SetAppDevice(const std::wstring& key, Flow flow, const std::wstring& device_id);
+    /// The device chosen for the app that way: empty for the default (or where it can't be read)
+    std::wstring AppDevice(const std::wstring& key, Flow flow) const;
+    /// Whether this Windows lets an app's device be chosen (see SetAppDevice)
+    bool AppDevicesSupported() const;
     /// Audio enhancements ("Device Default Effects") on or off
     bool SetEnhancements(const std::wstring& id, bool on);
     /**

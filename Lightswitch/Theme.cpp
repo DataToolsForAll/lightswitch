@@ -10,9 +10,9 @@ namespace theme {
 
 namespace {
 
-/// Where Windows keeps "Choose your mode", "Transparency effects" and "Show accent colour on Start and taskbar"
+/// Where Windows keeps "Choose your mode", "Transparency effects" and "Show accent color on Start and taskbar"
 constexpr wchar_t kPersonalize[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
-/// Where Explorer keeps the shades of the accent colour it computed
+/// Where Explorer keeps the shades of the accent color it computed
 constexpr wchar_t kAccent[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
 
 /// A DWORD from the user's personalisation settings, or `fallback` when it isn't there
@@ -33,7 +33,7 @@ bool IsSystemDark()
 
 bool TaskbarNeedsLightIcons()
 {
-    // An accent-coloured taskbar is dark enough for a light glyph whatever the mode says
+    // An accent-colored taskbar is dark enough for a light glyph whatever the mode says
     return IsSystemDark() || PersonalizeValue(L"ColorPrevalence", 0) != 0;
 }
 

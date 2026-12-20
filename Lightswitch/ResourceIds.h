@@ -9,7 +9,7 @@
 // Icons. The program icon has the lowest number: Explorer shows that one for the executable.
 #define ICO_PROGRAM                   1
 // The notification icon says whether HDR is on: the yellow sun, or the same sun in grey
-#define ICO_TRAY_HDR_ON_DARK          2 /* light glyph, for a dark or coloured taskbar */
+#define ICO_TRAY_HDR_ON_DARK          2 /* light glyph, for a dark or colored taskbar */
 #define ICO_TRAY_HDR_ON_LIGHT         3 /* dark glyph, for a light taskbar */
 #define ICO_TRAY_HDR_OFF_DARK         4
 #define ICO_TRAY_HDR_OFF_LIGHT        5
@@ -50,6 +50,9 @@
 #define CMD_AUDIO_TRAY                0x4059 /* audio in a notification icon of its own, or back */
 #define CMD_LIGHTING_TRAY             0x405A /* lighting in a notification icon of its own, or back */
 #define CMD_AUDIO_REMEMBER            0x405B /* give chosen default audio devices their role back */
+/* Which lights show a muted microphone in red: CMD_MIC_LIGHT_BASE + settings::GetMicMuteLight() */
+#define CMD_MIC_LIGHT_BASE            0x4060
+#define CMD_MIC_LIGHT_LAST            0x406E
 
 // Strings, by where they are shown
 #define TXT_PRODUCT                   300

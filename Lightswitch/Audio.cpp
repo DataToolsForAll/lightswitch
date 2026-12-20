@@ -279,6 +279,72 @@ public:
     }
 };
 
+/* Windows' per-app device setting ("App volume and device preferences"): an undocumented WinRT
+ * factory. Its methods before the three used here are stand-ins that are never called; their
+ * number and order are what Windows has (as EarTrumpet relies on). The interface's id changed
+ * with build 21390. */
+MIDL_INTERFACE("ab3d4648-e242-459f-b02f-541c70306324")
+IAudioPolicyConfigFactory : public IInspectable
+{
+    virtual HRESULT STDMETHODCALLTYPE Unused1() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused2() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused3() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused4() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused5() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused6() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused7() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused8() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused9() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused10() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused11() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused12() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused13() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused14() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused15() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused16() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused17() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused18() = 0;
+    virtual HRESULT STDMETHODCALLTYPE Unused19() = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetPersistedDefaultAudioEndpoint(UINT32 pid, EDataFlow flow, ERole role, HSTRING device) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPersistedDefaultAudioEndpoint(UINT32 pid, EDataFlow flow, ERole role, HSTRING* device) = 0;
+    virtual HRESULT STDMETHODCALLTYPE ClearAllPersistedApplicationDefaultEndpoints() = 0;
+};
+
+const GUID kPolicyConfigOld = { 0x2a59116d, 0x6c4f, 0x45e0, { 0xa7, 0x4f, 0x70, 0x7e, 0x3f, 0xef, 0x92, 0x58 } };
+const GUID kPolicyConfigNew = { 0xab3d4648, 0xe242, 0x459f, { 0xb0, 0x2f, 0x54, 0x1c, 0x70, 0x30, 0x63, 0x24 } };
+
+/// The factory, or null where this Windows has none
+Microsoft::WRL::ComPtr<IAudioPolicyConfigFactory> PolicyConfig()
+{
+    Microsoft::WRL::ComPtr<IAudioPolicyConfigFactory> factory;
+    if (!Combase().ok)
+        return factory;
+    HString name(L"Windows.Media.Internal.AudioPolicyConfig");
+    const GUID& iid = winbuild::AtLeast(21390) ? kPolicyConfigNew : kPolicyConfigOld;
+    if (FAILED(Combase().factory(name.Get(), iid, reinterpret_cast<void**>(factory.GetAddressOf()))))
+        factory.Reset();
+    return factory;
+}
+
+/// A device's id as the factory takes it, and back
+const wchar_t kRenderInterface[] = L"{e6327cad-dcec-4949-ae8a-991e976a79d2}";
+const wchar_t kCaptureInterface[] = L"{2eef81be-33fa-4800-9670-1cd474972c3f}";
+
+std::wstring PolicyDeviceId(const std::wstring& id, EDataFlow flow)
+{
+    return L"\\\\?\\SWD#MMDEVAPI#" + id + L"#" + (flow == eRender ? kRenderInterface : kCaptureInterface);
+}
+
+std::wstring FromPolicyDeviceId(const std::wstring& s)
+{
+    size_t start = s.find(L"MMDEVAPI#");
+    if (start == std::wstring::npos)
+        return {};
+    start += 9;
+    size_t end = s.find(L'#', start);
+    return s.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
+}
+
 /// A PROPVARIANT that clears itself
 struct PropValue
 {
@@ -736,10 +802,10 @@ const wchar_t* SpatialRefusal(INT32 status)
 {
     switch (status) {
     case kSpatialAccessDenied:
-        return L"Only the format's own app, or Windows' Sound settings, can turn it on";
+        return L"Turn it on in the format's own app or in Windows Sound settings";
     case 2: // licence expired
     case 3: // licence not valid for this endpoint
-        return L"Its licence has run out or doesn't cover this device";
+        return L"The licence has expired or doesn't cover this device";
     case 4: // not supported on this endpoint
         return L"This device can't use that format";
     default:
@@ -2185,6 +2251,23 @@ bool Service::SetEnabled(const std::wstring& id, bool enabled)
     return impl->SetEnabled(id, enabled);
 }
 
+std::optional<nova::Headset> Service::NovaHeadset() const
+{
+    return impl->nova ? impl->nova->CurrentHeadset() : std::nullopt;
+}
+
+void Service::SetNovaAnc(const std::string& mode)
+{
+    if (impl->nova)
+        impl->nova->SetAnc(mode);
+}
+
+void Service::SetNovaSidetone(int level)
+{
+    if (impl->nova)
+        impl->nova->SetSidetone(level);
+}
+
 bool Service::SetVolume(const std::wstring& id, int percent)
 {
     percent = std::clamp(percent, 0, 100);
@@ -2258,6 +2341,44 @@ bool Service::SetAppMute(const std::wstring& key, bool mute)
     if (ok)
         app->muted = mute;
     return ok;
+}
+
+bool Service::AppDevicesSupported() const
+{
+    static const bool supported = PolicyConfig() != nullptr;
+    return supported;
+}
+
+bool Service::SetAppDevice(const std::wstring& key, Flow flow, const std::wstring& device_id)
+{
+    const App* app = impl->FindApp(key);
+    auto factory = PolicyConfig();
+    if (!app || app->system_sounds || !app->pid || !factory)
+        return false;
+    EDataFlow f = flow == Flow::Output ? eRender : eCapture;
+    // (no device: back to the default)
+    HString device(device_id.empty() ? std::wstring() : PolicyDeviceId(device_id, f));
+    if (!device_id.empty() && !device.Get())
+        return false;
+    // (both roles, as Windows' own page sets them)
+    bool ok = SUCCEEDED(factory->SetPersistedDefaultAudioEndpoint(app->pid, f, eMultimedia, device.Get()))
+        && SUCCEEDED(factory->SetPersistedDefaultAudioEndpoint(app->pid, f, eConsole, device.Get()));
+    hdrlog::Write(ok ? "Audio: an app's %s device set%s" : "Audio: Windows refused an app's %s device",
+                  flow == Flow::Output ? "output" : "input", device_id.empty() ? " back to the default" : "");
+    return ok;
+}
+
+std::wstring Service::AppDevice(const std::wstring& key, Flow flow) const
+{
+    const App* app = impl->FindApp(key);
+    auto factory = PolicyConfig();
+    if (!app || app->system_sounds || !app->pid || !factory)
+        return {};
+    HString device;
+    if (FAILED(factory->GetPersistedDefaultAudioEndpoint(app->pid, flow == Flow::Output ? eRender : eCapture, eMultimedia,
+                                                         device.Put())))
+        return {};
+    return FromPolicyDeviceId(device.Str());
 }
 
 bool Service::SetEnhancements(const std::wstring& id, bool on)

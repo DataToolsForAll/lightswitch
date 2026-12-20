@@ -17,14 +17,28 @@
 #include "lighting/Lighting.hpp"
 
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
 namespace scene_times {
 
+/// What brings a rule's scene on: its time of day, or something that happens
+enum class Trigger
+{
+    Time,
+    ProgramStarts,  ///< `what`: the program's file name ("game.exe"), any case
+    ProgramCloses,
+    Locked,         ///< the PC is locked
+    Unlocked,
+    DeviceConnects, ///< `what`: an audio device's id; it becomes usable (plugged in, switched on, enabled)
+};
+
 struct Rule
 {
-    int minute = 0;     ///< of the day, local time: 0 (00:00) to 1439 (23:59)
+    Trigger trigger = Trigger::Time;
+    std::wstring what;  ///< what the trigger watches (see Trigger)
+    int minute = 0;     ///< of the day, local time: 0 (00:00) to 1439 (23:59) (Trigger::Time)
     std::wstring scene;  ///< a preset's name, which may have been deleted since; empty: lighting as it is
     std::wstring output; ///< the audio device to make the default output (its id); empty: as it is
     std::wstring input;  ///< the same for the microphone
@@ -36,7 +50,8 @@ struct AudioDevices
     std::vector<std::pair<std::wstring, std::wstring>> outputs, inputs;
 };
 
-/// The rules, sorted by time, at most one for each time
+/// The rules: those by time sorted by time, at most one for each time, then those on events (at
+/// most one for each event)
 std::vector<Rule> Load();
 void Save(const std::vector<Rule>& rules);
 
@@ -54,6 +69,7 @@ public:
     {
         HWND window = nullptr;
         UINT_PTR timer = 0;
+        UINT_PTR program_timer = 0; ///< while rules watch programs: a look at what runs every two seconds
     };
 
     /// Reads the rules and, when there are any, starts the timer
@@ -72,12 +88,24 @@ public:
     /// (`audio`: where the rule's devices are made the defaults; may be null)
     bool Check(lighting::Engine& engine, audio::Service* audio);
 
+    /// Something happened: the rules on it are applied. True when anything was applied.
+    bool Happened(Trigger trigger, const std::wstring& what, lighting::Engine& engine, audio::Service* audio);
+    /// The program timer: programs that started or closed since the last look set off their rules
+    bool LookAtPrograms(lighting::Engine& engine, audio::Service* audio);
+
 private:
     Wiring wiring;
-    std::vector<Rule> rules;
+    std::vector<Rule> rules;  ///< by time
+    std::vector<Rule> events; ///< on events
+    std::set<std::wstring> running; ///< the programs the rules watch, running at the last look
+    bool looked = false;            ///< ... there was a look since the rules last changed
 
     void UpdateTimer();
+    bool Apply(const Rule& rule, const std::wstring& name, lighting::Engine& engine, audio::Service* audio);
 };
+
+/// The rule's trigger in words ("07:00", "When game.exe starts"), with `device` naming an audio device
+std::wstring WhenText(const Rule& rule, const std::function<std::wstring(const std::wstring&)>& device);
 
 /// The "Scenes by time" window, owned by `owner`. Every change is stored at once and then
 /// reported through `changed`. Returns when the window is closed.

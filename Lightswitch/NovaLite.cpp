@@ -4,6 +4,7 @@
 
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #include <windows.h>
 
@@ -32,6 +33,8 @@ struct Client::Impl
     mutable std::mutex mutex;
     bool connected = false;
     std::optional<Report> report;
+    std::optional<Headset> headset;
+    std::vector<std::string> outbox; ///< other commands to send, in order
     std::optional<int> pending;   ///< a volume to send, the latest one asked for
     ULONGLONG last_sent = 0;      ///< when the last volume went
     int held = -1;                ///< the volume Set last asked for, shown until hold_until
@@ -84,6 +87,8 @@ struct Client::Impl
                 std::lock_guard lock(mutex);
                 connected = false;
                 report.reset();
+                headset.reset();
+                outbox.clear();
                 pending.reset();
                 held = -1;
                 hold_ending = false;
@@ -120,9 +125,11 @@ struct Client::Impl
         wait = INFINITE;
         ULONGLONG now = GetTickCount64();
         std::optional<int> send;
+        std::vector<std::string> lines;
         bool tell = false;
         {
             std::lock_guard lock(mutex);
+            lines.swap(outbox);
             if (pending) {
                 if (now - last_sent >= kSetGapMs) {
                     send = pending;
@@ -141,6 +148,9 @@ struct Client::Impl
                 }
             }
         }
+        for (const std::string& line : lines)
+            if (!Write(pipe, line))
+                return false;
         if (send && !Write(pipe, SetLine(*send)))
             return false;
         if (tell)
@@ -153,7 +163,21 @@ struct Client::Impl
     {
         size_t start = 0;
         for (size_t end; (end = text.find('\n', start)) != std::string::npos; start = end + 1) {
-            auto r = ParseState(text.substr(start, end - start));
+            std::string line = text.substr(start, end - start);
+            if (auto h = ParseHeadset(line)) {
+                bool news;
+                {
+                    std::lock_guard lock(mutex);
+                    news = headset != h;
+                    if (!headset)
+                        hdrlog::Write("Nova Lite: reports the headset's battery and controls");
+                    headset = std::move(*h);
+                }
+                if (news)
+                    changed();
+                continue;
+            }
+            auto r = ParseState(line);
             if (!r)
                 continue;
             bool was_active = false;
@@ -231,6 +255,42 @@ std::optional<Report> Client::Current() const
     if (impl->held >= 0 && GetTickCount64() < impl->hold_until)
         r.percent = impl->held;
     return r;
+}
+
+std::optional<Headset> Client::CurrentHeadset() const
+{
+    std::lock_guard lock(impl->mutex);
+    if (!impl->connected)
+        return std::nullopt;
+    return impl->headset;
+}
+
+void Client::SetAnc(const std::string& mode)
+{
+    std::string line = SetAncLine(mode);
+    {
+        std::lock_guard lock(impl->mutex);
+        if (!impl->connected || line.empty())
+            return;
+        impl->outbox.push_back(std::move(line));
+        // (shown at once; Nova Lite's answer confirms it)
+        if (impl->headset)
+            impl->headset->anc = mode;
+    }
+    SetEvent(impl->wake);
+}
+
+void Client::SetSidetone(int level)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        if (!impl->connected)
+            return;
+        impl->outbox.push_back(SetSidetoneLine(level));
+        if (impl->headset)
+            impl->headset->sidetone = std::clamp(level, 0, 3);
+    }
+    SetEvent(impl->wake);
 }
 
 void Client::Set(int percent)

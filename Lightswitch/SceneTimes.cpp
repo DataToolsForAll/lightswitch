@@ -11,8 +11,10 @@
 
 #include <algorithm>
 #include <cwchar>
+#include <cwctype>
 
 #include <commctrl.h>
+#include <tlhelp32.h>
 
 namespace scene_times {
 
@@ -25,6 +27,52 @@ const wchar_t kRulesValue[] = L"SceneTimes";
 const wchar_t kAudioValue[] = L"SceneTimesAudio";
 /// REG_SZ under the settings key: the occurrence applied last, "2026-11-27 07:00 Day"
 const wchar_t kAppliedValue[] = L"SceneTimesApplied";
+/// REG_MULTI_SZ under the settings key: the rules on events, one per string, the event, what it
+/// watches, the scene, the output's id and the input's id, tab between them ("program-starts",
+/// "game.exe", "Gaming", "", "")
+const wchar_t kEventsValue[] = L"SceneEvents";
+
+struct EventName
+{
+    Trigger trigger;
+    const wchar_t* stored;
+};
+const EventName kEventNames[] = { { Trigger::ProgramStarts, L"program-starts" }, { Trigger::ProgramCloses, L"program-closes" },
+                                  { Trigger::Locked, L"locked" },                { Trigger::Unlocked, L"unlocked" },
+                                  { Trigger::DeviceConnects, L"device-connects" } };
+
+bool Watches(Trigger t)
+{
+    return t == Trigger::ProgramStarts || t == Trigger::ProgramCloses || t == Trigger::DeviceConnects;
+}
+
+bool IsProgram(Trigger t)
+{
+    return t == Trigger::ProgramStarts || t == Trigger::ProgramCloses;
+}
+
+std::wstring Lower(std::wstring s)
+{
+    for (auto& c : s)
+        c = wchar_t(towlower(c));
+    return s;
+}
+
+/// The same event: the trigger, and what it watches in any case
+bool SameEvent(const Rule& a, const Rule& b)
+{
+    return a.trigger == b.trigger && _wcsicmp(a.what.c_str(), b.what.c_str()) == 0;
+}
+
+std::vector<std::wstring> Split(const std::wstring& line, wchar_t sep)
+{
+    std::vector<std::wstring> parts;
+    size_t start = 0;
+    for (size_t at; (at = line.find(sep, start)) != std::wstring::npos; start = at + 1)
+        parts.push_back(line.substr(start, at - start));
+    parts.push_back(line.substr(start));
+    return parts;
+}
 
 std::wstring ReadText(const wchar_t* name, DWORD type_flag)
 {
@@ -150,16 +198,54 @@ std::vector<Rule> Load()
                 rule.input = line.substr(b + 1);
             }
     }
+    std::sort(rules.begin(), rules.end(), [](const Rule& a, const Rule& b) { return a.minute < b.minute; });
+    // The rules on events, after them
+    std::wstring events = ReadText(kEventsValue, RRF_RT_REG_MULTI_SZ);
+    for (const wchar_t* s = events.c_str(); *s; s += wcslen(s) + 1) {
+        auto parts = Split(s, L'\t');
+        if (parts.size() < 5)
+            continue;
+        auto name = std::find_if(std::begin(kEventNames), std::end(kEventNames),
+                                 [&](const EventName& n) { return parts[0] == n.stored; });
+        if (name == std::end(kEventNames))
+            continue;
+        Rule rule;
+        rule.trigger = name->trigger;
+        rule.what = Watches(rule.trigger) ? parts[1] : L"";
+        rule.scene = lighting::Engine::CleanPresetName(parts[2]);
+        rule.output = parts[3];
+        rule.input = parts[4];
+        if ((Watches(rule.trigger) && rule.what.empty())
+            || std::any_of(rules.begin(), rules.end(), [&rule](const Rule& r) { return SameEvent(r, rule); }))
+            continue;
+        rules.push_back(std::move(rule));
+    }
     // A rule with nothing to do (written by hand) is left out
     rules.erase(std::remove_if(rules.begin(), rules.end(),
                                [](const Rule& r) { return r.scene.empty() && r.output.empty() && r.input.empty(); }),
                 rules.end());
-    std::sort(rules.begin(), rules.end(), [](const Rule& a, const Rule& b) { return a.minute < b.minute; });
     return rules;
 }
 
-void Save(const std::vector<Rule>& rules)
+void Save(const std::vector<Rule>& all)
 {
+    std::vector<Rule> rules;
+    std::wstring events;
+    for (const auto& rule : all) {
+        if (rule.trigger == Trigger::Time) {
+            rules.push_back(rule);
+            continue;
+        }
+        for (const auto& n : kEventNames)
+            if (n.trigger == rule.trigger) {
+                events += std::wstring(n.stored) + L'\t' + rule.what + L'\t' + rule.scene + L'\t' + rule.output + L'\t' + rule.input;
+                events += L'\0';
+            }
+    }
+    if (events.empty())
+        RegDeleteKeyValueW(settings::UserHive(), app_ids::settings_key, kEventsValue);
+    else
+        WriteText(kEventsValue, REG_MULTI_SZ, events);
     if (rules.empty()) {
         RegDeleteKeyValueW(settings::UserHive(), app_ids::settings_key, kRulesValue);
         RegDeleteKeyValueW(settings::UserHive(), app_ids::settings_key, kAudioValue);
@@ -185,21 +271,56 @@ void Save(const std::vector<Rule>& rules)
 //---------------------------------------------------------------------------------------------
 // Applying
 
+namespace {
+
+void SplitRules(std::vector<Rule> all, std::vector<Rule>& by_time, std::vector<Rule>& on_events)
+{
+    by_time.clear();
+    on_events.clear();
+    for (auto& r : all)
+        (r.trigger == Trigger::Time ? by_time : on_events).push_back(std::move(r));
+}
+
+} // namespace
+
+std::wstring WhenText(const Rule& rule, const std::function<std::wstring(const std::wstring&)>& device)
+{
+    switch (rule.trigger) {
+    case Trigger::Time:
+        return TimeText(rule.minute);
+    case Trigger::ProgramStarts:
+        return L"When " + rule.what + L" starts";
+    case Trigger::ProgramCloses:
+        return L"When " + rule.what + L" closes";
+    case Trigger::Locked:
+        return L"When the PC locks";
+    case Trigger::Unlocked:
+        return L"When the PC unlocks";
+    case Trigger::DeviceConnects:
+        return L"When " + device(rule.what) + L" connects";
+    }
+    return {};
+}
+
 Scheduler::Scheduler(const Wiring& wiring_)
     : wiring(wiring_)
-    , rules(Load())
 {
+    SplitRules(Load(), rules, events);
     UpdateTimer();
 }
 
 Scheduler::~Scheduler()
 {
     KillTimer(wiring.window, wiring.timer);
+    if (wiring.program_timer)
+        KillTimer(wiring.window, wiring.program_timer);
 }
 
 void Scheduler::RulesChanged()
 {
-    rules = Load();
+    SplitRules(Load(), rules, events);
+    looked = false;
+    running.clear();
     if (rules.empty())
         RegDeleteKeyValueW(settings::UserHive(), app_ids::settings_key, kAppliedValue);
     else
@@ -211,6 +332,12 @@ void Scheduler::RulesChanged()
 /// begins, so a rule comes on at its minute and not up to one later
 void Scheduler::UpdateTimer()
 {
+    if (wiring.program_timer) {
+        if (std::any_of(events.begin(), events.end(), [](const Rule& r) { return IsProgram(r.trigger); }))
+            SetTimer(wiring.window, wiring.program_timer, 2000, nullptr);
+        else
+            KillTimer(wiring.window, wiring.program_timer);
+    }
     if (rules.empty()) {
         KillTimer(wiring.window, wiring.timer);
         return;
@@ -232,27 +359,78 @@ bool Scheduler::Check(lighting::Engine& engine, audio::Service* audio)
         return false;
     // Taken as done whatever happens next: a scene that fails isn't tried every minute
     WriteText(kAppliedValue, REG_SZ, key);
+    return Apply(*o.rule, TimeText(o.rule->minute), engine, audio);
+}
+
+/// The rule's devices and scene; `name` says which rule in the log (never a program's or a
+/// device's name: "07:00", "a program starting")
+bool Scheduler::Apply(const Rule& rule, const std::wstring& name, lighting::Engine& engine, audio::Service* audio)
+{
     bool applied = false;
     // The devices first (a device that isn't there now is left out: Windows can't use it)
     if (audio) {
-        for (const auto& [id, what] : { std::pair { o.rule->output, "output" }, std::pair { o.rule->input, "input" } }) {
+        for (const auto& [id, what] : { std::pair { rule.output, "output" }, std::pair { rule.input, "input" } }) {
             if (id.empty())
                 continue;
             const audio::Device* device = audio->Find(id);
             bool set = device && device->state == audio::State::Active
                 && (device->default_audio || audio->SetDefault(id, audio::Role::Audio));
-            hdrlog::Write(set ? "Scenes by time: the %s device for %ls set" : "Scenes by time: the %s device for %ls isn't there",
-                          what, TimeText(o.rule->minute).c_str());
+            hdrlog::Write(set ? "Scenes: the %s device for %ls set" : "Scenes: the %s device for %ls isn't there", what, name.c_str());
             applied = set || applied;
         }
     }
-    std::wstring scene = Existing(engine.ListPresets(), o.rule->scene);
+    std::wstring scene = Existing(engine.ListPresets(), rule.scene);
     if (scene.empty())
         return applied;
     bool lit = engine.ApplyPreset(scene);
-    hdrlog::Write(lit ? "Scenes by time: the scene for %ls applied" : "Scenes by time: the scene for %ls couldn't be applied",
-                  TimeText(o.rule->minute).c_str());
+    hdrlog::Write(lit ? "Scenes: the scene for %ls applied" : "Scenes: the scene for %ls couldn't be applied", name.c_str());
     return lit || applied;
+}
+
+bool Scheduler::Happened(Trigger trigger, const std::wstring& what, lighting::Engine& engine, audio::Service* audio)
+{
+    static const wchar_t* const names[] = { L"a time", L"a program starting", L"a program closing", L"the PC locking",
+                                            L"the PC unlocking", L"a device connecting" };
+    bool applied = false;
+    for (const Rule& r : events)
+        if (r.trigger == trigger && (!Watches(trigger) || _wcsicmp(r.what.c_str(), what.c_str()) == 0))
+            applied |= Apply(r, names[int(trigger)], engine, audio);
+    return applied;
+}
+
+bool Scheduler::LookAtPrograms(lighting::Engine& engine, audio::Service* audio)
+{
+    std::set<std::wstring> watched;
+    for (const Rule& r : events)
+        if (IsProgram(r.trigger))
+            watched.insert(Lower(r.what));
+    if (watched.empty())
+        return false;
+    std::set<std::wstring> now;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE)
+        return false;
+    PROCESSENTRY32W entry {};
+    entry.dwSize = sizeof(entry);
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
+        if (std::wstring name = Lower(entry.szExeFile); watched.count(name))
+            now.insert(name);
+    CloseHandle(snapshot);
+    // The first look only learns what runs: a program running already hasn't just started
+    if (!looked) {
+        looked = true;
+        running = std::move(now);
+        return false;
+    }
+    bool applied = false;
+    for (const auto& name : now)
+        if (!running.count(name))
+            applied |= Happened(Trigger::ProgramStarts, name, engine, audio);
+    for (const auto& name : running)
+        if (!now.count(name))
+            applied |= Happened(Trigger::ProgramCloses, name, engine, audio);
+    running = std::move(now);
+    return applied;
 }
 
 //---------------------------------------------------------------------------------------------
@@ -298,7 +476,10 @@ enum
     ID_LIST,
     ID_REMOVE,
     ID_TIME_LABEL,
+    ID_WHEN,
     ID_TIME,
+    ID_PROGRAM,
+    ID_DEVICE,
     ID_SCENE_LABEL,
     ID_SCENE,
     ID_OUTPUT_LABEL,
@@ -319,7 +500,34 @@ struct Window
     std::vector<Rule> rules;
     std::vector<std::wstring> scenes; ///< as they were when the window opened
     AudioDevices devices;             ///< the same
+    std::vector<std::wstring> device_ids; ///< the "When a device connects" list's devices, in its order
     const std::function<void()>* changed = nullptr;
+
+    /// An audio device's name, for the list
+    std::wstring DeviceName(const std::wstring& id) const
+    {
+        for (const auto* list : { &devices.outputs, &devices.inputs })
+            for (const auto& d : *list)
+                if (d.first == id)
+                    return d.second;
+        return L"a device not currently connected";
+    }
+
+    Trigger When() const
+    {
+        LRESULT at = SendDlgItemMessageW(hwnd, ID_WHEN, CB_GETCURSEL, 0, 0);
+        return at >= 0 && at <= LRESULT(Trigger::DeviceConnects) ? Trigger(at) : Trigger::Time;
+    }
+
+    /// The control for what the chosen trigger watches: the time, a program, a device (none for
+    /// locking and unlocking)
+    void ShowWhat()
+    {
+        Trigger t = When();
+        ShowWindow(GetDlgItem(hwnd, ID_TIME), t == Trigger::Time ? SW_SHOW : SW_HIDE);
+        ShowWindow(GetDlgItem(hwnd, ID_PROGRAM), t == Trigger::ProgramStarts || t == Trigger::ProgramCloses ? SW_SHOW : SW_HIDE);
+        ShowWindow(GetDlgItem(hwnd, ID_DEVICE), t == Trigger::DeviceConnects ? SW_SHOW : SW_HIDE);
+    }
 
     int Scale(int v) const { return MulDiv(v, dpi, 96); }
 
@@ -361,11 +569,11 @@ struct Window
 
     void Create(HWND dlg)
     {
-        Begin(dlg, 540, 360);
+        Begin(dlg, 560, 396);
         bool have_scenes = !scenes.empty();
         bool have_any = have_scenes || !devices.outputs.empty() || !devices.inputs.empty();
-        Child(L"STATIC", L"Each scene comes on at its time of day, with the sound device and microphone picked for it, and stays "
-                         L"until the next one; what you change by hand in between is left as it is.",
+        Child(L"STATIC", L"Each scene is applied at its time or event, along with the sound device and microphone chosen "
+                         L"for it. Changes you make by hand stay until the next one.",
               0, ID_INTRO);
         // Created in tab order
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER | WS_TABSTOP, ID_LIST,
@@ -376,9 +584,41 @@ struct Window
         col.cx = Scale(200);
         ListView_InsertColumn(list, 0, &col);
         Child(WC_BUTTONW, L"Remove", BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
-        Child(L"STATIC", L"Time:", SS_CENTERIMAGE, ID_TIME_LABEL);
+        Child(L"STATIC", L"When:", SS_CENTERIMAGE, ID_TIME_LABEL);
+        HWND when = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_WHEN);
+        for (const wchar_t* text : { L"At a time", L"When a program starts", L"When a program closes", L"When the PC locks",
+                                     L"When the PC unlocks", L"When a device connects" })
+            SendMessageW(when, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));
+        SendMessageW(when, CB_SETCURSEL, 0, 0);
         HWND time = Child(DATETIMEPICK_CLASSW, L"", DTS_TIMEFORMAT | DTS_UPDOWN | WS_TABSTOP, ID_TIME);
         DateTime_SetFormat(time, L"HH:mm");
+        // The programs running now to pick from, or a name typed in
+        HWND program = Child(WC_COMBOBOXW, L"", CBS_DROPDOWN | CBS_AUTOHSCROLL | CBS_SORT | WS_VSCROLL | WS_TABSTOP, ID_PROGRAM);
+        {
+            std::set<std::wstring> names;
+            HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if (snapshot != INVALID_HANDLE_VALUE) {
+                PROCESSENTRY32W entry {};
+                entry.dwSize = sizeof(entry);
+                for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+                    std::wstring name = entry.szExeFile;
+                    if (name.size() > 4 && _wcsicmp(name.c_str() + name.size() - 4, L".exe") == 0 && entry.th32ProcessID > 4)
+                        names.insert(name);
+                }
+                CloseHandle(snapshot);
+            }
+            for (const auto& n : names)
+                SendMessageW(program, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(n.c_str()));
+            SendMessageW(program, CB_SETCUEBANNER, 0, reinterpret_cast<LPARAM>(L"game.exe"));
+        }
+        HWND device = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_DEVICE);
+        for (const auto& [list, prefix] : { std::pair { &devices.outputs, L"Sound: " }, std::pair { &devices.inputs, L"Mic: " } })
+            for (const auto& d : *list) {
+                std::wstring text = prefix + d.second;
+                SendMessageW(device, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
+                device_ids.push_back(d.first);
+            }
+        SendMessageW(device, CB_SETCURSEL, 0, 0);
         Child(L"STATIC", L"Scene:", SS_CENTERIMAGE, ID_SCENE_LABEL);
         // (in the order lists: the first entry leaves that part as it is)
         auto choices = [this](int id, const wchar_t* first, auto&& add) {
@@ -405,7 +645,7 @@ struct Window
         });
         SendMessageW(input, CB_SETCURSEL, 0, 0);
         Child(WC_BUTTONW, L"Add", (have_any ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON) | WS_TABSTOP, ID_ADD);
-        Child(L"STATIC", have_scenes ? L"" : L"No lighting scenes yet: Scenes… on the Lighting page saves one.", SS_CENTERIMAGE, ID_NOTE);
+        Child(L"STATIC", have_scenes ? L"" : L"No scenes yet. Save one with Scenes… on the Lighting page.", SS_CENTERIMAGE, ID_NOTE);
         Child(WC_BUTTONW, L"Close", (have_any ? BS_PUSHBUTTON : BS_DEFPUSHBUTTON) | WS_TABSTOP, ID_CLOSE);
         // Enter adds what was just picked; with nothing to pick it closes
         SendMessageW(hwnd, DM_SETDEFID, have_any ? ID_ADD : ID_CLOSE, 0);
@@ -415,8 +655,9 @@ struct Window
         EnableWindow(GetDlgItem(hwnd, ID_ADD), have_any);
         rules = Load();
         Layout();
+        ShowWhat();
         FillList(rules.empty() ? -1 : 0);
-        SetFocus(have_any ? time : rules.empty() ? GetDlgItem(hwnd, ID_CLOSE) : list);
+        SetFocus(have_any ? when : rules.empty() ? GetDlgItem(hwnd, ID_CLOSE) : list);
     }
 
     void Layout()
@@ -427,18 +668,24 @@ struct Window
         int w = rc.right, h = rc.bottom, m = Scale(12), row = Scale(26), gap = Scale(8), bw = Scale(90);
         MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, Scale(36), TRUE);
         int y = m + Scale(44);
-        int close_y = h - m - row, audio_y = close_y - 2 * gap - row, add_y = audio_y - gap - row;
-        int list_w = w - 3 * m - bw, list_h = add_y - gap - y;
+        int close_y = h - m - row, audio_y = close_y - 2 * gap - row, add_y = audio_y - gap - row, when_y = add_y - gap - row;
+        int list_w = w - 3 * m - bw, list_h = when_y - gap - y;
         MoveWindow(list, m, y, list_w, list_h, TRUE);
         ListView_SetColumnWidth(list, 0, list_w - GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) - Scale(6));
         MoveWindow(GetDlgItem(hwnd, ID_REMOVE), w - m - bw, y, bw, row, TRUE);
 
-        // The row to add from: time, scene, Add under Remove
-        int x = m, label_w = Scale(44), time_w = Scale(80);
-        MoveWindow(GetDlgItem(hwnd, ID_TIME_LABEL), x, add_y, label_w, row, TRUE);
+        // The rows to add from: when (and the time, the program or the device), then the scene
+        // with Add beside it
+        int x = m, label_w = Scale(44), time_w = Scale(80), when_w = Scale(170);
+        int what_right = w - 2 * m - bw;
+        MoveWindow(GetDlgItem(hwnd, ID_TIME_LABEL), x, when_y, label_w, row, TRUE);
         x += label_w;
-        MoveWindow(GetDlgItem(hwnd, ID_TIME), x, add_y, time_w, row, TRUE);
-        x += time_w + 2 * gap;
+        MoveWindow(GetDlgItem(hwnd, ID_WHEN), x, when_y + Scale(1), when_w, Scale(200), TRUE);
+        x += when_w + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_TIME), x, when_y, time_w, row, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_PROGRAM), x, when_y + Scale(1), what_right - x, Scale(240), TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_DEVICE), x, when_y + Scale(1), what_right - x, Scale(240), TRUE);
+        x = m;
         MoveWindow(GetDlgItem(hwnd, ID_SCENE_LABEL), x, add_y, label_w, row, TRUE);
         x += label_w;
         // A drop-down list's height includes the list it drops
@@ -472,11 +719,8 @@ struct Window
     void FillList(int select)
     {
         ListView_DeleteAllItems(list);
-        auto name = [](const std::vector<std::pair<std::wstring, std::wstring>>& list, const std::wstring& id) {
-            for (const auto& d : list)
-                if (d.first == id)
-                    return d.second;
-            return std::wstring(L"a device not connected now");
+        auto name = [this](const std::vector<std::pair<std::wstring, std::wstring>>&, const std::wstring& id) {
+            return DeviceName(id);
         };
         for (size_t i = 0; i < rules.size(); i++) {
             const Rule& r = rules[i];
@@ -489,7 +733,7 @@ struct Window
                 part(L"Sound: " + name(devices.outputs, r.output));
             if (!r.input.empty())
                 part(L"Mic: " + name(devices.inputs, r.input));
-            std::wstring text = TimeText(r.minute) + L"  " + parts;
+            std::wstring text = WhenText(r, [this](const std::wstring& id) { return DeviceName(id); }) + L"  " + parts;
             LVITEMW item = {};
             item.mask = LVIF_TEXT;
             item.iItem = int(i);
@@ -530,11 +774,40 @@ struct Window
         };
         size_t scene = picked(ID_SCENE, scenes.size()), output = picked(ID_OUTPUT, devices.outputs.size()),
                input = picked(ID_INPUT, devices.inputs.size());
-        SYSTEMTIME st {};
-        if (DateTime_GetSystemtime(GetDlgItem(hwnd, ID_TIME), &st) != GDT_VALID)
-            return;
         Rule rule;
-        rule.minute = st.wHour * 60 + st.wMinute;
+        rule.trigger = When();
+        if (rule.trigger == Trigger::Time) {
+            SYSTEMTIME st {};
+            if (DateTime_GetSystemtime(GetDlgItem(hwnd, ID_TIME), &st) != GDT_VALID)
+                return;
+            rule.minute = st.wHour * 60 + st.wMinute;
+        } else if (rule.trigger == Trigger::ProgramStarts || rule.trigger == Trigger::ProgramCloses) {
+            wchar_t text[MAX_PATH] = {};
+            GetDlgItemTextW(hwnd, ID_PROGRAM, text, int(std::size(text)));
+            std::wstring name = text;
+            // A file name only ("C:\Games\game.exe" or "game": game.exe)
+            if (size_t slash = name.find_last_of(L"\\/"); slash != std::wstring::npos)
+                name = name.substr(slash + 1);
+            while (!name.empty() && iswspace(name.back()))
+                name.pop_back();
+            while (!name.empty() && iswspace(name.front()))
+                name.erase(0, 1);
+            if (!name.empty() && name.find(L'.') == std::wstring::npos)
+                name += L".exe";
+            if (name.empty() || name.find(L'\t') != std::wstring::npos) {
+                MessageBeep(MB_OK);
+                SetFocus(GetDlgItem(hwnd, ID_PROGRAM));
+                return;
+            }
+            rule.what = name;
+        } else if (rule.trigger == Trigger::DeviceConnects) {
+            LRESULT at = SendDlgItemMessageW(hwnd, ID_DEVICE, CB_GETCURSEL, 0, 0);
+            if (at < 0 || size_t(at) >= device_ids.size()) {
+                MessageBeep(MB_OK);
+                return;
+            }
+            rule.what = device_ids[size_t(at)];
+        }
         rule.scene = scene == SIZE_MAX ? L"" : scenes[scene];
         rule.output = output == SIZE_MAX ? L"" : devices.outputs[output].first;
         rule.input = input == SIZE_MAX ? L"" : devices.inputs[input].first;
@@ -543,15 +816,23 @@ struct Window
             MessageBeep(MB_OK);
             return;
         }
-        int minute = rule.minute;
-        // One scene a time: a time listed already gets the new one
-        auto at = std::find_if(rules.begin(), rules.end(), [minute](const Rule& r) { return r.minute == minute; });
+        // One scene a time, and one an event: a time or event listed already gets the new one.
+        // The times stay sorted, the events after them in the order they were added.
+        auto same = [&rule](const Rule& r) {
+            return rule.trigger == Trigger::Time ? r.trigger == Trigger::Time && r.minute == rule.minute : SameEvent(r, rule);
+        };
+        auto at = std::find_if(rules.begin(), rules.end(), same);
         if (at != rules.end()) {
             *at = rule;
         } else {
             rules.push_back(rule);
-            std::sort(rules.begin(), rules.end(), [](const Rule& a, const Rule& b) { return a.minute < b.minute; });
-            at = std::find_if(rules.begin(), rules.end(), [minute](const Rule& r) { return r.minute == minute; });
+            std::stable_sort(rules.begin(), rules.end(), [](const Rule& a, const Rule& b) {
+                bool ta = a.trigger == Trigger::Time, tb = b.trigger == Trigger::Time;
+                if (ta != tb)
+                    return ta;
+                return ta && a.minute < b.minute;
+            });
+            at = std::find_if(rules.begin(), rules.end(), same);
         }
         int index = int(at - rules.begin());
         Store();
@@ -600,6 +881,10 @@ INT_PTR CALLBACK WindowProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
         if (!w)
             break;
         switch (LOWORD(wParam)) {
+        case ID_WHEN:
+            if (HIWORD(wParam) == CBN_SELCHANGE)
+                w->ShowWhat();
+            return TRUE;
         case ID_ADD:
             w->Add();
             return TRUE;
@@ -655,7 +940,7 @@ void Show(HWND owner, const lighting::Engine& engine, const AudioDevices& device
     window.scenes = engine.ListPresets();
     window.devices = devices;
     window.changed = &changed;
-    RunDialog(owner, L"Lightswitch — Scenes by time", WindowProc, &window);
+    RunDialog(owner, L"Lightswitch — Scenes by time and event", WindowProc, &window);
 }
 
 } // namespace scene_times

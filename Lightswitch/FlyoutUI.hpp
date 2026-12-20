@@ -232,7 +232,7 @@ struct UiContext
                     c->card_border, h);
     }
 
-    /// One segment of a Well: the chosen one raised (the page's control colour, a hairline edge,
+    /// One segment of a Well: the chosen one raised (the page's control color, a hairline edge,
     /// a faint shadow), another highlighted under the mouse
     void Segment(const D2D1_RECT_F& r, bool selected, bool hover, float radius = 5.f) const
     {

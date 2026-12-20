@@ -72,7 +72,7 @@ public:
     /// never written to, and is handed back at once if it was being driven
     void SetClaimed(const std::set<uint32_t>& usb_ids);
     /// How many times a device was handed back to its own effects so far (a controller that
-    /// another driver also reaches needs that driver's colours sent again afterwards)
+    /// another driver also reaches needs that driver's colors sent again afterwards)
     unsigned HandBacks() const;
     void Rescan();
 

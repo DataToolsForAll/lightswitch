@@ -175,8 +175,8 @@ struct Window
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
         font = CreateFontIndirectW(&ncm.lfMessageFont);
         Child(L"STATIC",
-              L"What the Universal Screen’s stats page shows, in this order (left to right when the screen is "
-              L"horizontal, top to bottom when it is vertical). Tick a part to show it. Changes show at once.",
+              L"Tick the items to show on the Universal Screen’s stats page and set their order (left to right, or "
+              L"top to bottom on a vertical screen). Changes apply immediately.",
               0, ID_INTRO);
         field = window_parts::Measure(hwnd, font);
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER | WS_TABSTOP,
@@ -194,13 +194,13 @@ struct Window
         ComboBox_AddString(temp, L"Fahrenheit (°F)");
         Child(L"STATIC", L"Clock:", SS_CENTERIMAGE, ID_LABEL_CLOCK);
         HWND clock = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP, ID_CLOCK);
-        ComboBox_AddString(clock, L"As Windows shows the time");
+        ComboBox_AddString(clock, L"Same as Windows");
         ComboBox_AddString(clock, L"12-hour (3:45 PM)");
         ComboBox_AddString(clock, L"24-hour (15:45)");
-        Child(L"STATIC", L"Colours:", SS_CENTERIMAGE, ID_LABEL_COLOUR);
-        HWND colour = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP, ID_COLOUR_MODE);
-        ComboBox_AddString(colour, L"Each part its own colour");
-        ComboBox_AddString(colour, L"One colour for all");
+        Child(L"STATIC", L"Colors:", SS_CENTERIMAGE, ID_LABEL_COLOUR);
+        HWND color = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP, ID_COLOUR_MODE);
+        ComboBox_AddString(color, L"A different color for each");
+        ComboBox_AddString(color, L"One color for all");
         Child(WC_BUTTONW, L"Choose…", BS_PUSHBUTTON | WS_TABSTOP, ID_COLOUR_PICK);
         Child(L"STATIC", L"", 0, ID_SWATCH, WS_EX_CLIENTEDGE);
         Child(WC_BUTTONW, L"Default", BS_PUSHBUTTON | WS_TABSTOP, ID_DEFAULT);
@@ -333,7 +333,7 @@ struct Window
                 bool one = ComboBox_GetCurSel(GetDlgItem(hwnd, ID_COLOUR_MODE)) == 1;
                 if (one && !opts.accent) {
                     PickColour();
-                    if (!Current().accent) // cancelled: stay with each part's own colour
+                    if (!Current().accent) // cancelled: stay with each part's own color
                         ComboBox_SetCurSel(GetDlgItem(hwnd, ID_COLOUR_MODE), 0);
                     break;
                 }
@@ -492,7 +492,7 @@ void Show(HWND owner, lighting::Engine& engine)
 
 /* ---- Splitting a zone: a small window beside Lighting setup. An addressable header that
  * chains several fans (or strips) is one zone to its controller; here its LEDs are divided into
- * parts in chain order, and each part becomes a row of its own with its own switch and colour. */
+ * parts in chain order, and each part becomes a row of its own with its own switch and color. */
 namespace split_dialog {
 
 const wchar_t class_name[] = L"LightswitchSplitZone";
@@ -610,8 +610,8 @@ struct Window
             text = std::to_wstring(n) + L" of " + total + L" LEDs are in parts. The last " + std::to_wstring(leds - n)
                 + L" become a part named Rest.";
         else
-            text = L"The parts add up to " + std::to_wstring(n) + L" LEDs and the zone has " + total
-                + L": what is past the end is cut off.";
+            text = L"The parts add up to " + std::to_wstring(n) + L" LEDs, but the zone has " + total
+                + L". LEDs past the end are cut off.";
         SetWindowTextW(GetDlgItem(hwnd, ID_SUM), text.c_str());
     }
 
@@ -622,9 +622,9 @@ struct Window
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
         font = CreateFontIndirectW(&ncm.lfMessageFont);
         std::wstring intro = name + L" has " + std::to_wstring(leds)
-            + L" LEDs. Divide them into parts in chain order, starting at its first LED. Each part becomes a row of its own, "
-              L"with its own switch and colour, under the group chosen for it. Identify lights every part in a different "
-              L"colour, so the order shows.";
+            + L" LEDs. Split them into parts in chain order, starting from the first LED. Each part gets its own row, "
+              L"switch and color under the group you choose. Identify lights each part in a different color so you "
+              L"can check the order.";
         Child(L"STATIC", intro.c_str(), 0, ID_INTRO);
         field = window_parts::Measure(hwnd, font);
         Child(L"STATIC", L"Parts of", SS_CENTERIMAGE, ID_EVEN_LABEL);
@@ -658,7 +658,7 @@ struct Window
         Child(WC_BUTTONW, L"Add part", BS_PUSHBUTTON | WS_TABSTOP, ID_ADD);
         Child(WC_BUTTONW, L"Remove", BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
         Child(L"STATIC", L"", 0, ID_SUM);
-        Child(WC_BUTTONW, L"One row again", BS_PUSHBUTTON | WS_TABSTOP, ID_WHOLE);
+        Child(WC_BUTTONW, L"Don't split", BS_PUSHBUTTON | WS_TABSTOP, ID_WHOLE);
         Child(WC_BUTTONW, L"Identify", BS_PUSHBUTTON | WS_TABSTOP, ID_IDENTIFY);
         Child(WC_BUTTONW, L"Apply", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_APPLY);
         Child(WC_BUTTONW, L"Close", BS_PUSHBUTTON | WS_TABSTOP, ID_DONE);
@@ -1104,20 +1104,20 @@ struct Window
     static std::wstring IntroText(const lighting::Status& st)
     {
         bool openrgb = st.openrgb_installed || st.openrgb_connected || st.openrgb_service;
-        return std::wstring(L"Every lighting device and zone found. Nothing is written to a device until it is switched on, here or "
-                            L"on the Lighting page. ")
-            + (st.resizable_zones ? L"An addressable header needs the number of LEDs on it (most fans: 12 each), and one that "
-                                    L"chains several fans can be split into a row per fan. "
+        return std::wstring(L"All lighting devices and zones found. Lightswitch doesn't change a device until you switch it on, "
+                            L"here or on the Lighting page. ")
+            + (st.resizable_zones ? L"Set the LED count for each addressable header (most fans have 12). A header with "
+                                    L"several chained fans can be split into one row per fan. "
                                   : L"")
-            + L"When a device is missing or behaves oddly: Rescan, " + (openrgb ? L"restart OpenRGB, " : L"")
-            + L"and attach the self-test’s report when you ask for help.";
+            + L"If a device is missing or misbehaving, try Rescan" + (openrgb ? L" or restart OpenRGB" : L"")
+            + L". When asking for help, attach the self-test report.";
     }
 
     void UpdateStatus()
     {
         auto st = engine->GetStatus();
         // A line for each kind of lighting this PC has: none for a maker or a program that isn't here
-        std::wstring text = std::wstring(L"Lighting control: ") + (st.master ? L"on" : L"off (what is switched on is dark)");
+        std::wstring text = std::wstring(L"Lighting control: ") + (st.master ? L"on" : L"off (switched-on devices are dark)");
         if (st.openrgb_installed || st.openrgb_connected || st.openrgb_service || st.openrgb_hint || st.devices.empty())
             text += L"\r\nOpenRGB: " + st.openrgb_status + (st.openrgb_ours ? L" (started by Lightswitch, stopped when it quits)" : L"");
         if (st.razer_present)
@@ -1265,7 +1265,7 @@ struct Window
         }
         Child(WC_BUTTONW, L"Switch on", BS_PUSHBUTTON | WS_TABSTOP, ID_SWITCH);
         Child(WC_BUTTONW, L"Identify", BS_PUSHBUTTON | WS_TABSTOP, ID_IDENTIFY);
-        Child(WC_BUTTONW, L"Use the group’s colour", BS_PUSHBUTTON | WS_TABSTOP, ID_OWN_COLOUR);
+        Child(WC_BUTTONW, L"Use the group’s color", BS_PUSHBUTTON | WS_TABSTOP, ID_OWN_COLOUR);
         Child(L"STATIC", L"LEDs:", SS_CENTERIMAGE, ID_LABEL_LEDS);
         MeasureLedsLabel();
         leds = Child(WC_EDITW, L"", ES_NUMBER | WS_TABSTOP, ID_LEDS, WS_EX_CLIENTEDGE);

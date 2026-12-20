@@ -8,6 +8,7 @@
 #include "Theme.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <cwchar>
@@ -430,6 +431,32 @@ void FillSettings(HMENU menu, bool helper_busy)
     tick(CMD_AUDIO_REMEMBER, settings::GetAudioRemember());
     tick(CMD_LIGHTING_TRAY, settings::GetLightingTray());
 
+    // Which lights turn red while the microphone is muted (the hotkey's mute, or any other)
+    if (GetMenuState(menu, CMD_MIC_LIGHT_BASE, MF_BYCOMMAND) == UINT(-1)) {
+        if (HMENU lights = CreatePopupMenu()) {
+            struct Choice
+            {
+                int value;
+                const wchar_t* text;
+            };
+            const Choice choices[] = { { 7, L"&Keyboard" },        { 8, L"&Mouse" },   { 9, L"Mouse m&at" },
+                                       { 10, L"&Headset" },        { 5, L"&Fans and strips" },
+                                       { settings::mic_light_everything, L"&All lighting" }, { 0, L"&None" } };
+            for (const Choice& c : choices) {
+                if (c.value == 0)
+                    AppendMenuW(lights, MF_SEPARATOR, 0, nullptr);
+                AppendMenuW(lights, MF_STRING, CMD_MIC_LIGHT_BASE + UINT(c.value), c.text);
+            }
+            int at = -1;
+            for (int i = 0, n = GetMenuItemCount(menu); i < n && at < 0; i++)
+                if (GetMenuItemID(menu, i) == CMD_AUDIO_REMEMBER)
+                    at = i + 1;
+            InsertMenuW(menu, UINT(at), MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(lights), L"Light up when &microphone is muted");
+        }
+    }
+    CheckMenuRadioItem(menu, CMD_MIC_LIGHT_BASE, CMD_MIC_LIGHT_LAST, CMD_MIC_LIGHT_BASE + UINT(settings::GetMicMuteLight()),
+                       MF_BYCOMMAND);
+
     // A menu item's text and state in one call (SetMenuItemInfoW copies the text)
     auto set_item = [menu](UINT id, std::wstring text, UINT state) {
         MENUITEMINFOW item {};
@@ -448,10 +475,10 @@ void FillSettings(HMENU menu, bool helper_busy)
                  (settings::MemorySensorsInstalled() ? MFS_CHECKED : MFS_UNCHECKED) | (helper_busy ? MFS_DISABLED : 0u));
         break;
     case settings::SensorHelper::Missing:
-        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures and CPU fan: not in the portable version (use the installer)", MFS_DISABLED);
+        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures and CPU fan: needs the installed version", MFS_DISABLED);
         break;
     case settings::SensorHelper::Untrusted:
-        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures and CPU fan: off, the program folder can be changed by non-administrators",
+        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures and CPU fan: unavailable, non-administrators can change the program folder",
                  MFS_DISABLED);
         break;
     }
@@ -475,7 +502,7 @@ namespace tray_glyph {
 namespace {
 
 /// Windows' icon font at `em` pixels: Segoe Fluent Icons (Windows 11), else Segoe MDL2 Assets
-/// (Windows 10, which has nothing else). Greyscale smoothing: ClearType's colour fringes would
+/// (Windows 10, which has nothing else). Greyscale smoothing: ClearType's color fringes would
 /// end up in the alpha channel.
 HFONT IconFont(HDC dc, int em)
 {
@@ -559,7 +586,7 @@ int BarWidth(int width)
 
 } // namespace
 
-HICON FromFont(wchar_t glyph, int width, int height, bool light, wchar_t frame, int bar, int alpha)
+HICON FromFont(wchar_t glyph, int width, int height, bool light, wchar_t frame, int bar, int alpha, uint32_t badge)
 {
     if (width <= 0 || height <= 0)
         return nullptr;
@@ -611,9 +638,9 @@ HICON FromFont(wchar_t glyph, int width, int height, bool light, wchar_t frame, 
 
     HICON icon = nullptr;
     uint32_t* bits = nullptr;
-    HBITMAP colour = font ? MakeDib(dc, width, height, &bits) : nullptr;
-    if (colour) {
-        HGDIOBJ before = SelectObject(dc, colour);
+    HBITMAP color = font ? MakeDib(dc, width, height, &bits) : nullptr;
+    if (color) {
+        HGDIOBJ before = SelectObject(dc, color);
         std::memset(bits, 0, size_t(width) * size_t(height) * 4);
         DrawGlyph(dc, font, glyph, x, y);
         SelectObject(dc, before);
@@ -627,6 +654,23 @@ HICON FromFont(wchar_t glyph, int width, int height, bool light, wchar_t frame, 
         }
         if (bar >= 0)
             DrawBar(bits, width, height, bar_width, bar, paint);
+        if (badge) {
+            // A dot about a third of the icon across, with a clear ring around it so it stands
+            // apart from the glyph under it
+            float r = std::max(2.5f, width * 0.19f), ring = std::max(1.f, width / 16.f);
+            float cx = r + 0.5f, cy = height - r - 0.5f;
+            for (int row = 0; row < height; row++)
+                for (int col = 0; col < width; col++) {
+                    float d = std::hypot(col + 0.5f - cx, row + 0.5f - cy);
+                    uint32_t& p = bits[size_t(row) * size_t(width) + size_t(col)];
+                    if (d <= r) {
+                        uint32_t a = uint32_t(std::clamp((r - d + 0.5f) * 255.f, 0.f, 255.f));
+                        p = a << 24 | (badge & 0xFFFFFFu); // (straight alpha, as the rest of the icon)
+                    } else if (d <= r + ring) {
+                        p = 0;
+                    }
+                }
+        }
         // The mask of an icon with an alpha channel is not used, but there has to be one
         std::vector<BYTE> clear(size_t((width + 15) / 16 * 2) * size_t(height), 0);
         HBITMAP mask = CreateBitmap(width, height, 1, 1, clear.data());
@@ -634,11 +678,11 @@ HICON FromFont(wchar_t glyph, int width, int height, bool light, wchar_t frame, 
             ICONINFO parts {};
             parts.fIcon = TRUE;
             parts.hbmMask = mask;
-            parts.hbmColor = colour;
+            parts.hbmColor = color;
             icon = CreateIconIndirect(&parts); // (copies both bitmaps)
             DeleteObject(mask);
         }
-        DeleteObject(colour);
+        DeleteObject(color);
     }
     if (font)
         DeleteObject(font);
@@ -667,9 +711,9 @@ HICON Dimmed(int resource, int width, int height, int alpha)
     }
     HICON icon = nullptr;
     uint32_t* bits = nullptr;
-    HBITMAP colour = MakeDib(dc, width, height, &bits);
+    HBITMAP color = MakeDib(dc, width, height, &bits);
     ICONINFO parts {};
-    if (colour && GetIconInfo(source, &parts)) {
+    if (color && GetIconInfo(source, &parts)) {
         // The icon's own pixels (32-bit, alpha in the top byte, not premultiplied), the alpha scaled
         BITMAPINFO info {};
         info.bmiHeader.biSize = sizeof(info.bmiHeader);
@@ -694,14 +738,14 @@ HICON Dimmed(int resource, int width, int height, int alpha)
                 ICONINFO made {};
                 made.fIcon = TRUE;
                 made.hbmMask = mask;
-                made.hbmColor = colour;
+                made.hbmColor = color;
                 icon = CreateIconIndirect(&made); // (copies both bitmaps)
                 DeleteObject(mask);
             }
         }
     }
-    if (colour)
-        DeleteObject(colour);
+    if (color)
+        DeleteObject(color);
     DestroyIcon(source);
     DeleteDC(dc);
     return icon;

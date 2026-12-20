@@ -27,6 +27,7 @@ enum class Action
     PreviousScene,
     Brighter,
     Dimmer,
+    MicMute,
     Count,
 };
 

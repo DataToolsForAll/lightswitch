@@ -37,6 +37,24 @@ enum class Rotation : int
 const wchar_t* RotationName(Rotation r);
 const wchar_t* ModeName(Mode m);
 
+/// The CPU's temperature from the same sources as the stats page: the sensor helper, then MSI
+/// Afterburner, then LibreHardwareMonitor or Open Hardware Monitor. It reads on its own thread
+/// (in its own COM apartment), every two seconds while it is asked, so Read never waits.
+class CpuTemperatureReader
+{
+public:
+    CpuTemperatureReader();
+    ~CpuTemperatureReader();
+    CpuTemperatureReader(const CpuTemperatureReader&) = delete;
+    CpuTemperatureReader& operator=(const CpuTemperatureReader&) = delete;
+    /// Degrees C from the latest reading, -1 for none yet. Reading stops 10 s after the last call.
+    int Read();
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
 /// The PCI ids of the graphics card the stats page reads (the one with the most memory of its
 /// own); false when DXGI names none
 bool MainGpuIds(unsigned& vendor, unsigned& device);
@@ -74,7 +92,7 @@ struct StatsOptions
     std::vector<StatsTile> tiles = { StatsTile::Clock, StatsTile::Cpu, StatsTile::Gpu, StatsTile::Memory, StatsTile::Network };
     bool fahrenheit = false;
     ClockFormat clock = ClockFormat::System;
-    std::optional<uint32_t> accent; ///< 0xRRGGBB for every tile; none: each tile its own colour
+    std::optional<uint32_t> accent; ///< 0xRRGGBB for every tile; none: each tile its own color
     bool operator==(const StatsOptions&) const = default;
 
     /// "clock,cpu,gpu,ram,net": the stored form of `tiles`

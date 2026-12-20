@@ -1511,7 +1511,7 @@ struct Manager::Impl
                 // (a failed write: the dongle is opened again, and the whole upload sent then)
                 return !write_failed && dongle.IsOpen();
             }
-            // Slow uploads are worth knowing about: they are what makes a colour change lag
+            // Slow uploads are worth knowing about: they are what makes a color change lag
             if (uint64_t took = NowMs() - started; took >= 1000 || !std::exchange(e.upload_logged, true))
                 hdrlog::Write("Lian Li: upload to %s took %llu ms (%zu frames)", e.info.model.c_str(),
                               static_cast<unsigned long long>(took), fitted.frames.size());

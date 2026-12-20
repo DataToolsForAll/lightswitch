@@ -133,7 +133,8 @@ public:
 
     /// Render flyout contents to a PNG file (testing aid); with `menu`, that menu drawn open from
     /// the settings button (the menu's own items, laid out as Windows 11 draws a menu)
-    bool RenderPreview(const wchar_t* path, UINT dpi, bool dark, HMENU menu = nullptr);
+    /// (`high_contrast`: in the high-contrast colors, with this PC's system colors)
+    bool RenderPreview(const wchar_t* path, UINT dpi, bool dark, HMENU menu = nullptr, bool high_contrast = false);
     /// Render a menu alone to a PNG file, with the submenu at item `open` (-1: none) open beside it
     bool RenderMenuPreview(const wchar_t* path, UINT dpi, bool dark, HMENU menu, int open);
 

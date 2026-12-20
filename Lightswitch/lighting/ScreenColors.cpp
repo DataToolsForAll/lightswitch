@@ -1,0 +1,410 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+#include "ScreenColors.hpp"
+
+#include "WinSdk.h"
+
+#include "Log.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+
+#include <d3d11.h>
+#include <dxgi1_6.h>
+#include <wrl/client.h>
+
+using Microsoft::WRL::ComPtr;
+
+namespace screen_colors {
+
+float ToLinear(uint8_t v)
+{
+    float c = v / 255.f;
+    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+uint8_t ToSrgb(float linear)
+{
+    float c = std::clamp(linear, 0.f, 1.f);
+    float s = c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.f / 2.4f) - 0.055f;
+    return uint8_t(std::lround(std::clamp(s, 0.f, 1.f) * 255.f));
+}
+
+namespace {
+
+/// How much a cell counts: its saturation and its light (grey and black parts count little, so a
+/// film's dark bars or a grey toolbar do not wash out what the picture shows)
+float Weight(const Linear& c)
+{
+    float hi = std::max({ c.r, c.g, c.b }), lo = std::min({ c.r, c.g, c.b });
+    float sat = hi > 0.f ? (hi - lo) / hi : 0.f;
+    return 0.04f + sat * std::sqrt(hi);
+}
+
+uint32_t Finish(Linear c)
+{
+    // A little more saturated: LEDs mixing light look paler than a screen does
+    float luma = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+    const float boost = 1.35f;
+    c.r = luma + (c.r - luma) * boost;
+    c.g = luma + (c.g - luma) * boost;
+    c.b = luma + (c.b - luma) * boost;
+    return uint32_t(ToSrgb(c.r)) << 16 | uint32_t(ToSrgb(c.g)) << 8 | ToSrgb(c.b);
+}
+
+struct Sum
+{
+    Linear c;
+    float w = 0.f;
+    void Add(const Linear& x)
+    {
+        float k = Weight(x);
+        c.r += x.r * k;
+        c.g += x.g * k;
+        c.b += x.b * k;
+        w += k;
+    }
+    Linear Mean() const
+    {
+        return w > 0.f ? Linear { c.r / w, c.g / w, c.b / w } : Linear {};
+    }
+};
+
+float HalfToFloat(uint16_t h)
+{
+    uint32_t sign = uint32_t(h & 0x8000) << 16, exp = (h >> 10) & 0x1F, man = h & 0x3FF, bits;
+    if (exp == 0) {
+        if (man == 0)
+            bits = sign;
+        else {
+            exp = 127 - 15 + 1;
+            while (!(man & 0x400)) {
+                man <<= 1;
+                exp--;
+            }
+            man &= 0x3FF;
+            bits = sign | exp << 23 | man << 13;
+        }
+    } else if (exp == 31) {
+        bits = sign | 0x7F800000 | man << 13;
+    } else {
+        bits = sign | (exp + 127 - 15) << 23 | man << 13;
+    }
+    float f;
+    std::memcpy(&f, &bits, sizeof(f));
+    return f;
+}
+
+/// SDR white on that display, as a multiple of scRGB's 1.0 (80 nits); 1 where it can't be read
+float SdrWhite(const wchar_t* gdi_name)
+{
+    UINT32 paths = 0, modes = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &paths, &modes) != ERROR_SUCCESS)
+        return 1.f;
+    std::vector<DISPLAYCONFIG_PATH_INFO> path(paths);
+    std::vector<DISPLAYCONFIG_MODE_INFO> mode(modes);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &paths, path.data(), &modes, mode.data(), nullptr) != ERROR_SUCCESS)
+        return 1.f;
+    for (UINT32 i = 0; i < paths; i++) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME source = {};
+        source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        source.header.size = sizeof(source);
+        source.header.adapterId = path[i].sourceInfo.adapterId;
+        source.header.id = path[i].sourceInfo.id;
+        if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS || wcscmp(source.viewGdiDeviceName, gdi_name) != 0)
+            continue;
+        DISPLAYCONFIG_SDR_WHITE_LEVEL white = {};
+        white.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
+        white.header.size = sizeof(white);
+        white.header.adapterId = path[i].targetInfo.adapterId;
+        white.header.id = path[i].targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&white.header) == ERROR_SUCCESS && white.SDRWhiteLevel > 0)
+            return white.SDRWhiteLevel / 1000.f;
+    }
+    return 1.f;
+}
+
+/// The main display's output and the adapter it is on
+bool FindMainOutput(ComPtr<IDXGIAdapter1>& adapter_out, ComPtr<IDXGIOutput>& output_out)
+{
+    ComPtr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
+        return false;
+    ComPtr<IDXGIAdapter1> adapter;
+    for (UINT a = 0; factory->EnumAdapters1(a, &adapter) != DXGI_ERROR_NOT_FOUND; a++) {
+        ComPtr<IDXGIOutput> output;
+        for (UINT o = 0; adapter->EnumOutputs(o, &output) != DXGI_ERROR_NOT_FOUND; o++) {
+            DXGI_OUTPUT_DESC desc;
+            MONITORINFO mi = { sizeof(mi) };
+            if (SUCCEEDED(output->GetDesc(&desc)) && desc.AttachedToDesktop && GetMonitorInfoW(desc.Monitor, &mi)
+                && (mi.dwFlags & MONITORINFOF_PRIMARY)) {
+                adapter_out = adapter;
+                output_out = output;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// One duplication of the main display, made again whenever it is lost (a mode change, a full
+/// screen game taking over, the secure desktop)
+class Capture
+{
+public:
+    bool Open()
+    {
+        Close();
+        ComPtr<IDXGIAdapter1> adapter;
+        ComPtr<IDXGIOutput> output;
+        if (!FindMainOutput(adapter, output))
+            return false;
+        D3D_FEATURE_LEVEL level;
+        if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                     D3D11_SDK_VERSION, &device, &level, &context)))
+            return false;
+        DXGI_OUTPUT_DESC desc;
+        output->GetDesc(&desc);
+        white = SdrWhite(desc.DeviceName);
+        HRESULT hr = E_FAIL;
+        ComPtr<IDXGIOutput5> output5;
+        if (SUCCEEDED(output.As(&output5))) {
+            const DXGI_FORMAT formats[] = { DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM };
+            hr = output5->DuplicateOutput1(device.Get(), 0, UINT(std::size(formats)), formats, &dup);
+        }
+        if (FAILED(hr)) {
+            ComPtr<IDXGIOutput1> output1;
+            if (SUCCEEDED(output.As(&output1)))
+                hr = output1->DuplicateOutput(device.Get(), &dup);
+        }
+        if (FAILED(hr)) {
+            if (!said_failed)
+                hdrlog::Write("Lighting: the Screen effect can't copy the main display (0x%08lX)", static_cast<unsigned long>(hr));
+            said_failed = true;
+            Close();
+            return false;
+        }
+        said_failed = false;
+        return true;
+    }
+
+    void Close()
+    {
+        staging.Reset();
+        srv.Reset();
+        mips.Reset();
+        dup.Reset();
+        context.Reset();
+        device.Reset();
+        mip_level = 0;
+    }
+
+    bool IsOpen() const { return dup != nullptr; }
+
+    enum class Got { Picture, Same, Lost };
+
+    /// The next picture, as linear light, `columns` x `rows`
+    Got Next(std::vector<Linear>& cells, unsigned& columns, unsigned& rows)
+    {
+        DXGI_OUTDUPL_FRAME_INFO info;
+        ComPtr<IDXGIResource> resource;
+        HRESULT hr = dup->AcquireNextFrame(50, &info, &resource);
+        if (hr == DXGI_ERROR_WAIT_TIMEOUT)
+            return Got::Same;
+        if (FAILED(hr))
+            return Got::Lost;
+        Got got = Got::Same;
+        ComPtr<ID3D11Texture2D> frame;
+        if (info.LastPresentTime.QuadPart != 0 && SUCCEEDED(resource.As(&frame)))
+            got = Shrink(frame.Get(), cells, columns, rows) ? Got::Picture : Got::Lost;
+        dup->ReleaseFrame();
+        return got;
+    }
+
+private:
+    bool Shrink(ID3D11Texture2D* frame, std::vector<Linear>& cells, unsigned& columns, unsigned& rows)
+    {
+        D3D11_TEXTURE2D_DESC fd;
+        frame->GetDesc(&fd);
+        if (!mips || fd.Width != width || fd.Height != height || fd.Format != format) {
+            width = fd.Width;
+            height = fd.Height;
+            format = fd.Format;
+            staging.Reset();
+            srv.Reset();
+            mips.Reset();
+            D3D11_TEXTURE2D_DESC md = {};
+            md.Width = width;
+            md.Height = height;
+            md.MipLevels = 0;
+            md.ArraySize = 1;
+            md.Format = format;
+            md.SampleDesc.Count = 1;
+            md.Usage = D3D11_USAGE_DEFAULT;
+            md.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            md.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+            if (FAILED(device->CreateTexture2D(&md, nullptr, &mips)) || FAILED(device->CreateShaderResourceView(mips.Get(), nullptr, &srv)))
+                return false;
+            // The level about 64 pixels across
+            mip_level = 0;
+            while ((width >> (mip_level + 1)) >= 48 && (height >> (mip_level + 1)) >= 8)
+                mip_level++;
+            D3D11_TEXTURE2D_DESC sd = {};
+            sd.Width = std::max(1u, width >> mip_level);
+            sd.Height = std::max(1u, height >> mip_level);
+            sd.MipLevels = 1;
+            sd.ArraySize = 1;
+            sd.Format = format;
+            sd.SampleDesc.Count = 1;
+            sd.Usage = D3D11_USAGE_STAGING;
+            sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            if (FAILED(device->CreateTexture2D(&sd, nullptr, &staging)))
+                return false;
+        }
+        context->CopySubresourceRegion(mips.Get(), 0, 0, 0, 0, frame, 0, nullptr);
+        context->GenerateMips(srv.Get());
+        context->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, mips.Get(), mip_level, nullptr);
+        D3D11_MAPPED_SUBRESOURCE map;
+        if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map)))
+            return false;
+        columns = std::max(1u, width >> mip_level);
+        rows = std::max(1u, height >> mip_level);
+        cells.resize(size_t(columns) * rows);
+        bool hdr = format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+        for (unsigned y = 0; y < rows; y++) {
+            const uint8_t* line = static_cast<const uint8_t*>(map.pData) + size_t(y) * map.RowPitch;
+            for (unsigned x = 0; x < columns; x++) {
+                Linear& c = cells[size_t(y) * columns + x];
+                if (hdr) {
+                    const uint16_t* p = reinterpret_cast<const uint16_t*>(line) + x * 4;
+                    // scRGB: 1.0 is 80 nits; SDR white is where the lights' full color is
+                    c = { HalfToFloat(p[0]) / white, HalfToFloat(p[1]) / white, HalfToFloat(p[2]) / white };
+                } else {
+                    const uint8_t* p = line + x * 4; // B, G, R, A
+                    c = { ToLinear(p[2]), ToLinear(p[1]), ToLinear(p[0]) };
+                }
+            }
+        }
+        context->Unmap(staging.Get(), 0);
+        return true;
+    }
+
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<IDXGIOutputDuplication> dup;
+    ComPtr<ID3D11Texture2D> mips, staging;
+    ComPtr<ID3D11ShaderResourceView> srv;
+    UINT width = 0, height = 0, mip_level = 0;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+    float white = 1.f;
+    bool said_failed = false;
+};
+
+} // namespace
+
+uint32_t Grid::At(float x) const
+{
+    if (columns == 0 || cells.empty())
+        return overall;
+    unsigned c = std::min(columns - 1, unsigned(std::clamp(x, 0.f, 1.f) * columns));
+    return cells[c];
+}
+
+Grid Summarize(unsigned columns, unsigned rows, const std::vector<Linear>& cells)
+{
+    Grid grid;
+    // At most 24 columns: finer than that, neighbouring LEDs only flicker against each other
+    unsigned out = std::min(columns, 24u);
+    grid.columns = out;
+    grid.rows = 1;
+    Sum all;
+    std::vector<Sum> sums(out);
+    for (unsigned y = 0; y < rows; y++)
+        for (unsigned x = 0; x < columns; x++) {
+            const Linear& c = cells[size_t(y) * columns + x];
+            sums[size_t(x) * out / columns].Add(c);
+            all.Add(c);
+        }
+    for (const Sum& s : sums)
+        grid.cells.push_back(Finish(s.Mean()));
+    grid.overall = Finish(all.Mean());
+    return grid;
+}
+
+Sampler::~Sampler()
+{
+    Run(false);
+}
+
+void Sampler::Run(bool on)
+{
+    if (on == thread.joinable())
+        return;
+    if (on) {
+        quit = false;
+        thread = std::thread([this] { Loop(); });
+    } else {
+        quit = true;
+        thread.join();
+        std::lock_guard lock(mutex);
+        latest.reset();
+    }
+}
+
+std::shared_ptr<const Grid> Sampler::Latest() const
+{
+    std::lock_guard lock(mutex);
+    return latest;
+}
+
+void Sampler::Loop()
+{
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    Capture capture;
+    std::vector<Linear> cells, eased;
+    unsigned columns = 0, rows = 0;
+    auto last = std::chrono::steady_clock::now();
+    while (!quit) {
+        if (!capture.IsOpen() && !capture.Open()) {
+            for (int i = 0; i < 20 && !quit; i++)
+                Sleep(100); // (tried again in two seconds)
+            continue;
+        }
+        auto got = capture.Next(cells, columns, rows);
+        if (got == Capture::Got::Lost) {
+            capture.Close();
+            continue;
+        }
+        auto now = std::chrono::steady_clock::now();
+        float dt = std::chrono::duration<float>(now - last).count();
+        last = now;
+        if (got == Capture::Got::Picture || !eased.empty()) {
+            if (eased.size() != cells.size())
+                eased = cells;
+            // Eased toward the picture over about a tenth of a second
+            float k = 1.f - std::exp(-dt / 0.1f);
+            for (size_t i = 0; i < cells.size(); i++) {
+                eased[i].r += (cells[i].r - eased[i].r) * k;
+                eased[i].g += (cells[i].g - eased[i].g) * k;
+                eased[i].b += (cells[i].b - eased[i].b) * k;
+            }
+            auto grid = std::make_shared<const Grid>(Summarize(columns, rows, eased));
+            {
+                std::lock_guard lock(mutex);
+                latest = std::move(grid);
+            }
+            generation++;
+        }
+        // About 30 pictures a second at most
+        auto spent = std::chrono::steady_clock::now() - now;
+        auto rest = std::chrono::milliseconds(33) - std::chrono::duration_cast<std::chrono::milliseconds>(spent);
+        if (rest.count() > 0)
+            Sleep(DWORD(rest.count()));
+    }
+    capture.Close();
+    CoUninitialize();
+}
+
+} // namespace screen_colors

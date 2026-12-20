@@ -261,7 +261,7 @@ static std::string LightingReport(lighting::Engine& engine)
             Add(out, "      zone '%s': group %s, %u LEDs%s%s, switch %s%s%s\n", Narrow(z.name).c_str(),
                     Narrow(lighting::GroupName(z.group)).c_str(), z.leds, z.layout.empty() ? "" : ", ",
                     Narrow(z.layout).c_str(), z.on ? "on" : "off", z.resizable ? ", LED count settable" : "",
-                    z.look ? ", colour of its own" : "");
+                    z.look ? ", color of its own" : "");
     }
     for (const auto& c : st.conflicts)
         Add(out, "  Conflict: %s %s (holds %s): %s\n", Narrow(c.app).c_str(), Narrow(c.running).c_str(), Narrow(c.holds).c_str(),
@@ -433,6 +433,7 @@ int RenderFlyoutPreviews(const std::wstring& dir)
         return done;
     };
     bool ok = display_page(L"hdr-on", DemoDisplays(State::On, State::On), State::On, false, true);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-display-hdr-on-contrast.png").c_str(), 144, false, nullptr, true);
     ok &= flyout.RenderPreview((dir + L"\\flyout-display-hdr-on-100.png").c_str(), 96, true);
     flyout.PreviewDisplays(DemoDisplays(State::On, State::On), std::nullopt); // (a PC whose Night light can't be read)
     ok &= flyout.RenderPreview((dir + L"\\flyout-display-no-night-light.png").c_str(), 144, true);
@@ -514,6 +515,7 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     flyout.SetTab(Flyout::kScreenTab);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen.png").c_str(), 144, true);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen-light.png").c_str(), 144, false);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-screen-contrast.png").c_str(), 144, false, nullptr, true);
     // Switched off, and not on USB (switched off too): the tab stays
     flyout.PreviewScreenSection(Flyout::PreviewScreen::Off);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen-off.png").c_str(), 144, true);
@@ -536,6 +538,7 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     flyout.SetTab(Flyout::kAudioTab);
     ok &= flyout.RenderPreview((dir + L"\\flyout-audio.png").c_str(), 144, true);
     ok &= flyout.RenderPreview((dir + L"\\flyout-audio-light.png").c_str(), 144, false);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-audio-contrast.png").c_str(), 144, false, nullptr, true);
     {
         Flyout audio_icon_flyout(service, &lighting_engine, &audio_service, callbacks, Flyout::Kind::Audio);
         audio_icon_flyout.OnAudioChanged();
@@ -551,6 +554,7 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     // This PC, as found (read only)
     ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-dark.png").c_str(), 144, true);
     ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-light.png").c_str(), 144, false);
+    ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-contrast.png").c_str(), 144, false, nullptr, true);
     // The report the self-test writes, for this PC (scrubbed the same way)
     if (FILE* f = _wfopen((dir + L"\\lighting-report.txt").c_str(), L"w")) {
         fputs(Scrub(LightingReport(lighting_engine)).c_str(), f);

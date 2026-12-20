@@ -47,7 +47,7 @@ By kind of device, OpenRGB's list has 667 graphics card entries, 525 keyboards,
 
 - **No direct control.** 218 of the 2,525 entries cannot be set LED by LED. Those devices can
   only run their own built-in effects. Lightswitch lists them with "Built-in modes only" and
-  lets you pick one of their modes, with the colour, brightness and speed where the mode has
+  lets you pick one of their modes, with the color, brightness and speed where the mode has
   them.
 - **ASRock** boards are thinly covered.
 - **Smart lights** (Nanoleaf, Govee, WLED, Philips Hue) are not in the list and are not
@@ -99,21 +99,21 @@ Brightness has a slider per display:
 
 Windows 11 can drive lighting devices that follow Microsoft's standard (HID LampArray),
 whatever the brand. Lightswitch lists every such device. To list it, it only reads the device's
-description. It asks for the lamp positions, and sends colours, only after you switch the
+description. It asks for the lamp positions, and sends colors, only after you switch the
 device on.
 
 If Dynamic Lighting is switched on in Windows (Settings > Personalization > Dynamic Lighting),
 Windows drives these devices in the background. Lightswitch then leaves them to Windows, says so
 on the Lighting page and offers a button to open those settings. Turn Dynamic Lighting off there
 if you want Lightswitch to drive them. On a PC where the setting was never touched, Lightswitch
-can drive the devices and notes that colours may flicker if Windows takes over.
+can drive the devices and notes that colors may flicker if Windows takes over.
 
 A Dynamic Lighting device of the "chassis" kind is often the same motherboard lighting that
 OpenRGB also lists: one controller chip, reached through two of its USB interfaces. Driving it
 both ways leaves the board's addressable headers dark, so Lightswitch uses one path only. When
 a Dynamic Lighting device has the same USB vendor and product id as a controller OpenRGB lists,
 Lightswitch leaves it to OpenRGB and does not list it a second time (the log says so). If it was
-being driven when OpenRGB's copy appeared, it is handed back and OpenRGB's colours are sent
+being driven when OpenRGB's copy appeared, it is handed back and OpenRGB's colors are sent
 again. Where OpenRGB reaches the board another way (over SMBus), both are listed with a note;
 switch on only one of the two.
 
@@ -162,17 +162,17 @@ it in Lighting setup and choose **Split…**, to divide its LEDs into parts in
 chain order, starting at the header: type the LEDs per fan and choose **Split evenly**, or
 add parts one by one (**Add part**) with a name, an LED count and a group, then choose
 **Apply**. Each part becomes a row of its own
-with its own switch and colour, under the group chosen for it; LEDs left over after the last
-part form a part named Rest. **Identify** lights every part in a different colour, so the order
+with its own switch and color, under the group chosen for it; LEDs left over after the last
+part form a part named Rest. **Identify** lights every part in a different color, so the order
 along the chain shows. **One row again** undoes the split. A part that is switched off is dark
 while the rest of the header stays lit.
 
 A zone or part that is switched off while other zones of the same controller stay on is sent
 black once. A controller that is switched off altogether gets back the mode it had; when that
 mode is the direct one, which shows whatever was sent last, the zones Lightswitch lit are
-darkened first. On quit, the last colours stay. A controller without direct control is set to
-its own mode at brightness 0 where that mode has a brightness; where it has none, its colours are
-set to black, which darkens a mode that shows its colour; an effect with colours of its own stays lit.
+darkened first. On quit, the last colors stay. A controller without direct control is set to
+its own mode at brightness 0 where that mode has a brightness; where it has none, its colors are
+set to black, which darkens a mode that shows its color; an effect with colors of its own stays lit.
 
 A device with a mode called "Direct" or "Custom" is driven LED by LED with Lightswitch's own
 effects. Other devices get their built-in modes. When you switch a device off, or quit,
@@ -194,7 +194,7 @@ better.
   receiver, so switching on one of them lets Lightswitch ask the other for its firmware and
   serial number; lighting commands, including the first look at how many LEDs a device has, go
   only to the device you switched on. While the mouse is plugged in by its cable, it is sent its
-  colours over the cable only, not through the dock; a mouse of the same model that moves through
+  colors over the cable only, not through the dock; a mouse of the same model that moves through
   the dock meanwhile is another one and is driven through the dock as before. A wireless mouse
   that has gone to sleep is tried again every half hour, as soon as it moves after a pause, and
   every two minutes while it keeps moving; the log says when it stops answering and when it is
@@ -209,7 +209,7 @@ better.
   Synapse takes that session's effect for none of the kinds of device driven, the session covers
   every kind of Razer device, so a device switched off can stay dark. As an alternative, Lighting
   setup can switch Razer to Synapse's Chroma SDK, where Synapse decides which devices show the
-  colours. Lightswitch never closes Synapse: it also keeps the buttons' assignments, DPI and
+  colors. Lightswitch never closes Synapse: it also keeps the buttons' assignments, DPI and
   macros, and the Chroma SDK route needs its services.
 - **Lian Li SL V3 wireless receiver** and the Strimer Wireless cables and other wireless devices
   paired to it (one receiver pair per PC). The **Lian Li Universal Screen** 8.8 inch: its LED
@@ -254,7 +254,7 @@ better.
 - When the session is locked, the displays switch off or the PC goes to sleep, everything that
   is switched on goes dark, as with the master switch, and comes back when you unlock, the
   displays come on or the PC wakes. The master switch and the stored settings are not
-  changed. "Lights out when locked or asleep" in the Settings menu switches this off.
+  changed. "Lighting off when locked or asleep" in the Settings menu switches this off.
 - The same happens when no display is on any more, seen on two looks at least 3 seconds apart
   (so about 3 seconds after Windows notices the change, up to about 8 seconds for a monitor
   Windows keeps listing that only stops answering). A
@@ -284,7 +284,7 @@ better.
 - A device that was never switched on is never written to.
 - Quitting Lightswitch from its menu hands every device back to its own software. Devices
   without any (Lian Li, an OpenRGB device in its direct mode) then keep showing what they
-  showed last. Signing out or shutting down with "Lights out when locked or asleep" on is the
+  showed last. Signing out or shutting down with "Lighting off when locked or asleep" on is the
   exception, as described above.
 
 If a device is reachable both through OpenRGB and through Lightswitch's own driver, both are

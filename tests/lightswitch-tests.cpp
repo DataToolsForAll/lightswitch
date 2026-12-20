@@ -12,6 +12,7 @@
 
 #include "AudioChoices.hpp"
 #include "NovaLiteProtocol.hpp"
+#include "lighting/ScreenColors.hpp"
 #include "MemorySensors.h"
 #include "ScreenPortMemory.h"
 #include "Scrub.hpp"
@@ -433,6 +434,44 @@ static void NovaLiteTests()
     Check(!SameEndpoint("{0.0.0.00000000}.{623d5d01-aaaa}", "{0.0.0.00000000}.{623d5d01-bbbb}"), "another endpoint does not");
     Check(!SameEndpoint("", ""), "no endpoint matches none");
     Check(SetLine(140) == "{\"type\":\"set\",\"percent\":100}\n", "a set line, kept to 100");
+
+    // The headset's own line
+    auto h = ParseHeadset(R"j({"type":"headset","version":1,"station":true,"headsetOn":true,"battery":75,"charging":false,)j"
+                          R"j("spare":null,"anc":"transparency","transparency":6,"sidetone":2,"micVolume":7,"micMuted":false})j");
+    Check(h && h->station && h->on == true && h->battery == 75 && h->charging == false, "a headset line is read");
+    Check(h && !h->spare && h->spare_empty, "a spare battery of null is an empty slot");
+    Check(h && h->anc == std::string("transparency") && h->sidetone == 2 && h->mic_volume == 7, "the headset's controls are read");
+    auto off = ParseHeadset(R"({"type":"headset","version":1,"station":false})");
+    Check(off && !off->station && !off->battery, "no station: nothing else");
+    Check(ParseHeadset(R"({"type":"headset","station":true,"sidetone":9,"anc":"loud"})")->sidetone == 3, "sidetone is kept to 0-3");
+    Check(!ParseHeadset(R"({"type":"headset","station":true,"anc":"loud"})")->anc, "an unknown noise control is left out");
+    Check(!ParseHeadset(R"({"type":"state","percent":5})"), "a state line is not a headset line");
+    Check(!ParseState(R"({"type":"headset","station":true})"), "a headset line is not a state");
+    Check(SetAncLine("anc") == "{\"type\":\"setAnc\",\"mode\":\"anc\"}\n" && SetAncLine("loud").empty(), "setAnc lines");
+    Check(SetSidetoneLine(7) == "{\"type\":\"setSidetone\",\"level\":3}\n", "a setSidetone line, kept to 3");
+}
+
+/// The Screen effect's colors from a picture (lighting/ScreenColors.hpp)
+static void ScreenColorTests()
+{
+    using namespace screen_colors;
+    // Two columns, two rows: red on the left, blue on the right
+    std::vector<Linear> cells = { { 1.f, 0.f, 0.f }, { 0.f, 0.f, 1.f }, { 1.f, 0.f, 0.f }, { 0.f, 0.f, 1.f } };
+    Grid g = Summarize(2, 2, cells);
+    auto r = [](uint32_t c) { return int((c >> 16) & 0xFF); };
+    auto b = [](uint32_t c) { return int(c & 0xFF); };
+    Check(g.columns == 2 && g.cells.size() == 2, "a column for each column of the picture");
+    Check(r(g.At(0.1f)) > 200 && b(g.At(0.1f)) < 40, "the left is red");
+    Check(b(g.At(0.9f)) > 200 && r(g.At(0.9f)) < 40, "the right is blue");
+    Check(g.At(-1.f) == g.cells[0] && g.At(2.f) == g.cells[1], "a place off the zone takes its nearest end");
+    // Wide pictures keep at most 24 columns
+    std::vector<Linear> wide(64, Linear { 0.5f, 0.5f, 0.5f });
+    Check(Summarize(64, 1, wide).columns == 24, "at most 24 columns");
+    // A dim grey picture beside a vivid patch: the patch counts most in the whole
+    std::vector<Linear> mixed = { { 0.05f, 0.05f, 0.05f }, { 0.05f, 0.05f, 0.05f }, { 0.05f, 0.05f, 0.05f }, { 0.f, 0.8f, 0.f } };
+    uint32_t all = Summarize(4, 1, mixed).overall;
+    Check(int((all >> 8) & 0xFF) > r(all) + 40, "the vivid part counts most in the whole");
+    Check(Summarize(1, 1, { Linear { 0.f, 0.f, 0.f } }).overall == 0, "black stays black");
 }
 
 /// The default audio devices chosen, as they come and go (AudioChoices.hpp)
@@ -479,6 +518,7 @@ int main()
     ScrubTests();
     AudioChoiceTests();
     NovaLiteTests();
+    ScreenColorTests();
     SensorTests();
     VendorTests();
     SdrNoticeTests();

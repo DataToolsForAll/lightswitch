@@ -254,7 +254,7 @@ void ReadUserKey(KeyLookup& result, bool log_problems)
         if (log_problems)
             hdrlog::Write("Alienware: the AW2725QF key file in the settings folder has an unexpected size; not used");
     } else if (r == Read::Refused) {
-        result.problem = L"The key file is a link; copy the file itself there";
+        result.problem = L"The key file is a link. Copy the actual file there instead.";
         if (log_problems)
             hdrlog::Write("Alienware: the AW2725QF key file in the settings folder is a link; not used");
     }

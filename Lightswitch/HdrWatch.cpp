@@ -127,7 +127,7 @@ bool HdrWatch::BeginSwitch(const char* origin, std::optional<bool> to)
     std::string from = origin;
     std::thread([window, done, from, to] {
         SetThreadDescription(GetCurrentThread(), L"Lightswitch HDR switch");
-        // A colour mode change makes Windows put the mouse pointer in the middle of the
+        // A color mode change makes Windows put the mouse pointer in the middle of the
         // screen. Where it was is noted first and given back afterwards.
         POINT pointer {};
         bool know_pointer = GetCursorPos(&pointer) != FALSE;

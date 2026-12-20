@@ -22,10 +22,10 @@ static constexpr uint32_t swatches[] = { 0xFFFFFF, 0xFFB46B, 0xFF0000, 0xFF6A00,
                                          0x00E640, 0x00D8FF, 0x0050FF, 0x8A2BE2, 0xFF2D95 };
 static constexpr int num_swatches = sizeof(swatches) / sizeof(swatches[0]);
 
-/* The row under the base colours shows the user's own colours, or one of these palettes.
- * Where a palette is variations of the base colours, a colour sits under its base; the others
+/* The row under the base colors shows the user's own colors, or one of these palettes.
+ * Where a palette is variations of the base colors, a color sits under its base; the others
  * run from one end of their theme to the other. The dark ones are dark on purpose: on LEDs a
- * dark colour is a deep, dim one. */
+ * dark color is a deep, dim one. */
 struct Palette
 {
     const wchar_t* name;
@@ -44,7 +44,7 @@ static constexpr Palette palettes[] = {
 };
 static constexpr int num_palettes = int(std::size(palettes));
 static constexpr int num_effects = int(std::size(lighting::effect_order));
-static constexpr int effects_per_row = 3;
+static constexpr int effects_per_row = 4;
 
 static constexpr wchar_t glyph_chevron_right[] = L"";
 static constexpr wchar_t glyph_chevron_down[] = L"";
@@ -91,8 +91,8 @@ static float ColorHue(uint32_t rgb)
 }
 
 //---------------------------------------------------------------------------
-// A colour is a base colour mixed with white. The base is one of the swatches, a colour the
-// user saved, or a point on the colour bar; the saturation slider runs from white (0%) to
+// A color is a base color mixed with white. The base is one of the swatches, a color the
+// user saved, or a point on the color bar; the saturation slider runs from white (0%) to
 // the base (100%). Dimming is the brightness slider's job.
 
 static uint32_t MixWithWhite(uint32_t base, float amount)
@@ -128,7 +128,7 @@ static bool MixAmount(uint32_t color, uint32_t base, float& amount)
     return true;
 }
 
-/// The effects that show the look's colour (the others run through every colour)
+/// The effects that show the look's color (the others run through every color)
 static bool UsesColor(Effect e)
 {
     return e != Effect::ColorCycle && e != Effect::Rainbow;
@@ -192,6 +192,8 @@ void LightingPanel::Refresh()
     backlight = engine.GetScreenBacklight();
     custom_colors = engine.GetCustomColors();
     palette = std::clamp(engine.GetColorPalette(), 0, num_palettes);
+    heat_source = engine.GetHeatSource();
+    heat_range = engine.GetHeatRange();
 }
 
 void LightingPanel::OnStatusChanged()
@@ -325,13 +327,13 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
                               bool with_brightness)
 {
     Look look = LookOf(scope, group, key);
-    // Gradient and Heat have two colours: which of them the swatches and bars below work on
+    // Gradient and Heat have two colors: which of them the swatches and bars below work on
     if (lighting::UsesTwoColors(look.effect)) {
         float half = (right - left) / 2;
         for (int i = 0; i < 2; i++) {
             Element e { Kind::ColorPick, D2D1::RectF(left + i * half, y, left + (i + 1) * half, y + 28.f), scope, group, key };
             e.index = i;
-            e.text = i == 0 ? L"First colour" : L"Second colour";
+            e.text = i == 0 ? L"First color" : L"Second color";
             e.interactive = true;
             elements.push_back(e);
         }
@@ -347,13 +349,13 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
         e.interactive = true;
         elements.push_back(e);
     }
-    /* The row under them, the same in every editor: the user's own colours, or one of the
+    /* The row under them, the same in every editor: the user's own colors, or one of the
      * ready-made palettes. Its name says which, and the arrows go to the next. */
     y += sw_size + 4.f;
     {
         float line = 20.f, cy = y + line / 2;
         Element name { Kind::PaletteName, D2D1::RectF(left, y, right - 52.f, y + line), scope, group, key };
-        name.text = palette == 0 ? L"My colours" : palettes[palette - 1].name;
+        name.text = palette == 0 ? L"My colors" : palettes[palette - 1].name;
         name.interactive = true;
         elements.push_back(name);
         Element prev { Kind::PalettePrev, D2D1::RectF(right - 48.f, cy - 10.f, right - 24.f, cy + 10.f), scope, group, key };
@@ -379,13 +381,13 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     elements.push_back(hue);
     y += 14.f + 8.f;
 
-    // From white to the full colour
+    // From white to the full color
     Element saturation { Kind::Saturation, D2D1::RectF(left + thumb_outer, y, right - thumb_outer, y + 14.f), scope, group, key };
     saturation.interactive = true;
     elements.push_back(saturation);
     y += 14.f + 12.f;
 
-    // Effects, three to a row: Static, Breathing, Colour cycle / Rainbow, Gradient, Heat
+    // Effects, four to a row: Static, Breathing, Color cycle, Rainbow / Gradient, Heat, Screen
     float chip_w = (right - left) / effects_per_row;
     for (int i = 0; i < num_effects; i++) {
         float cx = left + (i % effects_per_row) * chip_w, cy = y + (i / effects_per_row) * 28.f;
@@ -397,11 +399,35 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     }
     y += 28.f * ((num_effects + effects_per_row - 1) / effects_per_row) + 4.f;
     if (look.effect == Effect::Heat) {
-        // What Heat follows, and where that is right now
-        std::wstring text = L"The first colour while the graphics card is at " + std::to_wstring(lighting::heat_cool_celsius)
-            + L" °C or cooler, the second from " + std::to_wstring(lighting::heat_hot_celsius) + L" °C. "
-            + (status.heat_celsius >= 0 ? L"Now: " + std::to_wstring(status.heat_celsius) + L" °C."
-                                        : std::wstring(L"Its temperature can't be read here, so the first colour shows."));
+        // What Heat follows (two chips, as the effects), then the range and the reading now
+        float source_w = (right - left) / 2;
+        const wchar_t* source_names[] = { L"GPU", L"CPU" };
+        for (int i = 0; i < 2; i++) {
+            Element e { Kind::HeatSource, D2D1::RectF(left + source_w * i, y, left + source_w * (i + 1), y + 28.f), scope, group, key };
+            e.index = i;
+            e.text = source_names[i];
+            e.interactive = true;
+            elements.push_back(e);
+        }
+        y += 28.f + 4.f;
+        // The two temperatures, each a slider with its value
+        auto heat_row = [&](Field field, const wchar_t* label) {
+            elements.push_back({ Kind::Caption, D2D1::RectF(left, y, left + 96.f, y + 32.f), scope, group, key, field, 0, Action::None,
+                                 label });
+            Element s { Kind::Slider, D2D1::RectF(left + 100.f + thumb_outer, y, right - 52.f - thumb_outer, y + 32.f), scope, group,
+                        key, field };
+            s.interactive = true;
+            elements.push_back(s);
+            elements.push_back({ Kind::Value, D2D1::RectF(right - 48.f, y, right, y + 32.f), scope, group, key, field });
+            y += 32.f;
+        };
+        heat_row(Field::HeatCool, L"First color at");
+        heat_row(Field::HeatHot, L"Second color at");
+        const wchar_t* what = heat_source == lighting::HeatSource::Cpu ? L"CPU" : L"GPU";
+        std::wstring text = status.heat_celsius >= 0 ? std::wstring(what) + L" now: " + std::to_wstring(status.heat_celsius) + L" °C"
+            : heat_source == lighting::HeatSource::Cpu
+                ? std::wstring(L"No CPU temperature available. It needs the sensor helper, MSI Afterburner or LibreHardwareMonitor.")
+                : std::wstring(L"No GPU temperature available.");
         float h = NoticeHeight(text, right - left);
         Element note { Kind::Notice, D2D1::RectF(left, y + 2.f, right, y + 2.f + h), scope, group, key };
         note.text = text;
@@ -426,7 +452,8 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     };
     if (with_brightness)
         slider_row(Field::Brightness, L"Brightness", glyph_brightness);
-    if (lighting::IsAnimated(look.effect))
+    // (Screen follows the display: no speed of its own)
+    if (lighting::IsAnimated(look.effect) && look.effect != lighting::Effect::Screen)
         slider_row(Field::Speed, L"Speed", nullptr);
 
     // Back to the parent's look
@@ -436,7 +463,7 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     if (own) {
         Element link { Kind::Link, D2D1::RectF(left, y, right, y + 22.f), scope, group, key };
         link.action = Action::UseParent;
-        link.text = scope == Scope::Group ? L"Use the main colours" : L"Use the group's colours";
+        link.text = scope == Scope::Group ? L"Use the main colors" : L"Use the group's colors";
         link.interactive = true;
         elements.push_back(link);
         y += 26.f;
@@ -478,7 +505,7 @@ void LightingPanel::AddGroup(float& y, Group g)
     if (members.empty())
         return;
 
-    // Header: chevron, name, caption, colour swatch, switch
+    // Header: chevron, name, caption, color swatch, switch
     float top = y, row = 40.f, cy = top + row / 2;
     Element chev { Kind::Chevron, D2D1::RectF(pad_x - 4.f, cy - 12.f, pad_x + 20.f, cy + 12.f), Scope::Group, g };
     chev.interactive = true;
@@ -665,8 +692,8 @@ float LightingPanel::Layout(float new_width)
         AddNotice(y, L"No lighting devices found yet. They appear here as they are found.", false, Action::Rescan, L"Rescan");
     if (status.openrgb_hint)
         AddNotice(y,
-                  L"OpenRGB isn't installed. If the hardware found here (" + status.openrgb_hint_text
-                      + L") has RGB lighting, OpenRGB may reach it.",
+                  L"OpenRGB isn't installed. It may be able to control the lighting on hardware found here: "
+                      + status.openrgb_hint_text + L".",
                   false, Action::InstallOpenRGB, L"Install OpenRGB");
     else if (status.openrgb_restarting)
         AddNotice(y, status.openrgb_status, false); // (how far the restart is)
@@ -674,27 +701,27 @@ float LightingPanel::Layout(float new_width)
         AddNotice(y, L"OpenRGB stopped responding. Restart it with the button below.", true);
     else if (status.openrgb_installed && !status.openrgb_connected && !status.openrgb_service && status.openrgb_too_old)
         AddNotice(y,
-                  L"This OpenRGB is too old to be started for this PC only, so Lightswitch doesn't start it (it would "
-                  L"listen on all networks). Update OpenRGB, or start its server yourself.",
+                  L"This OpenRGB version can't be limited to this PC, so Lightswitch won't start it. "
+                  L"Update OpenRGB, or start its server yourself.",
                   true);
     else if (status.openrgb_installed && !status.openrgb_connected && !status.openrgb_service)
     {
         // (Lightswitch starts it once; a copy that ended since is started with the button)
         bool starting = status.master && status.openrgb_autostarting;
-        AddNotice(y, starting ? L"Starting OpenRGB, which reaches the motherboard, memory and more…"
-                              : L"OpenRGB is installed but not running. It reaches the motherboard, memory and more.",
+        AddNotice(y, starting ? L"Starting OpenRGB for motherboard, memory and other lighting…"
+                              : L"OpenRGB is installed but not running. Start it to control motherboard, memory and other lighting.",
                   false, starting ? Action::None : Action::StartOpenRGB, L"Start OpenRGB");
     }
     if (status.openrgb_all_networks)
         AddNotice(y,
-                  L"This OpenRGB server listens on all networks, not this PC only, so other devices may reach it "
-                  L"unless a firewall blocks port 6742. OpenRGB's SDK server host setting decides where it listens; "
+                  L"OpenRGB's server is open to your network, not just this PC, so other devices can connect to it "
+                  L"unless a firewall blocks port 6742. To change this, set the SDK server host in OpenRGB. "
                   L"Lightswitch still uses it.",
                   true);
     /* (the advice ends in "then press Rescan": the button is right there; for a program
      * "Close them" closes, the button closes it) */
     for (const auto& c : status.conflicts) {
-        std::wstring text = c.app + L" " + c.running + L" and may hold " + c.holds + L". " + c.advice;
+        std::wstring text = c.app + L" " + c.running + L" and may control " + c.holds + L". " + c.advice;
         if (!c.closable)
             AddNotice(y, text, true, Action::Rescan, L"Rescan");
         else {
@@ -711,13 +738,13 @@ float LightingPanel::Layout(float new_width)
         AddNotice(y, status.close_result, false);
     if (status.dynamic_lighting && lamp_devices > 0)
         AddNotice(y,
-                  L"Windows Dynamic Lighting drives " + std::to_wstring(lamp_devices) + (lamp_devices == 1 ? L" device" : L" devices")
-                      + L" in the background, so Lightswitch leaves " + (lamp_devices == 1 ? L"it" : L"them") + L" to Windows.",
+                  L"Windows Dynamic Lighting controls " + std::to_wstring(lamp_devices) + (lamp_devices == 1 ? L" device" : L" devices")
+                      + L", so Lightswitch leaves " + (lamp_devices == 1 ? L"it" : L"them") + L" alone.",
                   false, Action::DynamicLightingSettings, L"Open Dynamic Lighting settings");
     if (!status.devices.empty() && !any_on)
-        AddNotice(y, L"Nothing is controlled until you switch it on. Until then every device keeps its own lighting.", false);
+        AddNotice(y, L"Switch on a device to control it. Until then, each device keeps its own lighting.", false);
     else if (any_on && !status.master)
-        AddNotice(y, L"Lighting is off: everything that is switched on is dark. Quitting Lightswitch gives the devices back to their own software.", false);
+        AddNotice(y, L"Lighting is off, so switched-on devices are dark. Quitting Lightswitch hands them back to their own software.", false);
 
     // ---- The master card: switch, brightness, the main look
     float card_top = y;
@@ -791,7 +818,7 @@ float LightingPanel::Layout(float new_width)
     if (callbacks.move_back) {
         Element back { Kind::Link, D2D1::RectF(half, y, right, y + 24.f) };
         back.action = Action::MoveBack;
-        back.text = L"Back into Lightswitch";
+        back.text = L"Back to Lightswitch";
         back.secondary = true; // (right-aligned)
         back.interactive = true;
         elements.push_back(back);
@@ -943,7 +970,7 @@ void LightingPanel::Draw(const UiContext& ui)
                     ui.FillRound(chip, 3.f, c.accent);
                 else
                     ui.ButtonBack(chip, hot, down, 3.f);
-                // The colour itself as a dot, then its name
+                // The color itself as a dot, then its name
                 float dx = e.rect.left + 16.f;
                 ui.FillCircle(dx, cy, 6.f, UiRGB(e.index == 1 ? look.color2 : look.color));
                 ui.StrokeCircle(dx, cy, 6.5f, UiAlpha(selected ? c.text_on_accent : c.text_secondary, 0.7f));
@@ -962,6 +989,8 @@ void LightingPanel::Draw(const UiContext& ui)
             {
                 float value = e.field == Field::Speed ? look.speed / 100.f
                     : e.field == Field::Backlight     ? backlight / 100.f
+                    : e.field == Field::HeatCool      ? HeatT(heat_range.cool)
+                    : e.field == Field::HeatHot       ? HeatT(heat_range.hot)
                                                       : look.brightness / 100.f;
                 bool active = static_cast<int>(i) == drag;
                 float r = active ? 5.f : (hot ? 7.f : 6.f);
@@ -973,7 +1002,11 @@ void LightingPanel::Draw(const UiContext& ui)
             }
             break;
         case Kind::Value:
-            ui.Text(std::to_wstring(e.field == Field::Backlight ? backlight : look.brightness), ui.fmt_value, e.rect, c.text);
+            if (e.field == Field::HeatCool || e.field == Field::HeatHot)
+                ui.Text(std::to_wstring(e.field == Field::HeatCool ? heat_range.cool : heat_range.hot) + L" °C", ui.fmt_value, e.rect,
+                        c.text);
+            else
+                ui.Text(std::to_wstring(e.field == Field::Backlight ? backlight : look.brightness), ui.fmt_value, e.rect, c.text);
             break;
         case Kind::ColorDot:
             {
@@ -984,7 +1017,7 @@ void LightingPanel::Draw(const UiContext& ui)
                                                    : (FindZone(e.key) && FindZone(e.key)->look.has_value());
                 dot(x, cy, e.scope == Scope::Zone ? 6.f : 7.f, look);
                 if (own)
-                    ui.FillCircle(x + 7.f, cy - 7.f, 2.5f, c.accent); // a colour of its own
+                    ui.FillCircle(x + 7.f, cy - 7.f, 2.5f, c.accent); // a color of its own
             }
             break;
         case Kind::Swatch:
@@ -994,7 +1027,7 @@ void LightingPanel::Draw(const UiContext& ui)
                 float x = (e.rect.left + e.rect.right) / 2;
                 float r = (e.rect.right - e.rect.left) / 2;
                 if (e.kind == Kind::CustomSlot && !custom_colors[e.index]) {
-                    // An empty slot: a ring with a plus (a click saves the current colour in it)
+                    // An empty slot: a ring with a plus (a click saves the current color in it)
                     auto ink = UiAlpha(c.text_secondary, hot ? 0.9f : 0.5f);
                     ui.StrokeCircle(x, cy, r - 2.5f, ink);
                     ui.Color(ink);
@@ -1038,7 +1071,7 @@ void LightingPanel::Draw(const UiContext& ui)
                 D2D1_GRADIENT_STOP s[2] = { { 0.f, UiRGB(0xFFFFFF) }, { 1.f, UiRGB(tint.base) } };
                 ID2D1GradientStopCollection* ramp = nullptr;
                 ID2D1LinearGradientBrush* b = nullptr;
-                // (the stops span the track the thumb runs on; the rounded ends take the end colours)
+                // (the stops span the track the thumb runs on; the rounded ends take the end colors)
                 auto props = D2D1::LinearGradientBrushProperties(D2D1::Point2F(e.rect.left, 0), D2D1::Point2F(e.rect.right, 0));
                 if (SUCCEEDED(ui.rt->CreateGradientStopCollection(s, 2, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &ramp))
                     && SUCCEEDED(ui.rt->CreateLinearGradientBrush(&props, nullptr, ramp, &b))) {
@@ -1054,6 +1087,19 @@ void LightingPanel::Draw(const UiContext& ui)
                 ui.FillCircle(x, cy, 7.f, c.thumb);
                 ui.StrokeCircle(x, cy, 7.f, UiAlpha(c.text_secondary, 0.6f)); // (shows on both themes, on white too)
                 ui.FillCircle(x, cy, 5.f, UiRGB(Edited(e, look)));
+            }
+            break;
+        case Kind::HeatSource:
+            {
+                bool selected = int(heat_source) == e.index;
+                if (e.index == 0)
+                    ui.Well(D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + (e.rect.right - e.rect.left) * 2, e.rect.bottom), 6.f);
+                auto chip = D2D1::RectF(e.rect.left + 2.f, e.rect.top + 2.f, e.rect.right - 2.f, e.rect.bottom - 2.f);
+                if (selected)
+                    ui.FillRound(chip, 3.f, c.accent);
+                else
+                    ui.ButtonBack(chip, hot, down, 3.f);
+                ui.Text(e.text, ui.fmt_small, e.rect, selected ? c.text_on_accent : c.text);
             }
             break;
         case Kind::Effect:
@@ -1161,48 +1207,50 @@ std::wstring LightingPanel::TipAt(float x, float y) const
         {
             bool own = e.scope == Scope::Group ? group_looks[int(e.group)].has_value() : (FindZone(e.key) && FindZone(e.key)->look.has_value());
             const wchar_t* what = e.scope == Scope::Group ? L"group" : L"zone";
-            return own ? std::wstring(L"This ") + what + L" has a colour of its own (the small dot). Click to change it."
-                       : std::wstring(L"Give this ") + what + L" a colour of its own";
+            return own ? std::wstring(L"This ") + what + L" has its own color, shown by the small dot. Click to change it."
+                       : std::wstring(L"Give this ") + what + L" its own color";
         }
     case Kind::CustomSlot:
         return custom_colors[e.index]
-            ? L"Your colour. Click to use it. A middle click puts the current colour here, or empties the slot when it holds that colour. Right-click for a menu."
-            : L"Click to save the current colour here";
+            ? L"Saved color. Click to use it. Middle-click to replace it with the current color, or to clear it if they match. Right-click for more."
+            : L"Click to save the current color here";
     case Kind::PalettePrev:
     case Kind::PaletteNext:
     case Kind::PaletteName:
-        return L"The row below: your own colours, or one of the ready-made palettes";
+        return L"Switch between your saved colors and the built-in palettes";
     case Kind::Hue:
-        return L"Any colour";
+        return L"Hue";
     case Kind::Saturation:
-        return L"From white to the full colour";
+        return L"Saturation, from white to full color";
     case Kind::More:
-        return L"Identify it, set its number of LEDs, or split it into parts";
+        return L"Identify, set the LED count, or split into parts";
     case Kind::Effect:
         switch (lighting::effect_order[e.index]) {
         case Effect::Gradient:
-            return L"From the first colour to the second along the zone";
+            return L"Blends from the first color to the second along the zone";
         case Effect::Heat:
-            return L"The first colour while the graphics card is cool, the second when it is hot";
+            return L"Changes from the first color to the second as the GPU or CPU heats up";
+        case Effect::Screen:
+            return L"Matches the colors on the main display, left to right along the zone";
         default:
             return {};
         }
     case Kind::Chevron:
         return e.on ? L"Hide this group's devices" : L"Show this group's devices";
     case Kind::Toggle:
-        return e.scope == Scope::Master ? L"Everything that is switched on: lit, or dark" : L"";
+        return e.scope == Scope::Master ? L"Turn all lighting on or off" : L"";
     case Kind::Link:
         if (e.action == Action::Presets)
-            return L"Save the whole lighting as a scene, or bring one back";
+            return L"Save the current lighting as a scene, or load a saved one";
         if (e.action == Action::Setup)
-            return L"LED counts, splitting a header, restarting OpenRGB, the log and the self-test";
+            return L"Set LED counts, split headers, restart OpenRGB, open the log or run the self-test";
         if (e.action == Action::MoveBack)
-            return L"Put lighting back into the Lightswitch flyout";
+            return L"Move lighting back into the Lightswitch flyout";
         return {};
     case Kind::ModePrev:
     case Kind::ModeNext:
     case Kind::ModeName:
-        return L"This device can't be set LED by LED: choose one of its own modes";
+        return L"This device has no per-LED control. Choose one of its built-in modes.";
     default:
         return {};
     }
@@ -1239,7 +1287,7 @@ bool LightingPanel::OnSecond(const Element& e, const Look& look) const
 void LightingPanel::SetEdited(const Element& e, Look& look, uint32_t color) const
 {
     (OnSecond(e, look) ? look.color2 : look.color) = color;
-    if (!UsesColor(look.effect)) // (a colour was chosen: show it)
+    if (!UsesColor(look.effect)) // (a color was chosen: show it)
         look.effect = Effect::Static;
 }
 
@@ -1251,11 +1299,11 @@ std::string LightingPanel::MemoId(const Element& e) const
 
 LightingPanel::Tint LightingPanel::TintOf(const Element& e, uint32_t color) const
 {
-    // What this editor made the colour from
+    // What this editor made the color from
     auto it = tint_memo.find(MemoId(e));
     if (it != tint_memo.end() && it->second.color == color)
         return it->second.tint;
-    // A swatch or a saved colour itself: the base, at 100%
+    // A swatch or a saved color itself: the base, at 100%
     for (uint32_t s : swatches)
         if (s == color)
             return { color, 1.f };
@@ -1266,7 +1314,7 @@ LightingPanel::Tint LightingPanel::TintOf(const Element& e, uint32_t color) cons
         for (uint32_t s : p.colors)
             if (s == color)
                 return { color, 1.f };
-    // A lighter one of them (what a restart leaves of a colour made with the slider)
+    // A lighter one of them (what a restart leaves of a color made with the slider)
     float amount;
     for (uint32_t s : swatches)
         if (MixAmount(color, s, amount) && amount > 0.02f)
@@ -1278,8 +1326,8 @@ LightingPanel::Tint LightingPanel::TintOf(const Element& e, uint32_t color) cons
         for (uint32_t s : p.colors)
             if (MixAmount(color, s, amount) && amount > 0.02f)
                 return { s, amount };
-    // Anything else: a point on the colour bar, as saturated as the colour is. (A darker
-    // colour, which only presets from elsewhere bring, is at full strength once a bar is used.)
+    // Anything else: a point on the color bar, as saturated as the color is. (A darker
+    // color, which only presets from elsewhere bring, is at full strength once a bar is used.)
     float hue = ColorHue(color);
     if (hue < 0.f)
         return { color, 1.f }; // a grey is its own base
@@ -1291,7 +1339,7 @@ LightingPanel::Tint LightingPanel::TintOf(const Element& e, uint32_t color) cons
 uint32_t LightingPanel::WithHue(const Element& e, uint32_t color, float hue)
 {
     Tint tint = TintOf(e, color);
-    // White, or a base with no colour to it, has no saturation worth keeping: the full colour then
+    // White, or a base with no color to it, has no saturation worth keeping: the full color then
     if (tint.amount < 0.05f || ColorHue(tint.base) < 0.f)
         tint.amount = 1.f;
     tint.base = HueColor(hue);
@@ -1387,9 +1435,39 @@ bool LightingPanel::RButtonUp(float x, float y)
     return true;
 }
 
+/// Where a Heat temperature sits on its slider (0-1)
+float LightingPanel::HeatT(int celsius)
+{
+    return float(celsius - lighting::heat_min_celsius) / float(lighting::heat_max_celsius - lighting::heat_min_celsius);
+}
+
+/// Sets one of Heat's two temperatures; the other moves along when they'd come closer than the gap
+void LightingPanel::SetHeat(Field field, int celsius)
+{
+    using namespace lighting;
+    HeatRange r = heat_range;
+    if (field == Field::HeatCool) {
+        r.cool = std::clamp(celsius, heat_min_celsius, heat_max_celsius - heat_min_gap);
+        r.hot = std::max(r.hot, r.cool + heat_min_gap);
+    } else {
+        r.hot = std::clamp(celsius, heat_min_celsius + heat_min_gap, heat_max_celsius);
+        r.cool = std::min(r.cool, r.hot - heat_min_gap);
+    }
+    if (r == heat_range)
+        return;
+    heat_range = r;
+    engine.SetHeatRange(r);
+    Changed(false);
+}
+
 void LightingPanel::DragTo(const Element& e, float x)
 {
     float t = std::clamp((x - e.rect.left) / std::max(1.f, e.rect.right - e.rect.left), 0.f, 1.f);
+    if (e.kind == Kind::Slider && (e.field == Field::HeatCool || e.field == Field::HeatHot)) {
+        int v = lighting::heat_min_celsius + static_cast<int>(std::lround(t * (lighting::heat_max_celsius - lighting::heat_min_celsius)));
+        SetHeat(e.field, v);
+        return;
+    }
     if (e.kind == Kind::Slider && e.field == Field::Backlight) {
         int v = static_cast<int>(std::lround(t * 100.f));
         if (v != backlight) {
@@ -1568,7 +1646,7 @@ void LightingPanel::Activate(const Element& e)
         UseBase(e, swatches[e.index]);
         break;
     case Kind::CustomSlot:
-        // A saved colour is used; an empty slot takes the editor's colour
+        // A saved color is used; an empty slot takes the editor's color
         if (custom_colors[e.index])
             UseBase(e, *custom_colors[e.index]);
         else
@@ -1590,6 +1668,12 @@ void LightingPanel::Activate(const Element& e)
             ApplyLook(e.scope, e.group, e.key, l);
         }
         break;
+    case Kind::HeatSource:
+        heat_source = e.index == 1 ? lighting::HeatSource::Cpu : lighting::HeatSource::Gpu;
+        engine.SetHeatSource(heat_source);
+        status.heat_celsius = -1; // (until the new source's first reading)
+        Changed(true);
+        break;
     case Kind::ModePrev:
     case Kind::ModeNext:
     case Kind::ModeName:
@@ -1606,6 +1690,10 @@ void LightingPanel::Step(const Element& e, int delta)
     switch (e.kind) {
     case Kind::Slider:
         {
+            if (e.field == Field::HeatCool || e.field == Field::HeatHot) {
+                SetHeat(e.field, (e.field == Field::HeatCool ? heat_range.cool : heat_range.hot) + delta);
+                break;
+            }
             if (e.field == Field::Backlight) {
                 int v = std::clamp(backlight + delta, 0, 100);
                 backlight = v;

@@ -16,8 +16,8 @@
 #include <vector>
 
 /**
- * The "Lighting" page of the flyout: one master switch and the main look (colour, effect,
- * brightness, speed); then the groups made from what was found, each with a switch and a colour
+ * The "Lighting" page of the flyout: one master switch and the main look (color, effect,
+ * brightness, speed); then the groups made from what was found, each with a switch and a color
  * swatch; a group opens to its devices and zones, each with its own switch.
  *
  * Keyboard: the flyout walks the page's controls with Tab / the arrow keys (FocusCount,
@@ -40,8 +40,8 @@ public:
         std::function<void(size_t program)> close_programs;
         /// "Scenes" clicked: show the scenes menu below this point (panel coordinates)
         std::function<void(float x, float y)> show_presets;
-        /// A saved-colour slot was right-clicked: show its menu below this point (panel
-        /// coordinates) and return 1 (save the current colour in it), 2 (empty it) or 0
+        /// A saved-color slot was right-clicked: show its menu below this point (panel
+        /// coordinates) and return 1 (save the current color in it), 2 (empty it) or 0
         std::function<int(float x, float y, bool filled)> slot_menu;
         /// A zone's "more" button: show its menu below this point and return what was chosen:
         /// 1 identify, 2 the number of LEDs, 3 split into parts, 0 nothing. `actions` says
@@ -63,10 +63,10 @@ public:
     /// Returns true if the press started an interaction (capture the mouse)
     bool LButtonDown(float x, float y) override;
     void LButtonUp(float x, float y) override;
-    /// Returns true if there was something to open a menu for (a saved-colour slot)
+    /// Returns true if there was something to open a menu for (a saved-color slot)
     bool RButtonUp(float x, float y) override;
-    /// A middle click on a saved-colour slot: the current colour goes into it, or, when it
-    /// holds that colour already, the slot is emptied. Returns true if a slot was hit
+    /// A middle click on a saved-color slot: the current color goes into it, or, when it
+    /// holds that color already, the slot is emptied. Returns true if a slot was hit
     bool MButtonUp(float x, float y) override;
     /// Returns true if the wheel was used (over a slider)
     bool Wheel(float x, float y, int delta) override;
@@ -108,16 +108,17 @@ private:
         Icon,
         ColorDot,
         Swatch,
-        CustomSlot, ///< a colour the user saved, or an empty slot for one
-        PaletteColor, ///< a colour of the ready-made palette that is shown in place of the saved colours
-        PalettePrev,  ///< the row under the base colours: the saved colours, or one of the palettes
+        CustomSlot, ///< a color the user saved, or an empty slot for one
+        PaletteColor, ///< a color of the ready-made palette that is shown in place of the saved colors
+        PalettePrev,  ///< the row under the base colors: the saved colors, or one of the palettes
         PaletteNext,
         PaletteName,
         More,       ///< a zone's "…": identify, LED count, split (index: which it has)
-        ColorPick,  ///< which of a look's two colours the editor works on (index 0: first, 1: second)
+        ColorPick,  ///< which of a look's two colors the editor works on (index 0: first, 1: second)
         Hue,
-        Saturation, ///< the colour from white to its full form
+        Saturation, ///< the color from white to its full form
         Effect,
+        HeatSource, ///< Heat follows the graphics card (index 0) or the CPU (1)
         Link,
         Separator,
         ModePrev,
@@ -130,6 +131,8 @@ private:
         Brightness,
         Speed,
         Backlight,
+        HeatCool, ///< Heat: the first color at this temperature and below
+        HeatHot,  ///< ... the second color at this one and above
     };
     enum class Scope
     {
@@ -167,7 +170,7 @@ private:
         bool enabled = true;
         bool interactive = false;
         bool on = false;     ///< toggles
-        bool secondary = false; ///< captions in a quieter colour, notices as warnings
+        bool secondary = false; ///< captions in a quieter color, notices as warnings
     };
 
     lighting::Engine& engine;
@@ -177,7 +180,7 @@ private:
     lighting::Look main_look;
     std::array<std::optional<lighting::Look>, lighting::GroupCount> group_looks;
     std::array<bool, lighting::GroupCount> expanded {};
-    Scope editor_scope = Scope::None;   ///< a group's or zone's colour editor is open
+    Scope editor_scope = Scope::None;   ///< a group's or zone's color editor is open
     lighting::Group editor_group = lighting::Group::Other;
     std::string editor_key;
     int backlight = 80;
@@ -188,10 +191,10 @@ private:
     int pressed = -1;
     int drag = -1;
     int wheel_accum = 0;
-    /* A colour is a base colour mixed with white. Which base, a colour alone doesn't always
-     * say (white says nothing at all): what an editor made its colour from is kept while its
-     * colour is still that one, so the saturation slider comes back from white to the same
-     * colour. */
+    /* A color is a base color mixed with white. Which base, a color alone doesn't always
+     * say (white says nothing at all): what an editor made its color from is kept while its
+     * color is still that one, so the saturation slider comes back from white to the same
+     * color. */
     struct Tint
     {
         uint32_t base;
@@ -204,8 +207,12 @@ private:
     };
     std::map<std::string, TintMemo> tint_memo;
     lighting::CustomColors custom_colors; ///< the same in every editor
-    int palette = 0;                      ///< what the row under the base colours shows: 0 the saved colours
-    /// The editors that work on their look's second colour (Gradient and Heat have two)
+    lighting::HeatSource heat_source = lighting::HeatSource::Gpu;
+    lighting::HeatRange heat_range;
+    static float HeatT(int celsius);
+    void SetHeat(Field field, int celsius);
+    int palette = 0;                      ///< what the row under the base colors shows: 0 the saved colors
+    /// The editors that work on their look's second color (Gradient and Heat have two)
     std::set<std::string> on_second;
     int focus = -1;
     bool show_focus = false;
@@ -229,17 +236,17 @@ private:
     const lighting::DeviceView* FindDevice(const std::string& key) const;
     const lighting::ZoneView* FindZone(const std::string& key) const;
     void DragTo(const Element& e, float x);
-    /// Which of the look's colours this editor's swatches and bars work on, and its memo key
+    /// Which of the look's colors this editor's swatches and bars work on, and its memo key
     bool OnSecond(const Element& e, const lighting::Look& look) const;
     uint32_t Edited(const Element& e, const lighting::Look& look) const { return OnSecond(e, look) ? look.color2 : look.color; }
     void SetEdited(const Element& e, lighting::Look& look, uint32_t color) const;
     std::string MemoId(const Element& e) const;
-    /// The base an editor's colour is made from, and how much of it
+    /// The base an editor's color is made from, and how much of it
     Tint TintOf(const Element& e, uint32_t color) const;
-    /// The editor's colour on another base from the colour bar, or with another amount (0..1)
+    /// The editor's color on another base from the color bar, or with another amount (0..1)
     uint32_t WithHue(const Element& e, uint32_t color, float hue);
     uint32_t WithAmount(const Element& e, uint32_t color, float amount);
-    /// A swatch or a saved colour was chosen: it is the base, at 100%
+    /// A swatch or a saved color was chosen: it is the base, at 100%
     void UseBase(const Element& e, uint32_t color);
     void SetSlot(int slot, std::optional<uint32_t> color);
     void StepPalette(int delta);

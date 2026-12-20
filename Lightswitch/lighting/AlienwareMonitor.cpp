@@ -280,7 +280,7 @@ struct Monitors::Impl
         return syn_key;
     }
 
-    /// Handshake with the bridge; afterwards colour commands are accepted until the device is
+    /// Handshake with the bridge; afterwards color commands are accepted until the device is
     /// reopened (or the bridge forgets - then a command stalls and we log in again)
     bool Login(Device& d)
     {
@@ -330,10 +330,10 @@ struct Monitors::Impl
         for (int i = 64; i <= 72; i++)
             chk ^= p[i];
         p[73] = chk;
-        bool ok = SendControl(d, "colour command", p, sizeof(p));
+        bool ok = SendControl(d, "color command", p, sizeof(p));
         if (!ok && !d.colour_refused_logged) {
             d.colour_refused_logged = true;
-            hdrlog::Write("Alienware: %ls takes the login but refuses the colour command; logging in again in 5 s",
+            hdrlog::Write("Alienware: %ls takes the login but refuses the color command; logging in again in 5 s",
                           d.info.name.c_str());
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(d.realtek_v2 ? 60 : 150));
@@ -744,7 +744,7 @@ struct Monitors::Impl
     {
         if (!d.initialized)
             Initialize(d);
-        // A failed login: the bridge refuses colour reports until one succeeds, so none is sent
+        // A failed login: the bridge refuses color reports until one succeeds, so none is sent
         // (the video cable route, when it is enabled, needs no login and is still tried)
         if (d.login_protocol && !d.via_ddc && !d.initialized && !ddc_fallback)
             return false;

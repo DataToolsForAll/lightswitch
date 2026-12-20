@@ -9,6 +9,8 @@
 #include "PathTrust.h"
 #include "lighting/Log.hpp"
 
+#include <algorithm>
+
 #include <aclapi.h>
 #include <sddl.h>
 
@@ -142,6 +144,17 @@ bool GetAudioRemember()
 void SetAudioRemember(bool on)
 {
     WriteDword(L"AudioRemember", on ? 1 : 0);
+}
+
+int GetMicMuteLight()
+{
+    DWORD v = ReadDword(L"MicMuteLight", 7); // (the keyboard: lighting::Group::Keyboard + 1)
+    return v <= DWORD(mic_light_everything) ? int(v) : 7;
+}
+
+void SetMicMuteLight(int value)
+{
+    WriteDword(L"MicMuteLight", DWORD(std::clamp(value, 0, mic_light_everything)));
 }
 
 static const wchar_t* AudioChoicesName(int flow, int role)

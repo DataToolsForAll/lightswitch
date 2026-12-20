@@ -72,7 +72,7 @@ struct SwitchStep
     /// afterwards, so this, not `after`, says whether the switch did anything.
     bool taken = false;
     long error = 0;                    ///< Windows' answer when it refused the request (0 when it took it)
-    /// Windows 11 24H2 and later: the answer to the older "advanced colour" request, tried after
+    /// Windows 11 24H2 and later: the answer to the older "advanced color" request, tried after
     /// the HDR request was refused (0 when it was not tried or was taken)
     long colour_error = 0;
 };

@@ -30,11 +30,11 @@ BEGIN
         BEGIN
             MENUITEM "&Lighting setup…",              CMD_LIGHTING_SETUP
             MENUITEM "HDR for &programs…",            CMD_HDR_PROGRAMS
-            MENUITEM "Scenes by t&ime…",              CMD_SCENE_TIMES
+            MENUITEM "Scenes by t&ime and event…",              CMD_SCENE_TIMES
             MENUITEM "Hot&keys…",                     CMD_HOTKEYS
             MENUITEM SEPARATOR
             MENUITEM "&Start when signing in",        CMD_SIGN_IN_START
-            MENUITEM "Lights out &when locked or asleep", CMD_AUTO_DARK
+            MENUITEM "Lighting off &when locked or asleep", CMD_AUTO_DARK
             MENUITEM "Audio in its own &notification icon", CMD_AUDIO_TRAY
             MENUITEM "Remember &audio devices", CMD_AUDIO_REMEMBER
             MENUITEM "Lighting in its own notification i&con", CMD_LIGHTING_TRAY
@@ -74,7 +74,7 @@ BEGIN
     TXT_SDR_NITS                "%d nits"
     TXT_FIXED                   "Not adjustable"
     TXT_FIXED_HDR_ON            "Not adjustable while HDR is on"
-    TXT_DDC_OFF                 "Not adjustable: turn on DDC/CI in its menu"
+    TXT_DDC_OFF                 "Not adjustable: turn on DDC/CI in the monitor's menu"
     TXT_DDC_OFF_ALL             "Not adjustable: turn on DDC/CI in the monitors' menus"
     TXT_VIRTUAL                 "Not adjustable: a virtual display"
     TXT_VIRTUAL_ALL             "Not adjustable: virtual displays"

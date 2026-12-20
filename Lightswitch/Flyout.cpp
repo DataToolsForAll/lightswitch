@@ -61,7 +61,12 @@ static constexpr float flyout_width = 400.f;
 static constexpr float pad_x = 16.f;
 static constexpr float pad_top = 14.f;
 static constexpr float pad_bottom = 14.f;
-static constexpr float header_height = 22.f;    // a display's name, its HDR tag and its role
+static constexpr float header_height = 30.f;    // a display's name (as the Audio page's headings), its HDR tag and its role
+// The Display and Screen tabs' cards, as the Audio page has them: a display, or the screen, on a
+// card 8 DIPs in from the page's edges, its rows inside at their usual places
+static constexpr float card_top = 8.f;
+static constexpr float card_pad = 6.f;
+static constexpr float card_gap = 10.f;
 static constexpr float caption_height = 18.f;   // above each slider: what it sets (SDR content: its nits)
 static constexpr float note_height = 22.f;      // a display none of whose sliders works now: why, on a caption line, in place of them
 static constexpr float slider_row_height = 36.f;  // the Screen tab's backlight
@@ -194,6 +199,7 @@ struct Item
 
     // Layout
     D2D1_RECT_F header {};  // the display's header line (first slider only)
+    D2D1_RECT_F card {};    // the card of the display's sliders (first slider only)
     D2D1_RECT_F caption {}; // the slider's own caption line
     D2D1_RECT_F row {};
     float rail_x0 = 0, rail_x1 = 0;
@@ -216,6 +222,7 @@ struct Flyout::Impl
     ID2D1RenderTarget* render_target = nullptr; // target currently drawn to
     ID2D1SolidColorBrush* brush = nullptr;
     IDWriteTextFormat* fmt_name = nullptr;
+    IDWriteTextFormat* fmt_heading = nullptr; // a display's or the screen's name: 18px semibold, as the Audio page's headings
     IDWriteTextFormat* fmt_caption = nullptr;
     IDWriteTextFormat* fmt_status = nullptr; ///< fmt_caption with an ellipsis: the Screen tab's status
     IDWriteTextFormat* fmt_value = nullptr;
@@ -322,6 +329,7 @@ struct Flyout::Impl
     bool openrgb_restartable = false;
     bool openrgb_restarting = false;
     D2D1_RECT_F screen_header {};
+    D2D1_RECT_F screen_card {};
     D2D1_RECT_F screen_note {}; // the line under the header while the screen is not on USB
     D2D1_RECT_F screen_mode_rects[3] {};
     D2D1_RECT_F screen_picture_rect {};
@@ -404,6 +412,7 @@ struct Flyout::Impl
         DiscardDeviceResources();
         SafeRelease(ellipsis);
         SafeRelease(fmt_name);
+        SafeRelease(fmt_heading);
         SafeRelease(fmt_caption);
         SafeRelease(fmt_status);
         SafeRelease(fmt_value);
@@ -464,6 +473,7 @@ struct Flyout::Impl
         const wchar_t* icon_font = HasFontFamily(L"Segoe Fluent Icons") ? L"Segoe Fluent Icons" : L"Segoe MDL2 Assets";
 
         fmt_name = MakeFormat(text_font, 14.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, true);
+        fmt_heading = MakeFormat(text_font, 18.f, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING, true);
         fmt_caption = MakeFormat(text_font, 12.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, false);
         fmt_status = MakeFormat(text_font, 12.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, true);
         fmt_value = MakeFormat(text_font, 14.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING, false);
@@ -509,10 +519,10 @@ struct Flyout::Impl
     //-----------------------------------------------------------------------
     // Theme
 
-    void UpdateColors(std::optional<bool> force_dark = std::nullopt)
+    void UpdateColors(std::optional<bool> force_dark = std::nullopt, bool force_high_contrast = false)
     {
         dark = force_dark.value_or(theme::IsSystemDark());
-        high_contrast = !force_dark && theme::IsHighContrast();
+        high_contrast = force_high_contrast || (!force_dark && theme::IsHighContrast());
         use_backdrop = !force_dark && winbuild::Current() >= winbuild::Win11_22H2 && theme::TransparencyEnabled() && !high_contrast;
         auto accent = theme::GetAccentColors();
 
@@ -633,7 +643,7 @@ struct Flyout::Impl
         if (FlyoutPage* page = CurrentPage(); page && InViewport(y))
             return page->TipAt(x, PanelY(y));
         if (int t = PopOutAt(x, y); t >= 0)
-            return t == kAudioTab ? L"Pop out: audio gets its own tray icon" : L"Pop out: lighting gets its own tray icon";
+            return t == kAudioTab ? L"Pop out audio to its own tray icon" : L"Pop out lighting to its own tray icon";
         // Tabs that show their icons alone say their names here
         if (int at = TabAt(x, y); at >= 0 && tab_icons_only)
             return TabText(Tabs()[at]);
@@ -646,24 +656,24 @@ struct Flyout::Impl
                 return L"HDR: " + ui_text::Get(TXT_STATE_SWITCHING);
             if (hdr_state == hdrctl::State::Unavailable)
                 return ui_text::Get(TXT_TIP_NO_HDR);
-            return L"HDR on or off. A middle-click on the tray icon does the same.";
+            return L"Turn HDR on or off. You can also middle-click the tray icon.";
         case Target::NightLight:
-            return L"Windows' Night light: warmer colours";
+            return L"Turn Windows Night light on or off for warmer colors";
         case Target::LightingSwitch:
-            return L"All lighting on or off, as on the Lighting page";
+            return L"Turn all lighting on or off";
         case Target::DisplaySettings:
             return L"Windows display settings";
         case Target::LinkDisplays:
             if (forced_linked)
-                return L"Linked: there are more displays than fit on the screen";
+                return L"Linked because there are too many displays to list separately";
             if (display_count < 2)
                 return L"There is only one display";
-            return L"One slider of each kind for all displays";
+            return L"Use one set of sliders for all displays";
         case Target::Redetect:
             return L"Look for displays again";
         case Target::ScreenReconnect:
-            return L"Restarts the screen's USB connection, like unplugging its cable and plugging it in again. "
-                   L"Windows asks for administrator rights.";
+            return L"Restart the screen's USB connection, like unplugging and replugging its cable. "
+                   L"Needs administrator rights.";
         default:
             return {};
         }
@@ -756,7 +766,7 @@ struct Flyout::Impl
     {
         float h = 0.f;
         if (item.first)
-            h += (after_another ? item_gap : 0.f) + header_height + (item.displays.empty() ? 0.f : slider_tag_gap);
+            h += (after_another ? card_gap : 0.f) + 2 * card_pad + header_height + (item.displays.empty() ? 0.f : slider_tag_gap);
         return h + (item.note ? note_height : caption_height + display_row_height);
     }
 
@@ -1221,13 +1231,29 @@ struct Flyout::Impl
             if (items.empty()) {
                 message_rect = D2D1::RectF(pad_x, y, right, y + message_height);
                 y += message_height;
+            } else {
+                y = card_top;
             }
+            Item* card_of = nullptr; // the first item of the card being laid out
+            auto close_card = [&] {
+                if (!card_of)
+                    return;
+                y += card_pad;
+                card_of->card.bottom = y;
+                card_of = nullptr;
+            };
             for (size_t i = 0; i < items.size(); i++) {
                 auto& item = items[i];
-                // A display's header line, then each slider's caption line and the slider
+                item.card = {};
+                // A display's card: its header line, then each slider's caption line and the slider
                 if (item.first) {
-                    if (i > 0)
-                        y += item_gap;
+                    if (card_of) {
+                        close_card();
+                        y += card_gap;
+                    }
+                    card_of = &item;
+                    item.card = D2D1::RectF(pad_x - 8.f, y, right + 8.f, y);
+                    y += card_pad;
                     item.header = D2D1::RectF(pad_x, y, right, y + header_height);
                     y += header_height;
                     if (!item.displays.empty())
@@ -1252,6 +1278,7 @@ struct Flyout::Impl
                 item.rail_x1 = slider_right - thumb_outer_radius;
                 y += display_row_height;
             }
+            close_card();
             // Link displays (its name, then its switch) and Redetect at the right edge
             y += item_gap;
             link_row = D2D1::RectF(pad_x, y, right, y + control_height);
@@ -1364,6 +1391,10 @@ struct Flyout::Impl
     void LayoutScreenTab(float& y, float right)
     {
         constexpr float label_w = 90.f; // where the rotation and the backlight start
+        // All of it on one card, as a display's
+        y = card_top;
+        screen_card = D2D1::RectF(pad_x - 8.f, y, right + 8.f, y);
+        y += card_pad;
         screen_header = D2D1::RectF(pad_x, y, right, y + header_height);
         y += header_height;
         screen_note = {};
@@ -1395,7 +1426,8 @@ struct Flyout::Impl
         y += 4.f;
         screen_reconnect_row = D2D1::RectF(pad_x, y, right, y + control_height);
         screen_reconnect_rect = D2D1::RectF(right - 120.f, y, right, y + control_height);
-        y += control_height;
+        y += control_height + card_pad;
+        screen_card.bottom = y;
     }
 
     /// The page changed by itself (FlyoutPage callbacks' relayout_in_place): laid out again in a
@@ -2340,7 +2372,7 @@ struct Flyout::Impl
         render_target->DrawRoundedRectangle(&rr, brush, 2.f, nullptr);
     }
 
-    /// The colour of a tag: a little lighter than the page in the dark theme, a little darker
+    /// The color of a tag: a little lighter than the page in the dark theme, a little darker
     /// in the light one (there is nothing lighter than its near-white)
     D2D1_COLOR_F TagFill() const
     {
@@ -2401,15 +2433,15 @@ struct Flyout::Impl
             float tag_w = item.tag.empty() ? 0.f : TagWidth(item.tag);
             float name_left = h.left + 26.f;
             float name_max = h.right - (role_w > 0 ? role_w + 12.f : 0.f) - (tag_w > 0 ? tag_w + 8.f : 0.f);
-            float name_w = std::min(MeasureText(item.name, fmt_name, flyout_width) + 1.f, std::max(0.f, name_max - name_left));
-            DrawTextIn(item.name, fmt_name, D2D1::RectF(name_left, h.top, name_left + name_w, h.bottom), c.text);
+            float name_w = std::min(MeasureText(item.name, fmt_heading, flyout_width) + 1.f, std::max(0.f, name_max - name_left));
+            DrawTextIn(item.name, fmt_heading, D2D1::RectF(name_left, h.top, name_left + name_w, h.bottom), c.text);
             if (tag_w > 0) {
                 float tag_left = name_left + name_w + 8.f;
                 DrawTag(item.tag, D2D1::RectF(tag_left, hy - tag_height / 2, tag_left + tag_w, hy + tag_height / 2));
             }
         }
 
-        // A display with no slider that works now: why, in the caption's words and colour
+        // A display with no slider that works now: why, in the caption's words and color
         const auto& cap = item.caption;
         if (item.note) {
             float w = std::min(MeasureText(item.note_text, fmt_caption, flyout_width) + 1.f, cap.right - cap.left);
@@ -2597,6 +2629,7 @@ struct Flyout::Impl
     void DrawScreenTab()
     {
         const auto& c = colors;
+        MakeUiContext().Card(screen_card);
         auto icon_rect = D2D1::RectF(screen_header.left, screen_header.top, screen_header.left + 20.f, screen_header.bottom);
         DrawTextIn(glyph_monitor, fmt_icon_small, icon_rect, c.text_secondary);
         /* Off USB: what it is set to show, and the line under the header saying where it is
@@ -2605,23 +2638,23 @@ struct Flyout::Impl
         std::wstring status = screen_on_usb ? screen_status : modes[std::clamp(screen_mode, 0, 2)];
         // A long picture name ends in an ellipsis before it reaches the title
         float caption_width = MeasureText(status, fmt_caption, flyout_width);
-        float room = screen_header.right - screen_header.left - 26.f - MeasureText(L"Universal Screen", fmt_name, flyout_width) - 11.f;
+        float room = screen_header.right - screen_header.left - 26.f - MeasureText(L"Universal Screen", fmt_heading, flyout_width) - 11.f;
         caption_width = std::max(0.f, std::min(caption_width, room));
         auto caption_rect = D2D1::RectF(screen_header.right - caption_width - 1.f, screen_header.top, screen_header.right,
                                         screen_header.bottom);
         DrawTextIn(status, fmt_status, caption_rect, c.text_secondary);
         if (!screen_on_usb) {
             // While the sensor helper resets its port, that; after it gave up, or without it, what he can do
-            std::wstring note = screen_port_reset == 1 ? L"Not on USB: resetting its port; changes apply when it is back"
-                : screen_can_reconnect                 ? L"Not on USB: try Reconnect; changes apply when it is back"
-                : screen_port_reset == 2               ? L"Not on USB: switch the power supply off for a minute"
-                                                       : L"Not on USB: replug its cable; changes apply when it is back";
+            std::wstring note = screen_port_reset == 1 ? L"Not on USB: resetting its port. Changes apply when it's back."
+                : screen_can_reconnect                 ? L"Not on USB: try Reconnect. Changes apply when it's back."
+                : screen_port_reset == 2               ? L"Not on USB: turn the power supply off for a minute"
+                                                       : L"Not on USB: replug its cable. Changes apply when it's back.";
             float w = std::min(MeasureText(note, fmt_caption, flyout_width) + 1.f, screen_note.right - screen_note.left);
             DrawTextIn(note, fmt_caption, D2D1::RectF(screen_note.left, screen_note.top, screen_note.left + w, screen_note.bottom),
                        c.text_secondary);
         }
         auto name_rect = D2D1::RectF(screen_header.left + 26.f, screen_header.top, caption_rect.left - 10.f, screen_header.bottom);
-        DrawTextIn(L"Universal Screen", fmt_name, name_rect, c.text);
+        DrawTextIn(L"Universal Screen", fmt_heading, name_rect, c.text);
 
         // Off / Picture / Stats as a segmented switch, like the tabs
         UiContext ui = MakeUiContext();
@@ -2666,7 +2699,7 @@ struct Flyout::Impl
                           6.f);
 
         // Reconnect: what to press when the picture has frozen
-        DrawRowLabel(L"Frozen, or not found?", screen_reconnect_row, screen_reconnect_rect.left - 6.f);
+        DrawRowLabel(L"Frozen or missing?", screen_reconnect_row, screen_reconnect_rect.left - 6.f);
         DrawButton(screen_reconnect_rect, screen_reconnecting ? L"Reconnecting…" : L"Reconnect", { Target::ScreenReconnect, -1 });
     }
 
@@ -2697,6 +2730,12 @@ struct Flyout::Impl
         } else if (kind == Kind::Main) {
             if (items.empty())
                 DrawTextIn(ui_text::Get(ready ? TXT_NO_DISPLAYS : TXT_DETECTING), fmt_message, message_rect, colors.text_secondary);
+            {
+                UiContext ui = MakeUiContext();
+                for (const auto& item : items)
+                    if (item.first && item.card.bottom > item.card.top)
+                        ui.Card(item.card);
+            }
             for (size_t i = 0; i < items.size(); i++)
                 DrawItem(i);
             DrawLinkRow();
@@ -2904,7 +2943,7 @@ struct Flyout::Impl
         }
     }
 
-    /// The colour behind a preview's menu: something like a desktop, darker or lighter than the menu
+    /// The color behind a preview's menu: something like a desktop, darker or lighter than the menu
     D2D1_COLOR_F PreviewBackdrop() const { return dark ? RGBColor(0x101820) : RGBColor(0xC9D3DD); }
 
     /// Render to an image file (for testing/screenshots). With `menu`: that menu open from the
@@ -3152,7 +3191,7 @@ struct Flyout::Impl
         Invalidate();
     }
 
-    /// The Lighting page's saved-colour slots have a menu, and the Audio page's devices
+    /// The Lighting page's saved-color slots have a menu, and the Audio page's devices
     void OnRButtonUp(LPARAM lParam)
     {
         auto pt = ToDips(lParam);
@@ -3160,7 +3199,7 @@ struct Flyout::Impl
             page->RButtonUp(pt.x, PanelY(pt.y));
     }
 
-    /// ...and take the current colour, or let go of it, on a middle click (the Audio page: mute)
+    /// ...and take the current color, or let go of it, on a middle click (the Audio page: mute)
     void OnMButtonUp(LPARAM lParam)
     {
         auto pt = ToDips(lParam);
@@ -3391,7 +3430,7 @@ struct Flyout::Impl
             return true;
         case VK_APPS:
         case VK_DELETE:
-            // A saved-colour slot: its menu, or empty it (an audio device: its menu)
+            // A saved-color slot: its menu, or empty it (an audio device: its menu)
             if (FlyoutPage* page = CurrentPage();
                 ft.target == Target::Panel && page && (key == VK_APPS ? page->KeyMenu(ft.index) : page->KeyDelete(ft.index))) {
                 show_focus = true;
@@ -3444,7 +3483,7 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
             HMENU menu = CreatePopupMenu();
             if (!menu)
                 return 0;
-            AppendMenuW(menu, MF_STRING, 1, filled ? L"&Replace with the current colour" : L"&Save the current colour here");
+            AppendMenuW(menu, MF_STRING, 1, filled ? L"&Replace with the current color" : L"&Save the current color here");
             AppendMenuW(menu, MF_STRING | (filled ? 0u : MF_GRAYED), 2, L"R&emove");
             int chosen;
             {
@@ -3463,7 +3502,7 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
             if (!menu)
                 return 0;
             if (actions & 1)
-                AppendMenuW(menu, MF_STRING, 1, L"&Identify (flash it for ten seconds)");
+                AppendMenuW(menu, MF_STRING, 1, L"&Identify (flash for 10 seconds)");
             if (actions & 2)
                 AppendMenuW(menu, MF_STRING, 2, L"&Number of LEDs…");
             if (actions & 4)
@@ -3487,10 +3526,10 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
             {
                 modal::Scope modal_loop;
                 answer = MessageBoxW(nullptr,
-                                     L"Install OpenRGB now?\n\nLightswitch runs Windows' package manager (winget install "
-                                     L"OpenRGB.OpenRGB). winget opens a window, may ask you to accept its sources' terms, and asks "
-                                     L"for administrator rights itself. If winget isn't available, OpenRGB's website opens "
-                                     L"instead.\n\nOpenRGB is a separate free program with its own licence.",
+                                     L"Install OpenRGB now?\n\nLightswitch will run \"winget install OpenRGB.OpenRGB\". winget "
+                                     L"opens its own window and may ask you to accept its source terms and for administrator "
+                                     L"rights. If winget isn't available, the OpenRGB website opens instead.\n\nOpenRGB is a "
+                                     L"separate free program with its own licence.",
                                      L"Lightswitch — Install OpenRGB", MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND);
             }
             if (answer == IDOK && impl->lighting)
@@ -3673,9 +3712,9 @@ bool Flyout::RenderMenuPreview(const wchar_t* path, UINT dpi, bool dark, HMENU m
     return result;
 }
 
-bool Flyout::RenderPreview(const wchar_t* path, UINT dpi, bool dark, HMENU menu)
+bool Flyout::RenderPreview(const wchar_t* path, UINT dpi, bool dark, HMENU menu, bool high_contrast)
 {
-    impl->UpdateColors(dark);
+    impl->UpdateColors(dark, high_contrast);
     impl->UpdateItems();
     for (auto& item : impl->items)
         item.shown_value = static_cast<float>(item.value);

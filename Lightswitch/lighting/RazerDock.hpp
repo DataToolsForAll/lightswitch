@@ -23,7 +23,7 @@ struct DeviceInfo
 {
     std::string id;
     std::wstring name;
-    std::wstring detail;    ///< how it is driven: "6x22 matrix", "one colour"
+    std::wstring detail;    ///< how it is driven: "6x22 matrix", "one color"
     uint16_t pid = 0;
     Kind kind = Kind::Accessory;
     unsigned rows = 1, cols = 0;
@@ -65,7 +65,7 @@ std::vector<UsbDevice> List();
  *
  * Nothing about a device is assumed in advance: every Razer HID device on the bus is found,
  * the interface and transaction id it answers on are tried out, then the lighting commands
- * it accepts (extended or classic custom frames, else a one-colour static effect) and the
+ * it accepts (extended or classic custom frames, else a one-color static effect) and the
  * size of its LED matrix. What was learned is cached per product id in the registry
  * (Software\Lightswitch\Lighting\Razer) so later starts skip the probing; delete a key to probe
  * again. Wireless devices reached through a receiver or dock are found through the
@@ -85,7 +85,7 @@ public:
     Devices& operator=(const Devices&) = delete;
 
     std::vector<DeviceInfo> Get() const;
-    /// rows * cols colors, 0xRRGGBB, row by row (one-colour devices use the first)
+    /// rows * cols colors, 0xRRGGBB, row by row (one-color devices use the first)
     void SetColors(const std::string& id, const std::vector<uint32_t>& colors);
     void SetEnabled(bool enabled);
     /// The USB devices (UsbDevice::key) to open: those the user switched on, and the dock or

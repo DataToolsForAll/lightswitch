@@ -44,7 +44,7 @@ const wchar_t* GroupName(Group group);
 /// Stable name for the registry ("motherboard", "fans-strips", ...)
 const wchar_t* GroupId(Group group);
 
-/// The one effect set, rendered by Lightswitch and sent as plain colours on every backend
+/// The one effect set, rendered by Lightswitch and sent as plain colors on every backend
 enum class Effect : int
 {
     // (stored by number: the first four keep the numbers they had before)
@@ -53,27 +53,46 @@ enum class Effect : int
     ColorCycle,
     Rainbow,
     Off,
-    Gradient,   ///< from the look's colour to its second colour along the zone
-    Heat,       ///< from the colour (cool) to the second colour (hot) with the graphics card's temperature
+    Gradient,   ///< from the look's color to its second color along the zone
+    Heat,       ///< from the color (cool) to the second color (hot) with the graphics card's temperature
+    Screen,     ///< what the main display shows: the zone from left to right as the picture is
     Count
 };
 /// The order effects are offered in
 /// The effects a look can be given. (Effect::Off is not among them: a switch, or brightness
 /// 0, is how something is made dark. A stored look that says Off is read as brightness 0.)
-inline constexpr Effect effect_order[] = { Effect::Static,  Effect::Breathing, Effect::ColorCycle,
-                                           Effect::Rainbow, Effect::Gradient,  Effect::Heat };
+inline constexpr Effect effect_order[] = { Effect::Static,   Effect::Breathing, Effect::ColorCycle, Effect::Rainbow,
+                                           Effect::Gradient, Effect::Heat,      Effect::Screen };
 const wchar_t* EffectName(Effect effect);
 /// Short form for the flyout's effect chips
 const wchar_t* EffectShortName(Effect effect);
-inline bool IsAnimated(Effect e) { return e == Effect::Breathing || e == Effect::ColorCycle || e == Effect::Rainbow; }
-/// The effects that show the look's second colour too
+inline bool IsAnimated(Effect e)
+{
+    return e == Effect::Breathing || e == Effect::ColorCycle || e == Effect::Rainbow || e == Effect::Screen;
+}
+/// The effects that show the look's second color too
 inline bool UsesTwoColors(Effect e) { return e == Effect::Gradient || e == Effect::Heat; }
-/// Heat: the first colour up to this temperature, the second from that one on (degrees C)
-constexpr int heat_cool_celsius = 40, heat_hot_celsius = 85;
+/// Heat: the first color up to this temperature, the second from that one on (degrees C)
+/// Heat: the defaults for the first color's top and the second color's bottom (degrees C), and the
+/// range the user can set them in (at least heat_min_gap apart)
+constexpr int heat_cool_celsius = 40, heat_hot_celsius = 70;
+constexpr int heat_min_celsius = 20, heat_max_celsius = 100, heat_min_gap = 5;
+struct HeatRange
+{
+    int cool = heat_cool_celsius; ///< the first color at this and below
+    int hot = heat_hot_celsius;   ///< the second color at this and above
+    bool operator==(const HeatRange&) const = default;
+};
+/// What Heat follows
+enum class HeatSource : int
+{
+    Gpu = 0,
+    Cpu = 1,
+};
 
-/// Colour, brightness, effect and speed: set once for everything, overridden per group (and,
+/// Color, brightness, effect and speed: set once for everything, overridden per group (and,
 /// rarely, per zone)
-/// Colours the user saved for the colour editors (the second row of swatches)
+/// Colors the user saved for the color editors (the second row of swatches)
 constexpr int custom_color_count = 10;
 using CustomColors = std::array<std::optional<uint32_t>, custom_color_count>;
 
@@ -83,7 +102,7 @@ struct Look
     uint32_t color = 0xFFFFFF;      ///< 0xRRGGBB
     Effect effect = Effect::Static;
     int speed = 50;                 ///< 1-100
-    uint32_t color2 = 0xFF0000;     ///< the second colour (Gradient: the zone's far end; Heat: hot)
+    uint32_t color2 = 0xFF0000;     ///< the second color (Gradient: the zone's far end; Heat: hot)
     bool operator==(const Look&) const = default;
 };
 
@@ -107,10 +126,10 @@ struct ZoneView
     std::wstring layout;        ///< "single", "linear", "matrix 6 x 22", "backlight"
     bool on = false;            ///< the zone's own switch
     bool driven = false;        ///< lit by Lightswitch right now (master, device and zone on)
-    std::optional<Look> look;   ///< a colour of its own (else the group's)
+    std::optional<Look> look;   ///< a color of its own (else the group's)
     bool resizable = false;     ///< OpenRGB addressable header: the LED count can be set
     unsigned leds_min = 0, leds_max = 0;
-    bool backlight = false;     ///< the Universal Screen's LCD: a brightness, not colours
+    bool backlight = false;     ///< the Universal Screen's LCD: a brightness, not colors
     unsigned index = 0;         ///< which of its device's zones (the parts of a split zone share it)
     bool splittable = false;    ///< an addressable chain of LEDs: can be split into parts
     // A part of a split zone: the whole zone's key, name and LED count, and the part's first LED
@@ -122,7 +141,7 @@ struct ZoneView
 
 /**
  * One part of an addressable zone's LED chain (a fan on a header that chains several): parts
- * are listed in chain order and each is a row of its own, with its own switch, colour and group.
+ * are listed in chain order and each is a row of its own, with its own switch, color and group.
  */
 struct SplitPart
 {
@@ -261,13 +280,19 @@ public:
     /// What a group shows
     Look EffectiveLook(Group group) const;
     void SetZoneLook(const std::string& zone_key, std::optional<Look> look);
-    /// The saved colours, the same in every colour editor. nullopt: an empty slot
+    /// The saved colors, the same in every color editor. nullopt: an empty slot
     CustomColors GetCustomColors() const;
     void SetCustomColor(int slot, std::optional<uint32_t> color);
-    /// Which row of colours the editors show under the base colours: 0 the saved colours,
+    /// Which row of colors the editors show under the base colors: 0 the saved colors,
     /// above that one of the ready-made palettes (the editors know which there are)
     int GetColorPalette() const;
     void SetColorPalette(int palette);
+    /// Heat follows the graphics card's temperature or the CPU's (saved)
+    HeatSource GetHeatSource() const;
+    void SetHeatSource(HeatSource source);
+    /// The temperatures Heat goes from the first color to the second between (saved)
+    HeatRange GetHeatRange() const;
+    void SetHeatRange(HeatRange range);
 
     // ---- Switches
     bool GetMaster() const;
@@ -278,6 +303,12 @@ public:
     void SetGroupOn(Group group, bool on);
     /// A device without direct control: which of its own modes it shows
     void SetDeviceMode(const std::string& device_key, int mode);
+    /**
+     * A signal shown on a group's lights over whatever they show (the microphone muted: red on
+     * the keyboard); Group::Count for every group. Only what is switched on and lit shows it;
+     * nullopt takes it away.
+     */
+    void SetAlert(std::optional<Group> group, uint32_t color = 0xFF0000);
     /// The Universal Screen's LCD backlight, 0-100
     int GetScreenBacklight() const;
     void SetScreenBacklight(int percent);

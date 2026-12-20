@@ -193,7 +193,7 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine)
     if (id == save_new) {
         std::wstring name;
         if (!AskName(owner, L"Save scene",
-                     L"A name for the current lighting (colours, effects and which devices are on):", name))
+                     L"Scene name (saves the current colors, effects and which devices are on):", name))
             return true;
         if (std::wstring old = Existing(engine, name); !old.empty()
             && Ask(owner, L"Replace the scene “" + old + L"” with the current lighting?", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
@@ -203,7 +203,7 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine)
         // (a copy of the name: a menu opened while the question is open lists the scenes anew)
         if (const auto* listed_name = pick(delete_base)) {
             const std::wstring name = *listed_name;
-            if (Ask(owner, L"Delete the scene “" + name + L"”? The lighting itself doesn’t change.",
+            if (Ask(owner, L"Delete the scene “" + name + L"”? The current lighting won’t change.",
                     MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
                 engine.DeletePreset(name);
         }
@@ -214,7 +214,7 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine)
             if (!AskName(owner, L"Rename scene", L"New name for “" + name + L"”:", to) || to == name)
                 return true;
             if (std::wstring other = Existing(engine, to); !other.empty() && _wcsicmp(other.c_str(), name.c_str()) != 0
-                && Ask(owner, L"A scene named “" + other + L"” exists already. Replace it?", MB_OKCANCEL | MB_ICONQUESTION)
+                && Ask(owner, L"A scene named “" + other + L"” already exists. Replace it?", MB_OKCANCEL | MB_ICONQUESTION)
                     != IDOK)
                 return true;
             engine.RenamePreset(name, to);

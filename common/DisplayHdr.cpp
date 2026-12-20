@@ -86,9 +86,9 @@ std::vector<Route> ActiveRoutes(bool* answered = nullptr)
 }
 
 /**
- * Windows 11 24H2 separated HDR from the other "advanced colour" modes in DisplayConfig: one
+ * Windows 11 24H2 separated HDR from the other "advanced color" modes in DisplayConfig: one
  * request reads which mode a display is in, another switches HDR alone. Before 24H2 there is
- * only "advanced colour", on or off.
+ * only "advanced color", on or off.
  */
 bool HasHdrRequests()
 {
@@ -113,8 +113,8 @@ State StateFromAdvancedColour(const Route& route)
     if (!info.Ask() || !info.advancedColorSupported)
         return State::Unavailable;
     /* On Windows 11 22H2 and 23H2 an SDR display with Auto Color Management also reports
-     * advanced colour, but with wide colour "enforced". It has no HDR, and turning advanced
-     * colour off there would turn ACM off, so it counts as having none. */
+     * advanced color, but with wide color "enforced". It has no HDR, and turning advanced
+     * color off there would turn ACM off, so it counts as having none. */
     if (info.wideColorEnforced)
         return State::Unavailable;
     return info.advancedColorEnabled ? State::On : State::Off;
@@ -142,10 +142,10 @@ bool SendSwitch(const Route& route, bool on, SwitchStep& step)
         if (step.error == ERROR_SUCCESS)
             return true;
     }
-    Request<DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE> colour(DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE, route.adapter,
+    Request<DISPLAYCONFIG_SET_ADVANCED_COLOR_STATE> color(DISPLAYCONFIG_DEVICE_INFO_SET_ADVANCED_COLOR_STATE, route.adapter,
                                                            route.target);
-    colour.enableAdvancedColor = on ? 1u : 0u;
-    LONG answer = DisplayConfigSetDeviceInfo(&colour.header);
+    color.enableAdvancedColor = on ? 1u : 0u;
+    LONG answer = DisplayConfigSetDeviceInfo(&color.header);
     if (HasHdrRequests())
         step.colour_error = answer;
     else
@@ -171,7 +171,7 @@ std::optional<State> Drive(const Route& route, bool on, SwitchStep& step)
 }
 
 /**
- * Asks Windows to apply each display's colour calibration again, which a change of colour
+ * Asks Windows to apply each display's color calibration again, which a change of color
  * mode can leave stale. This is an undocumented export of mscms.dll (its name is Windows' own);
  * open-source media players call it after switching HDR, and this program does the same. When
  * a Windows release drops the export, the step is skipped.

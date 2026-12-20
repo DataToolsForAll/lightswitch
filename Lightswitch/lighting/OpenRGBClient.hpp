@@ -44,7 +44,7 @@ enum : uint32_t
     MODE_FLAG_HAS_MODE_SPECIFIC_COLOR = 1 << 6,
 };
 
-/// OpenRGB's mode colour modes
+/// OpenRGB's mode color modes
 enum : uint32_t
 {
     MODE_COLORS_NONE = 0,
@@ -116,7 +116,7 @@ public:
     /// Switch a controller to its direct/custom mode
     bool SetCustomMode(uint32_t device);
     /// Switch a controller to one of its own modes, with that mode's settings (speed,
-    /// brightness, colours) as given; used for devices without direct control and to put back
+    /// brightness, colors) as given; used for devices without direct control and to put back
     /// the mode a device had before Lightswitch drove it
     bool UpdateMode(uint32_t device, int32_t mode_index, const Mode& mode);
     bool UpdateZoneLEDs(uint32_t device, uint32_t zone, const std::vector<uint32_t>& colors);

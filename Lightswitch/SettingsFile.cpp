@@ -95,9 +95,9 @@ constexpr wchar_t kBeforeImport[] = L"Settings before import.txt";
 constexpr wchar_t kCantOpen[] = L"That file can't be opened.";
 constexpr wchar_t kTooBig[] = L"That file is too big to be a Lightswitch settings file.";
 constexpr wchar_t kNotOurs[] = L"That file is not a Lightswitch settings file.";
-constexpr wchar_t kNewer[] = L"That file was made by a newer version of Lightswitch, so this version can't read it.";
-constexpr wchar_t kTooMany[] = L"That file holds more settings than Lightswitch ever stores.";
-constexpr wchar_t kNoEnd[] = L"That file is not whole: its last line, which counts the settings in it, is missing.";
+constexpr wchar_t kNewer[] = L"That file is from a newer version of Lightswitch and can't be read by this version.";
+constexpr wchar_t kTooMany[] = L"That file contains more settings than Lightswitch allows.";
+constexpr wchar_t kNoEnd[] = L"That file is incomplete: the last line, with the settings count, is missing.";
 
 constexpr char kEnd[] = "End of the settings: ";
 
@@ -499,7 +499,7 @@ std::optional<std::string> ReadWhole(const std::wstring& path, std::wstring& pro
 
 std::wstring BadLine(size_t line)
 {
-    return L"Line " + std::to_wstring(line) + L" of that file is not as Lightswitch writes it.";
+    return L"Line " + std::to_wstring(line) + L" of that file isn't in the Lightswitch format.";
 }
 
 /// The first line: the program's name and a format this version reads, which goes to `format`
@@ -796,8 +796,8 @@ std::optional<Contents> Parse(std::string_view text, std::wstring& problem)
     }
     if (counted && (counted->keys != contents.keys.size() || counted->values != listed)) {
         auto count = [](size_t n, const wchar_t* one, const wchar_t* more) { return std::to_wstring(n) + (n == 1 ? one : more); };
-        problem = L"That file is not whole, or was changed: its last line counts " + count(counted->keys, L" key", L" keys")
-            + L" and " + count(counted->values, L" value", L" values") + L", but it holds "
+        problem = L"That file is incomplete or was edited: its last line lists " + count(counted->keys, L" key", L" keys")
+            + L" and " + count(counted->values, L" value", L" values") + L", but it contains "
             + count(contents.keys.size(), L" key", L" keys") + L" and " + count(listed, L" value", L" values") + L".";
         return std::nullopt;
     }
@@ -936,11 +936,11 @@ void Export(HWND owner)
     std::wstring left_out;
     if (walk.left_out)
         left_out = L"\n\n" + std::to_wstring(walk.left_out)
-            + (walk.left_out == 1 ? L" stored item that Lightswitch did not write itself was left out."
-                                  : L" stored items that Lightswitch did not write itself were left out.");
+            + (walk.left_out == 1 ? L" item not created by Lightswitch was left out."
+                                  : L" items not created by Lightswitch were left out.");
     Tell(owner,
-         L"Your settings are saved in “" + name
-             + L"”.\n\nTo get them back after a reinstall or on another PC, choose Import settings… and pick this file." + left_out,
+         L"Settings saved to “" + name
+             + L"”.\n\nTo restore them after a reinstall or on another PC, choose Import settings… and select this file." + left_out,
          kExportTitle, MB_OK | MB_ICONINFORMATION);
 }
 
@@ -972,10 +972,10 @@ bool Import(HWND owner)
     std::wstring left_out;
     for (const std::wstring& picture : contents->pictures_left_out)
         left_out += L"\n\nThe picture “" + Shown(picture)
-            + L"” is not on a drive of this PC, so it is left out. You can choose it again after the import.";
+            + L"” isn't on a drive in this PC, so it will be skipped. You can choose it again after importing.";
     if (Tell(owner,
              L"Replace the current settings with the ones in “" + name + L"”?" + left_out
-                 + L"\n\nLightswitch restarts to use them.",
+                 + L"\n\nLightswitch will restart to apply them.",
              kImportTitle, MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2)
         != IDOK)
         return false;
@@ -1028,19 +1028,19 @@ void ImportAtStart(const std::wstring& file)
                   contents->values, contents->pictures_left_out.size(), ok ? "" : "; some could not be written");
     if (ok) {
         if (!saved)
-            Tell(nullptr, L"The settings were imported, but the ones you had before could not be saved to “" + backup + L"”.",
+            Tell(nullptr, L"The settings were imported, but your previous settings couldn't be backed up to “" + backup + L"”.",
                  kImportTitle, MB_OK | MB_ICONWARNING);
         return;
     }
     bool restored = Replace(before.contents);
     hdrlog::Write("Settings: the settings before the import %s", restored ? "are put back" : "could not all be put back");
-    std::wstring text = restored ? L"Some of the settings could not be stored, so the settings you had before the import were put back."
-                                 : L"Some of the settings could not be stored, and the settings you had before the import could not "
-                                   L"all be put back, so Lightswitch may start with its defaults for some.";
+    std::wstring text = restored ? L"Some settings couldn't be saved, so your previous settings were restored."
+                                 : L"Some settings couldn't be saved, and your previous settings couldn't be fully restored. "
+                                   L"Some settings may be back to their defaults.";
     if (saved)
-        text += L"\n\nThe settings you had before are also saved in “" + backup + L"”: Import settings… takes them back from there.";
+        text += L"\n\nA backup of your previous settings is in “" + backup + L"”. Use Import settings… to restore it.";
     else
-        text += L"\n\nThe settings you had before could not be saved to “" + backup + L"”.";
+        text += L"\n\nYour previous settings couldn't be backed up to “" + backup + L"”.";
     Tell(nullptr, text, kImportTitle, MB_OK | MB_ICONWARNING);
 }
 

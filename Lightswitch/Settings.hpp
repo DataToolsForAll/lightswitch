@@ -41,6 +41,13 @@ void SetAudioTray(bool on);
 /// Remember audio devices: give the default devices someone chose their role back when they
 /// return, and a device its volume (on unless switched off)
 bool GetAudioRemember();
+/**
+ * Which lights turn red while the microphone is muted: 0 none, 1 + a lighting group's number
+ * (lighting::Group), mic_light_everything for all of them. The keyboard at first.
+ */
+constexpr int mic_light_everything = 14;
+int GetMicMuteLight();
+void SetMicMuteLight(int value);
 void SetAudioRemember(bool on);
 /// The default devices chosen, newest first: `flow` 0 output, 1 input; `role` 0 the default
 /// device, 1 the default communications device (device ids, as Windows names them)

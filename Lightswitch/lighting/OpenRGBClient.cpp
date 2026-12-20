@@ -129,7 +129,7 @@ bool Client::Connect(const char* host, uint16_t port, int timeout_ms)
 
     /* Negotiate protocol version. Every OpenRGB from 0.6 on answers; with no answer in time (a
      * busy server, or another program on the port) the connection is dropped and tried afresh,
-     * since OpenRGB 1.0 drops the colours of a client taken for protocol 0 without a word. */
+     * since OpenRGB 1.0 drops the colors of a client taken for protocol 0 without a word. */
     protocol = 0;
     ids.clear();
     last_id_poll = 0;

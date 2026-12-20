@@ -120,7 +120,7 @@ bool RazerChroma::Init()
             module = LoadLibraryExW((paths::ProgramFiles() + L"\\Razer Chroma SDK\\bin\\RzChromaSDK64.dll").c_str(), nullptr,
                                     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!module) {
-            status = "Chroma SDK not installed (install/update Razer Synapse)";
+            status = "Chroma SDK not installed. Install or update Razer Synapse.";
             hdrlog::Write("Razer: RzChromaSDK64.dll not found (error %lu)", GetLastError());
             return false;
         }
@@ -164,7 +164,7 @@ bool RazerChroma::Init()
         result = api->Init();
     }
     if (result != 0) {
-        status = "Chroma SDK init failed (" + std::to_string(result) + "); is Synapse running?";
+        status = "Chroma SDK failed to start (error " + std::to_string(result) + "). Is Synapse running?";
         hdrlog::Write("Razer: InitSDK failed: %ld", static_cast<long>(result));
         return false;
     }

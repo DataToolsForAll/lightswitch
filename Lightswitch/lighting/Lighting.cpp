@@ -11,7 +11,7 @@
  * dark, and one whose own software would light it again (Razer, LampArray, Alienware) is held
  * dark for as long as Lightswitch runs. Quitting hands every device back to its own software.
  *
- * Effects are rendered here and sent as plain colours, so they look the same on every backend.
+ * Effects are rendered here and sent as plain colors, so they look the same on every backend.
  * Devices without direct control (OpenRGB controllers with no direct or custom mode) get their
  * own built-in modes instead. */
 #include "Lighting.hpp"
@@ -33,6 +33,7 @@
 #include "VendorPrograms.hpp"
 #include "KnownPaths.hpp"
 #include "Timing.hpp"
+#include "ScreenColors.hpp"
 
 #include <shellapi.h>
 #include <shlobj.h>
@@ -151,12 +152,13 @@ const wchar_t* EffectName(Effect effect)
 {
     switch (effect) {
     case Effect::Off: return L"Off";
-    case Effect::Static: return L"Static colour";
+    case Effect::Static: return L"Static color";
     case Effect::Breathing: return L"Breathing";
-    case Effect::ColorCycle: return L"Colour cycle";
+    case Effect::ColorCycle: return L"Color cycle";
     case Effect::Rainbow: return L"Rainbow wave";
     case Effect::Gradient: return L"Gradient";
     case Effect::Heat: return L"Heat";
+    case Effect::Screen: return L"Screen colors";
     default: return L"";
     }
 }
@@ -171,6 +173,7 @@ const wchar_t* EffectShortName(Effect effect)
     case Effect::Rainbow: return L"Rainbow";
     case Effect::Gradient: return L"Gradient";
     case Effect::Heat: return L"Heat";
+    case Effect::Screen: return L"Screen";
     default: return L"";
     }
 }
@@ -360,7 +363,7 @@ static Look Sanitize(Look l)
 
 static bool DecodeLook(const std::vector<BYTE>& data, Look& out)
 {
-    // (a look stored before there was a second colour is four numbers long)
+    // (a look stored before there was a second color is four numbers long)
     if (data.size() != sizeof(LookData) && data.size() != 4 * sizeof(DWORD))
         return false;
     LookData d {};
@@ -422,7 +425,7 @@ static uint32_t Scale(uint32_t rgb, float factor)
     return (r << 16) | (g << 8) | b;
 }
 
-/// A colour between two (0: the first, 1: the second)
+/// A color between two (0: the first, 1: the second)
 static uint32_t Blend(uint32_t a, uint32_t b, float t)
 {
     t = std::clamp(t, 0.f, 1.f);
@@ -434,7 +437,7 @@ static uint32_t Blend(uint32_t a, uint32_t b, float t)
     return out;
 }
 
-/// Colour of a look at time t (seconds) and position x (0-1 along the zone); `heat` is where
+/// Color of a look at time t (seconds) and position x (0-1 along the zone); `heat` is where
 /// the temperature Heat follows is between cool (0) and hot (1)
 static uint32_t Render(const Look& s, double t, float x, float heat)
 {
@@ -645,7 +648,7 @@ static std::vector<SplitPart> DecodeSplit(const std::wstring& text)
     return parts;
 }
 
-/// The key of part `number` (from 1) of a zone: where its switch and colour are stored
+/// The key of part `number` (from 1) of a zone: where its switch and color are stored
 static std::string PartKey(const std::string& whole, size_t number)
 {
     return whole + "|part " + std::to_string(number);
@@ -740,7 +743,7 @@ public:
     {
         bool blocked = IsStuck();
         std::lock_guard lock(mutex);
-        return blocked ? "Synapse's Chroma SDK stopped answering (restart Synapse, or drive the devices directly)" : status;
+        return blocked ? "Synapse's Chroma SDK stopped responding. Restart Synapse, or drive Razer devices directly." : status;
     }
     long LastResult(int c) const { return results[c]; }
 
@@ -830,6 +833,14 @@ static void MoveKeyInPresets(const std::string& from, const std::string& to);
 
 //---------------------------------------------------------------------------
 
+/// A stored or asked-for range made valid: both in range, the second at least heat_min_gap above
+static HeatRange ValidHeatRange(HeatRange r)
+{
+    r.cool = std::clamp(r.cool, heat_min_celsius, heat_max_celsius - heat_min_gap);
+    r.hot = std::clamp(r.hot, r.cool + heat_min_gap, heat_max_celsius);
+    return r;
+}
+
 struct Engine::Impl
 {
     HWND notify_wnd;
@@ -859,12 +870,15 @@ struct Engine::Impl
     uint64_t restart_count_since = 0;
     bool conflicts_wanted = true;   // look for vendor programs now
     std::map<uint32_t, uint64_t> last_slow_send; // controller -> tick of last update (SMBus devices)
-    std::set<std::string> orgb_owed;             // zones whose newest colours that pace held back (OpenRGB thread)
+    std::set<std::string> orgb_owed;             // zones whose newest colors that pace held back (OpenRGB thread)
 
     // ---- Settings (mutex)
     Look global;
     CustomColors custom_colors;
     int color_palette = 0;
+    HeatSource heat_source = HeatSource::Gpu;
+    HeatRange heat_range;
+    screen::CpuTemperatureReader cpu_temperature; // (Heat on the CPU)
     std::array<std::optional<Look>, GroupCount> group_look;
     std::map<std::string, Look> zone_look;
     /* A look dragged on a slider changes with every mouse move: what SetLook, SetGroupLook and
@@ -903,7 +917,12 @@ struct Engine::Impl
     static constexpr int heat_steps = 15;
     std::atomic<int> heat_step { 0 };
     std::atomic<int> heat_celsius { -1 };
-    uint64_t next_heat = 0;
+    std::atomic<uint64_t> next_heat { 0 }; // (SetHeatSource clears it from the UI thread)
+    /// Screen: the main display's colors, copied while a look uses the effect and somebody looks
+    screen_colors::Sampler screen_sampler;
+    /// SetAlert: a group shown in one color over its look (mutex)
+    std::optional<Group> alert_group;
+    uint32_t alert_color = 0;
     // The card it reads: the one the stats page reads (looked up once, lighting thread)
     bool heat_gpu_known = false;
     unsigned heat_gpu_vendor = 0, heat_gpu_device = 0;
@@ -922,7 +941,7 @@ struct Engine::Impl
     std::vector<DeviceView> orgb_devices;    // OpenRGB thread
     std::map<std::string, std::vector<ZoneView>> orgb_whole; // device -> its zones before any split
     std::set<uint32_t> orgb_usb_ids;         // USB ids of OpenRGB's controllers (a LampArray twin is left alone)
-    bool orgb_reassert = false;              // direct mode and colours once more (a twin was handed back)
+    bool orgb_reassert = false;              // direct mode and colors once more (a twin was handed back)
     std::vector<DeviceView> native_devices;  // lighting thread
     std::map<std::string, std::string> vendor_of; // device -> vendor text, for matching vendor programs
     std::optional<Status> preview;
@@ -1061,6 +1080,12 @@ struct Engine::Impl
                 screen_backlight = int(std::min<DWORD>(reg::AsDword(v, 80), 100));
             else if (v.name == "ColorPalette")
                 color_palette = int(std::min<DWORD>(reg::AsDword(v), 64));
+            else if (v.name == "HeatSource")
+                heat_source = reg::AsDword(v) == 1 ? HeatSource::Cpu : HeatSource::Gpu;
+            else if (v.name == "HeatCool")
+                heat_range.cool = int(reg::AsDword(v, heat_cool_celsius));
+            else if (v.name == "HeatHot")
+                heat_range.hot = int(reg::AsDword(v, heat_hot_celsius));
             else if (v.name == "CustomColors" && v.data.size() == custom_color_count * sizeof(DWORD)) {
                 // One DWORD a slot: 0x00RRGGBB, anything above that is an empty slot
                 for (int i = 0; i < custom_color_count; i++) {
@@ -1606,6 +1631,9 @@ struct Engine::Impl
         screen::Settings screen;
         bool dark = false;            ///< the master switch is off: everything driven shows black
         float heat = 0.f;             ///< where the temperature Heat follows is, from cool (0) to hot (1)
+        std::shared_ptr<const screen_colors::Grid> screen_grid; ///< what the Screen effect shows
+        std::optional<Group> alert_group;
+        uint32_t alert_color = 0;
         std::set<std::string> held;   ///< zones switched off and held dark
 
         bool Driven(const std::string& device, const std::string& zone) const
@@ -1645,10 +1673,22 @@ struct Engine::Impl
         {
             return IsAnimated(ZoneLook(zone, g).effect);
         }
-        /// Colour of LED i of n in a zone
+        /// Color of LED i of n in a zone
         uint32_t Color(const std::string& zone, Group g, unsigned i, unsigned n, double t) const
         {
-            return Render(ZoneLook(zone, g), t, n > 1 ? i / float(n - 1) : 0.f, heat);
+            Look look = ZoneLook(zone, g);
+            if (alert_group && (*alert_group == g || *alert_group == Group::Count) && look.effect != Effect::Off)
+                return alert_color;
+            float x = n > 1 ? i / float(n - 1) : 0.f;
+            if (look.effect == Effect::Screen) {
+                // (no picture yet: the look's own color)
+                Look shown = look;
+                shown.effect = Effect::Static;
+                if (screen_grid)
+                    shown.color = n > 1 ? screen_grid->At(x) : screen_grid->overall;
+                return Render(shown, t, x, heat);
+            }
+            return Render(look, t, x, heat);
         }
     };
 
@@ -1666,6 +1706,9 @@ struct Engine::Impl
         s.device_mode = device_mode;
         s.dark = !master || away;
         s.heat = heat_step / float(heat_steps);
+        s.screen_grid = screen_sampler.Latest();
+        s.alert_group = alert_group;
+        s.alert_color = alert_color;
         for (const auto& [zone, device] : native_lit)
             if (!OnLocked(device, zone))
                 s.held.insert(zone);
@@ -1718,7 +1761,7 @@ struct Engine::Impl
                     d.modes.push_back(Widen(m.name));
             if (ContainsI(c.vendor, "razer") || ContainsI(c.name, "razer") || ContainsI(c.name, "lian li")
                 || ContainsI(c.vendor, "lian li") || ContainsI(c.vendor, "alienware") || ContainsI(c.name, "alienware"))
-                d.note = L"Lightswitch can also drive this device itself; switch on only one of the two";
+                d.note = L"Lightswitch can also control this device directly. Turn on only one of the two.";
             std::set<std::string> zone_names;
             Group first = Group::Other;
             for (size_t zi = 0; zi < c.zones.size(); zi++) {
@@ -1863,10 +1906,10 @@ struct Engine::Impl
         }
     }
 
-    /// The colour, brightness and speed of a built-in mode from a look
+    /// The color, brightness and speed of a built-in mode from a look
     static orgb::Mode ModeWithLook(orgb::Mode m, const Look& look)
     {
-        // OpenRGB 1.0 and later refuse a mode whose colours don't fit colors_min..colors_max
+        // OpenRGB 1.0 and later refuse a mode whose colors don't fit colors_min..colors_max
         // (RGBController::SetModeValuesFromMode): a list that came empty is filled to the minimum
         if ((m.flags & orgb::MODE_FLAG_HAS_MODE_SPECIFIC_COLOR) && m.colors.size() < m.colors_min && m.colors_min <= 64)
             m.colors.resize(m.colors_min);
@@ -1967,7 +2010,7 @@ struct Engine::Impl
         orgb_mode_sent.erase(key);
         std::erase_if(orgb_lit, [&](const std::string& zone) { return zone.rfind(key + "|", 0) == 0; });
         // What its zones show now is not what was sent last: switched on again, they get their
-        // colours at once (not only with the next periodic resend, up to ten seconds later)
+        // colors at once (not only with the next periodic resend, up to ten seconds later)
         std::erase_if(last_zone_colors, [&](const auto& zone) { return zone.first.rfind(key + "|", 0) == 0; });
     }
 
@@ -2238,7 +2281,7 @@ struct Engine::Impl
                     continue;
                 }
                 animating |= anim;
-                bool owed = orgb_owed.count(zone_key) != 0; // its newest colours are still to go out (see below)
+                bool owed = orgb_owed.count(zone_key) != 0; // its newest colors are still to go out (see below)
                 if (!full && !anim && !owed)
                     continue;
                 std::vector<uint32_t> colors(z.leds_count, 0); // (a part that is off stays dark)
@@ -2254,7 +2297,7 @@ struct Engine::Impl
                     bool flash = ident(v);
                     for (uint32_t i = 0; i < n; i++) {
                         uint32_t rgb;
-                        if (flash) // each part (each 12-LED fan of a whole zone) a colour of its own: the order along the chain shows
+                        if (flash) // each part (each 12-LED fan of a whole zone) a color of its own: the order along the chain shows
                             rgb = ident_on ? ident_palette[(split ? vi : n > 12 ? i / 12 : 8) % std::size(ident_palette)] : 0;
                         else
                             rgb = s.Color(v.key, v.group, i, n, t);
@@ -2319,7 +2362,7 @@ struct Engine::Impl
             last_render = now;
             /* A LampArray device was handed back. If it is another interface of a controller
              * OpenRGB drives (a motherboard's), that controller is on its own effects now and
-             * its headers stay dark until it is put in direct mode and sent its colours again:
+             * its headers stay dark until it is put in direct mode and sent its colors again:
              * now, and once more when it has settled. */
             bool again = orgb_reassert_again && now >= orgb_reassert_again;
             if (reassert)
@@ -2851,7 +2894,7 @@ struct Engine::Impl
                 z.leds = u.rows * u.cols;
                 z.layout = LayoutText(u.rows, u.cols);
                 if (u.probe_needed)
-                    d.state = L"LED layout is read once switched on";
+                    d.state = L"LED layout is read when turned on";
                 if (u.no_protocol_interface) {
                     d.state = L"Can’t be reached on this USB connection";
                     d.note = L"Windows lists the device but not its lighting interface. Plug it into another USB port, then Rescan.";
@@ -2878,7 +2921,7 @@ struct Engine::Impl
                     s.group = RazerGroup(p.kind, p.name);
                     s.id_hash = environment::ShortHash(p.id);
                     s.can_identify = true;
-                    s.note = L"Reached through the Razer " + u.name;
+                    s.note = L"Connected through the Razer " + u.name;
                     ZoneView sz;
                     sz.key = s.key + "|led";
                     sz.name = L"Lighting";
@@ -2898,7 +2941,7 @@ struct Engine::Impl
             d.kind = L"Chroma SDK";
             d.group = Group::Other;
             d.can_identify = true;
-            d.note = L"Synapse decides which devices show it";
+            d.note = L"Synapse decides which devices show the lighting";
             ZoneView z;
             z.key = d.key + "|all";
             z.name = L"All Razer devices";
@@ -2951,7 +2994,7 @@ struct Engine::Impl
                 d.name.pop_back();
             d.kind = lamparray::KindName(l.kind);
             if (l.kind == lamparray::Kind::Chassis || l.kind == lamparray::Kind::Scene)
-                d.note = L"Often the same lighting as a motherboard listed through OpenRGB: switch on only one of the two";
+                d.note = L"Often the same lighting as a motherboard in OpenRGB. Turn on only one of the two.";
             if (!d.kind.empty())
                 d.kind[0] = wchar_t(towupper(d.kind[0]));
             d.group = LampArrayGroup(l.kind);
@@ -2967,12 +3010,12 @@ struct Engine::Impl
             Resolve(d);
             if (dl_on) {
                 d.state = L"Windows Dynamic Lighting controls it";
-                d.note = L"Windows drives this device in the background. To light it from here, turn off "
+                d.note = L"Windows controls this device. To control it from here, turn off "
                          L"“Use Dynamic Lighting on my devices” in Settings > Personalization > Dynamic Lighting.";
                 for (auto& z2 : d.zones)
                     z2.driven = false;
             } else if (dynamic_lighting == environment::DynamicLighting::Unknown) {
-                d.note = L"If its colours flicker, turn Dynamic Lighting off for it in Settings > Personalization > Dynamic Lighting.";
+                d.note = L"If its colors flicker, turn Dynamic Lighting off for it in Settings > Personalization > Dynamic Lighting.";
             }
             list.push_back(std::move(d));
         }
@@ -2993,7 +3036,7 @@ struct Engine::Impl
                     + L", then Rescan.";
             } else if (!m.supported) {
                 d.state = L"Not supported in this version";
-                d.note = L"Its lighting needs a login this version doesn't do";
+                d.note = L"Its lighting needs an authentication step this version doesn't support";
             }
             ZoneView z;
             z.key = d.key + "|leds";
@@ -3024,7 +3067,7 @@ struct Engine::Impl
                 d.zones.push_back(z);
             }
             if (d.zones.empty())
-                d.state = L"Paired devices appear once switched on";
+                d.state = L"Paired devices appear when turned on";
             if (lianli_status.find("busy") != std::string::npos)
                 d.state = L"Busy: close L-Connect";
             Resolve(d);
@@ -3199,7 +3242,7 @@ struct Engine::Impl
                 razer_direct_devs->SetColors(info.id, colors);
             }
         }
-        // Synapse's SDK: in SDK mode the colours; in direct mode only on the periodic resend,
+        // Synapse's SDK: in SDK mode the colors; in direct mode only on the periodic resend,
         // to keep the session that keeps Synapse aside (and at once when the categories of the
         // devices driven change, so that one switched off is let go)
         if (sdk_session && !razer->IsStuck()) {
@@ -3220,7 +3263,7 @@ struct Engine::Impl
             }
         }
 
-        // HID LampArray, one colour per lamp from left to right
+        // HID LampArray, one color per lamp from left to right
         for (const auto& l : lamp_devs->Get()) {
             std::string dk = "lamp|" + l.id, zk = dk + "|lamps";
             if (!l.allowed || !s.Driven(dk, zk))
@@ -3307,7 +3350,7 @@ struct Engine::Impl
                 continue;
             std::string dk = "lianli|dongle", zk = dk + "|" + dev.id;
             if (!s.Driven(dk, zk)) {
-                lianli->Darken(dev.id); // (one black frame if it was lit: it would keep its last colours)
+                lianli->Darken(dev.id); // (one black frame if it was lit: it would keep its last colors)
                 continue;
             }
             Group g = dev.kind == lianli::DeviceKind::Strimer ? Group::FansStrips : Group::Screen;
@@ -3357,6 +3400,25 @@ struct Engine::Impl
         vendor_apps = std::move(apps);
     }
 
+    /// Screen: the display is copied only while a look uses the effect and somebody is looking (lighting thread)
+    void UpdateScreenColors()
+    {
+        bool used;
+        {
+            std::lock_guard lock(mutex);
+            used = global.effect == Effect::Screen;
+            for (const auto& g : group_look)
+                used |= g && g->effect == Effect::Screen;
+            for (const auto& [zone, look] : zone_look)
+                used |= look.effect == Effect::Screen;
+            used &= Outputs() && master && !away && drive_outputs;
+        }
+        if (used != screen_sampler.Running()) {
+            screen_sampler.Run(used);
+            hdrlog::Write("Lighting: %s", used ? "copying the main display's colors (the Screen effect)" : "no longer copying the display");
+        }
+    }
+
     /// (lighting thread)
     void UpdateHeat(uint64_t now)
     {
@@ -3365,8 +3427,12 @@ struct Engine::Impl
             return;
         next_heat = now + 2000;
         bool used;
+        HeatSource source;
+        HeatRange range;
         {
             std::lock_guard lock(mutex);
+            source = heat_source;
+            range = ValidHeatRange(heat_range);
             used = global.effect == Effect::Heat;
             for (const auto& g : group_look)
                 used |= g && g->effect == Effect::Heat;
@@ -3378,14 +3444,18 @@ struct Engine::Impl
             return;
         }
         nvddc::GpuStats gpu;
-        if (!heat_gpu_known)
-            heat_gpu_known = screen::MainGpuIds(heat_gpu_vendor, heat_gpu_device);
-        // Radeon: that card's, and not when that card is another vendor's (as on the stats page)
-        if (!nvddc::GetGpuStats(gpu) && (!heat_gpu_known || heat_gpu_vendor == 0x1002))
-            amdgpu::GetGpuStats(gpu, heat_gpu_known ? heat_gpu_device : 0);
+        if (source == HeatSource::Cpu) {
+            gpu.temperature = cpu_temperature.Read();
+        } else {
+            if (!heat_gpu_known)
+                heat_gpu_known = screen::MainGpuIds(heat_gpu_vendor, heat_gpu_device);
+            // Radeon: that card's, and not when that card is another vendor's (as on the stats page)
+            if (!nvddc::GetGpuStats(gpu) && (!heat_gpu_known || heat_gpu_vendor == 0x1002))
+                amdgpu::GetGpuStats(gpu, heat_gpu_known ? heat_gpu_device : 0);
+        }
         heat_celsius = gpu.temperature;
-        auto step_at = [](int celsius) {
-            return std::clamp((celsius - heat_cool_celsius) * heat_steps / (heat_hot_celsius - heat_cool_celsius), 0, heat_steps);
+        auto step_at = [&](int celsius) {
+            return std::clamp((celsius - range.cool) * heat_steps / (range.hot - range.cool), 0, heat_steps);
         };
         int step = gpu.temperature < 0 ? 0 : step_at(gpu.temperature);
         /* A temperature on the edge of two steps keeps the step it has until it is two degrees
@@ -3485,14 +3555,14 @@ struct Engine::Impl
             st.openrgb_status = devices;
         else
             st.openrgb_status = !st.openrgb_installed ? L"OpenRGB isn't installed"
-                : st.openrgb_too_old                  ? L"OpenRGB isn't running: this OpenRGB is too old to be started for this PC only; update it"
+                : st.openrgb_too_old                  ? L"OpenRGB isn't running. This version can't be limited to this PC. Update it."
                                                       : L"OpenRGB isn't running";
         st.razer_active = razer->IsActive();
         st.razer_status = drive_outputs ? Widen(razer->Status()) : L"(not started in diagnostics mode)";
         st.outputs_enabled = drive_outputs && master;
         st.master = master;
         if (razer_via_openrgb)
-            st.razer_status = L"driven by Lightswitch's own driver";
+            st.razer_status = L"controlled directly by Lightswitch";
         if (razer_via_openrgb) {
             // (Synapse's lock is not in the way of the devices driven directly)
             razer_lock_busy_count = 0;
@@ -3578,12 +3648,12 @@ struct Engine::Impl
                 bool several = app.names.size() > 1, services = false;
                 for (const auto& f : app.found)
                     services |= f.kind == vendor_programs::Kind::Service;
-                c.advice = std::wstring(several ? L"Close them here: " : L"Close it here: ")
-                    + (services ? L"Windows starts the background services again when it restarts."
-                       : several ? L"they stay closed until they are started again."
-                                 : L"it stays closed until it is started again.");
+                c.advice = std::wstring(several ? L"Close them here. " : L"Close it here. ")
+                    + (services ? L"The background services start again when Windows restarts."
+                       : several ? L"They stay closed until you open them again."
+                                 : L"It stays closed until you open it again.");
             } else if (!app.has_window) {
-                c.advice = L"Open " + app.name + L" and turn its control of those devices off, then press Rescan.";
+                c.advice = L"Open " + app.name + L", turn off its control of those devices, then press Rescan.";
             }
             /* Synapse is expected next to Lightswitch's own Razer driver, and is the way in through
              * its Chroma SDK: only said when the devices' lock is stuck (in the notice and on the rows) */
@@ -3604,7 +3674,7 @@ struct Engine::Impl
                 }
             }
             if (synapse && !razer_via_openrgb)
-                c.advice = L"The Razer devices' lock has been held for 10 s or more: quit Synapse and start it again, or tick "
+                c.advice = L"The Razer devices have been locked for over 10 seconds. Restart Synapse, or turn on "
                            L"“Drive Razer devices directly” in Lighting setup.";
             if (c.relevant && !quiet) {
                 st.can_close |= c.closable;
@@ -3772,6 +3842,7 @@ struct Engine::Impl
             }
 
             UpdateHeat(now);
+            UpdateScreenColors();
             if (now >= next_status) {
                 UpdateStatus(now);
                 next_status = now + 1000;
@@ -3919,6 +3990,49 @@ void Engine::SetColorPalette(int palette)
         reg::WriteDword(registry_path, "ColorPalette", DWORD(palette));
 }
 
+HeatRange Engine::GetHeatRange() const
+{
+    std::lock_guard lock(impl->mutex);
+    return ValidHeatRange(impl->heat_range);
+}
+
+void Engine::SetHeatRange(HeatRange range)
+{
+    range = ValidHeatRange(range);
+    {
+        std::lock_guard lock(impl->mutex);
+        if (ValidHeatRange(impl->heat_range) == range)
+            return;
+        impl->heat_range = range;
+        impl->next_heat = 0;
+        if (impl->drive_outputs) {
+            reg::WriteDword(registry_path, "HeatCool", DWORD(range.cool));
+            reg::WriteDword(registry_path, "HeatHot", DWORD(range.hot));
+        }
+    }
+    impl->cond.notify_all();
+}
+
+HeatSource Engine::GetHeatSource() const
+{
+    std::lock_guard lock(impl->mutex);
+    return impl->heat_source;
+}
+
+void Engine::SetHeatSource(HeatSource source)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        if (impl->heat_source == source)
+            return;
+        impl->heat_source = source;
+        impl->next_heat = 0; // read the new source at once
+        if (impl->drive_outputs)
+            reg::WriteDword(registry_path, "HeatSource", DWORD(source));
+    }
+    impl->cond.notify_all();
+}
+
 void Engine::SetLook(const Look& look)
 {
     {
@@ -3984,6 +4098,17 @@ void Engine::SetZoneLook(const std::string& zone_key, std::optional<Look> look)
 bool Engine::GetMaster() const
 {
     return impl->master;
+}
+
+void Engine::SetAlert(std::optional<Group> group, uint32_t color)
+{
+    std::lock_guard lock(impl->mutex);
+    if (impl->alert_group == group && (!group || impl->alert_color == color))
+        return;
+    impl->alert_group = group;
+    impl->alert_color = color;
+    impl->Changed(false);
+    impl->cond.notify_all();
 }
 
 void Engine::SetMaster(bool on)
@@ -4206,7 +4331,7 @@ void Engine::SetPreviewStatus(const Status& status)
     std::lock_guard lock(impl->mutex);
     if (!impl->drive_outputs) {
         impl->preview = status;
-        // A made-up PC shows the colours of a first start, not this user's own (in memory only)
+        // A made-up PC shows the colors of a first start, not this user's own (in memory only)
         impl->global = Look {};
         impl->group_look.fill(std::nullopt);
         impl->zone_look.clear();
@@ -4256,7 +4381,7 @@ void Engine::SetZoneSplit(const std::string& zone_key, std::vector<SplitPart> pa
         if (was_split ? old->second == parts : parts.empty())
             return;
 
-        // The switch and colour the rows had: a zone's parts start as the zone was, a zone made
+        // The switch and color the rows had: a zone's parts start as the zone was, a zone made
         // whole again is on if one of its parts was, and a part that stays keeps its own
         auto is_on = [&](const std::string& key) {
             auto it = impl->zone_on.find(key);
@@ -4814,7 +4939,7 @@ static bool ParseLook(const std::vector<std::wstring>& f, size_t at, Look& out)
     l.color = uint32_t(wcstoul(f[at + 1].c_str(), nullptr, 16));
     l.effect = Effect(_wtoi(f[at + 2].c_str()));
     l.speed = _wtoi(f[at + 3].c_str());
-    if (f.size() > at + 4) // (a scene saved before there was a second colour has four fields)
+    if (f.size() > at + 4) // (a scene saved before there was a second color has four fields)
         l.color2 = uint32_t(wcstoul(f[at + 4].c_str(), nullptr, 16));
     out = Sanitize(l);
     return true;

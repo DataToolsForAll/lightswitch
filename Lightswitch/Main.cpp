@@ -131,8 +131,8 @@ int HandOverFromElevated(const CommandLine& args, bool diagnostic_mode)
         && shell_run::RestartThroughDesktop(exe, args.Has(L"--autostart") ? L"--autostart" : L"", folder))
         return 0;
     std::wstring text = std::wstring(app_ids::product)
-        + L" does not run with administrator rights. Start it the ordinary way (not with \"Run as administrator\")";
-    text += shell_is_plain ? L"." : L"; on this account every program has them, because User Account Control is switched off.";
+        + L" doesn't run with administrator rights. Start it normally, not with \"Run as administrator\"";
+    text += shell_is_plain ? L"." : L". User Account Control is off on this account, so every program gets administrator rights.";
     MessageBoxW(nullptr, text.c_str(), app_ids::product, MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
     return 1;
 }

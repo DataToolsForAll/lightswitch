@@ -34,7 +34,7 @@ bool PickScreenPicture(HWND owner, lighting::Engine& engine);
 /// screen switches to the stats page. True when the setting changed.
 bool PickScreenBackground(HWND owner, lighting::Engine& engine);
 namespace stats_options {
-/// The stats page's options window (tiles, their order, clock, colour), owned by `owner`
+/// The stats page's options window (tiles, their order, clock, color), owned by `owner`
 void Show(HWND owner, lighting::Engine& engine);
 }
 } // namespace lighting_setup

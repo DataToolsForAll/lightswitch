@@ -88,6 +88,8 @@ add_executable(Lightswitch
                lighting/Log.cpp
                lighting/Timing.hpp
                lighting/Timing.cpp
+               lighting/ScreenColors.hpp
+               lighting/ScreenColors.cpp
                lighting/OpenRGBClient.hpp
                lighting/OpenRGBClient.cpp
                lighting/RazerChroma.hpp
@@ -98,7 +100,7 @@ set_source_files_properties(Resources.rc PROPERTIES OBJECT_DEPENDS
 target_compile_definitions(Lightswitch PRIVATE UNICODE _UNICODE)
 target_include_directories(Lightswitch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 lightswitch_version_info(Lightswitch "Lightswitch: HDR, brightness and lighting from the notification area" "Lightswitch.exe")
-target_link_libraries(Lightswitch PRIVATE common comctl32 comdlg32 iphlpapi pdh d2d1 dxgi dwrite dwmapi dxva2 shcore wbemuuid
+target_link_libraries(Lightswitch PRIVATE common comctl32 comdlg32 iphlpapi pdh d2d1 d3d11 dxgi dwrite dwmapi dxva2 shcore wbemuuid
                       ole32 oleaut32 propsys shlwapi windowscodecs ws2_32 bcrypt hid setupapi cfgmgr32 version wtsapi32 uxtheme libusb tinyuz pathtrust)
 set_target_properties(Lightswitch PROPERTIES
                       WIN32_EXECUTABLE ON

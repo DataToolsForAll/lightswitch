@@ -46,7 +46,7 @@ public:
     std::vector<MonitorInfo> Get() const;
     /// Colors as 0xRRGGBB per LED; only changes are sent
     void SetColors(const std::string& id, const std::array<uint32_t, LedCount>& colors);
-    /// Stop sending to a monitor (switched off); it keeps the colour it shows
+    /// Stop sending to a monitor (switched off); it keeps the color it shows
     void Clear(const std::string& id);
     /// Look for monitors again (eg after USB changes)
     void Rescan();

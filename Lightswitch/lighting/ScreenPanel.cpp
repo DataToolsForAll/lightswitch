@@ -2069,7 +2069,7 @@ struct Panel::Impl
                     } catch (const std::exception&) {
                         frames.clear();
                         background = Canvas();
-                        SetStatus(L"Picture: not enough memory for it");
+                        SetStatus(L"Picture: not enough memory");
                         hdrlog::Write("Screen: out of memory preparing the picture");
                     }
                 }
@@ -2658,9 +2658,9 @@ struct Panel::Impl
         tiles[1].fan_pct = gpu_fan_pct; // (the busiest of the card's fan controllers)
         tiles[2].case_fan_pct = case_fan_pct, tiles[2].case_fan = case_fan_rpm;
         tiles[2].cached = ram_cached_pct;
-        // One accent colour for every tile, if chosen. A very dark one is lifted so the numbers
+        // One accent color for every tile, if chosen. A very dark one is lifted so the numbers
         // stay readable on the dark cards.
-        D2D1_COLOR_F down_color = D2D1::ColorF(0.62f, 0.86f, 0.98f); // download, on the network tile (upload is the tile's colour)
+        D2D1_COLOR_F down_color = D2D1::ColorF(0.62f, 0.86f, 0.98f); // download, on the network tile (upload is the tile's color)
         if (options.accent) {
             uint32_t rgb = *options.accent & 0xFFFFFF;
             D2D1_COLOR_F c = D2D1::ColorF(((rgb >> 16) & 0xFF) / 255.f, ((rgb >> 8) & 0xFF) / 255.f, (rgb & 0xFF) / 255.f);
@@ -2673,7 +2673,7 @@ struct Panel::Impl
                 c = mix(c, white_c, 0.15f);
             for (Tile& t : tiles)
                 t.color = c;
-            // Download in a tone apart from upload: paler for a strong colour, deeper for a pale one
+            // Download in a tone apart from upload: paler for a strong color, deeper for a pale one
             down_color = luminance(c) > 0.6f ? mix(c, D2D1::ColorF(0, 0, 0), 0.4f) : mix(c, white_c, 0.5f);
         }
 
@@ -2728,7 +2728,7 @@ struct Panel::Impl
         D2D1_COLOR_F col_dim = on_picture ? D2D1::ColorF(0.76f, 0.76f, 0.76f) : D2D1::ColorF(0.57f, 0.57f, 0.57f);
         // The same grey a step darker for the grey words drawn larger than the usage lines (the
         // rings' openings, the clocks' words): heavier strokes reach the full grey more often, so
-        // at the same colour they read lighter
+        // at the same color they read lighter
         D2D1_COLOR_F col_dim_large = on_picture ? D2D1::ColorF(0.733f, 0.733f, 0.733f) : D2D1::ColorF(0.55f, 0.55f, 0.55f);
         struct Span { UINT32 start, length; D2D1_COLOR_F color; };
         struct Item
@@ -2739,7 +2739,7 @@ struct Panel::Impl
             D2D1_COLOR_F color;
             std::wstring qualifier;         // small text after the value ("GHz"), in `qualifier_color`
             D2D1_COLOR_F qualifier_color;
-            std::vector<Span> spans;        // parts of `text` in their own colour (the network's arrows)
+            std::vector<Span> spans;        // parts of `text` in their own color (the network's arrows)
             // A value's unit over its word ("GHz" over "Avg"), small, after the number; the
             // qualifier then only keeps the place for the wider of the two
             std::wstring stack_top, stack_bottom;
@@ -2890,7 +2890,7 @@ struct Panel::Impl
             sink->Close();
             rt->FillGeometry(drop.p, with);
         };
-        // A part that gets hot shows it: its own colour while calm, amber when warm, red when hot
+        // A part that gets hot shows it: its own color while calm, amber when warm, red when hot
         auto blend = [](D2D1_COLOR_F a, D2D1_COLOR_F b, float f) -> D2D1_COLOR_F {
             f = std::clamp(f, 0.f, 1.f);
             return D2D1::ColorF(a.r + (b.r - a.r) * f, a.g + (b.g - a.g) * f, a.b + (b.b - a.b) * f);
@@ -3044,7 +3044,7 @@ struct Panel::Impl
                     rt->PopLayer();
                 }
             }
-            // A glow in the tile's colour from the top edge, and the edge itself lit there
+            // A glow in the tile's color from the top edge, and the edge itself lit there
             auto fading = [&](float alpha, float depth, Com<ID2D1LinearGradientBrush>& brush) {
                 D2D1_COLOR_F from = t.color, to = t.color;
                 from.a = alpha;
@@ -3065,7 +3065,7 @@ struct Panel::Impl
             float pad = std::max(14.f, tw * 0.06f);
             float lx = x0 + pad, rx = x0 + tw - pad;
             auto band = [&](float a, float b2) { return D2D1::RectF(lx, y0 + th * a, rx, y0 + th * b2); };
-            // Label line: the label in the tile's colour, the part's name on the right
+            // Label line: the label in the tile's color, the part's name on the right
             // (high on the card, so it has air between it and the rings)
             D2D1_RECT_F label = band(0.010f, 0.100f);
             float label_w = 0;
@@ -3080,7 +3080,7 @@ struct Panel::Impl
             add(KindLabel, t.label, D2D1::RectF(lx, label.top, rx, label.bottom), t.color);
             add(KindName, t.name, D2D1::RectF(lx + label_w + 14, label.top, rx, label.bottom), col_white);
             /* A row of values on one line, evenly spaced: each number large, and after it, small
-             * and at the number's height, its unit in the value's colour over its word in grey
+             * and at the number's height, its unit in the value's color over its word in grey
              * ("5.3" then "GHz" over "Avg"). One line keeps the row clear of the rings above and
              * the bar below. A missing reading ("--") is drawn dim, so it doesn't pass for a
              * value. */
@@ -3192,7 +3192,7 @@ struct Panel::Impl
                         add(KindGauge, deg(reading), number, color);
                     else
                         add(KindGauge, std::to_wstring(reading), number, color, L"%", color);
-                    /* Under the temperature, in the tile's colour, each with its drawn mark: the
+                    /* Under the temperature, in the tile's color, each with its drawn mark: the
                      * fans and the pump that cool the part (their share of full speed, or where
                      * only that is known a fan's turns a minute, the number alone: the mark says
                      * what it is). The CPU: its fans, then its pump. The graphics card: its
@@ -3296,7 +3296,7 @@ struct Panel::Impl
             }
             /* Right under the bar, above the graph's strip, level across the tiles: what the bar
              * shows at the left and its reading at the right, as the tile's label and name stand
-             * at the top (the network's totals with their arrows in their directions' colours).
+             * at the top (the network's totals with their arrows in their directions' colors).
              * A reading too wide for the room the label leaves is drawn narrower. Its capitals and
              * digits stand in the middle of the space between the bar and the strip (see the
              * drawing below). */
@@ -3630,8 +3630,8 @@ struct Panel::Impl
             };
             /* The group's place, by its ink as drawn: the same clear space to the ring's inner edge
              * on its left (at the digits' rows) and on its right (at the fraction's), row by row.
-             * The group is drawn once more, alone, into a small bitmap, in its own colour (how much
-             * of a text's edge pixels Direct2D covers depends on the colour), and its ink read back
+             * The group is drawn once more, alone, into a small bitmap, in its own color (how much
+             * of a text's edge pixels Direct2D covers depends on the color), and its ink read back
              * (a pixel counts as ink from 3/8 covered, about where it shows against the card). On
              * a smaller page the digits are drawn narrower rather than nearer the ring than 4.5 px
              * on the usual page. */
@@ -4030,6 +4030,72 @@ std::wstring Panel::Status() const
 {
     std::lock_guard lock(impl->mutex);
     return impl->status;
+}
+
+struct CpuTemperatureReader::Impl
+{
+    std::mutex mutex;
+    std::condition_variable cond;
+    std::thread thread;
+    bool quit = false;
+    uint64_t asked = 0;
+    std::atomic<int> celsius { -1 };
+
+    void Run()
+    {
+        SetThreadDescription(GetCurrentThread(), L"Lightswitch CPU temperature");
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        {
+            MemorySensorReader helper;
+            AfterburnerReader afterburner;
+            sensors::External external;
+            CpuTemperatureSource source;
+            std::unique_lock lock(mutex);
+            while (!quit) {
+                if (GetTickCount64() - asked > 10000) {
+                    celsius = -1;
+                    cond.wait(lock, [&] { return quit || GetTickCount64() - asked <= 10000; });
+                    continue;
+                }
+                lock.unlock();
+                celsius = source.Pick(
+                    helper.CpuTemperature(), [&] { return afterburner.CpuTemperature(); }, [&] { return external.CpuTemperature(); },
+                    [&] { return external.Source(); });
+                lock.lock();
+                cond.wait_for(lock, std::chrono::seconds(2), [&] { return quit; });
+            }
+            external.Close(); // its WMI connection belongs to this thread's apartment
+        }
+        CoUninitialize();
+    }
+};
+
+CpuTemperatureReader::CpuTemperatureReader() : impl(std::make_unique<Impl>()) { }
+
+CpuTemperatureReader::~CpuTemperatureReader()
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        impl->quit = true;
+    }
+    impl->cond.notify_all();
+    if (impl->thread.joinable())
+        impl->thread.join();
+}
+
+int CpuTemperatureReader::Read()
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        bool idle = GetTickCount64() - impl->asked > 10000;
+        impl->asked = GetTickCount64();
+        if (!impl->thread.joinable())
+            impl->thread = std::thread([this] { impl->Run(); });
+        else if (!idle)
+            return impl->celsius;
+    }
+    impl->cond.notify_all();
+    return impl->celsius;
 }
 
 } // namespace screen

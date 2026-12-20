@@ -287,7 +287,7 @@ Plan Make(const std::set<size_t>& programs)
 std::wstring ConfirmText(const Plan& plan)
 {
     const auto& table = vendor_programs::Table();
-    std::wstring list = L"Lightswitch closes:\n";
+    std::wstring list = L"Lightswitch will close:\n";
     std::set<size_t> programs;
     std::set<std::wstring> listed;
     int services = 0;
@@ -316,31 +316,31 @@ std::wstring ConfirmText(const Plan& plan)
 
     std::wstring how;
     if (windows)
-        how = L"A program is asked to close, and ended if it has not closed within 5 seconds: what isn't saved in it by then is lost.";
+        how = L"Each program is asked to close and is ended after 5 seconds if it's still open. Unsaved work in it is lost.";
     if (services)
         how += std::wstring(how.empty() ? L"" : L" ")
-            + L"A background service is stopped, and its process ended if it is still running 3 seconds later.";
+            + L"Each background service is stopped and is ended if it's still running after 3 seconds.";
     paragraphs.push_back(how);
 
     if (plan.NeedsAdmin()) {
         // (said of what is in the list: services, a program with those rights, or both)
-        std::wstring what = !services   ? L"A program that runs with administrator rights is closed with those rights"
-            : elevated_window           ? L"Stopping the background services, and closing a program that runs with administrator "
-                                          L"rights, needs those rights"
+        std::wstring what = !services   ? L"Closing a program that runs as administrator needs administrator rights"
+            : elevated_window           ? L"Stopping the background services and closing a program that runs as administrator "
+                                          L"need administrator rights"
             : services == 1             ? L"Stopping the background service needs administrator rights"
                                         : L"Stopping the background services needs administrator rights";
         paragraphs.push_back(what
-                             + (plan.admin_user ? std::wstring(L": Windows asks once.")
-                                                : std::wstring(L", which this account doesn't have: Windows asks once for an "
-                                                               L"administrator's password, and without it none of that is closed.")));
+                             + (plan.admin_user ? std::wstring(L". Windows will ask once.")
+                                                : std::wstring(L". This account isn't an administrator, so Windows will ask for an "
+                                                               L"administrator's password. Without it, nothing is closed.")));
     }
 
-    std::wstring back = L"Nothing is uninstalled or turned off for good.";
+    std::wstring back = L"Nothing is uninstalled or permanently disabled.";
     if (services)
-        back += L" The services start again when Windows restarts; to keep one from starting, set its Startup type to Manual in "
-                L"Windows' Services.";
+        back += L" Services start again when Windows restarts. To stop one starting, set its Startup type to Manual in "
+                L"Windows Services.";
     if (windows)
-        back += L" A program closed here stays closed until it is started again.";
+        back += L" Closed programs stay closed until you open them again.";
     paragraphs.push_back(back);
 
     std::wstring text;
@@ -538,26 +538,26 @@ std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait)
     std::wstring text;
     auto add = [&text](const std::wstring& sentence) { text += (text.empty() ? L"" : L" ") + sentence; };
     if (!closed_windows.empty())
-        add(L"Closed: " + Join(closed_windows) + (closed_windows.size() == 1 ? L"; it stays closed until it is started again."
-                                                                              : L"; they stay closed until they are started again."));
+        add(L"Closed: " + Join(closed_windows) + (closed_windows.size() == 1 ? L". It stays closed until you open it again."
+                                                                              : L". They stay closed until you open them again."));
     if (!stopped.empty())
         add(L"Stopped until Windows restarts: " + Join(stopped) + L".");
     if (!kept_names.empty()) {
         std::wstring who = Join(kept_names), runs = kept_names.size() == 1 ? L" keeps running." : L" keep running.";
         if (asked == Asked::Refused)
-            add(L"Windows' prompt was not answered with Yes, so " + who + runs);
+            add(L"The administrator prompt was declined, so " + who + runs);
         else if (asked == Asked::Failed)
-            add(L"Windows did not start the step that needs administrator rights (error " + std::to_wstring(start_error) + L"), so "
+            add(L"Couldn't get administrator rights (error " + std::to_wstring(start_error) + L"), so "
                 + who + runs);
         else
-            add(L"The step with administrator rights did not finish within a minute, and " + who
+            add(L"The administrator step didn't finish within a minute, and " + who
                 + (kept_names.size() == 1 ? L" is still running." : L" are still running."));
     }
     if (!failed_names.empty())
-        add(Join(failed_names) + L" could not be closed: see the log.");
+        add(Join(failed_names) + L" could not be closed. See the log for details.");
     if (!stuck_names.empty())
-        add(Join(stuck_names) + L" did not stop: restart Windows, or stop " + (stuck_names.size() == 1 ? L"it" : L"them")
-            + L" in Windows' Services.");
+        add(Join(stuck_names) + L" did not stop. Restart Windows, or stop " + (stuck_names.size() == 1 ? L"it" : L"them")
+            + L" in Windows Services.");
     if (!back_names.empty())
         add(Join(back_names) + (back_names.size() == 1 ? L" started again by itself." : L" started again by themselves."));
     if (text.empty())

@@ -4,13 +4,17 @@
 
 ### Added
 
+- **Heat can follow the CPU, at temperatures you choose.** The Heat effect has a GPU or CPU
+  choice, and sliders for the temperature of each color (40 °C and 70 °C to start). The CPU temperature
+  comes from the sensor helper, MSI Afterburner or LibreHardwareMonitor, the same sources as
+  the stats page.
 - **Default audio devices come back.** When the device you chose as the default (or for calls)
   is unplugged, disabled or leaves Bluetooth range, Windows hands its role to another device,
   and often doesn't give it back when the device returns. Lightswitch now remembers the
   devices you chose, here or in Windows' Sound settings, and gives the role back to the newest
   of them as soon as it returns. A move Windows makes on its own is not taken for a choice.
-- **The order devices come back in.** A device's … menu has **Order as the default device** and
-  **Order for calls**: the remembered devices in order, with **Move up**, **Move down** and
+- **The order devices come back in.** A device's … menu has **Default device order** and
+  **Device order for calls**: the remembered devices in order, with **Move up**, **Move down** and
   **Forget this device**. The first one that is there has the role.
 - **Volume comes back too.** A device that returns at another volume than it had when it left
   (some reset to full whenever they connect) gets its volume back.
@@ -26,7 +30,24 @@
 - **Nova Lite.** For the Arctis Nova Pro Wireless, whose base station Windows can't set the
   volume of (it always reads 100%): while Nova Lite runs and sets the headset's volume, the
   Output slider and the audio icon show the real volume and set it through Nova Lite's volume
-  pipe. Turning the base station's knob moves them too.
+  pipe. Turning the base station's knob moves them too. When Nova Lite also reports the
+  headset itself, the Output card shows its battery (and the spare's), with **Noise control**
+  (Off, Transparency, ANC) and **Sidetone** (Off to High) to choose from, and the audio icon's
+  tooltip says the battery.
+- **Screen colors.** A seventh lighting effect: the lights follow the colors of the main
+  display, left to right along each zone, as the picture changes (HDR included). The picture is
+  read on this PC only, about 30 times a second, and only while a look uses the effect.
+- **Microphone mute hotkey.** **Hotkeys…** has **Microphone mute on / off**: it mutes every
+  microphone (or unmutes them all), shows a red dot on the audio icon and a short notice by it,
+  and lights the keyboard red while muted. **Light up when microphone is muted** in the Settings menu
+  picks the keyboard, the mouse, the mouse mat, the headset, the fans and strips, all the
+  lighting, or none.
+- **Scenes on events.** **Scenes by time and event** (it was Scenes by time) can also bring a
+  scene, a sound device and a microphone on when a program starts or closes, when the PC locks
+  or unlocks, or when an audio device connects.
+- **Each app's devices.** A right-click on an app in the volume mixer has **Play through** and
+  **Record from**: the device that app uses, or the default. Windows keeps the choice for the
+  program, as its own "App volume and device preferences" page does.
 
 ### Changed
 
@@ -298,8 +319,8 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
   - Six effects that look the same on every device: Static, Breathe, Cycle, Rainbow, Gradient
     and Heat (which follows the graphics card's temperature). Devices that cannot be set LED by
     LED offer their own built-in modes instead.
-  - A colour for everything, for a group or for one zone: ten base colours, ten slots for
-    colours of your own, eight ready-made palettes, a colour bar and a saturation slider.
+  - A color for everything, for a group or for one zone: ten base colors, ten slots for
+    colors of your own, eight ready-made palettes, a color bar and a saturation slider.
   - Off means dark: a switch, or brightness 0, makes something dark. Quitting from the menu
     hands every device back to its own software. OpenRGB is given up to 1.5 seconds to apply
     that before the connection closes and an OpenRGB that Lightswitch started is stopped.
@@ -308,7 +329,7 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
     program's virtual display left), everything that is switched on goes dark and comes back
     when you return. Signing out and shutting down leave the lights dark too. On by default;
     switch it off in the Settings menu.
-  - **Scenes**: save the lighting (colours, effects, which devices are on) under a name and
+  - **Scenes**: save the lighting (colors, effects, which devices are on) under a name and
     bring it back from the Lighting page, the tray menu or a hotkey, or at a time of day with
     **Scenes by time**.
   - A zone's **…** button identifies it, sets its number of LEDs, or splits a header that chains
@@ -333,7 +354,7 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
   OpenRGB button appears in the flyout, and the restart says how far it has got.
 - **Lian Li Universal Screen**, on its own Screen tab: a picture, a GIF or a live stats page
   (clock, CPU, graphics card, memory, network, in your order, °C or °F, 12 or 24 hours, optional
-  accent colour), its rotation and its backlight. The tab stays once the screen has been seen
+  accent color), its rotation and its backlight. The tab stays once the screen has been seen
   on the PC, switched off or not on USB.
   **Reconnect** restarts the screen's USB connection when
   its picture has frozen, as unplugging its cable does (Windows asks for administrator rights).

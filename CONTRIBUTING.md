@@ -78,7 +78,7 @@ These rules protect people's hardware. A pull request that breaks one of them ca
 Every device-protocol contribution must say, in the pull request and in a comment at the top of
 the file, **where the protocol knowledge came from and under what licence**. For example:
 "packet layout from OpenRGB's FooController (GPL-2.0-or-later)", or "captured from my own
-device with USBPcap while the vendor app changed colours".
+device with USBPcap while the vendor app changed colors".
 
 - Code adapted from another project must have a licence compatible with GPL-3.0-or-later, and
   its copyright notice must be kept. Add it to `CREDITS.md`, and to `THIRD-PARTY-NOTICES.txt`

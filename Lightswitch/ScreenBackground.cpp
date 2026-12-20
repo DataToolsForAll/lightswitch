@@ -238,8 +238,8 @@ struct Picker
             return h;
         };
         child(L"STATIC",
-              L"Drag the picture to move it and scroll to zoom. The frame is what the Universal Screen shows, with the "
-              L"readings drawn over it.",
+              L"Drag the picture to move it and scroll to zoom. The frame marks what the Universal Screen shows, "
+              L"with the readings on top.",
               0, ID_HINT);
         child(WC_BUTTONW, L"Use", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_USE);
         child(WC_BUTTONW, L"No background", BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
@@ -410,7 +410,7 @@ Result Pick(HWND owner, const std::wstring& path, bool horizontal, screen::Crop&
     picker.crop = crop;
     if (!picker.Load(path)) {
         MessageBoxW(owner,
-                    picker.too_large ? L"That picture is too large. The screen takes pictures of up to 64 megapixels."
+                    picker.too_large ? L"That picture is too large. The maximum is 64 megapixels."
                                      : L"That picture can't be opened.",
                     L"Screen background", MB_ICONINFORMATION);
         picker.Release();

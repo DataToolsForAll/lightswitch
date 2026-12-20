@@ -559,7 +559,7 @@ struct ListWindow : Frame
     void Create(HWND dlg)
     {
         Begin(dlg, 460, 300);
-        Child(L"STATIC", L"While one of these programs runs, HDR is on; when the last one has ended, HDR goes back to what it was.",
+        Child(L"STATIC", L"HDR turns on while any of these programs is running, and goes back to its previous setting when they all close.",
               0, ID_INTRO);
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER | WS_TABSTOP, ID_LIST,
                      WS_EX_CLIENTEDGE);
@@ -674,7 +674,7 @@ struct ListWindow : Frame
         ofn.lpstrFilter = L"Programs (*.exe)\0*.exe\0";
         ofn.lpstrFile = file;
         ofn.nMaxFile = DWORD(std::size(file));
-        ofn.lpstrTitle = L"Program to use HDR for";
+        ofn.lpstrTitle = L"Choose a program to use HDR for";
         ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT;
         BOOL picked;
         {
