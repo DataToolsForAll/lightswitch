@@ -419,12 +419,16 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
 | Value | What |
 |---|---|
 | `AudioTray`, `LightingTray` | 1 or 0: **Audio in its own notification icon** and **Lighting in its own notification icon** on or off, written when you change them (off when the value is missing) |
+| `AudioRemember` | 1 or 0: **Remember audio devices** on or off, written when you change it (on when the value is missing) |
+| `AudioChosenOutput`, `AudioChosenOutputCalls`, `AudioChosenInput`, `AudioChosenInputCalls` | Lists of up to 8 audio device ids (Windows' own names for them, such as `{0.0.0.00000000}.{…}`), in the order their role comes back in: the devices you chose as the default device and the default communications device, for output and input. Written when you choose one, in Lightswitch or in Windows' Sound settings, or move or forget one, while **Remember audio devices** is on. They stay on this PC like every other setting here |
+| `AudioVolumes` | Up to 32 lines of an audio device id, a tab and its last volume (0 to 100), most recently changed first, to give a device that comes back its volume. Written when a device leaves or Lightswitch quits, while **Remember audio devices** is on |
 | `AudioFolded` | Which sections of the Audio page are folded (1 Output, 2 Input, 4 the volume mixer, added up), written when you fold or open one |
 | `AutoDark` | 1 or 0: **Lights out when locked or asleep** on or off, written when you change it (on when the value is missing) |
 | `BacklightInHdr` | 1 or 0: **Monitor backlight while HDR is on** on or off, written when you change it (off when the value is missing) |
 | `HotkeyLightingOnOff`, `HotkeyHdrOnOff`, `HotkeyNextScene`, `HotkeyPreviousScene`, `HotkeyBrighter`, `HotkeyDimmer` | The shortcut you set for each (key and Ctrl, Alt, Shift); removed when you clear it |
 | `HdrPrograms` | The **HDR for programs** list: file names only, no paths; removed when the list is empty |
-| `SceneTimes` | The **Scenes by time** list, one time and scene name each (`07:00 Day`); removed when the list is empty |
+| `SceneTimes` | The **Scenes by time** list, one time and scene name each (`07:00 Day`; only the time for a time with only audio devices); removed when the list is empty |
+| `SceneTimesAudio` | The audio devices of the **Scenes by time** times that have any: the time, a tab, the sound device's id, a tab, the microphone's id (either may be empty); removed when there are none |
 | `SceneTimesApplied` | The date, time and scene of the time that was applied last, so that each comes on only once |
 
 ### Devices

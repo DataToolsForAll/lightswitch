@@ -32,6 +32,10 @@
  * It lives either as a tab of the Lightswitch flyout (Host::Tab) or as the whole flyout of the
  * audio notification icon (Host::Tray).
  */
+/// A device's name as its row on the Audio page shows it: the hardware ("Arctis Nova Pro
+/// Wireless") where Windows' own name only says what kind of device it is ("Headphones")
+std::wstring DeviceRowName(const audio::Device& d, const std::vector<audio::Device>& same_flow);
+
 class AudioPanel : public FlyoutPage
 {
 public:

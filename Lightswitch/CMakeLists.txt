@@ -23,6 +23,7 @@ add_executable(Lightswitch
                FlyoutUI.hpp
                FlyoutPage.hpp
                Audio.hpp
+               AudioChoices.hpp
                Audio.cpp
                AudioPanel.hpp
                AudioPanel.cpp

@@ -134,6 +134,87 @@ void SetAudioTray(bool on)
     WriteDword(L"AudioTray", on ? 1 : 0);
 }
 
+bool GetAudioRemember()
+{
+    return ReadDword(L"AudioRemember", 1) != 0;
+}
+
+void SetAudioRemember(bool on)
+{
+    WriteDword(L"AudioRemember", on ? 1 : 0);
+}
+
+static const wchar_t* AudioChoicesName(int flow, int role)
+{
+    static const wchar_t* const names[2][2] = { { L"AudioChosenOutput", L"AudioChosenOutputCalls" },
+                                                { L"AudioChosenInput", L"AudioChosenInputCalls" } };
+    return names[flow ? 1 : 0][role ? 1 : 0];
+}
+
+/// A REG_MULTI_SZ value's texts (at most `most`); empty when there is none
+static std::vector<std::wstring> ReadList(const wchar_t* name, size_t most)
+{
+    DWORD bytes = 0;
+    if (RegGetValueW(UserHive(), kSettingsKey, name, RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &bytes) != ERROR_SUCCESS
+        || bytes > 64 * 1024)
+        return {};
+    // (two terminators more than asked for: a value written without its own still ends)
+    std::vector<wchar_t> text(bytes / sizeof(wchar_t) + 2, L'\0');
+    bytes = DWORD((text.size() - 2) * sizeof(wchar_t));
+    if (RegGetValueW(UserHive(), kSettingsKey, name, RRF_RT_REG_MULTI_SZ, nullptr, text.data(), &bytes) != ERROR_SUCCESS)
+        return {};
+    std::vector<std::wstring> texts;
+    for (const wchar_t* at = text.data(); *at && texts.size() < most; at += wcslen(at) + 1)
+        texts.emplace_back(at);
+    return texts;
+}
+
+static void WriteList(const wchar_t* name, const std::vector<std::wstring>& texts)
+{
+    std::wstring data;
+    for (const auto& t : texts)
+        if (!t.empty())
+            data += t + L'\0';
+    data += L'\0';
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(UserHive(), kSettingsKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
+        return;
+    RegSetValueExW(key, name, 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(data.c_str()), DWORD(data.size() * sizeof(wchar_t)));
+    RegCloseKey(key);
+}
+
+std::vector<std::wstring> GetAudioChoices(int flow, int role)
+{
+    return ReadList(AudioChoicesName(flow, role), 8);
+}
+
+void SetAudioChoices(int flow, int role, const std::vector<std::wstring>& ids)
+{
+    WriteList(AudioChoicesName(flow, role), ids);
+}
+
+std::vector<std::pair<std::wstring, int>> GetAudioVolumes()
+{
+    std::vector<std::pair<std::wstring, int>> volumes;
+    for (const auto& line : ReadList(L"AudioVolumes", 32)) {
+        size_t tab = line.rfind(L'\t');
+        if (tab == std::wstring::npos || tab == 0)
+            continue;
+        int percent = _wtoi(line.c_str() + tab + 1);
+        if (percent >= 0 && percent <= 100)
+            volumes.emplace_back(line.substr(0, tab), percent);
+    }
+    return volumes;
+}
+
+void SetAudioVolumes(const std::vector<std::pair<std::wstring, int>>& volumes)
+{
+    std::vector<std::wstring> lines;
+    for (const auto& [id, percent] : volumes)
+        lines.push_back(id + L'\t' + std::to_wstring(percent));
+    WriteList(L"AudioVolumes", lines);
+}
+
 unsigned GetAudioFolded()
 {
     return ReadDword(L"AudioFolded", 0) & 7u;

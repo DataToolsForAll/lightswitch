@@ -875,10 +875,10 @@ void LightingPanel::Draw(const UiContext& ui)
         Look look = LookOf(e.scope, e.group, e.key);
         switch (e.kind) {
         case Kind::Card:
-            ui.FillRound(e.rect, 8.f, c.card);
+            ui.Card(e.rect);
             break;
         case Kind::Separator:
-            ui.FillRect(e.rect, c.separator);
+            ui.Hairline(e.rect, c.separator);
             break;
         case Kind::Notice:
             if (fmt_wrap) {
@@ -936,8 +936,7 @@ void LightingPanel::Draw(const UiContext& ui)
                 bool selected = OnSecond(e, look) == (e.index == 1);
                 if (e.index == 0) {
                     auto track = D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + (e.rect.right - e.rect.left) * 2, e.rect.bottom);
-                    ui.FillRound(track, 4.f, c.control_fill);
-                    ui.StrokeRound(track, 4.f, c.thumb_border);
+                    ui.Well(track, 6.f);
                 }
                 auto chip = D2D1::RectF(e.rect.left + 2.f, e.rect.top + 2.f, e.rect.right - 2.f, e.rect.bottom - 2.f);
                 if (selected)
@@ -957,7 +956,7 @@ void LightingPanel::Draw(const UiContext& ui)
             ui.Text(e.on ? glyph_chevron_down : glyph_chevron_right, ui.fmt_icon_small, e.rect, c.text_secondary);
             break;
         case Kind::Toggle:
-            ui.Toggle(e.rect, e.on ? 1.f : 0.f, e.enabled, hot && e.enabled, hot && e.enabled ? 12.f : 10.f);
+            ui.Toggle(e.rect, e.on ? 1.f : 0.f, e.enabled, hot && e.enabled, hot && e.enabled ? 14.f : 12.f);
             break;
         case Kind::Slider:
             {
@@ -1065,8 +1064,7 @@ void LightingPanel::Draw(const UiContext& ui)
                     int in_row = std::min(effects_per_row, num_effects - e.index);
                     auto track = D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + (e.rect.right - e.rect.left) * in_row,
                                              e.rect.bottom);
-                    ui.FillRound(track, radius, c.control_fill);
-                    ui.StrokeRound(track, radius, c.thumb_border);
+                    ui.Well(track, radius + 2.f);
                 }
                 auto chip = D2D1::RectF(e.rect.left + 2.f, e.rect.top + 2.f, e.rect.right - 2.f, e.rect.bottom - 2.f);
                 if (selected)

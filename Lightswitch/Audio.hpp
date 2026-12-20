@@ -14,7 +14,9 @@
  * Windows' audio devices and the apps playing sound, through Core Audio: the output and input
  * devices, which of them Windows uses by default for audio and for communications, their volume
  * and mute, their level, the volume of each app, and each device's enhancements and spatial
- * sound. Nothing is stored: everything is read from Windows and written back to it.
+ * sound. Everything is read from Windows and written back to it; the one thing kept here is
+ * which devices were chosen as the defaults and each device's last volume (Remember), in this
+ * program's settings.
  *
  * Roles. Windows keeps a default device per direction for each of three roles: console and
  * multimedia (together "the default device" in Windows' own Sound settings, the device sound
@@ -84,9 +86,12 @@ struct Device
     bool has_volume = false;
     int volume = 0;
     bool muted = false;
-    /// The level of what plays (an output) or what is recorded by an app (an input), 0-1;
-    /// updated by Poll
+    /// The level of what plays (an output) or what the microphone hears (an input), 0-1; updated
+    /// by Poll. An input's shows only while something records from it: an app, or this service
+    /// while Listen is on.
     float peak = 0.f;
+    /// On Bluetooth (an input there isn't listened to: see Listen)
+    bool bluetooth = false;
     /// Audio enhancements ("Device Default Effects" in Windows 11): true on, false off;
     /// has_enhancements false where the device has no such setting or it can't be read
     bool has_enhancements = false;
@@ -164,6 +169,44 @@ public:
      * restarted and the interfaces kept here are dead, it asks for a full re-read through `message`.
      */
     void Check();
+
+    /**
+     * Windows measures a microphone only while something records from it. While on, the service
+     * records from every active input itself (and throws the sound away), so their levels show
+     * what they hear; Windows shows the program as using the microphone meanwhile. For a page on
+     * screen: on when it shows, off when it goes (counted, so two pages can each ask). Bluetooth
+     * inputs are left alone: recording from one switches the headset to call quality, its sound
+     * included, for as long as it lasts.
+     */
+    void Listen(bool on);
+    /// Whether the service records from this input now (Listen), so its level is what it hears
+    bool Listening(const std::wstring& id) const;
+
+    /**
+     * Gives the default devices someone chose their role back when they return. Windows hands a
+     * role on when its device leaves (unplugged, disabled, out of Bluetooth range), and when the
+     * device comes back it goes by an order of its own that only its Sound settings change, so
+     * it often doesn't come back to it. While on, a choice is remembered (newest first, a few
+     * per direction and role, in the settings): one made here, or in Windows while the device
+     * that had the role was still there. A move Windows made on its own is not one. Whenever the
+     * devices change, the role goes to the newest choice that can take it, if it is elsewhere.
+     * `adopt`: the defaults now are taken as chosen (switching it on); without it, they are
+     * checked against the choices kept (a start: what changed while this program wasn't running
+     * is put right). Off at first, so a service only for reading never writes.
+     */
+    void Remember(bool on, bool adopt);
+    bool Remembering() const;
+    /**
+     * The choices kept for that direction and role, newest first: the order the role comes back
+     * in (the first one there has it). Moving a device changes that order (`by` -1 sooner, +1
+     * later), and the role goes where the new order says at once; forgetting one takes it out.
+     */
+    std::vector<std::wstring> Choices(Flow flow, Role role) const;
+    bool MoveChoice(Flow flow, Role role, const std::wstring& id, int by);
+    bool ForgetChoice(Flow flow, Role role, const std::wstring& id);
+    /// A device's name for a list ("Headphones (Arctis Nova Pro Wireless)"), one Windows still
+    /// knows but isn't connected too; empty when it knows none
+    std::wstring NameOf(const std::wstring& id) const;
 
     /// The default device for audio (Role::Audio) in that direction; nullptr where there is none
     const Device* Default(Flow flow, Role role = Role::Audio) const;

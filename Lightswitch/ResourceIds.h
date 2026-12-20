@@ -49,6 +49,7 @@
 #define CMD_BACKLIGHT_IN_HDR          0x4058
 #define CMD_AUDIO_TRAY                0x4059 /* audio in a notification icon of its own, or back */
 #define CMD_LIGHTING_TRAY             0x405A /* lighting in a notification icon of its own, or back */
+#define CMD_AUDIO_REMEMBER            0x405B /* give chosen default audio devices their role back */
 
 // Strings, by where they are shown
 #define TXT_PRODUCT                   300

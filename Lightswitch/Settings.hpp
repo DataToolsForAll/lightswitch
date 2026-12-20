@@ -7,6 +7,8 @@
 #include "MemorySensors.h"
 
 #include <string>
+#include <utility>
+#include <vector>
 
 /**
  * Persistent settings (HKCU\Software\<product>), autostart and the rights model.
@@ -36,6 +38,17 @@ void SetAutoDark(bool on);
 /// Audio in a notification icon of its own instead of a tab of the flyout (off unless switched on)
 bool GetAudioTray();
 void SetAudioTray(bool on);
+/// Remember audio devices: give the default devices someone chose their role back when they
+/// return, and a device its volume (on unless switched off)
+bool GetAudioRemember();
+void SetAudioRemember(bool on);
+/// The default devices chosen, newest first: `flow` 0 output, 1 input; `role` 0 the default
+/// device, 1 the default communications device (device ids, as Windows names them)
+std::vector<std::wstring> GetAudioChoices(int flow, int role);
+void SetAudioChoices(int flow, int role, const std::vector<std::wstring>& ids);
+/// The last volume (0-100) of each audio device, most recently changed first (at most 32)
+std::vector<std::pair<std::wstring, int>> GetAudioVolumes();
+void SetAudioVolumes(const std::vector<std::pair<std::wstring, int>>& volumes);
 /// The Audio page's sections folded to their heading: 1 output, 2 input, 4 the volume mixer
 unsigned GetAudioFolded();
 void SetAudioFolded(unsigned sections);

@@ -188,28 +188,48 @@ there is no reading, the first colour shows, and the editor says so.
 ## The Audio tab
 
 Everything Windows' own sound settings and volume mixer offer most often, read from Windows and
-written back to it; Lightswitch stores none of it.
+written back to it. Lightswitch keeps only which devices you chose and their volume (see
+**Remembering devices** below).
 
-- **Output.** The default output device is named in the heading, with its volume, mute button,
-  level, and an **Enhancements** and a **Spatial** button. Below it, every output device. A click
-  on a device makes it the default (the one sound plays through). Its icon mutes it when it is the default or the communications
-  device, or is muted; on another device it makes it the default. The headset button makes it
-  the default communications device (for calls), or no longer: then the role goes to another
-  device, which the tooltip names.
+- **Output.** The heading has an **Enhancements** and a **Spatial** button. Under it, the volume,
+  mute button and the name of the default output device. Below that, every output device, named
+  by its hardware ("Arctis Nova Pro Wireless") where Windows' own name only says what kind it is,
+  with a level bar along its bottom while sound goes through it. A click on a device makes it the
+  default (the one sound plays through). Its icon mutes it when it is the default or the
+  communications device, or is muted; on another device it makes it the default. The **star**
+  is filled green on the default device; on another it makes that one the default. The
+  **phone** is filled green on the default communications device (for calls); on another it
+  makes that one the communications device. Clicked where it is filled, either gives the role
+  to another device, which the tooltip names.
 - **Enhancements** switches the device's audio enhancements on (tinted, with a tick) or off.
   **Spatial** names the spatial sound format in use; a click opens a menu of the formats Windows
   offers. A button is greyed where the device has no such setting.
 - **The … menu** of a device sets or unsets either default, mutes it, switches enhancements and
-  spatial sound, disables it, and opens its properties in Windows.
+  spatial sound, disables it, and opens its properties in Windows. **Order as the default
+  device** and **Order for calls** show the order the role comes back in (see below), this
+  device ticked, with **Move up**, **Move down** and **Forget this device**.
 - **Devices that can't be used now** (disabled, or with nothing plugged into their jack) fold
   into one line under the others. Opened, a disabled one has **Enable**.
-- **Input.** The same for microphones.
+- **Input.** The same for microphones. While the page is open, Lightswitch listens to each
+  microphone so its level shows what it hears (Windows shows its microphone-in-use icon
+  meanwhile). Bluetooth microphones are left alone: listening would switch the headset to call
+  quality.
 - **Volume mixer.** Each app playing sound, with its volume and mute.
 - **Folding.** Under the devices of Output and Input, **Show only the device in use** folds the
   list to that device, with a line under it for the others (**2 more devices**) that opens it
   again. A click on **Volume mixer** folds the mixer to its heading, which then says how many apps
   it holds. Lightswitch remembers what is folded.
 - **Sound settings** at the foot opens Windows' Sound settings.
+
+**Remembering devices.** When the device you chose as the default (or for calls) is unplugged,
+disabled or leaves Bluetooth range, Windows hands its role to another device, and often doesn't
+give it back when the device returns. Lightswitch remembers the devices you choose, here or in
+Windows' Sound settings, newest first, and gives the role back to the first of them that is
+there, as soon as it returns. A move Windows makes on its own is not taken for a choice. Moving a
+device up or down in its order changes which one wins when several are there, at once. A device
+that comes back at another volume than it had when it left (some reset to full when they
+connect) gets its volume back too. **Remember audio devices** in the Settings menu switches all
+of this off.
 
 Setting a default device, disabling or enabling one, and switching enhancements and spatial sound
 use the interface Windows' own Sound control panel uses. It is undocumented, unchanged since
@@ -302,7 +322,7 @@ and help, one click away.
 - Lighting setup, Stats page (while a Universal Screen is on USB), HDR for programs, Scenes by
   time, Hotkeys.
 - Start when signing in, Lights out when locked or asleep, Audio in its own notification icon,
-  Lighting in its own notification icon, Monitor backlight while HDR is on, Memory temperatures
+  Remember audio devices, Lighting in its own notification icon, Monitor backlight while HDR is on, Memory temperatures
   and CPU fan. See [Settings](#settings).
 - Export settings, Import settings.
 - Quick guide, Run the self-test, Open diagnostics log.
@@ -325,8 +345,10 @@ In the order of the settings menu. **Lighting setup…** is described under
   unless you switched HDR yourself in between or it was on already. With an empty list, nothing
   is looked at.
 - **Scenes by time…** sets times of day at which a scene comes on, for example 07:00 Day and
-  22:30 Night. Each comes on once when its time is reached, also when the PC was asleep or off
-  at that moment. What you change by hand afterwards stays until the next time.
+  22:30 Night, with a sound device and a microphone to make the defaults then (**Sound** and
+  **Mic**; either, both, or only those without a scene). Each comes on once when its time is
+  reached, also when the PC was asleep or off at that moment. What you change by hand afterwards
+  stays until the next time. A device that isn't connected at that time is left out.
 - **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next
   scene, previous scene, lighting brighter, lighting dimmer (in steps of 10). None is set at
   first. A shortcut needs Ctrl or Alt; F13 to F24 also work alone. A shortcut that another

@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Default audio devices come back.** When the device you chose as the default (or for calls)
+  is unplugged, disabled or leaves Bluetooth range, Windows hands its role to another device,
+  and often doesn't give it back when the device returns. Lightswitch now remembers the
+  devices you chose, here or in Windows' Sound settings, and gives the role back to the newest
+  of them as soon as it returns. A move Windows makes on its own is not taken for a choice.
+- **The order devices come back in.** A device's … menu has **Order as the default device** and
+  **Order for calls**: the remembered devices in order, with **Move up**, **Move down** and
+  **Forget this device**. The first one that is there has the role.
+- **Volume comes back too.** A device that returns at another volume than it had when it left
+  (some reset to full whenever they connect) gets its volume back.
+- **Sound and microphone in Scenes by time.** Each time can also make a sound device and a
+  microphone the defaults, with or without a lighting scene.
+- **Remember audio devices** in the Settings menu switches the remembering off. What is kept
+  (device ids, their order and volume) stays in Lightswitch's settings on this PC.
+- **Microphone levels.** While the Audio page is open, each microphone's level bar shows what it
+  hears, not only while an app records from it. Lightswitch listens to it meanwhile (and throws
+  the sound away), so Windows shows its microphone-in-use icon. Bluetooth microphones are left
+  alone: listening would switch the headset to call quality.
+
+### Changed
+
+- **The Audio page, laid out again.** Output, Input and the volume mixer each sit on a card under
+  a larger heading, with **Enhancements** and **Spatial** in the heading. The device in use is
+  named after the volume, in the accent color with its icon. Devices are named by their
+  hardware where Windows' own name only says what kind they are ("Headphones"), without the
+  number Windows adds to tell two alike apart ("4- "). The level shows along the bottom of a
+  device's row.
+- **Default and calls buttons.** Each device has a star (the default device) and a phone (the
+  default communications device), filled green where it has that role. The headset button is
+  gone.
+- **A sharper flyout.** It is a little wider, for longer sliders. Cards have a fine edge, slider
+  thumbs a ring and a soft shadow, segmented choices a recessed track, and switches are green
+  when on.
+
 ## 0.10.0 (beta) - 2026-12-13
 
 ### Added

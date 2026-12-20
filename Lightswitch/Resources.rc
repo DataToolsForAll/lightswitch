@@ -36,6 +36,7 @@ BEGIN
             MENUITEM "&Start when signing in",        CMD_SIGN_IN_START
             MENUITEM "Lights out &when locked or asleep", CMD_AUTO_DARK
             MENUITEM "Audio in its own &notification icon", CMD_AUDIO_TRAY
+            MENUITEM "Remember &audio devices", CMD_AUDIO_REMEMBER
             MENUITEM "Lighting in its own notification i&con", CMD_LIGHTING_TRAY
             MENUITEM "Monitor &backlight while HDR is on", CMD_BACKLIGHT_IN_HDR
             MENUITEM "Memory &temperatures and CPU fan", CMD_MEMORY_TEMPS

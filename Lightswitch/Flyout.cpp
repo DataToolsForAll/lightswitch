@@ -57,7 +57,7 @@ static constexpr UINT page_tick_ms = 33;
 static constexpr UINT WM_NIGHT_LIGHT_CHANGED = WM_APP + 41;
 
 // Layout constants, in DIPs
-static constexpr float flyout_width = 360.f;
+static constexpr float flyout_width = 400.f;
 static constexpr float pad_x = 16.f;
 static constexpr float pad_top = 14.f;
 static constexpr float pad_bottom = 14.f;
@@ -536,6 +536,14 @@ struct Flyout::Impl
             c.pressed_fill = SysColor(COLOR_HIGHLIGHT, 0.5f);
             c.focus = SysColor(COLOR_WINDOWTEXT);
             c.card = SysColor(COLOR_WINDOW);
+            c.card_border = SysColor(COLOR_WINDOWTEXT);
+            c.shadow = RGBColor(0x000000, 0.f);
+            c.well = SysColor(COLOR_WINDOW);
+            c.control_edge = SysColor(COLOR_WINDOWTEXT);
+            c.knob_on = SysColor(COLOR_HIGHLIGHTTEXT);
+            c.knob_off = SysColor(COLOR_WINDOWTEXT);
+            c.toggle_on = SysColor(COLOR_HIGHLIGHT);
+            c.toggle_on_edge = SysColor(COLOR_HIGHLIGHT);
         } else if (dark) {
             c.fill_background = !use_backdrop;
             c.background = RGBColor(0x2C2C2C);
@@ -543,11 +551,11 @@ struct Flyout::Impl
             c.separator = RGBColor(0x000000, 0.35f);
             c.border = RGBColor(0x454545);
             c.text = RGBColor(0xFFFFFF);
-            c.text_secondary = RGBColor(0xFFFFFF, 0.786f);
+            c.text_secondary = RGBColor(0xFFFFFF, 0.7f);
             c.text_disabled = RGBColor(0xFFFFFF, 0.363f);
             c.accent = RGBColor(accent.light2);
             c.text_on_accent = RGBColor(0x000000);
-            c.rail = RGBColor(0xFFFFFF, 0.545f);
+            c.rail = RGBColor(0xFFFFFF, 0.3f);
             c.thumb = RGBColor(0x454545);
             c.thumb_border = RGBColor(0xFFFFFF, 0.094f);
             c.control_fill = RGBColor(0xFFFFFF, 0.06f);
@@ -555,6 +563,14 @@ struct Flyout::Impl
             c.pressed_fill = RGBColor(0xFFFFFF, 0.054f);
             c.focus = RGBColor(0xFFFFFF);
             c.card = RGBColor(0xFFFFFF, 0.05f);
+            c.card_border = RGBColor(0xFFFFFF, 0.07f);
+            c.shadow = RGBColor(0x000000, 0.35f);
+            c.well = RGBColor(0x000000, 0.2f);
+            c.control_edge = RGBColor(0xFFFFFF, 0.1f);
+            c.knob_on = RGBColor(0xFFFFFF);
+            c.knob_off = RGBColor(0xFFFFFF, 0.62f);
+            c.toggle_on = RGBColor(0x2FA866);
+            c.toggle_on_edge = RGBColor(0x6FE0A0, 0.35f);
         } else {
             c.fill_background = !use_backdrop;
             c.background = RGBColor(0xF9F9F9);
@@ -562,11 +578,11 @@ struct Flyout::Impl
             c.separator = RGBColor(0x000000, 0.08f);
             c.border = RGBColor(0xD6D6D6);
             c.text = RGBColor(0x000000, 0.896f);
-            c.text_secondary = RGBColor(0x000000, 0.606f);
+            c.text_secondary = RGBColor(0x000000, 0.58f);
             c.text_disabled = RGBColor(0x000000, 0.361f);
             c.accent = RGBColor(accent.dark1);
             c.text_on_accent = RGBColor(0xFFFFFF);
-            c.rail = RGBColor(0x000000, 0.446f);
+            c.rail = RGBColor(0x000000, 0.25f);
             c.thumb = RGBColor(0xFFFFFF);
             c.thumb_border = RGBColor(0x000000, 0.12f);
             c.control_fill = RGBColor(0x000000, 0.024f);
@@ -574,6 +590,14 @@ struct Flyout::Impl
             c.pressed_fill = RGBColor(0x000000, 0.024f);
             c.focus = RGBColor(0x000000, 0.896f);
             c.card = RGBColor(0xFFFFFF, use_backdrop ? 0.5f : 0.7f);
+            c.card_border = RGBColor(0x000000, 0.06f);
+            c.shadow = RGBColor(0x000000, 0.14f);
+            c.well = RGBColor(0x000000, 0.05f);
+            c.control_edge = RGBColor(0x000000, 0.12f);
+            c.knob_on = RGBColor(0xFFFFFF);
+            c.knob_off = RGBColor(0x000000, 0.5f);
+            c.toggle_on = RGBColor(0x1E8C4E);
+            c.toggle_on_edge = RGBColor(0x0B5C2F, 0.35f);
         }
 
         ApplyWindowAttributes();
@@ -1487,14 +1511,11 @@ struct Flyout::Impl
         auto tabs = Tabs();
         int count = std::min(int(tabs.size()), int(std::size(tab_rects)));
         auto track = D2D1::RectF(tab_rects[0].left, tab_rects[0].top, tab_rects[count - 1].right, tab_rects[count - 1].bottom);
-        ui.FillRound(track, 6.f, colors.control_fill);
+        ui.Well(track);
         for (int i = 0; i < count; i++) {
             int t = tabs[i];
             auto r = D2D1::RectF(tab_rects[i].left + 2.f, tab_rects[i].top + 2.f, tab_rects[i].right - 2.f, tab_rects[i].bottom - 2.f);
-            if (tab == t)
-                ui.FillRound(r, 5.f, colors.card.a > 0.f ? colors.thumb : colors.background);
-            else if (tab_hover == i)
-                ui.FillRound(r, 5.f, colors.hover_fill);
+            ui.Segment(r, tab == t, tab_hover == i);
             D2D1_COLOR_F col = tab == t ? colors.text : colors.text_secondary;
             // (a tab's icon and name are centred in what its pop-out button leaves)
             float content_right = HasPopOut(t) ? popout_rects[t].left : r.right;
@@ -2438,17 +2459,8 @@ struct Flyout::Impl
         }
 
         // Thumb
-        if (item.has_value || !item.enabled) {
-            auto outer = D2D1::Ellipse(D2D1::Point2F(thumb_x, cy), thumb_outer_radius, thumb_outer_radius);
-            SetColor(c.thumb);
-            render_target->FillEllipse(&outer, brush);
-            SetColor(c.thumb_border);
-            auto outer_border = D2D1::Ellipse(D2D1::Point2F(thumb_x, cy), thumb_outer_radius - 0.5f, thumb_outer_radius - 0.5f);
-            render_target->DrawEllipse(&outer_border, brush, 1.f, nullptr);
-            auto inner = D2D1::Ellipse(D2D1::Point2F(thumb_x, cy), item.thumb_radius, item.thumb_radius);
-            SetColor(item.enabled ? c.accent : c.text_disabled);
-            render_target->FillEllipse(&inner, brush);
-        }
+        if (item.has_value || !item.enabled)
+            MakeUiContext().SliderThumb(thumb_x, cy, item.thumb_radius, item.enabled);
 
         // Value
         auto value_rect = D2D1::RectF(item.row.right - 36.f, item.row.top, item.row.right, item.row.bottom);
@@ -2545,43 +2557,12 @@ struct Flyout::Impl
             }
     }
 
-    /// A Windows 11 style toggle switch; pos animates 0 (off) to 1 (on), knob is its diameter
+    /// A toggle switch (UiContext::Toggle); pos animates 0 (off) to 1 (on), knob is its size. The
+    /// knob stretches while pressed, like WinUI's.
     void DrawSwitch(const D2D1_RECT_F& tr, float pos, float knob_d, bool enabled, Target self)
     {
-        const auto& c = colors;
-        float r = toggle_height / 2;
-        float center = (tr.top + tr.bottom) / 2;
-        auto pill = D2D1::RoundedRect(tr, r, r);
-        if (pos > 0.001f) {
-            // "On" background fades in
-            SetColor(WithAlpha(enabled ? c.accent : c.text_disabled, pos));
-            render_target->FillRoundedRectangle(&pill, brush);
-        }
-        if (pos < 0.999f) {
-            SetColor(WithAlpha(hover.target == self && enabled ? c.hover_fill : c.control_fill, 1.f - pos));
-            render_target->FillRoundedRectangle(&pill, brush);
-            auto border = D2D1::RoundedRect(D2D1::RectF(tr.left + 0.5f, tr.top + 0.5f, tr.right - 0.5f, tr.bottom - 0.5f),
-                                            r - 0.5f, r - 0.5f);
-            SetColor(WithAlpha(enabled ? c.text_secondary : c.text_disabled, 1.f - pos));
-            render_target->DrawRoundedRectangle(&border, brush, 1.f, nullptr);
-        }
-        float knob_r = knob_d / 2;
-        float knob_x0 = tr.left + r;
-        float knob_x1 = tr.right - r;
-        float knob_x = knob_x0 + (knob_x1 - knob_x0) * pos;
-        // Stretch the knob horizontally while pressed, like WinUI
-        float stretch = pressed.target == self ? 3.f : 0.f;
-        auto knob = D2D1::RoundedRect(D2D1::RectF(knob_x - knob_r - stretch * (1 - pos), center - knob_r,
-                                                  knob_x + knob_r + stretch * pos, center + knob_r),
-                                      knob_r, knob_r);
-        D2D1_COLOR_F knob_off = enabled ? c.text_secondary : c.text_disabled;
-        D2D1_COLOR_F knob_on = enabled ? c.text_on_accent : c.background;
-        D2D1_COLOR_F knob_color = D2D1::ColorF(knob_off.r + (knob_on.r - knob_off.r) * pos,
-                                               knob_off.g + (knob_on.g - knob_off.g) * pos,
-                                               knob_off.b + (knob_on.b - knob_off.b) * pos,
-                                               knob_off.a + (knob_on.a - knob_off.a) * pos);
-        SetColor(knob_color);
-        render_target->FillRoundedRectangle(&knob, brush);
+        UiContext ui = MakeUiContext();
+        ui.Toggle(tr, pos, enabled, hover.target == self && enabled, knob_d, pressed.target == self ? 3.f : 0.f);
     }
 
     /// Link displays shows on while linked, and while the displays are linked because they don't fit
@@ -2606,12 +2587,7 @@ struct Flyout::Impl
         const auto& c = colors;
         bool enabled = Enabled(self);
         bool hot = enabled && hover == self, down = enabled && pressed == self;
-        auto rr = D2D1::RoundedRect(r, 4.f, 4.f);
-        SetColor(!enabled ? WithAlpha(c.control_fill, 0.5f) : down ? c.pressed_fill : hot ? c.hover_fill : c.control_fill);
-        render_target->FillRoundedRectangle(&rr, brush);
-        auto border = D2D1::RoundedRect(D2D1::RectF(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f), 3.5f, 3.5f);
-        SetColor(c.border);
-        render_target->DrawRoundedRectangle(&border, brush, 1.f, nullptr);
+        MakeUiContext().Button(r, hot, down, enabled);
         DrawTextIn(text, fmt_small, r, !enabled ? c.text_disabled : down ? c.text_secondary : c.text);
         if (show_focus && FocusTarget() == self)
             DrawFocusRect(r, 4.f);
@@ -2651,15 +2627,12 @@ struct Flyout::Impl
         UiContext ui = MakeUiContext();
         auto track = D2D1::RectF(screen_mode_rects[0].left, screen_mode_rects[0].top, screen_mode_rects[2].right,
                                  screen_mode_rects[2].bottom);
-        ui.FillRound(track, 6.f, c.control_fill);
+        ui.Well(track);
         for (int i = 0; i < 3; i++) {
             HitResult self { Target::ScreenMode, i };
             auto r = D2D1::RectF(screen_mode_rects[i].left + 2.f, screen_mode_rects[i].top + 2.f, screen_mode_rects[i].right - 2.f,
                                  screen_mode_rects[i].bottom - 2.f);
-            if (screen_mode == i)
-                ui.FillRound(r, 5.f, c.card.a > 0.f ? c.thumb : c.background);
-            else if (hover == self)
-                ui.FillRound(r, 5.f, c.hover_fill);
+            ui.Segment(r, screen_mode == i, hover == self);
             DrawTextIn(modes[i], fmt_small, r, screen_mode == i ? c.text : c.text_secondary);
             if (show_focus && FocusTarget() == self)
                 DrawFocusRect(r, 5.f);
@@ -3574,7 +3547,7 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
     auto title = kind == Kind::Audio      ? std::wstring(L"Audio")
                  : kind == Kind::Lighting ? std::wstring(L"Lighting")
                                           : std::wstring(ui_text::View(TXT_BRIGHTNESS));
-    CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, flyout_class_name, title.c_str(), WS_POPUP, 0, 0, 360, 200,
+    CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, flyout_class_name, title.c_str(), WS_POPUP, 0, 0, int(flyout_width), 200,
                     nullptr, nullptr, g_module, this);
     if (hwnd) {
         impl->CreateTip();

@@ -380,6 +380,7 @@ void FillSettings(HMENU menu, bool helper_busy)
     tick(CMD_BACKLIGHT_IN_HDR, settings::GetBacklightInHdr());
     tick(CMD_AUTO_DARK, settings::GetAutoDark());
     tick(CMD_AUDIO_TRAY, settings::GetAudioTray());
+    tick(CMD_AUDIO_REMEMBER, settings::GetAudioRemember());
     tick(CMD_LIGHTING_TRAY, settings::GetLightingTray());
 
     // A menu item's text and state in one call (SetMenuItemInfoW copies the text)

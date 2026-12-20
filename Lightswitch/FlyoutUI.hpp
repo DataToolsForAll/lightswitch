@@ -8,6 +8,7 @@
 #include "WinSdk.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 
@@ -34,6 +35,14 @@ struct UiColors
     D2D1_COLOR_F pressed_fill;
     D2D1_COLOR_F focus;
     D2D1_COLOR_F card;
+    D2D1_COLOR_F card_border; ///< a card's hairline edge
+    D2D1_COLOR_F shadow;      ///< the soft shadow under a slider's thumb
+    D2D1_COLOR_F well;        ///< a recessed track: an off toggle, a choice of segments
+    D2D1_COLOR_F control_edge; ///< the hairline edge of a button or an off toggle
+    D2D1_COLOR_F knob_on;     ///< a toggle's knob while on
+    D2D1_COLOR_F knob_off;    ///< ... and while off
+    D2D1_COLOR_F toggle_on;   ///< a toggle's track while on (green)
+    D2D1_COLOR_F toggle_on_edge; ///< ... its hairline edge
 };
 
 inline D2D1_COLOR_F UiRGB(uint32_t rgb, float alpha = 1.f)
@@ -112,6 +121,25 @@ struct UiContext
         rt->DrawRoundedRectangle(&rr, brush, width, nullptr);
     }
 
+    /// One device pixel, in DIPs: the width of a hairline
+    float Hair() const { return scale > 0.f ? 1.f / scale : 1.f; }
+
+    /// A card: its fill, and a hairline edge just inside it
+    void Card(const D2D1_RECT_F& r, float radius = 8.f) const
+    {
+        FillRound(r, radius, c->card);
+        float h = Hair();
+        StrokeRound(D2D1::RectF(r.left + h / 2, r.top + h / 2, r.right - h / 2, r.bottom - h / 2), radius - h / 2,
+                    c->card_border, h);
+    }
+
+    /// A line across `r` one device pixel thick, on whole pixels (a 1 DIP line at 150% blurs)
+    void Hairline(const D2D1_RECT_F& r, const D2D1_COLOR_F& color) const
+    {
+        float top = std::floor(r.top * scale) / (scale > 0.f ? scale : 1.f);
+        FillRect(D2D1::RectF(r.left, top, r.right, top + Hair()), color);
+    }
+
     void FillCircle(float x, float y, float r, const D2D1_COLOR_F& color) const
     {
         Color(color);
@@ -126,7 +154,18 @@ struct UiContext
         rt->DrawEllipse(&e, brush, width, nullptr);
     }
 
-    /// Windows 11 slider. fraction in 0-1; fill overrides the accent color for the filled part.
+    /// A slider's thumb: an accent dot (radius `inner`) in a slim ring, lifted by a soft shadow
+    void SliderThumb(float x, float cy, float inner, bool enabled, const D2D1_COLOR_F* fill = nullptr) const
+    {
+        float ring = inner + 2.5f;
+        FillCircle(x, cy + 1.f, ring + 1.f, UiAlpha(c->shadow, 0.5f));
+        FillCircle(x, cy + 0.5f, ring + 0.5f, c->shadow);
+        FillCircle(x, cy, ring, c->thumb);
+        StrokeCircle(x, cy, ring - Hair() / 2, c->thumb_border, Hair());
+        FillCircle(x, cy, inner, enabled ? (fill ? *fill : c->accent) : c->text_disabled);
+    }
+
+    /// A slider. fraction in 0-1; fill overrides the accent color for the filled part.
     void Slider(float x0, float x1, float cy, float fraction, bool enabled, float thumb_radius,
                 const D2D1_COLOR_F* fill = nullptr) const
     {
@@ -140,34 +179,89 @@ struct UiContext
             filled.right = thumb_x;
             FillRound(filled, rail_h / 2, fill ? *fill : c->accent);
         }
-        FillCircle(thumb_x, cy, outer, c->thumb);
-        StrokeCircle(thumb_x, cy, outer - 0.5f, c->thumb_border);
-        FillCircle(thumb_x, cy, thumb_radius, enabled ? (fill ? *fill : c->accent) : c->text_disabled);
+        SliderThumb(thumb_x, cy, thumb_radius, enabled, fill);
     }
 
-    /// Windows 11 toggle switch; pos animates 0 (off) to 1 (on)
-    void Toggle(const D2D1_RECT_F& r, float pos, bool enabled, bool hover, float knob = 12.f) const
+    /**
+     * A toggle switch, drawn as a small hardware switch; pos animates 0 (off) to 1 (on). Off: a
+     * recessed pill with a hairline edge and a grey knob at the left. On: the pill in green with
+     * a white knob at the right. The knob nearly fills the track's height and sits raised on a
+     * soft shadow. `knob` above 12 grows it a little (under the mouse); `stretch` widens it while
+     * pressed.
+     */
+    void Toggle(const D2D1_RECT_F& r, float pos, bool enabled, bool hover, float knob = 12.f, float stretch = 0.f) const
     {
-        float radius = (r.bottom - r.top) / 2;
+        float h = r.bottom - r.top;
+        float radius = h / 2;
         float cy = (r.top + r.bottom) / 2;
-        if (pos > 0.001f)
-            FillRound(r, radius, UiAlpha(enabled ? c->accent : c->text_disabled, pos));
+        float hh = Hair();
+        auto edge = D2D1::RectF(r.left + hh / 2, r.top + hh / 2, r.right - hh / 2, r.bottom - hh / 2);
         if (pos < 0.999f) {
-            FillRound(r, radius, UiAlpha(hover && enabled ? c->hover_fill : c->control_fill, 1.f - pos));
-            auto b = D2D1::RectF(r.left + 0.5f, r.top + 0.5f, r.right - 0.5f, r.bottom - 0.5f);
-            StrokeRound(b, radius - 0.5f, UiAlpha(enabled ? c->text_secondary : c->text_disabled, 1.f - pos));
+            FillRound(r, radius, UiAlpha(c->well, 1.f - pos));
+            if (hover && enabled)
+                FillRound(r, radius, UiAlpha(c->hover_fill, 1.f - pos));
+            StrokeRound(edge, radius - hh / 2, UiAlpha(c->control_edge, (enabled ? 1.f : 0.5f) * (1.f - pos)), hh);
         }
-        float x0 = r.left + radius, x1 = r.right - radius;
+        if (pos > 0.001f) {
+            D2D1_COLOR_F on = enabled ? c->toggle_on : c->text_disabled;
+            FillRound(r, radius, UiAlpha(on, pos));
+            if (hover && enabled)
+                FillRound(r, radius, UiAlpha(c->hover_fill, pos));
+            StrokeRound(edge, radius - hh / 2, UiAlpha(c->toggle_on_edge, pos), hh);
+        }
+        float d = h - 6.f + std::clamp(knob - 12.f, 0.f, 2.f) * 0.5f;
+        float inset = (h - d) / 2;
+        float x0 = r.left + inset + d / 2, x1 = r.right - inset - d / 2;
         float kx = x0 + (x1 - x0) * pos;
-        D2D1_COLOR_F off = enabled ? c->text_secondary : c->text_disabled;
-        D2D1_COLOR_F on = enabled ? c->text_on_accent : c->background;
+        D2D1_COLOR_F off = enabled ? c->knob_off : c->text_disabled;
+        D2D1_COLOR_F on = enabled ? c->knob_on : c->background;
         D2D1_COLOR_F k = D2D1::ColorF(off.r + (on.r - off.r) * pos, off.g + (on.g - off.g) * pos,
                                       off.b + (on.b - off.b) * pos, off.a + (on.a - off.a) * pos);
-        FillCircle(kx, cy, knob / 2, k);
+        auto kr = D2D1::RectF(kx - d / 2 - stretch * (1 - pos), cy - d / 2, kx + d / 2 + stretch * pos, cy + d / 2);
+        if (enabled)
+            FillRound(D2D1::RectF(kr.left, kr.top + 1.f, kr.right, kr.bottom + 1.f), d / 2, c->shadow);
+        FillRound(kr, d / 2, k);
+    }
+
+    /// A recessed track that holds a choice of segments (tabs, effects)
+    void Well(const D2D1_RECT_F& r, float radius = 7.f) const
+    {
+        FillRound(r, radius, c->well);
+        float h = Hair();
+        StrokeRound(D2D1::RectF(r.left + h / 2, r.top + h / 2, r.right - h / 2, r.bottom - h / 2), radius - h / 2,
+                    c->card_border, h);
+    }
+
+    /// One segment of a Well: the chosen one raised (the page's control colour, a hairline edge,
+    /// a faint shadow), another highlighted under the mouse
+    void Segment(const D2D1_RECT_F& r, bool selected, bool hover, float radius = 5.f) const
+    {
+        if (selected) {
+            FillRound(D2D1::RectF(r.left, r.top + 0.5f, r.right, r.bottom + 0.5f), radius, UiAlpha(c->shadow, 0.6f));
+            FillRound(r, radius, c->thumb);
+            float h = Hair();
+            StrokeRound(D2D1::RectF(r.left + h / 2, r.top + h / 2, r.right - h / 2, r.bottom - h / 2), radius - h / 2,
+                        c->card_border, h);
+        } else if (hover) {
+            FillRound(r, radius, c->hover_fill);
+        }
+    }
+
+    /// A push button's face: a faint fill with a hairline edge
+    void Button(const D2D1_RECT_F& r, bool hover, bool pressed, bool enabled = true, float radius = 6.f) const
+    {
+        D2D1_COLOR_F fill = !enabled ? UiAlpha(c->control_fill, 0.5f)
+            : pressed                ? c->pressed_fill
+            : hover                  ? c->hover_fill
+                                     : c->control_fill;
+        FillRound(r, radius, fill);
+        float h = Hair();
+        StrokeRound(D2D1::RectF(r.left + h / 2, r.top + h / 2, r.right - h / 2, r.bottom - h / 2), radius - h / 2,
+                    enabled ? c->control_edge : UiAlpha(c->control_edge, 0.5f), h);
     }
 
     /// Subtle button background for hover/press states
-    void ButtonBack(const D2D1_RECT_F& r, bool hover, bool pressed, float radius = 4.f) const
+    void ButtonBack(const D2D1_RECT_F& r, bool hover, bool pressed, float radius = 6.f) const
     {
         if (pressed)
             FillRound(r, radius, c->pressed_fill);

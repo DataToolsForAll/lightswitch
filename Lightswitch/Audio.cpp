@@ -3,6 +3,10 @@
 
 #include "Audio.hpp"
 
+#include "AudioChoices.hpp"
+#include "Settings.hpp"
+#include "lighting/Log.hpp"
+
 #include "ShellRun.hpp"
 #include "WinBuild.h"
 
@@ -72,6 +76,27 @@ constexpr GUID kNoGuid = {};
 /// Marks our own volume and mute changes, so the callback for the default devices can skip them
 /// (the snapshot is updated as they are made)
 constexpr GUID kOwnChange = { 0x6c1f3a52, 0x8e0b, 0x4d7a, { 0x9b, 0x35, 0x2f, 0x4e, 0x81, 0xc0, 0xd9, 0xa7 } };
+
+/// The length of the number Windows puts before the name of a second USB adapter of a model
+/// ("4- Arctis Nova Pro Wireless") at `at`, with its dash and space; 0 where there is none
+size_t NumberPrefix(const std::wstring& s, size_t at)
+{
+    size_t i = at;
+    while (i < s.size() && iswdigit(s[i]))
+        i++;
+    return i > at && i + 1 < s.size() && s[i] == L'-' && s[i + 1] == L' ' ? i + 2 - at : 0;
+}
+
+/// An adapter's name without that number, and a device's full name without it in its adapter
+/// part ("Headphones (4- Arctis Nova Pro Wireless)"): the name reads as the hardware is called
+void DropNumberPrefix(std::wstring& adapter, std::wstring& full_name)
+{
+    if (size_t n = NumberPrefix(adapter, 0))
+        adapter.erase(0, n);
+    if (size_t open = full_name.find(L" ("); open != std::wstring::npos)
+        if (size_t n = NumberPrefix(full_name, open + 2))
+            full_name.erase(open + 2, n);
+}
 
 bool SameKey(const PROPERTYKEY& a, const PROPERTYKEY& b)
 {
@@ -669,6 +694,17 @@ struct DeviceLink
     bool software = false;
 };
 
+/// A stream recording from an input, kept open while Listen is on so Windows measures the input
+/// (what it records is read and dropped)
+struct Listener
+{
+    ComPtr<IAudioClient> client;
+    ComPtr<IAudioCaptureClient> capture;
+};
+
+/// The listener's buffer: what arrives between two polls (about 33 ms apart) and then some
+constexpr REFERENCE_TIME kListenBuffer = 2'000'000; // 200 ms, in 100 ns units
+
 struct SessionLink
 {
     ComPtr<IAudioSessionControl2> control;
@@ -762,12 +798,27 @@ struct Service::Impl
     bool reread_wanted = false;
 
     std::map<std::wstring, DeviceLink> links;                   ///< by device id (active devices)
+    /// How many pages asked to Listen, and the inputs recorded from meanwhile (by device id)
+    int listeners = 0;
+    std::map<std::wstring, Listener> listening;
     std::map<std::wstring, std::vector<SessionLink>> app_links; ///< by app key
     std::map<std::wstring, std::wstring> program_names;         ///< by program path, while running
 
     /// [flow][role]: the default device last seen, and the one that had the role before it
     std::wstring current[2][2];
     std::wstring previous[2][2];
+    /// [flow][role], while Remember is on: the devices chosen, newest first; and the device the
+    /// role was just given back to, so the move it makes is not taken for a choice
+    bool remember = false;
+    std::vector<std::wstring> chosen[2][2];
+    std::wstring restoring[2][2];
+    /// While Remember is on: each device's last volume, most recently changed first, and
+    /// whether that has changed since it was last stored
+    std::vector<std::pair<std::wstring, int>> volumes;
+    bool volumes_dirty = false;
+    /// Devices that have just come back, until their volume can be read (and set back)
+    std::set<std::wstring> returning;
+    std::map<std::wstring, int> returning_tries;
 
     Impl(HWND window, UINT message)
     {
@@ -777,11 +828,13 @@ struct Service::Impl
 
     ~Impl()
     {
+        SaveVolumes();
         // A late call from Windows finds no window and posts nothing
         signal->window = nullptr;
         Unwatch();
         if (enumerator && device_watcher && device_watch_registered)
             enumerator->UnregisterEndpointNotificationCallback(device_watcher.Get());
+        StopListening();
         app_links.clear();
         links.clear();
         spatial_change.Reset();
@@ -872,6 +925,7 @@ struct Service::Impl
         std::map<std::wstring, DeviceLink> next_links;
         if (!Connect() || !ReadDevices(Flow::Output, next.outputs, next_links)) {
             Unwatch();
+            StopListening();
             app_links.clear();
             links.clear();
             snapshot = Snapshot();
@@ -895,10 +949,15 @@ struct Service::Impl
         ReadDefaults(Flow::Input, next.inputs);
         Sort(next.outputs);
         Sort(next.inputs);
+        MarkReturning(next);
         links = std::move(next_links);
         snapshot = std::move(next);
+        RestoreChoices();
+        NoteVolumes();
+        SaveVolumes();
         Watch();
         ReadApps();
+        SyncListening();
     }
 
     /// Every device in one direction that is on, switched off or waiting for something in its
@@ -956,6 +1015,7 @@ struct Service::Impl
             device.name = ReadString(props.Get(), kDeviceDesc);
             device.adapter = ReadString(props.Get(), kInterfaceFriendlyName);
             device.full_name = ReadString(props.Get(), kDeviceFriendlyName);
+            DropNumberPrefix(device.adapter, device.full_name);
             DWORD form_factor = 10;
             if (ReadNumber(props.Get(), kFormFactor, form_factor))
                 device.kind = KindOf(form_factor);
@@ -964,13 +1024,13 @@ struct Service::Impl
             device.full_name = device.adapter.empty() ? device.name : device.name + L" (" + device.adapter + L")";
         if (device.name.empty())
             device.name = device.full_name;
+        // ("BTHENUM", "BTHHFENUM" hands-free, "BTHLEDevice" LE Audio)
+        std::wstring bus = props ? ReadString(props.Get(), kDeviceEnumerator) : std::wstring();
+        device.bluetooth = _wcsnicmp(bus.c_str(), L"BTH", 3) == 0;
 
         if (device.state == State::Active) {
             link.device = endpoint;
-            if (props) {
-                std::wstring bus = ReadString(props.Get(), kDeviceEnumerator);
-                link.software = _wcsicmp(bus.c_str(), L"ROOT") == 0 || _wcsicmp(bus.c_str(), L"SWD") == 0;
-            }
+            link.software = _wcsicmp(bus.c_str(), L"ROOT") == 0 || _wcsicmp(bus.c_str(), L"SWD") == 0;
             // Through Note: while the audio service is down these fail and leave nothing to call,
             // so nothing else would find out and ask for another read
             Note(endpoint->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, Out(link.volume)));
@@ -1150,6 +1210,8 @@ struct Service::Impl
             std::wstring now = DefaultId(flow, roles[r]);
             if (now.empty())
                 continue;
+            if (remember && !current[f][r].empty() && current[f][r] != now)
+                Noticed(f, r, current[f][r], now, list);
             // A move from one device to another remembers the first, for UnsetDefault. With no
             // default for a moment (its device was unplugged) the last one is kept.
             if (!current[f][r].empty() && current[f][r] != now)
@@ -1159,6 +1221,161 @@ struct Service::Impl
             for (auto& device : list)
                 if (device.id == now && device.state == State::Active)
                     (r == 0 ? device.default_audio : device.default_comms) = true;
+        }
+    }
+
+    static bool ActiveIn(const std::vector<Device>& list, const std::wstring& id)
+    {
+        for (const auto& device : list)
+            if (device.id == id)
+                return device.state == State::Active;
+        return false;
+    }
+
+    void SaveChoices(int f, int r)
+    {
+        settings::SetAudioChoices(f, r, chosen[f][r]);
+    }
+
+    void Chose(int f, int r, const std::wstring& id)
+    {
+        if (!chosen[f][r].empty() && chosen[f][r].front() == id)
+            return;
+        choices::Choose(chosen[f][r], id);
+        SaveChoices(f, r);
+    }
+
+    /// The role moved from `was` to `now` (`list`: the devices as they are now; `snapshot`
+    /// still has them as they were)
+    void Noticed(int f, int r, const std::wstring& was, const std::wstring& now, const std::vector<Device>& list)
+    {
+        if (restoring[f][r] == now) {
+            restoring[f][r].clear();
+            return;
+        }
+        const auto& before = f == 0 ? snapshot.outputs : snapshot.inputs;
+        if (choices::WasChosen(ActiveIn(list, was), ActiveIn(before, now)))
+            Chose(f, r, now);
+    }
+
+    // ---- Volumes (Remember)
+
+    int* KeptVolume(const std::wstring& id)
+    {
+        for (auto& [kept, percent] : volumes)
+            if (kept == id)
+                return &percent;
+        return nullptr;
+    }
+
+    /**
+     * A device that comes back (plugged in, enabled, in range) at another volume than it had
+     * when it left gets that back: some reset to full whenever they connect. Its volume often
+     * can't be read on the first read after it returns, so it waits in `returning` until it can.
+     * `next`: the read just made; `snapshot` still has the devices as they were. Not on the first
+     * read, when nothing is known of where a device has been.
+     */
+    void MarkReturning(const Snapshot& next)
+    {
+        if (!remember || !snapshot.available)
+            return;
+        for (int f = 0; f < 2; ++f) {
+            const auto& list = f == 0 ? next.outputs : next.inputs;
+            const auto& before = f == 0 ? snapshot.outputs : snapshot.inputs;
+            for (const auto& device : list)
+                if (device.state != State::Active)
+                    returning.erase(device.id);
+                else if (!ActiveIn(before, device.id)) {
+                    returning.insert(device.id);
+                    returning_tries.erase(device.id);
+                }
+        }
+    }
+
+    /// The volume of every active device as read now, kept (the changed one first); a device
+    /// that came back gets its kept volume first
+    void NoteVolumes()
+    {
+        if (!remember || !snapshot.available)
+            return;
+        for (auto* list : { &snapshot.outputs, &snapshot.inputs })
+            for (auto& device : *list) {
+                if (!returning.count(device.id))
+                    continue;
+                if (device.state != State::Active) {
+                    returning.erase(device.id);
+                    continue;
+                }
+                auto link = links.find(device.id);
+                if (!device.has_volume || link == links.end() || !link->second.volume)
+                    continue; // (not yet)
+                const int* kept = KeptVolume(device.id);
+                if (!kept || *kept == device.volume) {
+                    returning.erase(device.id);
+                    continue;
+                }
+                // (a device just back may refuse at first: tried again at the next read, a few times)
+                HRESULT hr = link->second.volume->SetMasterVolumeLevelScalar(float(*kept) / 100.f, &kOwnChange);
+                if (SUCCEEDED(hr)) {
+                    hdrlog::Write("Audio: a device came back at %d%%, set back to %d%%", device.volume, *kept);
+                    device.volume = *kept;
+                    returning.erase(device.id);
+                } else if (++returning_tries[device.id] >= 20) {
+                    returning.erase(device.id);
+                }
+            }
+        for (const auto* list : { &snapshot.outputs, &snapshot.inputs })
+            for (const auto& device : *list) {
+                if (device.state != State::Active || !device.has_volume || returning.count(device.id))
+                    continue;
+                int* kept = KeptVolume(device.id);
+                if (kept && *kept == device.volume)
+                    continue;
+                volumes.erase(std::remove_if(volumes.begin(), volumes.end(), [&](const auto& v) { return v.first == device.id; }),
+                              volumes.end());
+                volumes.insert(volumes.begin(), { device.id, device.volume });
+                if (volumes.size() > 32)
+                    volumes.resize(32);
+                volumes_dirty = true;
+            }
+    }
+
+    void SaveVolumes()
+    {
+        if (!volumes_dirty)
+            return;
+        volumes_dirty = false;
+        settings::SetAudioVolumes(volumes);
+    }
+
+    /// Each role to the newest choice that can take it, where it is elsewhere (after a read)
+    void RestoreChoices()
+    {
+        if (!remember || !snapshot.available)
+            return;
+        for (int f = 0; f < 2; ++f) {
+            const auto& list = f == 0 ? snapshot.outputs : snapshot.inputs;
+            for (int r = 0; r < 2; ++r) {
+                std::wstring want = choices::Wanted(chosen[f][r], [&](const std::wstring& id) { return ActiveIn(list, id); });
+                if (want.empty() || want == current[f][r]) {
+                    restoring[f][r].clear();
+                    continue;
+                }
+                // (asked once: a device that refuses the role is not asked again at every read)
+                if (restoring[f][r] == want)
+                    continue;
+                IPolicyConfig* config = Policy();
+                if (!config)
+                    return;
+                restoring[f][r] = want;
+                // Windows reports the move, and the read that follows shows it
+                if (r == 0) {
+                    config->SetDefaultEndpoint(want.c_str(), eConsole);
+                    config->SetDefaultEndpoint(want.c_str(), eMultimedia);
+                } else {
+                    config->SetDefaultEndpoint(want.c_str(), eCommunications);
+                }
+            }
         }
     }
 
@@ -1440,6 +1657,8 @@ struct Service::Impl
         } else {
             ok = SUCCEEDED(config->SetDefaultEndpoint(id.c_str(), eCommunications));
         }
+        if (ok && remember)
+            Chose(FlowIndex(device->flow), RoleIndex(role), id);
         Refresh();
         return ok;
     }
@@ -1570,11 +1789,99 @@ struct Service::Impl
         return true;
     }
 
+    // ---- Listening (inputs' levels)
+
+    /// Opens and starts a shared stream recording from the input; false where Windows refused
+    /// (the microphone is off in Windows' privacy settings, or an app holds it exclusively)
+    bool OpenListener(IMMDevice* endpoint, Listener& listener)
+    {
+        if (FAILED(Note(endpoint->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, Out(listener.client)))))
+            return false;
+        WAVEFORMATEX* format = nullptr;
+        if (FAILED(Note(listener.client->GetMixFormat(&format))) || !format)
+            return false;
+        HRESULT hr = listener.client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, kListenBuffer, 0, format, nullptr);
+        CoTaskMemFree(format);
+        if (FAILED(Note(hr)) ||
+            FAILED(listener.client->GetService(__uuidof(IAudioCaptureClient), Out(listener.capture))) ||
+            FAILED(Note(listener.client->Start())))
+            return false;
+        return true;
+    }
+
+    void StopListening()
+    {
+        for (auto& [id, listener] : listening)
+            if (listener.client)
+                listener.client->Stop();
+        listening.clear();
+    }
+
+    /// Records from every active input that isn't on Bluetooth while Listen is on, and from none
+    /// otherwise. A stream already open stays open (no gap in the level, and Windows' microphone
+    /// indicator doesn't blink); one whose device went is closed.
+    void SyncListening()
+    {
+        if (listeners <= 0 || !snapshot.available) {
+            StopListening();
+            return;
+        }
+        for (auto it = listening.begin(); it != listening.end();) {
+            const Device* d = Find(it->first);
+            if (!d || d->state != State::Active || links.find(it->first) == links.end()) {
+                if (it->second.client)
+                    it->second.client->Stop();
+                it = listening.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (const auto& d : snapshot.inputs) {
+            if (d.state != State::Active || d.bluetooth || listening.count(d.id))
+                continue;
+            auto link = links.find(d.id);
+            if (link == links.end() || !link->second.device)
+                continue;
+            Listener listener;
+            if (OpenListener(link->second.device.Get(), listener))
+                listening.emplace(d.id, std::move(listener));
+        }
+    }
+
+    /// Takes what the listeners recorded since the last poll and drops it (their buffers would
+    /// otherwise fill). A stream whose device or service went is closed: the read Note asks for
+    /// opens a new one.
+    void DrainListeners()
+    {
+        for (auto it = listening.begin(); it != listening.end();) {
+            auto& capture = it->second.capture;
+            HRESULT hr = S_OK;
+            UINT32 packet = 0;
+            // (bounded: a 200 ms buffer holds about twenty 10 ms packets)
+            for (int i = 0; i < 64 && SUCCEEDED(hr = Note(capture->GetNextPacketSize(&packet))) && packet > 0; i++) {
+                BYTE* data = nullptr;
+                UINT32 frames = 0;
+                DWORD flags = 0;
+                if (FAILED(hr = Note(capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr))))
+                    break;
+                capture->ReleaseBuffer(frames);
+            }
+            if (FAILED(hr)) {
+                if (it->second.client)
+                    it->second.client->Stop();
+                it = listening.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
     // ---- Polling
 
     /// Level, volume and mute of the active devices; true when any of them changed
     bool PollDevices()
     {
+        DrainListeners();
         bool changed = false;
         for (auto* list : { &snapshot.outputs, &snapshot.inputs })
             for (auto& device : *list) {
@@ -1680,6 +1987,7 @@ unsigned Service::Update()
         impl->Refresh();
     else if (bits & kLevels)
         impl->ReadLevels();
+    impl->NoteVolumes();
     return bits;
 }
 
@@ -1691,6 +1999,91 @@ void Service::Refresh()
 void Service::Check()
 {
     impl->Check();
+}
+
+void Service::Remember(bool on, bool adopt)
+{
+    if (!on) {
+        impl->SaveVolumes();
+        impl->remember = false;
+        for (auto& f : impl->restoring)
+            for (auto& r : f)
+                r.clear();
+        return;
+    }
+    impl->remember = true;
+    impl->volumes = settings::GetAudioVolumes();
+    impl->volumes_dirty = false;
+    impl->NoteVolumes();
+    impl->SaveVolumes();
+    for (int f = 0; f < 2; ++f) {
+        const auto& list = f == 0 ? impl->snapshot.outputs : impl->snapshot.inputs;
+        for (int r = 0; r < 2; ++r) {
+            impl->chosen[f][r] = settings::GetAudioChoices(f, r);
+            // (with nothing kept yet, what is in use now is what was chosen)
+            const std::wstring& now = impl->current[f][r];
+            if ((adopt || impl->chosen[f][r].empty()) && Impl::ActiveIn(list, now))
+                impl->Chose(f, r, now);
+        }
+    }
+    impl->RestoreChoices();
+}
+
+bool Service::Remembering() const
+{
+    return impl->remember;
+}
+
+std::vector<std::wstring> Service::Choices(Flow flow, Role role) const
+{
+    return impl->chosen[FlowIndex(flow)][RoleIndex(role)];
+}
+
+bool Service::MoveChoice(Flow flow, Role role, const std::wstring& id, int by)
+{
+    int f = FlowIndex(flow), r = RoleIndex(role);
+    if (!impl->remember || !choices::Move(impl->chosen[f][r], id, by))
+        return false;
+    impl->SaveChoices(f, r);
+    // (the order is which device has the role: the first one there gets it now)
+    impl->restoring[f][r].clear();
+    impl->RestoreChoices();
+    return true;
+}
+
+bool Service::ForgetChoice(Flow flow, Role role, const std::wstring& id)
+{
+    int f = FlowIndex(flow), r = RoleIndex(role);
+    if (!impl->remember || !choices::Forget(impl->chosen[f][r], id))
+        return false;
+    impl->SaveChoices(f, r);
+    return true;
+}
+
+std::wstring Service::NameOf(const std::wstring& id) const
+{
+    if (const Device* device = impl->Find(id))
+        return device->full_name.empty() ? device->name : device->full_name;
+    ComPtr<IMMDevice> endpoint;
+    ComPtr<IPropertyStore> props;
+    if (!impl->enumerator || FAILED(impl->enumerator->GetDevice(id.c_str(), endpoint.ReleaseAndGetAddressOf()))
+        || FAILED(endpoint->OpenPropertyStore(STGM_READ, props.ReleaseAndGetAddressOf())) || !props)
+        return {};
+    std::wstring adapter = ReadString(props.Get(), kInterfaceFriendlyName);
+    std::wstring full = ReadString(props.Get(), kDeviceFriendlyName);
+    DropNumberPrefix(adapter, full);
+    return full;
+}
+
+void Service::Listen(bool on)
+{
+    impl->listeners = std::max(0, impl->listeners + (on ? 1 : -1));
+    impl->SyncListening();
+}
+
+bool Service::Listening(const std::wstring& id) const
+{
+    return impl->listening.count(id) != 0;
 }
 
 bool Service::Poll(bool with_apps, bool& relayout)
@@ -1708,6 +2101,7 @@ bool Service::Poll(bool with_apps, bool& relayout)
         changed = impl->PollAppList(relayout) || changed;
     else
         changed = impl->PollApps() || changed;
+    impl->NoteVolumes();
     return changed;
 }
 

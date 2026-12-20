@@ -10,6 +10,7 @@
  * out\lightswitch-tests.exe; it prints each failure and exits with the number of failures. It
  * touches nothing on the PC. */
 
+#include "AudioChoices.hpp"
 #include "MemorySensors.h"
 #include "ScreenPortMemory.h"
 #include "Scrub.hpp"
@@ -409,9 +410,49 @@ static void ScreenPortTests()
     Check(LaterOnPort(hub, receiver) != nullptr, "a hub with the screen's hub's ids that is not taken for the screen's counts");
 }
 
+/// The default audio devices chosen, as they come and go (AudioChoices.hpp)
+static void AudioChoiceTests()
+{
+    using namespace audio::choices;
+    std::vector<std::wstring> list;
+    Choose(list, L"arctis");
+    Choose(list, L"razer");
+    Choose(list, L"arctis");
+    Check(list == std::vector<std::wstring> { L"arctis", L"razer" }, "a choice goes first, once");
+    Choose(list, L"");
+    Check(list.size() == 2, "an empty id is not a choice");
+    for (int i = 0; i < 20; ++i)
+        Choose(list, L"d" + std::to_wstring(i));
+    Check(list.size() == kKept && list.front() == L"d19", "the list keeps the newest few");
+
+    // Chosen in Windows' Sound settings: both there before and after
+    Check(WasChosen(true, true), "a move between two devices that stay is a choice");
+    // The device in use was unplugged or disabled: Windows fell back
+    Check(!WasChosen(false, true), "Windows falling back is not a choice");
+    // A device just plugged in took the role: Windows gave it, nobody chose it
+    Check(!WasChosen(true, false), "Windows giving the role to a device that arrived is not a choice");
+
+    std::vector<std::wstring> chosen { L"arctis", L"razer" };
+    auto only = [](std::vector<std::wstring> on) {
+        return [on](const std::wstring& id) { return std::find(on.begin(), on.end(), id) != on.end(); };
+    };
+    Check(Wanted(chosen, only({ L"steam", L"razer", L"arctis" })) == L"arctis", "the newest choice there wins");
+    Check(Wanted(chosen, only({ L"steam", L"razer" })) == L"razer", "then the one chosen before it");
+    Check(Wanted(chosen, only({ L"steam" })).empty(), "no choice there: Windows' own stays");
+
+    std::vector<std::wstring> order { L"a", L"b", L"c" };
+    Check(Move(order, L"c", -1) && order == std::vector<std::wstring> { L"a", L"c", L"b" }, "moving up swaps with the one before");
+    Check(!Move(order, L"a", -1) && order.front() == L"a", "the first can't move up");
+    Check(!Move(order, L"b", 1), "the last can't move down");
+    Check(!Move(order, L"x", 1), "a device not in the order can't move");
+    Check(Forget(order, L"c") && order == std::vector<std::wstring> { L"a", L"b" }, "forgetting takes it out");
+    Check(!Forget(order, L"c"), "forgetting it again changes nothing");
+}
+
 int main()
 {
     ScrubTests();
+    AudioChoiceTests();
     SensorTests();
     VendorTests();
     SdrNoticeTests();

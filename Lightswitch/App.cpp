@@ -5,6 +5,7 @@
 
 #include "AppIds.h"
 #include "Audio.hpp"
+#include "AudioPanel.hpp"
 #include "Brightness.hpp"
 #include "FirstRun.hpp"
 #include "Flyout.hpp"
@@ -285,6 +286,8 @@ Controller::Controller(HWND window_)
     lighting = std::make_unique<lighting::Engine>(window, kMsgLighting, true, settings::GetAutoDark() && monitors_off);
     AwayChanged(); // (with Lighting off, the monitors are not asked)
     audio = std::make_unique<audio::Service>(window, kMsgAudio);
+    // (what changed while the program wasn't running is put right now)
+    audio->Remember(settings::GetAudioRemember(), false);
     BuildFlyout();
     hotkeys::RegisterAll(window);
     // A rule that came into force while the program wasn't running
@@ -1372,6 +1375,14 @@ void Controller::Command(UINT id)
     case CMD_MEMORY_TEMPS:
         MemoryTemperaturesClicked();
         break;
+    case CMD_AUDIO_REMEMBER: {
+        // Switched on, the defaults in use now are the ones chosen
+        bool on = !settings::GetAudioRemember();
+        settings::SetAudioRemember(on);
+        if (audio)
+            audio->Remember(on, true);
+        break;
+    }
     case CMD_AUTO_DARK:
         settings::SetAutoDark(!settings::GetAutoDark());
         AwayChanged();
@@ -1404,8 +1415,17 @@ void Controller::Command(UINT id)
         break;
     case CMD_SCENE_TIMES:
         hide_flyout();
-        if (lighting)
-            scene_times::Show(window, *lighting, [this] { scenes_by_time.RulesChanged(); });
+        if (lighting) {
+            // The audio devices a rule can pick: those Windows lists now, working or not
+            scene_times::AudioDevices devices;
+            if (audio) {
+                for (const auto& d : audio->Get().outputs)
+                    devices.outputs.emplace_back(d.id, DeviceRowName(d, audio->Get().outputs));
+                for (const auto& d : audio->Get().inputs)
+                    devices.inputs.emplace_back(d.id, DeviceRowName(d, audio->Get().inputs));
+            }
+            scene_times::Show(window, *lighting, devices, [this] { scenes_by_time.RulesChanged(); });
+        }
         break;
     case CMD_LIGHTING_SETUP:
         hide_flyout();
@@ -1578,8 +1598,9 @@ void Controller::HotkeyPressed(hotkeys::Action action)
 /// Scenes by time: a rule that has come into force is applied, and what shows the lighting catches up
 void Controller::SceneTimeCheck()
 {
-    if (!lighting || !scenes_by_time.Check(*lighting))
+    if (!lighting || !scenes_by_time.Check(*lighting, audio.get()))
         return;
+    AudioShown();
     LightingShown();
     lighting_setup::Refresh();
 }

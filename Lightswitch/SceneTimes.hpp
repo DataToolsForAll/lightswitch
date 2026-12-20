@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Lightswitch contributors
 //
 // Scenes by time: times of day kept by the user, each with a scene (a lighting preset) that
-// comes on then, "07:00 Day" and "22:30 Night" say. The rule in force is the one whose time was
+// comes on then, "07:00 Day" and "22:30 Night" say, and a sound device and microphone to make
+// the defaults then, either or both (a rule may have only those). The rule in force is the one whose time was
 // reached last; its scene is applied once, when it comes into force, and never again for the
 // same day, so what the user changes by hand in between stays as it is. A rule whose scene has
 // been deleted still ends the one before it when its time comes, but changes nothing.
@@ -12,6 +13,7 @@
 
 #include "WinSdk.h"
 
+#include "Audio.hpp"
 #include "lighting/Lighting.hpp"
 
 #include <functional>
@@ -23,7 +25,15 @@ namespace scene_times {
 struct Rule
 {
     int minute = 0;     ///< of the day, local time: 0 (00:00) to 1439 (23:59)
-    std::wstring scene; ///< a preset's name, which may have been deleted since
+    std::wstring scene;  ///< a preset's name, which may have been deleted since; empty: lighting as it is
+    std::wstring output; ///< the audio device to make the default output (its id); empty: as it is
+    std::wstring input;  ///< the same for the microphone
+};
+
+/// The audio devices a rule can pick: id and name, by direction
+struct AudioDevices
+{
+    std::vector<std::pair<std::wstring, std::wstring>> outputs, inputs;
 };
 
 /// The rules, sorted by time, at most one for each time
@@ -59,7 +69,8 @@ public:
     void RulesChanged();
 
     /// A time to look (the timer, the start, a wake from sleep); true when a scene was applied
-    bool Check(lighting::Engine& engine);
+    /// (`audio`: where the rule's devices are made the defaults; may be null)
+    bool Check(lighting::Engine& engine, audio::Service* audio);
 
 private:
     Wiring wiring;
@@ -70,7 +81,7 @@ private:
 
 /// The "Scenes by time" window, owned by `owner`. Every change is stored at once and then
 /// reported through `changed`. Returns when the window is closed.
-void Show(HWND owner, const lighting::Engine& engine, const std::function<void()>& changed);
+void Show(HWND owner, const lighting::Engine& engine, const AudioDevices& devices, const std::function<void()>& changed);
 
 } // namespace scene_times
 
