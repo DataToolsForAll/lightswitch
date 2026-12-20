@@ -43,6 +43,14 @@
   thumbs a ring and a soft shadow, segmented choices a recessed track, and switches are green
   when on.
 
+### Fixed
+
+- **The wheel over a tray icon.** While it turns, the value shows in a tooltip of Lightswitch's
+  own that changes in place by the icon. The shell's tooltip flashed and jumped with every notch
+  of volume or brightness, and on a second display's taskbar kept showing the value from before
+  (the lighting's seemed stuck at 100% while it changed). Turns that come faster than they can be
+  taken in are added up rather than queued.
+
 ## 0.10.0 (beta) - 2026-12-13
 
 ### Added

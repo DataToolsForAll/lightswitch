@@ -22,12 +22,14 @@
 #include "SettingsFile.hpp"
 #include "ShellRun.hpp"
 #include "Tray.hpp"
+#include "TrayTip.hpp"
 #include "UiText.h"
 #include "WinBuild.h"
 #include "lighting/Lighting.hpp"
 #include "lighting/Log.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -161,6 +163,13 @@ private:
      * hook, and Windows drops a hook that keeps it waiting, so slow work on this thread (a flyout
      * opening) must not hold it. */
     Icon wheel_icon = Icon::None;
+    /* What the wheel turned, added up by the hook until the window takes it: one message waits
+     * at most, so turns that come faster than they are taken in are not queued behind it */
+    static inline std::atomic<int> wheel_sum { 0 };
+    static inline std::atomic<bool> wheel_posted { false };
+    /// While the wheel turns over an icon: a tooltip of our own shows its value (the shell's is held)
+    std::unique_ptr<TrayTip> wheel_tip;
+    Icon wheel_tip_icon = Icon::None;
     std::thread wheel_thread;
     DWORD wheel_thread_id = 0;
     RECT wheel_bounds {};           ///< where the icon was when the pointer came onto it
@@ -219,6 +228,8 @@ private:
     void WatchWheel(Icon which);
     void StopWheel();
     void WheelTurned(int delta);
+    void WheelTipFollows();
+    void EndWheelTip();
     static LRESULT CALLBACK WheelHook(int code, WPARAM wparam, LPARAM lparam);
     void IconWheel(Icon which, int notches);
 
@@ -715,6 +726,8 @@ void Controller::WatchWheel(Icon which)
     POINT at {};
     GetCursorPos(&at);
     if (wheel_icon != which || !PtInRect(&wheel_bounds, at)) {
+        if (wheel_icon != which)
+            EndWheelTip();
         wheel_icon = which;
         wheel_rest = 0;
         // Asked once here, not at each turn: the shell can be slow to say, or not say for a moment
@@ -762,6 +775,8 @@ void Controller::StopWheel()
         wheel_thread.join();
         wheel_thread_id = 0;
     }
+    wheel_sum = 0;
+    EndWheelTip();
     wheel_icon = Icon::None;
     wheel_bounds = {};
     wheel_rest = 0;
@@ -773,7 +788,9 @@ LRESULT CALLBACK Controller::WheelHook(int code, WPARAM wparam, LPARAM lparam)
 {
     if (code == HC_ACTION && wparam == WM_MOUSEWHEEL && wheel_window) {
         const auto* m = reinterpret_cast<const MSLLHOOKSTRUCT*>(lparam);
-        PostMessageW(wheel_window, kMsgIconWheel, WPARAM(static_cast<SHORT>(HIWORD(m->mouseData))), 0);
+        wheel_sum.fetch_add(static_cast<SHORT>(HIWORD(m->mouseData)));
+        if (!wheel_posted.exchange(true) && !PostMessageW(wheel_window, kMsgIconWheel, 0, 0))
+            wheel_posted = false;
     }
     return CallNextHookEx(nullptr, code, wparam, lparam);
 }
@@ -794,6 +811,44 @@ void Controller::WheelTurned(int delta)
         return;
     wheel_rest -= notches * WHEEL_DELTA;
     IconWheel(wheel_icon, notches);
+    if (wheel_icon == Icon::None)
+        return;
+    // The value shows in a tooltip of our own while the wheel turns (the shell's can't keep up)
+    if (wheel_tip_icon != wheel_icon) {
+        EndWheelTip();
+        if (Tray* icon = IconTray(wheel_icon)) {
+            icon->HoldTooltip(true);
+            wheel_tip_icon = wheel_icon;
+        }
+    }
+    WheelTipFollows();
+}
+
+/// The wheel's tooltip shows the icon's tooltip text as it is now
+void Controller::WheelTipFollows()
+{
+    if (wheel_tip_icon == Icon::None)
+        return;
+    Tray* icon = IconTray(wheel_tip_icon);
+    if (!icon) {
+        EndWheelTip();
+        return;
+    }
+    if (!wheel_tip)
+        wheel_tip = std::make_unique<TrayTip>(window);
+    // By where the pointer found the icon: the shell's own place for it is the main taskbar's,
+    // also when the pointer is on another display's
+    wheel_tip->Show(icon->Tooltip(), wheel_bounds, icon->DarkTaskbar());
+}
+
+void Controller::EndWheelTip()
+{
+    if (wheel_tip)
+        wheel_tip->Hide();
+    if (wheel_tip_icon != Icon::None)
+        if (Tray* icon = IconTray(wheel_tip_icon))
+            icon->HoldTooltip(false);
+    wheel_tip_icon = Icon::None;
 }
 
 void Controller::IconWheel(Icon which, int notches)
@@ -1769,6 +1824,9 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
     case kMsgTrayIcon: {
         // Version 4 callbacks: the event in the low word of lParam, the position in wParam
         POINT at { GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam) };
+        // (a click or a menu: the wheel's own tooltip goes, the shell's comes back)
+        if (LOWORD(lparam) != WM_MOUSEMOVE)
+            EndWheelTip();
         switch (LOWORD(lparam)) {
         case WM_CONTEXTMENU:
             HideFlyouts();
@@ -1794,6 +1852,9 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
     case kMsgAudioTrayIcon: {
         // Version 4 callbacks, as for the main icon
         POINT at { GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam) };
+        // (a click or a menu: the wheel's own tooltip goes, the shell's comes back)
+        if (LOWORD(lparam) != WM_MOUSEMOVE)
+            EndWheelTip();
         switch (LOWORD(lparam)) {
         case WM_CONTEXTMENU:
             HideFlyouts();
@@ -1819,6 +1880,9 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
     case kMsgLightingTrayIcon: {
         // Version 4 callbacks, as for the main icon
         POINT at { GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam) };
+        // (a click or a menu: the wheel's own tooltip goes, the shell's comes back)
+        if (LOWORD(lparam) != WM_MOUSEMOVE)
+            EndWheelTip();
         switch (LOWORD(lparam)) {
         case WM_CONTEXTMENU:
             HideFlyouts();
@@ -1847,7 +1911,10 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
     }
 
     case kMsgIconWheel:
-        WheelTurned(static_cast<int>(static_cast<SHORT>(wparam)));
+        // (cleared first: a turn from here on posts a new message)
+        wheel_posted = false;
+        if (int delta = wheel_sum.exchange(0))
+            WheelTurned(delta);
         return 0;
 
     case kMsgAudio: {
@@ -2025,6 +2092,8 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             POINT at {};
             if (!GetCursorPos(&at) || !PtInRect(&wheel_bounds, at))
                 StopWheel();
+            else
+                WheelTipFollows(); // (a value read back since, such as a display's brightness)
             break;
         }
         case kTimerAudioCheck:

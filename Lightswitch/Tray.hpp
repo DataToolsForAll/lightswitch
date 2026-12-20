@@ -48,8 +48,18 @@ public:
     void Hide();
     bool Visible() const { return shown; }
 
-    /// New tooltip text; nothing is sent to the shell when it is unchanged
+    /// New tooltip text; nothing is sent to the shell when it is unchanged (or while held)
     void SetTooltip(std::wstring_view tooltip);
+    /// The tooltip text, as last set
+    const std::wstring& Tooltip() const { return tip; }
+    /**
+     * While held, the shell shows no tooltip for the icon (one up now goes) and new texts are
+     * only kept: for the wheel turning over it, while a TrayTip of the program's own shows the
+     * value. Let go, the shell has the latest text again.
+     */
+    void HoldTooltip(bool hold);
+    /// Whether the taskbar is dark (or coloured): the glyph is drawn light
+    bool DarkTaskbar() const { return light_glyph; }
     /// A balloon notification (NIIF_INFO, NIIF_WARNING or NIIF_ERROR). One that can't be shown
     /// now is dropped; with `queue`, Windows keeps it for when it can.
     void Notify(std::wstring_view title, std::wstring_view text, DWORD kind, bool queue = false);
@@ -99,6 +109,7 @@ private:
     HMENU menu = nullptr;
 
     bool shown = false;
+    bool tip_held = false;
     bool want_shown = false;
     std::wstring tip;
     HICON glyph = nullptr;

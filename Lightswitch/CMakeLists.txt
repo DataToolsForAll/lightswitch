@@ -12,6 +12,8 @@ add_executable(Lightswitch
                NightLight.cpp
                Tray.hpp
                Tray.cpp
+               TrayTip.hpp
+               TrayTip.cpp
                Resources.rc
                ResourceIds.h
                Lightswitch.manifest

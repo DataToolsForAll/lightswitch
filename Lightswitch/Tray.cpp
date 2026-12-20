@@ -74,7 +74,7 @@ NOTIFYICONDATAW Tray::Base() const
     data.hWnd = wiring.window;
     data.uID = number;
     // NIF_SHOWTIP: with version 4 the shell shows the standard tooltip only when asked to
-    data.uFlags = NIF_MESSAGE | NIF_SHOWTIP;
+    data.uFlags = NIF_MESSAGE | (tip_held ? 0u : UINT(NIF_SHOWTIP));
     data.uCallbackMessage = wiring.callback_message;
     return data;
 }
@@ -169,12 +169,59 @@ void Tray::SetTooltip(std::wstring_view tooltip)
     if (tooltip == tip)
         return;
     tip = tooltip;
-    if (!shown)
+    if (!shown || tip_held)
         return;
     NOTIFYICONDATAW data = Base();
     data.uFlags |= NIF_TIP;
     Fill(data.szTip, tip);
     Send(NIM_MODIFY, data);
+}
+
+/* Takes down the shell's tooltip on the pointer's display, where one is up: a held icon's empty
+ * text keeps the shell from showing it again, but doesn't take down the one already up. (A
+ * tooltip of the shell elsewhere on that display goes as well; it comes back as the pointer
+ * moves, as it would.) */
+static void PopShellTooltip()
+{
+    HWND taskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
+    DWORD shell = 0;
+    if (!taskbar || !GetWindowThreadProcessId(taskbar, &shell) || !shell)
+        return;
+    POINT at {};
+    GetCursorPos(&at);
+    struct Search
+    {
+        DWORD shell;
+        HMONITOR monitor;
+    } search { shell, MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST) };
+    EnumWindows(
+        [](HWND window, LPARAM data) -> BOOL {
+            const auto* s = reinterpret_cast<const Search*>(data);
+            wchar_t name[32] = {};
+            DWORD owner = 0;
+            if (IsWindowVisible(window) && GetClassNameW(window, name, 32) && wcscmp(name, TOOLTIPS_CLASSW) == 0 &&
+                GetWindowThreadProcessId(window, &owner) && owner == s->shell &&
+                MonitorFromWindow(window, MONITOR_DEFAULTTONULL) == s->monitor)
+                PostMessageW(window, TTM_POP, 0, 0);
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&search));
+}
+
+void Tray::HoldTooltip(bool hold)
+{
+    if (hold == tip_held)
+        return;
+    tip_held = hold;
+    if (!shown)
+        return;
+    // Held: no NIF_SHOWTIP, and an empty text, which takes down a tooltip that is up
+    NOTIFYICONDATAW data = Base();
+    data.uFlags |= NIF_TIP;
+    Fill(data.szTip, hold ? std::wstring_view() : std::wstring_view(tip));
+    Send(NIM_MODIFY, data);
+    if (hold)
+        PopShellTooltip();
 }
 
 void Tray::Notify(std::wstring_view title, std::wstring_view text, DWORD kind, bool queue)
