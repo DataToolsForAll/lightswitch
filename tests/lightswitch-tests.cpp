@@ -510,12 +510,17 @@ static void AudioChoiceTests()
 {
     using namespace audio::choices;
     std::vector<std::wstring> list;
-    Choose(list, L"arctis");
-    Choose(list, L"razer");
-    Choose(list, L"arctis");
-    Check(list == std::vector<std::wstring> { L"arctis", L"razer" }, "a choice goes first, once");
-    Choose(list, L"");
-    Check(list.size() == 2, "an empty id is not a choice");
+    Check(Choose(list, L"arctis"), "a new choice changes the list");
+    Check(Choose(list, L"razer"), "a second new choice is inserted first");
+    Check(!Choose(list, L"arctis"), "choosing an already-ranked device leaves the list unchanged");
+    Check(list == std::vector<std::wstring> { L"razer", L"arctis" }, "an existing priority order is preserved");
+    Check(!Choose(list, L""), "an empty id is not a choice");
+    Check(list.size() == 2, "an empty id leaves the list unchanged");
+    Check(RankOf(list, L"razer") == 0 && RankOf(list, L"arctis") == 1 && RankOf(list, L"missing") == list.size(),
+          "RankOf reports index or list size when absent");
+    Check(Outranks(list, L"razer", L"arctis") && !Outranks(list, L"arctis", L"razer")
+              && Outranks(list, L"arctis", L"missing") && !Outranks(list, L"missing", L"arctis"),
+          "Outranks compares list order and treats unlisted devices as lowest");
     for (int i = 0; i < 20; ++i)
         Choose(list, L"d" + std::to_wstring(i));
     Check(list.size() == kKept && list.front() == L"d19", "the list keeps the newest few");
@@ -536,8 +541,8 @@ static void AudioChoiceTests()
     auto only = [](std::vector<std::wstring> on) {
         return [on](const std::wstring& id) { return std::find(on.begin(), on.end(), id) != on.end(); };
     };
-    Check(Wanted(chosen, only({ L"steam", L"razer", L"arctis" })) == L"arctis", "the newest choice there wins");
-    Check(Wanted(chosen, only({ L"steam", L"razer" })) == L"razer", "then the one chosen before it");
+    Check(Wanted(chosen, only({ L"steam", L"razer", L"arctis" })) == L"arctis", "the highest-priority choice there wins");
+    Check(Wanted(chosen, only({ L"steam", L"razer" })) == L"razer", "then the one ranked after it");
     Check(Wanted(chosen, only({ L"steam" })).empty(), "no choice there: Windows' own stays");
 
     std::vector<std::wstring> order { L"a", L"b", L"c" };
@@ -547,6 +552,38 @@ static void AudioChoiceTests()
     Check(!Move(order, L"x", 1), "a device not in the order can't move");
     Check(Forget(order, L"c") && order == std::vector<std::wstring> { L"a", L"b" }, "forgetting takes it out");
     Check(!Forget(order, L"c"), "forgetting it again changes nothing");
+
+    // DecideRestore: manual overrides, arrivals, powered-off headsets, Windows fallbacks, and force
+    std::vector<std::wstring> prio { L"beats", L"airpods", L"arctis" };
+    auto none = only({});
+    // 1. Manual selection of lower-ranked device stays put on unrelated refresh
+    Check(DecideRestore({ prio, L"arctis", L"arctis", false, false, only({ L"beats", L"arctis" }), none }).empty(),
+          "manual selection of lower-ranked device stays put on unrelated refresh");
+    // 2. Higher-priority device arriving overrides lower-ranked default (even with manual override)
+    Check(DecideRestore({ prio, L"arctis", L"arctis", false, false, only({ L"beats", L"arctis" }), only({ L"beats" }) })
+              == L"beats",
+          "higher-priority arrival overrides manual selection");
+    // 3. Lower-priority device arriving does not override higher-priority active device
+    Check(DecideRestore({ prio, L"beats", L"", false, false, only({ L"beats", L"arctis" }), only({ L"arctis" }) }).empty(),
+          "lower-priority arrival does not override higher-priority active device");
+    // 4. Powered-off headset (not usable) is skipped even if ranked higher, and hands off when it powers off
+    std::vector<std::wstring> arctis_first { L"arctis", L"beats" };
+    Check(DecideRestore({ arctis_first, L"arctis", L"", false, false, only({ L"beats" }), none }) == L"beats",
+          "powered-off headset is skipped and hands off to next usable device");
+    // 5. Manual override on a powered-off headset is respected until another usable device arrives or order changes
+    Check(DecideRestore({ arctis_first, L"arctis", L"arctis", false, false, only({ L"beats" }), none }).empty(),
+          "manual override on powered-off headset is kept on unrelated refresh");
+    // 6. Unrelated Windows switch restores manual_override if usable, else best
+    Check(DecideRestore({ prio, L"hdmi", L"airpods", true, false, only({ L"beats", L"airpods", L"hdmi" }), none })
+              == L"airpods",
+          "Windows switch restores usable manual override");
+    Check(DecideRestore({ prio, L"hdmi", L"airpods", true, false, only({ L"beats", L"hdmi" }), none }) == L"beats",
+          "Windows switch restores best usable device when manual override is gone");
+    // 7. force (startup / reorder / forget) enforces top usable device
+    Check(DecideRestore({ prio, L"arctis", L"arctis", false, true, only({ L"beats", L"arctis" }), none }) == L"beats",
+          "forced restore enforces highest-priority usable device");
+    Check(DecideRestore({ prio, L"beats", L"", false, true, only({ L"beats", L"arctis" }), none }).empty(),
+          "forced restore does nothing when already on best usable device");
 }
 
 /// Global shortcut duplicate matching (Hotkeys.hpp)

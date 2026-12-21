@@ -900,11 +900,16 @@ struct Service::Impl
     /// [flow][role]: the default device last seen, and the one that had the role before it
     std::wstring current[2][2];
     std::wstring previous[2][2];
-    /// [flow][role], while Remember is on: the devices chosen, newest first; and the device the
-    /// role was just given back to, so the move it makes is not taken for a choice
+    /// [flow][role], while Remember is on: the devices chosen (priority order), the device the
+    /// role was just given back to so the move it makes is not taken for a choice, and a manual
+    /// selection kept until it leaves, powers off, a higher-priority device arrives, or the order
+    /// changes.
     bool remember = false;
     std::vector<std::wstring> chosen[2][2];
     std::wstring restoring[2][2];
+    std::wstring manual_override[2][2];
+    /// Devices Nova Lite reports as powered off (output + matching-adapter input) at the last read
+    std::set<std::wstring> last_off_ids;
     /// While Remember is on: each device's last volume, most recently changed first, and
     /// whether that has changed since it was last stored
     std::vector<std::pair<std::wstring, int>> volumes;
@@ -1057,14 +1062,42 @@ struct Service::Impl
         for (auto& device : next.outputs)
             if (auto link = next_links.find(device.id); device.state == State::Active && link != next_links.end())
                 ReadVolume(link->second, device);
-        ReadDefaults(Flow::Output, next.outputs, departed);
-        ReadDefaults(Flow::Input, next.inputs, departed);
+        std::set<std::wstring> off_ids = NovaOffIds(next);
+        std::set<std::wstring> arrived[2];
+        if (snapshot.available) {
+            for (int f = 0; f < 2; ++f) {
+                const auto& list = f == 0 ? next.outputs : next.inputs;
+                const auto& before = f == 0 ? snapshot.outputs : snapshot.inputs;
+                for (const auto& d : list) {
+                    bool now_usable = d.state == State::Active && !off_ids.count(d.id);
+                    bool was_usable = ActiveIn(before, d.id) && !departed.count(d.id) && !last_off_ids.count(d.id);
+                    if (now_usable && !was_usable)
+                        arrived[f].insert(d.id);
+                }
+            }
+        }
+        for (int f = 0; f < 2; ++f) {
+            const auto& next_list = f == 0 ? next.outputs : next.inputs;
+            for (int r = 0; r < 2; ++r) {
+                std::wstring& ov = manual_override[f][r];
+                if (!ov.empty() && (!ActiveIn(next_list, ov) || departed.count(ov)
+                                    || (off_ids.count(ov) && !last_off_ids.count(ov))))
+                    ov.clear();
+                std::wstring& res = restoring[f][r];
+                if (!res.empty() && (!ActiveIn(next_list, res) || departed.count(res) || off_ids.count(res)))
+                    res.clear();
+            }
+        }
+        bool windows_moved[2][2] = {};
+        ReadDefaults(Flow::Output, next.outputs, departed, windows_moved[0]);
+        ReadDefaults(Flow::Input, next.inputs, departed, windows_moved[1]);
         Sort(next.outputs);
         Sort(next.inputs);
         MarkReturning(next, departed);
         links = std::move(next_links);
         snapshot = std::move(next);
-        RestoreChoices();
+        last_off_ids = std::move(off_ids);
+        RestoreChoices(false, windows_moved, arrived);
         NoteVolumes();
         SaveVolumes();
         Watch();
@@ -1335,16 +1368,17 @@ struct Service::Impl
         return id;
     }
 
-    void ReadDefaults(Flow flow, std::vector<Device>& list, const std::set<std::wstring>& departed)
+    void ReadDefaults(Flow flow, std::vector<Device>& list, const std::set<std::wstring>& departed, bool windows_moved[2])
     {
         int f = FlowIndex(flow);
         const ERole roles[2] = { eConsole, eCommunications };
         for (int r = 0; r < 2; ++r) {
+            windows_moved[r] = false;
             std::wstring now = DefaultId(flow, roles[r]);
             if (now.empty())
                 continue;
             if (remember && !current[f][r].empty() && current[f][r] != now)
-                Noticed(f, r, current[f][r], now, list, departed);
+                Noticed(f, r, current[f][r], now, list, departed, windows_moved[r]);
             // A move from one device to another remembers the first, for UnsetDefault. With no
             // default for a moment (its device was unplugged) the last one is kept.
             if (!current[f][r].empty() && current[f][r] != now)
@@ -1365,6 +1399,36 @@ struct Service::Impl
         return false;
     }
 
+    static bool UsableIn(const std::vector<Device>& list, const std::set<std::wstring>& off, const std::wstring& id)
+    {
+        return ActiveIn(list, id) && !off.count(id);
+    }
+
+    /// Output and matching-adapter input ids for a Nova Lite headset that reports powered off
+    std::set<std::wstring> NovaOffIds(const Snapshot& snap) const
+    {
+        std::set<std::wstring> off;
+        if (!nova)
+            return off;
+        auto h = nova->CurrentHeadset();
+        auto r = nova->Current();
+        if (!h || !h->station || h->on != false || !r || r->endpoint.empty())
+            return off;
+        for (const auto& d : snap.outputs) {
+            std::string narrow(d.id.begin(), d.id.end());
+            if (!nova::SameEndpoint(narrow, r->endpoint))
+                continue;
+            off.insert(d.id);
+            if (!d.adapter.empty()) {
+                for (const auto& in : snap.inputs)
+                    if (_wcsicmp(in.adapter.c_str(), d.adapter.c_str()) == 0)
+                        off.insert(in.id);
+            }
+            break;
+        }
+        return off;
+    }
+
     void SaveChoices(int f, int r)
     {
         settings::SetAudioChoices(f, r, chosen[f][r]);
@@ -1372,25 +1436,42 @@ struct Service::Impl
 
     void Chose(int f, int r, const std::wstring& id)
     {
-        if (!chosen[f][r].empty() && chosen[f][r].front() == id)
-            return;
-        choices::Choose(chosen[f][r], id);
-        SaveChoices(f, r);
+        if (choices::Choose(chosen[f][r], id))
+            SaveChoices(f, r);
     }
 
     /// The role moved from `was` to `now` (`list`: the devices as they are now; `snapshot`
     /// still has them as they were; `departed`: ids that left Active since the last read)
     void Noticed(int f, int r, const std::wstring& was, const std::wstring& now, const std::vector<Device>& list,
-                 const std::set<std::wstring>& departed)
+                 const std::set<std::wstring>& departed, bool& windows_moved)
     {
         if (restoring[f][r] == now) {
             restoring[f][r].clear();
             return;
         }
+        if (manual_override[f][r] == now)
+            return;
         const auto& before = f == 0 ? snapshot.outputs : snapshot.inputs;
-        if (choices::WasChosen(ActiveIn(list, was) && !departed.count(was),
-                               ActiveIn(before, now) && !departed.count(now)))
+        bool was_still = ActiveIn(list, was) && !departed.count(was);
+        bool now_was = ActiveIn(before, now) && !departed.count(now);
+        if (choices::WasChosen(was_still, now_was)) {
             Chose(f, r, now);
+            manual_override[f][r] = now;
+            return;
+        }
+        // Accept a newly connected unranked Bluetooth device when Windows moves the role to it
+        if (!now_was && choices::RankOf(chosen[f][r], now) == chosen[f][r].size()) {
+            for (const auto& d : list) {
+                if (d.id == now && d.bluetooth && d.state == State::Active) {
+                    Chose(f, r, now);
+                    manual_override[f][r].clear();
+                    hdrlog::Write("Audio: accepted newly connected Bluetooth %s%s", f == 0 ? "output" : "input",
+                                  r == 1 ? " for calls" : "");
+                    return;
+                }
+            }
+        }
+        windows_moved = true;
     }
 
     // ---- Volumes (Remember)
@@ -1491,35 +1572,89 @@ struct Service::Impl
         settings::SetAudioVolumes(volumes);
     }
 
-    /// Each role to the newest choice that can take it, where it is elsewhere (after a read)
-    void RestoreChoices()
+    void RestoreChoicesForced()
+    {
+        bool empty_wm[2][2] = {};
+        std::set<std::wstring> empty_arr[2];
+        RestoreChoices(true, empty_wm, empty_arr);
+    }
+
+    /// Each role to the ranked usable device DecideRestore picks (after a read, headset change, or reorder)
+    void RestoreChoices(bool force, const bool windows_moved[2][2], const std::set<std::wstring> arrived[2])
     {
         if (!remember || !snapshot.available)
             return;
         for (int f = 0; f < 2; ++f) {
             const auto& list = f == 0 ? snapshot.outputs : snapshot.inputs;
+            auto usable = [&](const std::wstring& id) { return UsableIn(list, last_off_ids, id); };
+            auto is_arrived = [&](const std::wstring& id) { return arrived[f].count(id) != 0; };
             for (int r = 0; r < 2; ++r) {
-                std::wstring want = choices::Wanted(chosen[f][r], [&](const std::wstring& id) { return ActiveIn(list, id); });
+                choices::RestoreInput in { chosen[f][r], current[f][r], manual_override[f][r],
+                                           windows_moved[f][r], force, usable, is_arrived };
+                std::wstring want = choices::DecideRestore(in);
                 if (want.empty() || want == current[f][r]) {
-                    restoring[f][r].clear();
+                    if (current[f][r] == restoring[f][r])
+                        restoring[f][r].clear();
                     continue;
                 }
                 // (asked once: a device that refuses the role is not asked again at every read)
-                if (restoring[f][r] == want)
+                if (!force && restoring[f][r] == want)
                     continue;
                 IPolicyConfig* config = Policy();
                 if (!config)
                     return;
-                restoring[f][r] = want;
                 // Windows reports the move, and the read that follows shows it
+                bool ok;
                 if (r == 0) {
-                    config->SetDefaultEndpoint(want.c_str(), eConsole);
-                    config->SetDefaultEndpoint(want.c_str(), eMultimedia);
+                    bool console = SUCCEEDED(config->SetDefaultEndpoint(want.c_str(), eConsole));
+                    bool multimedia = SUCCEEDED(config->SetDefaultEndpoint(want.c_str(), eMultimedia));
+                    ok = console && multimedia;
                 } else {
-                    config->SetDefaultEndpoint(want.c_str(), eCommunications);
+                    ok = SUCCEEDED(config->SetDefaultEndpoint(want.c_str(), eCommunications));
+                }
+                if (ok) {
+                    restoring[f][r] = want;
+                    if (manual_override[f][r] != want)
+                        manual_override[f][r].clear();
+                    hdrlog::Write("Audio: restored default %s%s", f == 0 ? "output" : "input", r == 1 ? " for calls" : "");
+                } else {
+                    hdrlog::Write("Audio: Windows refused default %s%s restore", f == 0 ? "output" : "input",
+                                  r == 1 ? " for calls" : "");
                 }
             }
         }
+    }
+
+    /// Re-evaluates defaults when Nova Lite reports the headset powered on or off
+    void HeadsetPowerChanged()
+    {
+        if (!snapshot.available)
+            return;
+        std::set<std::wstring> new_off = NovaOffIds(snapshot);
+        if (new_off == last_off_ids)
+            return;
+        std::set<std::wstring> arrived[2];
+        for (const auto& id : last_off_ids) {
+            if (new_off.count(id))
+                continue;
+            for (int f = 0; f < 2; ++f)
+                if (ActiveIn(f == 0 ? snapshot.outputs : snapshot.inputs, id))
+                    arrived[f].insert(id);
+        }
+        for (const auto& id : new_off) {
+            if (last_off_ids.count(id))
+                continue;
+            for (int f = 0; f < 2; ++f)
+                for (int r = 0; r < 2; ++r) {
+                    if (manual_override[f][r] == id)
+                        manual_override[f][r].clear();
+                    if (restoring[f][r] == id)
+                        restoring[f][r].clear();
+                }
+        }
+        last_off_ids = std::move(new_off);
+        bool empty_wm[2][2] = {};
+        RestoreChoices(false, empty_wm, arrived);
     }
 
     /// Active, then unplugged, then disabled, each by name. A default moving doesn't reorder
@@ -1761,27 +1896,42 @@ struct Service::Impl
             const Device* d = Find(other);
             return d && d->flow == flow && d->state == State::Active ? d : nullptr;
         };
+        auto ready = [&](const std::wstring& other) -> const Device* {
+            const Device* d = usable(other);
+            return d && !last_off_ids.count(other) ? d : nullptr;
+        };
+        if (remember)
+            for (const auto& cid : chosen[FlowIndex(flow)][RoleIndex(role)])
+                if (const Device* d = ready(cid))
+                    return d;
         const Device* other_default = Default(flow, role == Role::Audio ? Role::Communications : Role::Audio);
         const std::wstring other_id = other_default ? other_default->id : std::wstring();
         const std::wstring before = previous[FlowIndex(flow)][RoleIndex(role)];
-        const Device* found = role == Role::Communications ? usable(other_id) : usable(before);
+        const Device* found = role == Role::Communications ? ready(other_id) : ready(before);
         if (!found)
-            found = role == Role::Communications ? usable(before) : usable(other_id);
+            found = role == Role::Communications ? ready(before) : ready(other_id);
         if (found)
             return found;
-        // The first other active device, real hardware before a driver without any (Steam's
-        // streaming devices, a virtual cable), which sound rarely means to go to
-        const Device* fallback = nullptr;
+        // The first other ready active device, real hardware before a driver without any (Steam's
+        // streaming devices, a virtual cable), then any other active device (e.g. a powered-off
+        // headset) as a last resort.
+        const Device* soft_fallback = nullptr;
+        const Device* off_fallback = nullptr;
         for (const auto& d : flow == Flow::Output ? snapshot.outputs : snapshot.inputs) {
             if (!usable(d.id))
                 continue;
+            if (last_off_ids.count(d.id)) {
+                if (!off_fallback)
+                    off_fallback = &d;
+                continue;
+            }
             auto link = links.find(d.id);
             if (link == links.end() || !link->second.software)
                 return &d;
-            if (!fallback)
-                fallback = &d;
+            if (!soft_fallback)
+                soft_fallback = &d;
         }
-        return fallback;
+        return soft_fallback ? soft_fallback : off_fallback;
     }
 
     // ---- Writing (each reads everything again after, so Get shows the outcome at once)
@@ -1792,6 +1942,7 @@ struct Service::Impl
         IPolicyConfig* config = Policy();
         if (!device || device->state != State::Active || !config)
             return false;
+        int f = FlowIndex(device->flow), r = RoleIndex(role);
         bool ok;
         if (role == Role::Audio) {
             bool console = SUCCEEDED(config->SetDefaultEndpoint(id.c_str(), eConsole));
@@ -1800,8 +1951,13 @@ struct Service::Impl
         } else {
             ok = SUCCEEDED(config->SetDefaultEndpoint(id.c_str(), eCommunications));
         }
-        if (ok && remember)
-            Chose(FlowIndex(device->flow), RoleIndex(role), id);
+        hdrlog::Write(ok ? "Audio: default %s%s set" : "Audio: Windows refused default %s%s",
+                      f == 0 ? "output" : "input", r == 1 ? " for calls" : "");
+        if (ok && remember) {
+            Chose(f, r, id);
+            manual_override[f][r] = id;
+            restoring[f][r].clear();
+        }
         Refresh();
         return ok;
     }
@@ -2132,6 +2288,8 @@ unsigned Service::Update()
         impl->Refresh();
     else if (bits & (kLevels | kHeadset))
         impl->ReadLevels();
+    if (!(bits & kDevices) && (bits & kHeadset))
+        impl->HeadsetPowerChanged();
     impl->NoteVolumes();
     return bits;
 }
@@ -2155,6 +2313,9 @@ void Service::Remember(bool on, bool adopt)
         for (auto& f : impl->restoring)
             for (auto& r : f)
                 r.clear();
+        for (auto& f : impl->manual_override)
+            for (auto& r : f)
+                r.clear();
         return;
     }
     impl->remember = true;
@@ -2162,17 +2323,23 @@ void Service::Remember(bool on, bool adopt)
     impl->volumes_dirty = false;
     impl->NoteVolumes();
     impl->SaveVolumes();
+    impl->last_off_ids = impl->NovaOffIds(impl->snapshot);
     for (int f = 0; f < 2; ++f) {
         const auto& list = f == 0 ? impl->snapshot.outputs : impl->snapshot.inputs;
         for (int r = 0; r < 2; ++r) {
             impl->chosen[f][r] = settings::GetAudioChoices(f, r);
+            impl->manual_override[f][r].clear();
             // (with nothing kept yet, what is in use now is what was chosen)
             const std::wstring& now = impl->current[f][r];
-            if ((adopt || impl->chosen[f][r].empty()) && Impl::ActiveIn(list, now))
+            if ((adopt || impl->chosen[f][r].empty()) && Impl::ActiveIn(list, now)) {
                 impl->Chose(f, r, now);
+                if (adopt)
+                    impl->manual_override[f][r] = now;
+            }
         }
     }
-    impl->RestoreChoices();
+    if (!adopt)
+        impl->RestoreChoicesForced();
 }
 
 bool Service::Remembering() const
@@ -2191,9 +2358,10 @@ bool Service::MoveChoice(Flow flow, Role role, const std::wstring& id, int by)
     if (!impl->remember || !choices::Move(impl->chosen[f][r], id, by))
         return false;
     impl->SaveChoices(f, r);
-    // (the order is which device has the role: the first one there gets it now)
+    // (the order is which device has the role: the first usable one there gets it now)
+    impl->manual_override[f][r].clear();
     impl->restoring[f][r].clear();
-    impl->RestoreChoices();
+    impl->RestoreChoicesForced();
     return true;
 }
 
@@ -2203,6 +2371,9 @@ bool Service::ForgetChoice(Flow flow, Role role, const std::wstring& id)
     if (!impl->remember || !choices::Forget(impl->chosen[f][r], id))
         return false;
     impl->SaveChoices(f, r);
+    impl->manual_override[f][r].clear();
+    impl->restoring[f][r].clear();
+    impl->RestoreChoicesForced();
     return true;
 }
 

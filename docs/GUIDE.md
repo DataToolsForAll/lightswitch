@@ -243,12 +243,14 @@ and **Sidetone** (Off, Low, Medium, High), and the audio icon's tooltip says the
 **Remembering devices.** When the device you chose as the default (or for calls) is unplugged,
 disabled or leaves Bluetooth range, Windows hands its role to another device, and often doesn't
 give it back when the device returns. Lightswitch remembers the devices you choose, here or in
-Windows' Sound settings, newest first, and gives the role back to the first of them that is
-there, as soon as it returns. A move Windows makes on its own is not taken for a choice. Moving a
-device up or down in its order changes which one wins when several are there, at once. A device
-that comes back at another volume than it had when it left (some reset to full when they
-connect) gets its volume back too. **Remember audio devices** in the Settings menu switches all
-of this off.
+Windows' Sound settings, and gives the role back to the first one in that order that is usable
+when a higher-priority device returns or Windows switches on its own. Switching to a device already
+in the list keeps your order until you change it with **Move up**, **Move down** or **Forget this
+device**. A newly connected Bluetooth device not yet in the list takes the role right away when
+Windows switches to it, and a Nova Lite headset that reports itself powered off is skipped for
+automatic switching (though you can still pick it yourself). A device that comes back at another
+volume than it had when it left (some reset to full when they connect) gets its volume back too.
+**Remember audio devices** in the Settings menu switches all of this off.
 
 Setting a default device, disabling or enabling one, and switching enhancements and spatial sound
 use the interface Windows' own Sound control panel uses. It is undocumented, unchanged since

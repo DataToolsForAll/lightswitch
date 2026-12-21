@@ -23,15 +23,30 @@ namespace audio::choices {
 /// How many devices each list keeps
 inline constexpr size_t kKept = 8;
 
-/// `id` was chosen: first in the list, once, the oldest dropped past kKept
-inline void Choose(std::vector<std::wstring>& list, const std::wstring& id)
+/// `id`'s place in `list` (0 is highest priority), or `list.size()` when absent
+inline size_t RankOf(const std::vector<std::wstring>& list, const std::wstring& id)
 {
-    if (id.empty())
-        return;
-    list.erase(std::remove(list.begin(), list.end(), id), list.end());
+    auto at = std::find(list.begin(), list.end(), id);
+    return size_t(at - list.begin());
+}
+
+/// Whether `a` is listed and ranks ahead of `b` (an unlisted `b` ranks after every listed device)
+inline bool Outranks(const std::vector<std::wstring>& list, const std::wstring& a, const std::wstring& b)
+{
+    size_t ra = RankOf(list, a);
+    return ra < list.size() && ra < RankOf(list, b);
+}
+
+/// `id` was chosen: inserted first only when not already ranked, so an existing priority order is
+/// preserved when temporarily switching to a lower-ranked device. Returns true when `list` changed.
+inline bool Choose(std::vector<std::wstring>& list, const std::wstring& id)
+{
+    if (id.empty() || std::find(list.begin(), list.end(), id) != list.end())
+        return false;
     list.insert(list.begin(), id);
     if (list.size() > kKept)
         list.resize(kKept);
+    return true;
 }
 
 /**
@@ -68,12 +83,47 @@ inline bool Forget(std::vector<std::wstring>& list, const std::wstring& id)
     return true;
 }
 
-/// The device the role belongs to: the newest choice that can take it now; empty when none can
+/// The device the role belongs to: the highest-priority choice that can take it now; empty when none can
 inline std::wstring Wanted(const std::vector<std::wstring>& list, const std::function<bool(const std::wstring&)>& active)
 {
     for (const auto& id : list)
         if (active(id))
             return id;
+    return {};
+}
+
+struct RestoreInput
+{
+    const std::vector<std::wstring>& list;
+    std::wstring current;
+    std::wstring manual_override;
+    bool windows_moved = false;
+    bool force = false;
+    std::function<bool(const std::wstring&)> usable;
+    std::function<bool(const std::wstring&)> arrived;
+};
+
+/// Decides which device (if any) a role should be switched to, preserving a manual selection
+/// until it leaves/powers off, a higher-priority device arrives, Windows moves the role on its own,
+/// or the caller forces the order (startup, reorder, forget).
+inline std::wstring DecideRestore(const RestoreInput& in)
+{
+    std::wstring best = Wanted(in.list, in.usable);
+    if (best.empty())
+        return {};
+    if (in.force)
+        return best == in.current ? std::wstring() : best;
+    std::wstring best_arrived = Wanted(in.list, [&](const std::wstring& id) { return in.usable(id) && in.arrived(id); });
+    if (!best_arrived.empty() && best_arrived != in.current
+        && (!in.usable(in.current) || Outranks(in.list, best_arrived, in.current)))
+        return best_arrived;
+    if (!in.usable(in.current) && (in.manual_override.empty() || in.manual_override != in.current))
+        return best == in.current ? std::wstring() : best;
+    if (in.windows_moved) {
+        if (!in.manual_override.empty() && in.usable(in.manual_override))
+            return in.manual_override == in.current ? std::wstring() : in.manual_override;
+        return best == in.current ? std::wstring() : best;
+    }
     return {};
 }
 

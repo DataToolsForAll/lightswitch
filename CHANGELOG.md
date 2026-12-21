@@ -11,8 +11,11 @@
 - **Default audio devices come back.** When the device you chose as the default (or for calls)
   is unplugged, disabled or leaves Bluetooth range, Windows hands its role to another device,
   and often doesn't give it back when the device returns. Lightswitch now remembers the
-  devices you chose, here or in Windows' Sound settings, and gives the role back to the newest
-  of them as soon as it returns. A move Windows makes on its own is not taken for a choice.
+  devices you chose, here or in Windows' Sound settings, and gives the role back to the first
+  one in your order that is usable when a higher-priority device returns or Windows switches on
+  its own. Switching to a device already in the list preserves its rank, newly connected Bluetooth
+  devices take the role right away when Windows switches to them, and a Nova Lite headset that
+  reports itself powered off is skipped for automatic switching.
 - **The order devices come back in.** A device's … menu has **Default device order** and
   **Device order for calls**: the remembered devices in order, with **Move up**, **Move down** and
   **Forget this device**. The first one that is there has the role.
