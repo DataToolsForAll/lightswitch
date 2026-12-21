@@ -63,6 +63,13 @@
 - **A sharper flyout.** It is a little wider, for longer sliders. Cards have a fine edge, slider
   thumbs a ring and a soft shadow, segmented choices a recessed track, and switches are green
   when on.
+- **One brightness for Razer keyboards and other Razer devices with a brightness of their own.**
+  Lightswitch's level is now the device's own brightness, instead of a second dimming on top of
+  it. Turn it with the device's brightness keys and Lightswitch's level follows at once (the
+  device's group gets a look of its own, so other lights stay as they are); move the slider and
+  the device follows. Not stored on the device: it has its own setting back when Lightswitch
+  lets it go and at its next power-up. Devices that can't report their brightness are dimmed
+  through their colors, as before.
 
 ### Fixed
 

@@ -888,6 +888,7 @@ struct Engine::Impl
     std::set<int> group_looks_unsaved;
     std::set<std::string> zone_looks_unsaved;
     uint64_t look_changed_at = 0;
+    bool device_levels = false;   ///< a level was turned on a Razer device (see AdoptLevel); under mutex
     std::map<std::string, bool> device_on, zone_on;
     // The keys of device_on and zone_on that are stored (the others are defaults of devices as
     // they were found, and are forgotten when the device goes)
@@ -1673,12 +1674,20 @@ struct Engine::Impl
         {
             return IsAnimated(ZoneLook(zone, g).effect);
         }
-        /// Color of LED i of n in a zone
-        uint32_t Color(const std::string& zone, Group g, unsigned i, unsigned n, double t) const
+        /// Whether a group's alert shows on a zone with this look (see Engine::SetAlert)
+        bool Alerting(Group g, const Look& look) const
+        {
+            return alert_group && (*alert_group == g || *alert_group == Group::Count) && look.effect != Effect::Off;
+        }
+        /// Color of LED i of n in a zone. `full_level`: at full level whatever the look's level
+        /// (still black at level 0), for a device that is sent the level apart from its colors
+        uint32_t Color(const std::string& zone, Group g, unsigned i, unsigned n, double t, bool full_level = false) const
         {
             Look look = ZoneLook(zone, g);
-            if (alert_group && (*alert_group == g || *alert_group == Group::Count) && look.effect != Effect::Off)
+            if (Alerting(g, look))
                 return alert_color;
+            if (full_level && look.brightness > 0)
+                look.brightness = 100;
             float x = n > 1 ? i / float(n - 1) : 0.f;
             if (look.effect == Effect::Screen) {
                 // (no picture yet: the look's own color)
@@ -3235,11 +3244,17 @@ struct Engine::Impl
                     continue;
                 if (ident)
                     driven_now.insert(zk + "#ident");
+                /* The colors at full and the level apart: a device with a brightness of its own
+                 * (the level its brightness keys set) takes the level as that brightness, so it
+                 * has one level, Lightswitch's (see razer_direct::Devices::SetColors). An alert
+                 * and the identify flash show at full, as everywhere. */
+                Look look = s.ZoneLook(zk, g);
+                int level = ident || s.Alerting(g, look) ? 100 : look.brightness;
                 std::vector<uint32_t> colors(info.rows * info.cols);
                 for (unsigned r = 0; r < info.rows; r++)
                     for (unsigned c = 0; c < info.cols; c++)
-                        colors[r * info.cols + c] = ident ? (flash4 ? 0xFFFFFFu : 0u) : s.Color(zk, g, c, info.cols, t);
-                razer_direct_devs->SetColors(info.id, colors);
+                        colors[r * info.cols + c] = ident ? (flash4 ? 0xFFFFFFu : 0u) : s.Color(zk, g, c, info.cols, t, true);
+                razer_direct_devs->SetColors(info.id, colors, level);
             }
         }
         // Synapse's SDK: in SDK mode the colors; in direct mode only on the periodic resend,
@@ -3744,6 +3759,14 @@ struct Engine::Impl
         lianli = std::make_unique<lianli::Manager>(false); // each part opened once it is switched on
         monitors = std::make_unique<alienware::Monitors>();
         razer_direct_devs = std::make_unique<razer_direct::Devices>();
+        // (a level turned on a device shows at once: the thread is woken for it)
+        razer_direct_devs->SetLevelNotify([this] {
+            {
+                std::lock_guard l(mutex);
+                device_levels = true;
+            }
+            cond.notify_all();
+        });
         lamp_devs = std::make_unique<lamparray::Devices>();
         // No panel in diagnostics: it reads sensors and feeds the LCD
         if (drive_outputs)
@@ -3758,6 +3781,7 @@ struct Engine::Impl
             bool changed = std::exchange(devices_changed, false);
             bool reopen_lianli = std::exchange(lianli_reconnect, false);
             bool reassert = std::exchange(razer_reassert, false);
+            device_levels = false;
             bool switches = std::exchange(switches_changed, false);
             bool leave = leaving && !left_native;
             lock.unlock();
@@ -3796,6 +3820,8 @@ struct Engine::Impl
                 now = GetTickCount64();
             }
             last_render = now;
+            for (const auto& [id, percent] : razer_direct_devs->TakeLevelChanges())
+                AdoptLevel(id, percent);
             Snapshot s = TakeSnapshot();
 
             bool resend = now >= next_full;
@@ -3853,7 +3879,7 @@ struct Engine::Impl
                 break;
             if (GetTickCount64() - look_changed_at >= 500)
                 SaveLooksLocked();
-            cond.wait_for(lock, std::chrono::milliseconds(animating ? 33 : 1000), [this] { return quit || dirty || razer_reassert; });
+            cond.wait_for(lock, std::chrono::milliseconds(animating ? 33 : 1000), [this] { return quit || dirty || razer_reassert || device_levels; });
         }
         bool leave = leaving;
         lock.unlock();
@@ -3888,6 +3914,50 @@ struct Engine::Impl
             (void)razer.release();
         else
             razer.reset();
+    }
+
+    /**
+     * A Razer device's brightness was turned on the device itself (its brightness keys): its
+     * level in Lightswitch takes that value, so there stays one level. That is the level of its
+     * own look if it has one, else of its group's; a group that showed the main look gets a look
+     * of its own (the main look with the new level), so the rest of the lights stay as they are.
+     * Saved like any change of a look. Lighting thread.
+     */
+    void AdoptLevel(const std::string& id, int percent)
+    {
+        Group g = Group::Other;
+        std::wstring name;
+        for (const auto& info : razer_direct_devs->Get())
+            if (info.id == id) {
+                g = RazerGroup(info.kind, info.name);
+                name = info.name;
+            }
+        std::string zk = "razer|" + id + "|led";
+        bool own = false;
+        {
+            std::lock_guard lock(mutex);
+            auto z = zone_look.find(zk);
+            own = z != zone_look.end();
+            if (own) {
+                if (z->second.brightness == percent)
+                    return;
+                z->second.brightness = percent;
+                zone_looks_unsaved.insert(zk);
+            } else {
+                Look l = GroupLookLocked(g);
+                if (group_look[int(g)] && l.brightness == percent)
+                    return;
+                l.brightness = percent;
+                group_look[int(g)] = l;
+                group_looks_unsaved.insert(int(g));
+            }
+            look_changed_at = GetTickCount64();
+            Changed(false);
+        }
+        hdrlog::Write("Lighting: %ls set to %d%% on the device itself; the level of its %s is now that", name.c_str(), percent,
+                      own ? "own look" : "group");
+        if (notify_wnd)
+            PostMessageW(notify_wnd, notify_msg, 0, 0);
     }
 
     void Changed(bool switches)

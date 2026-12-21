@@ -4,9 +4,11 @@
 #define LIGHTING_RAZERDOCK_HPP_
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace razer_direct {
@@ -85,8 +87,19 @@ public:
     Devices& operator=(const Devices&) = delete;
 
     std::vector<DeviceInfo> Get() const;
-    /// rows * cols colors, 0xRRGGBB, row by row (one-color devices use the first)
-    void SetColors(const std::string& id, const std::vector<uint32_t>& colors);
+    /**
+     * rows * cols colors, 0xRRGGBB, row by row (one-color devices use the first), at full level,
+     * and the level they are shown at (0-100, Lightswitch's eye-matched curve; -1: the colors
+     * are already at their level). A device with a brightness of its own (the level its
+     * brightness keys set) takes the level as that brightness and the colors as they are, so
+     * there is one level and not two; any other gets the colors dimmed to the level.
+     */
+    void SetColors(const std::string& id, const std::vector<uint32_t>& colors, int level = -1);
+    /// Levels turned on the devices themselves (their brightness keys) since the last call:
+    /// device id (DeviceInfo::id) and the level, 0-100. Lightswitch's level follows them.
+    std::vector<std::pair<std::string, int>> TakeLevelChanges();
+    /// Called (on a device's thread, no lock held) when there is a level for TakeLevelChanges
+    void SetLevelNotify(std::function<void()> notify);
     void SetEnabled(bool enabled);
     /// The USB devices (UsbDevice::key) to open: those the user switched on, and the dock or
     /// receiver of a paired device that is switched on. Nothing is sent to any other Razer
