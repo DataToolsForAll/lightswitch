@@ -1855,8 +1855,10 @@ void Service::ThreadFunc()
             auto& linked = linked_sets[kind];
             linked = { percent, now, {} };
             for (const auto& d : worker->displays) {
-                sets[{ d.key, kind }] = percent;
-                linked.waiting[d.key] = d.info.state;
+                // Any per-display entry already in `sets` arrived after SetBrightnessAll (which
+                // erased older ones from `pending`), so it keeps its value and does not wait
+                if (sets.try_emplace({ d.key, kind }, percent).second)
+                    linked.waiting[d.key] = d.info.state;
             }
         }
         // A display a linked value didn't reach, that has the control now, gets it

@@ -11,6 +11,7 @@
  * touches nothing on the PC. */
 
 #include "AudioChoices.hpp"
+#include "Hotkeys.hpp"
 #include "NovaLiteProtocol.hpp"
 #include "lighting/ScreenColors.hpp"
 #include "MemorySensors.h"
@@ -19,7 +20,9 @@
 #include "SdrNotice.hpp"
 #include "lighting/VendorPrograms.hpp"
 
+#include <commctrl.h>
 #include <cstdio>
+#include <limits>
 #include <string>
 
 static int failures = 0;
@@ -449,6 +452,20 @@ static void NovaLiteTests()
     Check(!ParseState(R"({"type":"headset","station":true})"), "a headset line is not a state");
     Check(SetAncLine("anc") == "{\"type\":\"setAnc\",\"mode\":\"anc\"}\n" && SetAncLine("loud").empty(), "setAnc lines");
     Check(SetSidetoneLine(7) == "{\"type\":\"setSidetone\",\"level\":3}\n", "a setSidetone line, kept to 3");
+    // Headset equality drives kHeadset / AudioPanel relayouts on live updates
+    Headset h2 = *h;
+    Check(h2 == *h, "identical headset snapshots compare equal");
+    h2.battery = 74;
+    Check(h2 != *h, "battery change differs");
+    h2 = *h;
+    h2.anc = "anc";
+    Check(h2 != *h, "ANC change differs");
+    h2 = *h;
+    h2.sidetone = 0;
+    Check(h2 != *h, "sidetone change differs");
+    h2 = *h;
+    h2.on = false;
+    Check(h2 != *h, "headset power change differs");
 }
 
 /// The Screen effect's colors from a picture (lighting/ScreenColors.hpp)
@@ -472,6 +489,20 @@ static void ScreenColorTests()
     uint32_t all = Summarize(4, 1, mixed).overall;
     Check(int((all >> 8) & 0xFF) > r(all) + 40, "the vivid part counts most in the whole");
     Check(Summarize(1, 1, { Linear { 0.f, 0.f, 0.f } }).overall == 0, "black stays black");
+
+    // HDR scRGB negative / non-finite channels must not poison Weight/Sum/ToSrgb with NaN
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    Check(ToSrgb(nan) == 0 && ToSrgb(inf) == 0 && ToSrgb(-inf) == 0 && ToSrgb(-0.5f) == 0 && ToSrgb(2.f) == 255,
+          "ToSrgb clamps negative and non-finite inputs safely");
+    Check(Summarize(1, 1, { Linear { -0.5f, -0.2f, -0.1f } }).overall == 0, "all-negative HDR pixel clamps to black");
+    Grid wide_gamut = Summarize(1, 1, { Linear { 1.f, -0.4f, 0.f } });
+    Check(r(wide_gamut.overall) > 200 && int((wide_gamut.overall >> 8) & 0xFF) == 0,
+          "negative wide-gamut channel alongside red does not NaN-poison");
+    Grid poisoned = Summarize(2, 2, { Linear { nan, inf, -inf }, Linear { 1.f, 0.f, 0.f },
+                                      Linear { -0.3f, -0.2f, -0.1f }, Linear { 1.f, 0.f, 0.f } });
+    Check(poisoned.cells[0] == 0 && r(poisoned.cells[1]) > 200 && r(poisoned.overall) > 150,
+          "non-finite or negative cells do not poison neighboring columns or overall");
 }
 
 /// The default audio devices chosen, as they come and go (AudioChoices.hpp)
@@ -495,6 +526,11 @@ static void AudioChoiceTests()
     Check(!WasChosen(false, true), "Windows falling back is not a choice");
     // A device just plugged in took the role: Windows gave it, nobody chose it
     Check(!WasChosen(true, false), "Windows giving the role to a device that arrived is not a choice");
+    // Rapid disconnect+reconnect ("flap"): departed before Refresh ran, so not continuous
+    bool was_active = true, now_was_active = true, was_departed = true, now_departed = false;
+    Check(!WasChosen(was_active && !was_departed, now_was_active && !now_departed),
+          "a flapped default that departed before Refresh is not treated as a user switch");
+    Check(!WasChosen(true, true && !true), "a flapped target that departed before Refresh is not a choice");
 
     std::vector<std::wstring> chosen { L"arctis", L"razer" };
     auto only = [](std::vector<std::wstring> on) {
@@ -513,10 +549,24 @@ static void AudioChoiceTests()
     Check(!Forget(order, L"c"), "forgetting it again changes nothing");
 }
 
+/// Global shortcut duplicate matching (Hotkeys.hpp)
+static void HotkeyTests()
+{
+    using hotkeys::SameShortcut;
+    WORD ctrl_alt_up = MAKEWORD(VK_UP, HOTKEYF_CONTROL | HOTKEYF_ALT);
+    WORD ctrl_alt_up_ext = MAKEWORD(VK_UP, HOTKEYF_CONTROL | HOTKEYF_ALT | HOTKEYF_EXT);
+    Check(SameShortcut(ctrl_alt_up, ctrl_alt_up_ext), "HOTKEYF_EXT is ignored when matching shortcuts");
+    Check(SameShortcut(MAKEWORD(VK_F13, 0), MAKEWORD(VK_F13, HOTKEYF_EXT)), "bare F13 matches with or without HOTKEYF_EXT");
+    Check(!SameShortcut(MAKEWORD(VK_UP, HOTKEYF_CONTROL), MAKEWORD(VK_UP, HOTKEYF_ALT)), "different modifiers do not match");
+    Check(!SameShortcut(MAKEWORD(VK_UP, HOTKEYF_CONTROL), MAKEWORD(VK_DOWN, HOTKEYF_CONTROL)), "different keys do not match");
+    Check(!SameShortcut(0, 0) && !SameShortcut(MAKEWORD(0, HOTKEYF_EXT), 0), "unassigned shortcuts never collide");
+}
+
 int main()
 {
     ScrubTests();
     AudioChoiceTests();
+    HotkeyTests();
     NovaLiteTests();
     ScreenColorTests();
     SensorTests();

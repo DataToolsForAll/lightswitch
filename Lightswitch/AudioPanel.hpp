@@ -92,6 +92,7 @@ public:
     bool WantsTicks() const override { return true; }
     bool Tick() override;
     void Shown(bool visible) override;
+    void DiscardResources() override;
 
 private:
     struct Impl;

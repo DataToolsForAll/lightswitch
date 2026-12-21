@@ -382,10 +382,10 @@ void AppendCopies(HMENU to, HMENU from)
         wchar_t text[256] = {};
         MENUITEMINFOW item {};
         item.cbSize = sizeof(item);
-        item.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_STRING;
+        item.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_STRING | MIIM_SUBMENU;
         item.dwTypeData = text;
         item.cch = UINT(std::size(text));
-        if (!GetMenuItemInfoW(from, UINT(i), TRUE, &item))
+        if (!GetMenuItemInfoW(from, UINT(i), TRUE, &item) || item.hSubMenu)
             continue;
         item.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STATE | ((item.fType & MFT_SEPARATOR) ? 0u : MIIM_STRING);
         item.dwTypeData = text;
@@ -431,9 +431,14 @@ void FillSettings(HMENU menu, bool helper_busy)
     tick(CMD_AUDIO_REMEMBER, settings::GetAudioRemember());
     tick(CMD_LIGHTING_TRAY, settings::GetLightingTray());
 
-    // Which lights turn red while the microphone is muted (the hotkey's mute, or any other)
-    if (GetMenuState(menu, CMD_MIC_LIGHT_BASE, MF_BYCOMMAND) == UINT(-1)) {
-        if (HMENU lights = CreatePopupMenu()) {
+    // Which lights turn red while the microphone is muted (the hotkey's mute, or any other).
+    // In the tray menu the settings live in their own submenu; in the gear menu they are at the top level.
+    HMENU target = SubmenuWith(menu, CMD_AUDIO_REMEMBER);
+    if (!target)
+        target = menu;
+    HMENU lights = SubmenuWith(target, CMD_MIC_LIGHT_BASE);
+    if (!lights) {
+        if ((lights = CreatePopupMenu()) != nullptr) {
             struct Choice
             {
                 int value;
@@ -448,14 +453,19 @@ void FillSettings(HMENU menu, bool helper_busy)
                 AppendMenuW(lights, MF_STRING, CMD_MIC_LIGHT_BASE + UINT(c.value), c.text);
             }
             int at = -1;
-            for (int i = 0, n = GetMenuItemCount(menu); i < n && at < 0; i++)
-                if (GetMenuItemID(menu, i) == CMD_AUDIO_REMEMBER)
+            for (int i = 0, n = GetMenuItemCount(target); i < n && at < 0; i++)
+                if (GetMenuItemID(target, i) == CMD_AUDIO_REMEMBER)
                     at = i + 1;
-            InsertMenuW(menu, UINT(at), MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(lights), L"Light up when &microphone is muted");
+            if (!InsertMenuW(target, UINT(at), MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(lights),
+                             L"Light up when &microphone is muted")) {
+                DestroyMenu(lights);
+                lights = nullptr;
+            }
         }
     }
-    CheckMenuRadioItem(menu, CMD_MIC_LIGHT_BASE, CMD_MIC_LIGHT_LAST, CMD_MIC_LIGHT_BASE + UINT(settings::GetMicMuteLight()),
-                       MF_BYCOMMAND);
+    if (lights)
+        CheckMenuRadioItem(lights, CMD_MIC_LIGHT_BASE, CMD_MIC_LIGHT_LAST,
+                           CMD_MIC_LIGHT_BASE + UINT(settings::GetMicMuteLight()), MF_BYCOMMAND);
 
     // A menu item's text and state in one call (SetMenuItemInfoW copies the text)
     auto set_item = [menu](UINT id, std::wstring text, UINT state) {

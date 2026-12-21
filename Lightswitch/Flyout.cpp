@@ -509,8 +509,17 @@ struct Flyout::Impl
             DiscardDeviceResources();
     }
 
+    void DiscardPageResources()
+    {
+        if (panel)
+            panel->DiscardResources();
+        if (audio_panel)
+            audio_panel->DiscardResources();
+    }
+
     void DiscardDeviceResources()
     {
+        DiscardPageResources();
         SafeRelease(brush);
         SafeRelease(hwnd_target);
         render_target = nullptr;
@@ -2096,10 +2105,13 @@ struct Flyout::Impl
         HMONITOR monitor = MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
         MONITORINFO mi = { sizeof(mi) };
         GetMonitorInfoW(monitor, &mi);
-        UINT dpi_x = 96, dpi_y = 96;
-        if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y)))
-            dpi_x = GetDpiForSystem();
-        SetDpi(dpi_x);
+        // On a DPI retry (depth > 0), keep the window's effective DPI set before recursing
+        if (depth == 0) {
+            UINT dpi_x = 96, dpi_y = 96;
+            if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y)))
+                dpi_x = GetDpiForSystem();
+            SetDpi(dpi_x);
+        }
 
         const RECT& work = mi.rcWork;
         const RECT& full = mi.rcMonitor;
@@ -2797,6 +2809,7 @@ struct Flyout::Impl
             success = SUCCEEDED(wic_target->EndDraw());
             render_target = saved_target;
             brush = saved_brush;
+            DiscardPageResources();
         }
         SafeRelease(wic_brush);
         SafeRelease(wic_target);
@@ -3597,6 +3610,10 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
 
 Flyout::~Flyout()
 {
+    if (impl) {
+        impl->ShowPage(nullptr);
+        impl->DiscardDeviceResources();
+    }
     if (hwnd)
         DestroyWindow(hwnd);
 }

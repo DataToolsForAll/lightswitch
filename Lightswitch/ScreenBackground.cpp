@@ -20,6 +20,9 @@ namespace screen_background {
 namespace {
 
 const wchar_t class_name[] = L"LightswitchScreenBackground";
+const wchar_t default_hint[] =
+    L"Drag the picture to move it and scroll to zoom. The frame marks what the Universal Screen shows, "
+    L"with the readings on top.";
 
 enum
 {
@@ -39,6 +42,7 @@ struct Picker
     screen::Crop crop;              // in picture pixels
     UINT img_w = 0, img_h = 0;
     bool too_large = false;         // more pixels than the screen takes
+    bool preview_failed = false;    // picture could not be uploaded to Direct2D
     IWICImagingFactory* wic = nullptr;
     IWICBitmap* source = nullptr;   // decoded picture, 32bpp PBGRA
     ID2D1Factory* d2d = nullptr;
@@ -126,6 +130,10 @@ struct Picker
 
     void Accept()
     {
+        if (!bitmap)
+            EnsureTarget();
+        if (!bitmap)
+            return;
         D2D1_RECT_F f = Frame();
         crop.x = (f.left - ox) / scale;
         crop.y = (f.top - oy) / scale;
@@ -135,10 +143,23 @@ struct Picker
         DestroyWindow(hwnd);
     }
 
+    void SetPreviewFailed(bool failed)
+    {
+        if (failed == preview_failed)
+            return;
+        preview_failed = failed;
+        EnableWindow(GetDlgItem(hwnd, ID_USE), !failed);
+        SetDlgItemTextW(hwnd, ID_HINT, failed ? L"That picture couldn't be shown here." : default_hint);
+    }
+
     void EnsureTarget()
     {
-        if (rt || !d2d)
+        if (rt)
             return;
+        if (!d2d) {
+            SetPreviewFailed(true);
+            return;
+        }
         RECT rc;
         GetClientRect(hwnd, &rc);
         // Everything here is computed in client pixels (GetClientRect, mouse positions), so the
@@ -147,10 +168,34 @@ struct Picker
         // with the frame running off the window (and the saved crop didn't match what was shown).
         auto props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(), 96.f, 96.f);
         if (FAILED(d2d->CreateHwndRenderTarget(props, D2D1::HwndRenderTargetProperties(hwnd, D2D1::SizeU(rc.right, rc.bottom)),
-                                               &rt)))
+                                               &rt))) {
+            SetPreviewFailed(true);
             return;
-        if (source)
-            rt->CreateBitmapFromWicBitmap(source, nullptr, &bitmap);
+        }
+        if (source) {
+            // A picture under 64 MP can still be wider or taller than the GPU's maximum bitmap
+            // size (e.g. a wide panorama): downscale a preview to fit while keeping img_w/img_h
+            // in original picture pixels so the crop stays exact.
+            IWICBitmapSource* preview = source;
+            IWICBitmapScaler* scaler = nullptr;
+            UINT32 max_dim = rt->GetMaximumBitmapSize();
+            if (max_dim && (img_w > max_dim || img_h > max_dim)) {
+                preview = nullptr;
+                if (wic) {
+                    double k = std::min(double(max_dim) / img_w, double(max_dim) / img_h);
+                    UINT pw = std::max<UINT>(1u, UINT(std::min(std::floor(img_w * k + 0.5), double(max_dim))));
+                    UINT ph = std::max<UINT>(1u, UINT(std::min(std::floor(img_h * k + 0.5), double(max_dim))));
+                    if (SUCCEEDED(wic->CreateBitmapScaler(&scaler))
+                        && SUCCEEDED(scaler->Initialize(source, pw, ph, WICBitmapInterpolationModeFant)))
+                        preview = scaler;
+                }
+            }
+            if (preview && FAILED(rt->CreateBitmapFromWicBitmap(preview, nullptr, &bitmap)))
+                bitmap = nullptr;
+            if (scaler)
+                scaler->Release();
+        }
+        SetPreviewFailed(!bitmap);
     }
 
     /// `again`: the second try, after the target was lost (see the end)
@@ -162,10 +207,12 @@ struct Picker
         RECT v = ViewArea();
         rt->BeginDraw();
         rt->Clear(D2D1::ColorF(0.09f, 0.1f, 0.12f));
-        if (bitmap) {
-            D2D1_RECT_F dst = D2D1::RectF(float(ox), float(oy), float(ox + img_w * scale), float(oy + img_h * scale));
+        if (v.right > 0 && v.bottom > 0) {
             rt->PushAxisAlignedClip(D2D1::RectF(0, 0, float(v.right), float(v.bottom)), D2D1_ANTIALIAS_MODE_ALIASED);
-            rt->DrawBitmap(bitmap, dst, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            if (bitmap) {
+                D2D1_RECT_F dst = D2D1::RectF(float(ox), float(oy), float(ox + img_w * scale), float(oy + img_h * scale));
+                rt->DrawBitmap(bitmap, dst, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            }
             // Everything outside the frame darkened
             D2D1_RECT_F f = Frame();
             ID2D1SolidColorBrush* shade = nullptr;
@@ -205,6 +252,8 @@ struct Picker
             // device that stays lost cannot keep it drawing
             if (!again)
                 Paint(true);
+            else
+                SetPreviewFailed(true);
         }
     }
 
@@ -237,10 +286,7 @@ struct Picker
             SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
             return h;
         };
-        child(L"STATIC",
-              L"Drag the picture to move it and scroll to zoom. The frame marks what the Universal Screen shows, "
-              L"with the readings on top.",
-              0, ID_HINT);
+        child(L"STATIC", default_hint, 0, ID_HINT);
         child(WC_BUTTONW, L"Use", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_USE);
         child(WC_BUTTONW, L"No background", BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
         child(WC_BUTTONW, L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, ID_CANCEL);

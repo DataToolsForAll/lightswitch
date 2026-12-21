@@ -2144,6 +2144,7 @@ struct Engine::Impl
             force_reconnect = false;
         }
         if (force_reconnect) {
+            openrgb.ResetProtocol();
             openrgb.Disconnect();
             next_connect = 0;
         }
@@ -3358,23 +3359,27 @@ struct Engine::Impl
     }
 
     /// Wireless Lian Li devices store a looping animation; re-rendered only when settings change
-    void UpdateWirelessContent(const Snapshot& s)
+    /// (and at a slow pace for Effect::Screen, one frame at a time)
+    void UpdateWirelessContent(const Snapshot& s, bool screen_only = false)
     {
         for (const auto& dev : lianli->GetDevices()) {
             if (!dev.wireless)
                 continue;
             std::string dk = "lianli|dongle", zk = dk + "|" + dev.id;
             if (!s.Driven(dk, zk)) {
-                lianli->Darken(dev.id); // (one black frame if it was lit: it would keep its last colors)
+                if (!screen_only)
+                    lianli->Darken(dev.id); // (one black frame if it was lit: it would keep its last colors)
                 continue;
             }
             Group g = dev.kind == lianli::DeviceKind::Strimer ? Group::FansStrips : Group::Screen;
             Look eff = s.ZoneLook(zk, g);
+            if (screen_only && (eff.effect != Effect::Screen || eff.brightness == 0 || s.Alerting(g, eff)))
+                continue;
             unsigned leds = dev.LedCount();
             lianli::Content content;
             unsigned frame_count = 1;
             float period = Period(eff);
-            if (eff.brightness > 0 && IsAnimated(eff.effect))
+            if (eff.brightness > 0 && IsAnimated(eff.effect) && eff.effect != Effect::Screen)
                 frame_count = eff.effect == Effect::Breathing ? 120 : 150; // compresses to a few KB
             content.frame_ms = frame_count > 1 ? static_cast<unsigned>(period * 1000 / frame_count) : 5000;
             for (unsigned f = 0; f < frame_count; f++) {
@@ -3773,6 +3778,8 @@ struct Engine::Impl
             panel = std::make_unique<screen::Panel>(*lianli);
 
         uint64_t next_status = 0, next_full = 0, last_render = 0, next_discover = 0, next_hint = 0;
+        uint64_t next_wireless_screen = 0, last_wireless_screen_gen = 0;
+        bool wireless_screen_sent = false;
         int last_screen = -1;
         std::string last_wireless;
         std::unique_lock lock(mutex);
@@ -3822,6 +3829,7 @@ struct Engine::Impl
             last_render = now;
             for (const auto& [id, percent] : razer_direct_devs->TakeLevelChanges())
                 AdoptLevel(id, percent);
+            UpdateScreenColors();
             Snapshot s = TakeSnapshot();
 
             bool resend = now >= next_full;
@@ -3831,12 +3839,37 @@ struct Engine::Impl
             if (drive_outputs) {
                 animating = RenderFrame(s, was_dirty || resend, resend);
                 std::string wireless;
-                for (const auto& d : lianli->GetDevices())
-                    if (d.wireless)
-                        wireless += d.id + (s.Driven("lianli|dongle", "lianli|dongle|" + d.id) ? "+" : "-");
-                if (was_dirty || wireless != last_wireless) {
-                    UpdateWirelessContent(s);
+                bool wireless_screen = false;
+                for (const auto& d : lianli->GetDevices()) {
+                    if (!d.wireless)
+                        continue;
+                    std::string dk = "lianli|dongle", zk = dk + "|" + d.id;
+                    bool driven = s.Driven(dk, zk);
+                    wireless += d.id + (driven ? "+" : "-");
+                    if (driven) {
+                        Group g = d.kind == lianli::DeviceKind::Strimer ? Group::FansStrips : Group::Screen;
+                        Look eff = s.ZoneLook(zk, g);
+                        if (eff.effect == Effect::Screen && eff.brightness > 0 && !s.Alerting(g, eff))
+                            wireless_screen = true;
+                    }
+                }
+                uint64_t screen_gen = screen_sampler.Generation();
+                bool wireless_changed = was_dirty || wireless != last_wireless;
+                bool screen_refresh = wireless_screen && s.screen_grid
+                    && (!wireless_screen_sent || (screen_gen != last_wireless_screen_gen && now >= next_wireless_screen));
+                if (wireless_changed || screen_refresh) {
+                    UpdateWirelessContent(s, !wireless_changed);
                     last_wireless = wireless;
+                    if (wireless_screen && s.screen_grid) {
+                        wireless_screen_sent = true;
+                        last_wireless_screen_gen = screen_gen;
+                        next_wireless_screen = now + 1000;
+                    }
+                }
+                if (!wireless_screen) {
+                    wireless_screen_sent = false;
+                    last_wireless_screen_gen = 0;
+                    next_wireless_screen = 0;
                 }
                 bool lcd = s.Driven("lianli|screen", "lianli|screen|lcd");
                 int screen = lcd ? (s.Identifying("lianli|screen", "lianli|screen|lcd", now) ? 100 : s.backlight) : -1;
@@ -3868,7 +3901,6 @@ struct Engine::Impl
             }
 
             UpdateHeat(now);
-            UpdateScreenColors();
             if (now >= next_status) {
                 UpdateStatus(now);
                 next_status = now + 1000;

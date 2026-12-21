@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cwctype>
 #include <map>
+#include <mutex>
 #include <set>
 #include <utility>
 
@@ -599,6 +600,10 @@ struct Signal
     UINT message = 0;
     std::atomic<unsigned> flags { 0 };
     std::atomic<bool> posted { false };
+    /// Endpoint ids that left DEVICE_STATE_ACTIVE since the last Refresh (a device that dropped
+    /// and reconnected before Refresh ran must not be treated as continuously active)
+    std::mutex departed_mutex;
+    std::set<std::wstring> departed;
 
     void Raise(unsigned bits)
     {
@@ -606,6 +611,20 @@ struct Signal
         HWND target = window.load();
         if (target && !posted.exchange(true) && !PostMessageW(target, message, 0, 0))
             posted = false;
+    }
+
+    void NoteDeparted(LPCWSTR id)
+    {
+        if (id && *id) {
+            std::lock_guard lock(departed_mutex);
+            departed.emplace(id);
+        }
+    }
+
+    std::set<std::wstring> TakeDeparted()
+    {
+        std::lock_guard lock(departed_mutex);
+        return std::exchange(departed, {});
     }
 };
 
@@ -638,8 +657,10 @@ public:
         return left;
     }
 
-    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR id, DWORD new_state) override
     {
+        if ((new_state & DEVICE_STATE_ACTIVE) == 0)
+            signal->NoteDeparted(id);
         signal->Raise(kDevices);
         return S_OK;
     }
@@ -648,8 +669,9 @@ public:
         signal->Raise(kDevices);
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR id) override
     {
+        signal->NoteDeparted(id);
         signal->Raise(kDevices);
         return S_OK;
     }
@@ -824,6 +846,10 @@ bool InterfaceLost(HRESULT hr)
 /// The least time between two fresh reads asked for because of dead interfaces: should the new
 /// ones be dead too, Poll's thirty calls a second don't turn into thirty reads
 constexpr ULONGLONG kReconnectGapMs = 2000;
+/// How long a returning device keeps retrying its saved volume before giving up
+constexpr ULONGLONG kReturnDeadlineMs = 5000;
+/// Shortest gap between failed volume-restore tries on a returning device (paced against 30 Hz Poll)
+constexpr ULONGLONG kReturnRetryGapMs = 250;
 
 } // namespace
 
@@ -883,9 +909,13 @@ struct Service::Impl
     /// whether that has changed since it was last stored
     std::vector<std::pair<std::wstring, int>> volumes;
     bool volumes_dirty = false;
-    /// Devices that have just come back, until their volume can be read (and set back)
-    std::set<std::wstring> returning;
-    std::map<std::wstring, int> returning_tries;
+    /// Devices that have just come back, until their volume can be read and set back (or deadline expires)
+    struct Returning
+    {
+        ULONGLONG deadline = 0;
+        ULONGLONG next_try = 0;
+    };
+    std::map<std::wstring, Returning> returning;
 
     /// Nova Lite's volume pipe; and the default output for media (eMultimedia), the one whose
     /// volume Nova Lite may own
@@ -896,8 +926,9 @@ struct Service::Impl
     {
         signal->window = window;
         signal->message = message;
-        // (a report is a volume change: Update reads the volumes again, Nova Lite's among them)
-        nova = std::make_unique<nova::Client>([s = signal] { s->Raise(kLevels); });
+        // (volume steps raise kLevels; connection, active endpoint and headset updates also raise kHeadset)
+        nova = std::make_unique<nova::Client>(
+            [s = signal](bool headset) { s->Raise(headset ? (kLevels | kHeadset) : kLevels); });
     }
 
     ~Impl()
@@ -996,6 +1027,7 @@ struct Service::Impl
     {
         // This is the read asked for; a failure from here on asks again
         reread_wanted = false;
+        std::set<std::wstring> departed = signal->TakeDeparted();
         Snapshot next;
         std::map<std::wstring, DeviceLink> next_links;
         if (!Connect() || !ReadDevices(Flow::Output, next.outputs, next_links)) {
@@ -1025,11 +1057,11 @@ struct Service::Impl
         for (auto& device : next.outputs)
             if (auto link = next_links.find(device.id); device.state == State::Active && link != next_links.end())
                 ReadVolume(link->second, device);
-        ReadDefaults(Flow::Output, next.outputs);
-        ReadDefaults(Flow::Input, next.inputs);
+        ReadDefaults(Flow::Output, next.outputs, departed);
+        ReadDefaults(Flow::Input, next.inputs, departed);
         Sort(next.outputs);
         Sort(next.inputs);
-        MarkReturning(next);
+        MarkReturning(next, departed);
         links = std::move(next_links);
         snapshot = std::move(next);
         RestoreChoices();
@@ -1303,7 +1335,7 @@ struct Service::Impl
         return id;
     }
 
-    void ReadDefaults(Flow flow, std::vector<Device>& list)
+    void ReadDefaults(Flow flow, std::vector<Device>& list, const std::set<std::wstring>& departed)
     {
         int f = FlowIndex(flow);
         const ERole roles[2] = { eConsole, eCommunications };
@@ -1312,7 +1344,7 @@ struct Service::Impl
             if (now.empty())
                 continue;
             if (remember && !current[f][r].empty() && current[f][r] != now)
-                Noticed(f, r, current[f][r], now, list);
+                Noticed(f, r, current[f][r], now, list, departed);
             // A move from one device to another remembers the first, for UnsetDefault. With no
             // default for a moment (its device was unplugged) the last one is kept.
             if (!current[f][r].empty() && current[f][r] != now)
@@ -1347,15 +1379,17 @@ struct Service::Impl
     }
 
     /// The role moved from `was` to `now` (`list`: the devices as they are now; `snapshot`
-    /// still has them as they were)
-    void Noticed(int f, int r, const std::wstring& was, const std::wstring& now, const std::vector<Device>& list)
+    /// still has them as they were; `departed`: ids that left Active since the last read)
+    void Noticed(int f, int r, const std::wstring& was, const std::wstring& now, const std::vector<Device>& list,
+                 const std::set<std::wstring>& departed)
     {
         if (restoring[f][r] == now) {
             restoring[f][r].clear();
             return;
         }
         const auto& before = f == 0 ? snapshot.outputs : snapshot.inputs;
-        if (choices::WasChosen(ActiveIn(list, was), ActiveIn(before, now)))
+        if (choices::WasChosen(ActiveIn(list, was) && !departed.count(was),
+                               ActiveIn(before, now) && !departed.count(now)))
             Chose(f, r, now);
     }
 
@@ -1376,20 +1410,19 @@ struct Service::Impl
      * `next`: the read just made; `snapshot` still has the devices as they were. Not on the first
      * read, when nothing is known of where a device has been.
      */
-    void MarkReturning(const Snapshot& next)
+    void MarkReturning(const Snapshot& next, const std::set<std::wstring>& departed)
     {
         if (!remember || !snapshot.available)
             return;
+        ULONGLONG now = GetTickCount64();
         for (int f = 0; f < 2; ++f) {
             const auto& list = f == 0 ? next.outputs : next.inputs;
             const auto& before = f == 0 ? snapshot.outputs : snapshot.inputs;
             for (const auto& device : list)
                 if (device.state != State::Active)
                     returning.erase(device.id);
-                else if (!ActiveIn(before, device.id)) {
-                    returning.insert(device.id);
-                    returning_tries.erase(device.id);
-                }
+                else if (!ActiveIn(before, device.id) || departed.count(device.id))
+                    returning[device.id] = { now + kReturnDeadlineMs, 0 };
         }
     }
 
@@ -1399,37 +1432,41 @@ struct Service::Impl
     {
         if (!remember || !snapshot.available)
             return;
+        ULONGLONG now = GetTickCount64();
         for (auto* list : { &snapshot.outputs, &snapshot.inputs })
             for (auto& device : *list) {
-                if (!returning.count(device.id))
+                auto ret = returning.find(device.id);
+                if (ret == returning.end())
                     continue;
                 // (Windows can't set it: Nova Lite keeps its own)
-                if (device.nova_lite) {
-                    returning.erase(device.id);
-                    continue;
-                }
-                if (device.state != State::Active) {
-                    returning.erase(device.id);
+                if (device.nova_lite || device.state != State::Active || now >= ret->second.deadline) {
+                    returning.erase(ret);
                     continue;
                 }
                 auto link = links.find(device.id);
                 if (!device.has_volume || link == links.end() || !link->second.volume)
-                    continue; // (not yet)
+                    continue; // (not yet; expires at deadline)
                 const int* kept = KeptVolume(device.id);
                 if (!kept || *kept == device.volume) {
-                    returning.erase(device.id);
+                    returning.erase(ret);
                     continue;
                 }
-                // (a device just back may refuse at first: tried again at the next read, a few times)
-                HRESULT hr = link->second.volume->SetMasterVolumeLevelScalar(float(*kept) / 100.f, &kOwnChange);
+                if (now < ret->second.next_try)
+                    continue;
+                // (a device just back may refuse at first: retried with pacing until deadline)
+                HRESULT hr = Note(link->second.volume->SetMasterVolumeLevelScalar(float(*kept) / 100.f, &kOwnChange));
                 if (SUCCEEDED(hr)) {
                     hdrlog::Write("Audio: a device came back at %d%%, set back to %d%%", device.volume, *kept);
                     device.volume = *kept;
-                    returning.erase(device.id);
-                } else if (++returning_tries[device.id] >= 20) {
-                    returning.erase(device.id);
+                    returning.erase(ret);
+                } else {
+                    ret->second.next_try = now + kReturnRetryGapMs;
                 }
             }
+        std::erase_if(returning, [&](const auto& item) {
+            const Device* d = Find(item.first);
+            return !d || d->state != State::Active || now >= item.second.deadline;
+        });
         for (const auto* list : { &snapshot.outputs, &snapshot.inputs })
             for (const auto& device : *list) {
                 if (device.state != State::Active || !device.has_volume || device.nova_lite || returning.count(device.id))
@@ -2005,7 +2042,9 @@ struct Service::Impl
                 bool had = device.has_volume;
                 int volume = device.volume;
                 bool muted = device.muted;
-                if (ReadVolume(link->second, device) && (!had || volume != device.volume || muted != device.muted))
+                bool nova_lite = device.nova_lite;
+                if (ReadVolume(link->second, device) &&
+                    (!had || volume != device.volume || muted != device.muted || nova_lite != device.nova_lite))
                     changed = true;
             }
         return changed;
@@ -2091,7 +2130,7 @@ unsigned Service::Update()
         bits |= kDevices;
     if (bits & kDevices)
         impl->Refresh();
-    else if (bits & kLevels)
+    else if (bits & (kLevels | kHeadset))
         impl->ReadLevels();
     impl->NoteVolumes();
     return bits;
@@ -2112,6 +2151,7 @@ void Service::Remember(bool on, bool adopt)
     if (!on) {
         impl->SaveVolumes();
         impl->remember = false;
+        impl->returning.clear();
         for (auto& f : impl->restoring)
             for (auto& r : f)
                 r.clear();
@@ -2280,6 +2320,7 @@ bool Service::SetVolume(const std::wstring& id, int percent)
     if (device->nova_lite && impl->NovaVolume(id)) {
         impl->nova->Set(percent);
         device->volume = percent;
+        impl->returning.erase(id);
         return true;
     }
     // Read while the service was down: nothing to call, so ask for a read that finds a working one
@@ -2291,6 +2332,7 @@ bool Service::SetVolume(const std::wstring& id, int percent)
         return false;
     device->has_volume = true;
     device->volume = percent;
+    impl->returning.erase(id);
     return true;
 }
 

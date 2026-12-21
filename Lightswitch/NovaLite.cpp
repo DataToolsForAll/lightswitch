@@ -28,7 +28,7 @@ constexpr size_t kLongestLine = 64 * 1024;
 
 struct Client::Impl
 {
-    std::function<void()> changed;
+    std::function<void(bool)> changed;
 
     mutable std::mutex mutex;
     bool connected = false;
@@ -45,7 +45,7 @@ struct Client::Impl
     HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     std::thread thread;
 
-    explicit Impl(std::function<void()> on_change) : changed(std::move(on_change))
+    explicit Impl(std::function<void(bool)> on_change) : changed(std::move(on_change))
     {
         thread = std::thread([this] { Run(); });
     }
@@ -93,7 +93,7 @@ struct Client::Impl
                 held = -1;
                 hold_ending = false;
             }
-            changed();
+            changed(true);
             if (!Stopping()) {
                 hdrlog::Write("Nova Lite: its volume pipe closed");
                 WaitForSingleObject(stop, kRetryMs);
@@ -101,19 +101,28 @@ struct Client::Impl
         }
     }
 
-    /// Writes a whole line; false when the pipe is gone (or takes more than a second)
+    /// Writes a whole line; false when the pipe is gone, stopping, or it takes more than a second
     bool Write(HANDLE pipe, const std::string& line)
     {
+        if (Stopping())
+            return false;
         OVERLAPPED o {};
         o.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!o.hEvent)
             return false;
         DWORD done = 0;
-        bool ok = WriteFile(pipe, line.data(), DWORD(line.size()), nullptr, &o) || GetLastError() == ERROR_IO_PENDING;
-        if (ok && WaitForSingleObject(o.hEvent, 1000) != WAIT_OBJECT_0) {
-            CancelIoEx(pipe, &o);
-            ok = false;
+        bool ok = WriteFile(pipe, line.data(), DWORD(line.size()), nullptr, &o) != FALSE;
+        if (!ok) {
+            if (GetLastError() != ERROR_IO_PENDING) {
+                CloseHandle(o.hEvent);
+                return false;
+            }
+            HANDLE events[2] = { stop, o.hEvent };
+            ok = WaitForMultipleObjects(2, events, FALSE, 1000) == WAIT_OBJECT_0 + 1;
+            if (!ok)
+                CancelIoEx(pipe, &o);
         }
+        // (even after CancelIoEx: the kernel keeps using `o` until the overlapped call finishes)
         ok = GetOverlappedResult(pipe, &o, &done, TRUE) && ok && done == line.size();
         CloseHandle(o.hEvent);
         return ok;
@@ -154,7 +163,7 @@ struct Client::Impl
         if (send && !Write(pipe, SetLine(*send)))
             return false;
         if (tell)
-            changed();
+            changed(false);
         return true;
     }
 
@@ -174,22 +183,25 @@ struct Client::Impl
                     headset = std::move(*h);
                 }
                 if (news)
-                    changed();
+                    changed(true);
                 continue;
             }
             auto r = ParseState(line);
             if (!r)
                 continue;
             bool was_active = false;
+            bool layout_changed = false;
             {
                 std::lock_guard lock(mutex);
                 was_active = report && report->active;
+                std::string was_endpoint = report ? report->endpoint : std::string();
                 report = std::move(*r);
                 // (logged only when it changes: a report comes with every step of the volume)
                 if (report->active != was_active)
                     hdrlog::Write(report->active ? "Nova Lite: sets the volume of an endpoint" : "Nova Lite: sets no volume now");
+                layout_changed = report->active != was_active || (report->active && !SameEndpoint(was_endpoint, report->endpoint));
             }
-            changed();
+            changed(layout_changed);
         }
         text.erase(0, start);
         if (text.size() > kLongestLine)
@@ -242,7 +254,7 @@ struct Client::Impl
     }
 };
 
-Client::Client(std::function<void()> changed) : impl(std::make_unique<Impl>(std::move(changed))) {}
+Client::Client(std::function<void(bool)> changed) : impl(std::make_unique<Impl>(std::move(changed))) {}
 
 Client::~Client() = default;
 

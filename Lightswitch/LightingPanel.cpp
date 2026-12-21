@@ -128,10 +128,16 @@ static bool MixAmount(uint32_t color, uint32_t base, float& amount)
     return true;
 }
 
-/// The effects that show the look's color (the others run through every color)
+/// The effects that show the look's color (the others run through every color or follow the display)
 static bool UsesColor(Effect e)
 {
-    return e != Effect::ColorCycle && e != Effect::Rainbow;
+    return e != Effect::ColorCycle && e != Effect::Rainbow && e != Effect::Screen;
+}
+
+/// The effects with a speed slider (Screen follows the display: no speed of its own)
+static bool HasSpeed(Effect e)
+{
+    return lighting::IsAnimated(e) && e != Effect::Screen;
 }
 
 static std::string EditorId(int scope, int group, const std::string& key)
@@ -253,7 +259,7 @@ Look LightingPanel::LookOf(Scope scope, Group group, const std::string& key) con
 void LightingPanel::ApplyLook(Scope scope, Group group, const std::string& key, const Look& look)
 {
     Look before = LookOf(scope, group, key);
-    bool relayout = lighting::IsAnimated(before.effect) != lighting::IsAnimated(look.effect)
+    bool relayout = HasSpeed(before.effect) != HasSpeed(look.effect)
         || lighting::UsesTwoColors(before.effect) != lighting::UsesTwoColors(look.effect)
         || (before.effect == Effect::Heat) != (look.effect == Effect::Heat);
     switch (scope) {
@@ -453,7 +459,7 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     if (with_brightness)
         slider_row(Field::Brightness, L"Brightness", glyph_brightness);
     // (Screen follows the display: no speed of its own)
-    if (lighting::IsAnimated(look.effect) && look.effect != lighting::Effect::Screen)
+    if (HasSpeed(look.effect))
         slider_row(Field::Speed, L"Speed", nullptr);
 
     // Back to the parent's look
@@ -697,8 +703,13 @@ float LightingPanel::Layout(float new_width)
                   false, Action::InstallOpenRGB, L"Install OpenRGB");
     else if (status.openrgb_restarting)
         AddNotice(y, status.openrgb_status, false); // (how far the restart is)
-    else if (status.openrgb_unresponsive)
-        AddNotice(y, L"OpenRGB stopped responding. Restart it with the button below.", true);
+    else if (status.openrgb_unresponsive) {
+        if (status.openrgb_service || status.openrgb_ours)
+            AddNotice(y, L"OpenRGB stopped responding. Restart it with the button below.", true, Action::StartOpenRGB,
+                      L"Restart OpenRGB");
+        else
+            AddNotice(y, L"OpenRGB stopped responding. Restart it yourself.", true);
+    }
     else if (status.openrgb_installed && !status.openrgb_connected && !status.openrgb_service && status.openrgb_too_old)
         AddNotice(y,
                   L"This OpenRGB version can't be limited to this PC, so Lightswitch won't start it. "
@@ -995,8 +1006,7 @@ void LightingPanel::Draw(const UiContext& ui)
                 bool active = static_cast<int>(i) == drag;
                 float r = active ? 5.f : (hot ? 7.f : 6.f);
                 D2D1_COLOR_F fill = c.accent;
-                if (e.field == Field::Brightness && look.effect != Effect::ColorCycle && look.effect != Effect::Rainbow
-                    && look.color != 0xFFFFFF)
+                if (e.field == Field::Brightness && UsesColor(look.effect) && look.color != 0xFFFFFF)
                     fill = UiRGB(look.color);
                 ui.Slider(e.rect.left, e.rect.right, cy, value, true, r, &fill);
             }
@@ -1587,7 +1597,7 @@ void LightingPanel::Activate(const Element& e)
             case Scope::Group:
                 engine.SetGroupOn(e.group, on);
                 for (auto& d : status.devices) {
-                    bool in = false, others = false;
+                    bool in = d.zones.empty() && d.group == e.group, others = false;
                     for (auto& z : d.zones) {
                         if (z.group == e.group) {
                             z.on = on;

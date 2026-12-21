@@ -48,9 +48,13 @@ static hpatch_BOOL mem_read(const hpatch_TStreamInput* stream,
                             unsigned char* out_data,
                             unsigned char* out_data_end) {
     auto* ms = (const MemStreamInput*)stream->streamImport;
+    if (out_data_end < out_data) return hpatch_FALSE;
     size_t len = (size_t)(out_data_end - out_data);
-    if (readFromPos + len > ms->size) return hpatch_FALSE;
-    memcpy(out_data, ms->data + readFromPos, len);
+    if (readFromPos > ms->size || len > ms->size - (size_t)readFromPos) return hpatch_FALSE;
+    if (len > 0) {
+        if (!out_data || !ms->data) return hpatch_FALSE;
+        memcpy(out_data, ms->data + (size_t)readFromPos, len);
+    }
     return hpatch_TRUE;
 }
 
@@ -59,9 +63,13 @@ static hpatch_BOOL mem_write(const hpatch_TStreamOutput* stream,
                              const unsigned char* data,
                              const unsigned char* data_end) {
     auto* ms = (MemStreamOutput*)stream->streamImport;
+    if (data_end < data) return hpatch_FALSE;
     size_t len = (size_t)(data_end - data);
-    if (writeToPos + len > ms->capacity) return hpatch_FALSE;
-    memcpy(ms->buf + writeToPos, data, len);
+    if (writeToPos > ms->capacity || len > ms->capacity - (size_t)writeToPos) return hpatch_FALSE;
+    if (len > 0) {
+        if (!data || !ms->buf) return hpatch_FALSE;
+        memcpy(ms->buf + (size_t)writeToPos, data, len);
+    }
     size_t end = (size_t)writeToPos + len;
     if (end > ms->written) ms->written = end;
     return hpatch_TRUE;
@@ -77,6 +85,8 @@ extern "C" {
 size_t tuz_compress_mem(const unsigned char* input, size_t input_len,
                         unsigned char* output, size_t output_capacity,
                         size_t dict_size) {
+    if (!output || output_capacity == 0 || (input_len > 0 && !input)) return 0;
+
     MemStreamInput  in_mem  = { input, input_len };
     MemStreamOutput out_mem = { output, output_capacity, 0 };
 
@@ -97,9 +107,13 @@ size_t tuz_compress_mem(const unsigned char* input, size_t input_len,
     props.dictSize   = dict_size;
     props.threadNum  = 1;
 
-    hpatch_StreamPos_t result = tuz_compress(&out_stream, &in_stream, &props);
-    if (result == 0 || result > output_capacity) return 0;
-    return (size_t)result;
+    try {
+        hpatch_StreamPos_t result = tuz_compress(&out_stream, &in_stream, &props);
+        if (result == 0 || result > output_capacity) return 0;
+        return (size_t)result;
+    } catch (...) {
+        return 0;
+    }
 }
 
 /// Returns the maximum compressed output size for a given input length.

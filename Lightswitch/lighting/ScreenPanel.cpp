@@ -1403,13 +1403,15 @@ struct MemorySensorReader
     }
     int CaseFanPercent()
     {
-        int i = CaseFanIndex(Fans());
-        return i < 0 ? -1 : Fans().Percent(uint8_t(i));
+        const auto& f = Fans();
+        int i = CaseFanIndex(f);
+        return i < 0 ? -1 : f.Percent(uint8_t(i));
     }
     int CaseFanRpm()
     {
-        int i = CaseFanIndex(Fans());
-        return i < 0 ? -1 : int(Fans().rpm[i]);
+        const auto& f = Fans();
+        int i = CaseFanIndex(f);
+        return i < 0 ? -1 : int(f.rpm[i]);
     }
 
     /// The input the board table names the CPU's, in whole degrees, or -1

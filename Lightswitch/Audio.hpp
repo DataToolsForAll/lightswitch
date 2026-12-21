@@ -144,6 +144,7 @@ enum Changed : unsigned
     kNothing = 0,
     kDevices = 1, ///< devices came, went, were enabled or disabled, a default moved: re-read everything
     kLevels = 2,  ///< volume or mute of a device changed
+    kHeadset = 4, ///< Nova Lite's headset info, controls or connection changed
 };
 
 class Service

@@ -283,9 +283,19 @@ struct Devices::Impl
             return false;
         for (USHORT i = 0; i < n; i++) {
             const auto& v = vc[i];
-            if (v.UsagePage != PAGE || v.IsRange)
+            if (v.UsagePage != PAGE)
                 continue;
-            d.fields.push_back({ v.ReportID, v.NotRange.Usage, v.LinkCollection, v.NotRange.DataIndex, v.BitSize, v.ReportCount });
+            if (v.IsRange) {
+                if (v.Range.UsageMin > v.Range.UsageMax || v.Range.DataIndexMin > v.Range.DataIndexMax)
+                    continue;
+                unsigned span = std::min<unsigned>(v.Range.UsageMax - v.Range.UsageMin,
+                                                   v.Range.DataIndexMax - v.Range.DataIndexMin);
+                for (unsigned k = 0; k <= span; k++)
+                    d.fields.push_back({ v.ReportID, USAGE(v.Range.UsageMin + k), v.LinkCollection,
+                                         USHORT(v.Range.DataIndexMin + k), v.BitSize, 1 });
+            } else {
+                d.fields.push_back({ v.ReportID, v.NotRange.Usage, v.LinkCollection, v.NotRange.DataIndex, v.BitSize, v.ReportCount });
+            }
         }
         std::sort(d.fields.begin(), d.fields.end(), [](const Field& a, const Field& b) {
             return a.report_id != b.report_id ? a.report_id < b.report_id : a.data_index < b.data_index;

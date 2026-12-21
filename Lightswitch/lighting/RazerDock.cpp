@@ -366,6 +366,9 @@ struct Dev
      * mutex: only that thread writes `prepared` and `brightness_unreadable`, which Prepare does
      * without the mutex (a dock write held by Synapse's read could otherwise undo the request) */
     bool reprepare = false;
+    /// Somebody is back (Unit::Reassert only): the Mouse Dock Pro's brightness is set to 255 again
+    /// (not cleared on brightness slider steps, which software-dim the dock instead)
+    bool reassert_brightness = false;
     bool brightness_logged = false;
     bool brightness_unreadable = false; // its brightness reading is refused or ignores what was set
     bool brightness_seen = false; // it has read above 0 in this run, so its reading means something
@@ -2179,11 +2182,12 @@ struct Unit
             if (enabled && dirty) {
                 dirty = false;
                 for (auto& [id, d] : devices) {
-                    if (std::exchange(d.reprepare, false)) {
+                    if (std::exchange(d.reprepare, false))
+                        d.prepared = false;
+                    if (std::exchange(d.reassert_brightness, false)) {
                         d.prepared = false;
                         // (the dock's reading means nothing: its brightness is set again without one)
-                        if (d.info.pid == mouse_dock_pro)
-                            d.brightness_unreadable = false;
+                        d.brightness_unreadable = false;
                     }
                     if (d.wanted.empty() || d.wanted == d.sent || set_aside.count(id))
                         continue;
@@ -2535,6 +2539,8 @@ struct Unit
                 }
                 d.sent.clear();
                 d.reprepare = true; // (taken by the unit's thread before the frame, see Dev::reprepare)
+                if (d.info.pid == mouse_dock_pro)
+                    d.reassert_brightness = true;
             }
             if (any)
                 dirty = poke = true;
@@ -2589,7 +2595,8 @@ struct Unit
                 // A new level: sent with the next frame, its brightness set first (see Dev::reprepare)
                 d.wanted_level = level;
                 d.sent.clear();
-                d.reprepare = true;
+                if (d.info.pid != mouse_dock_pro || d.relayed)
+                    d.reprepare = true;
             }
             d.wanted = colors;
             dirty = poke = true;

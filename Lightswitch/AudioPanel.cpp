@@ -293,10 +293,16 @@ struct AudioPanel::Impl
     /// Sections folded to their heading (the setting "AudioFolded", shared by both pages): output
     /// and input then show only the device in use, the mixer nothing
     unsigned folded_sections = settings::GetAudioFolded();
+    /// Whether the page is currently on screen (Shown)
+    bool shown = false;
     /// False while the page is off screen: the levels Windows reported last are stale
     bool levels_live = true;
     /// This page asked the service to listen to the inputs (while it is on screen)
     bool listening = false;
+    /// Snapshot availability and Nova Lite headset state as last laid out
+    bool last_available = false;
+    bool last_nova_lite = false;
+    std::optional<nova::Headset> last_headset;
     unsigned ticks = 0;
     std::map<std::wstring, Override> overrides;
     /// Devices enabled or disabled here while the page is on screen, and the place their row had
@@ -337,6 +343,20 @@ struct AudioPanel::Impl
         : service(service), host(host), callbacks(std::move(callbacks))
     {
         CreateFormats();
+    }
+
+    ~Impl()
+    {
+        if (listening)
+            service.Listen(false);
+        DiscardResources();
+    }
+
+    void DiscardResources()
+    {
+        icons.clear();
+        icon_rt.Reset();
+        icon_scale = 0.f;
     }
 
     //-----------------------------------------------------------------------
@@ -495,6 +515,33 @@ struct AudioPanel::Impl
         return d.state == State::Active && d.has_volume && ShownMuted(DeviceKey(d.id), d.muted);
     }
 
+    /// Whether a device row's glyph is its own mute button (Kind::DeviceMute)
+    bool HasGlyphButton(const Device& d) const
+    {
+        return d.state == State::Active && d.has_volume && (d.default_audio || d.default_comms || DeviceMuted(d));
+    }
+
+    /// Whether any laid-out device row's mute-button eligibility changed since the last layout
+    bool GlyphButtonsChanged() const
+    {
+        for (const auto& e : elements) {
+            if (e.kind != Kind::Device)
+                continue;
+            const Device* d = service.Find(e.id);
+            if (d && e.glyph_button != HasGlyphButton(*d))
+                return true;
+        }
+        return false;
+    }
+
+    /// Whether Nova Lite's headset block or ownership changed since the last layout
+    bool NovaChanged() const
+    {
+        const Device* def = service.Default(Flow::Output, Role::Audio);
+        bool nova_lite = def && def->nova_lite;
+        return nova_lite != last_nova_lite || (nova_lite && service.NovaHeadset() != last_headset);
+    }
+
     /// Takes in a spatial change Windows refused, to show until the flyout hides
     void TakeRefusal()
     {
@@ -580,8 +627,11 @@ struct AudioPanel::Impl
             return;
         volume = std::clamp(volume, 0, 100);
         bool app = IsApp(e);
+        ULONGLONG now = GetTickCount64();
         Override& o = overrides[app ? AppKey(e.id) : DeviceKey(e.id)];
-        o.until = GetTickCount64() + override_ms;
+        if (now >= o.until)
+            o = Override {};
+        o.until = now + override_ms;
         if (volume != current) {
             o.volume = volume;
             if (app)
@@ -607,14 +657,20 @@ struct AudioPanel::Impl
         if (!Values(e, volume, muted))
             return;
         bool app = IsApp(e);
+        ULONGLONG now = GetTickCount64();
         Override& o = overrides[app ? AppKey(e.id) : DeviceKey(e.id)];
+        if (now >= o.until)
+            o = Override {};
         o.muted = muted ? 0 : 1;
-        o.until = GetTickCount64() + override_ms;
+        o.until = now + override_ms;
         if (app)
             service.SetAppMute(e.id, !muted);
         else
             service.SetMute(e.id, !muted);
-        Invalidate();
+        if (!app && GlyphButtonsChanged())
+            RelayoutInPlace();
+        else
+            Invalidate();
     }
 
     void Invalidate()
@@ -627,6 +683,14 @@ struct AudioPanel::Impl
     {
         if (callbacks.relayout)
             callbacks.relayout();
+    }
+
+    void RelayoutInPlace()
+    {
+        if (callbacks.relayout_in_place)
+            callbacks.relayout_in_place();
+        else
+            Relayout();
     }
 
     /// After a change to devices, defaults or effects: read them back, so the page shows the
@@ -813,7 +877,7 @@ struct AudioPanel::Impl
          * the section's mute button acts on) and a muted one, to unmute it in place. On the
          * others a click on the glyph, as on the rest of the row, makes the device the one used;
          * they mute from their menu. */
-        row.glyph_button = active && d.has_volume && (d.default_audio || d.default_comms || d.muted);
+        row.glyph_button = HasGlyphButton(d);
         /* First line: what the device is. Where its name only says the kind ("Speakers",
          * "Headphones": the glyph says that), the hardware it is on ("Arctis Nova Pro Wireless");
          * else the name, then the hardware in smaller text, trimmed where both don't fit, not the
@@ -1182,7 +1246,7 @@ struct AudioPanel::Impl
 
     static bool Same(const Element& a, const Element& b)
     {
-        return a.kind == b.kind && a.flow == b.flow && a.id == b.id && a.action == b.action;
+        return a.kind == b.kind && a.flow == b.flow && a.id == b.id && a.action == b.action && a.index == b.index;
     }
 
     float Layout(float new_width)
@@ -1199,6 +1263,10 @@ struct AudioPanel::Impl
         elements.clear();
 
         const auto& snap = service.Get();
+        last_available = snap.available;
+        const Device* out = service.Default(Flow::Output, Role::Audio);
+        last_nova_lite = out && out->nova_lite;
+        last_headset = last_nova_lite ? service.NovaHeadset() : std::nullopt;
         float y = 8.f;
         if (!snap.available) {
             AddMessage(y, L"Windows Audio isn't running");
@@ -1256,6 +1324,11 @@ struct AudioPanel::Impl
                 Element enable = *focused;
                 enable.kind = Kind::Enable;
                 focus_after = find_focus(enable);
+                if (focus_after < 0 && focused->kind == Kind::DeviceMute) {
+                    Element row = *focused;
+                    row.kind = Kind::Device;
+                    focus_after = find_focus(row);
+                }
                 if (focus_after < 0) {
                     Element fold {};
                     fold.kind = Kind::Fold;
@@ -2486,24 +2559,25 @@ struct AudioPanel::Impl
                 ++it;
             }
         }
-        // (apps came or went: nothing the user did, so nothing moves under the mouse)
-        if (relayout) {
-            if (callbacks.relayout_in_place)
-                callbacks.relayout_in_place();
-            else
-                Relayout();
-        }
+        // (apps came or went, Nova Lite headset changed, or a non-default device muted/unmuted:
+        // nothing the user did, so nothing moves under the mouse)
+        if (!relayout && (GlyphButtonsChanged() || NovaChanged()))
+            relayout = true;
+        if (relayout)
+            RelayoutInPlace();
         return changed || expired || relayout;
     }
 
     void Shown(bool visible)
     {
+        shown = visible;
         drag = -1;
         pressed = -1;
         wheel_accum = 0;
         pointer_in = false;
         if (!visible) {
             hover = -1;
+            overrides.clear();
             // (a refused spatial change was said until now)
             spatial_refusal = {};
             // (the levels stop being read: what was read last doesn't stay up, frozen)
@@ -2553,7 +2627,12 @@ AudioPanel::~AudioPanel() = default;
 void AudioPanel::OnAudioChanged()
 {
     impl->TakeRefusal();
-    impl->Relayout();
+    if (!impl->shown)
+        return;
+    if (impl->service.Get().available != impl->last_available)
+        impl->Relayout();
+    else
+        impl->RelayoutInPlace();
 }
 
 float AudioPanel::Layout(float width)
@@ -2654,6 +2733,11 @@ bool AudioPanel::Tick()
 void AudioPanel::Shown(bool visible)
 {
     impl->Shown(visible);
+}
+
+void AudioPanel::DiscardResources()
+{
+    impl->DiscardResources();
 }
 
 std::wstring DeviceRowName(const audio::Device& d, const std::vector<audio::Device>& same_flow)

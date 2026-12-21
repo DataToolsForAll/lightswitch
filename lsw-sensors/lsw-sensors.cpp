@@ -525,14 +525,14 @@ private:
 };
 
 /* A bus is shared with the other monitoring programs through a mutex of a fixed name. If none of
- * them has made it yet, it is made here with the access list they use themselves (anyone may wait
- * for and release it), so an elevated OpenRGB, LibreHardwareMonitor or FanControl can still open it. */
+ * them has made it yet, it is made here for SYSTEM and administrators only, so an elevated OpenRGB,
+ * LibreHardwareMonitor or FanControl can still open it while unprivileged users cannot modify or hold it. */
 HANDLE OpenSharedMutex(const wchar_t* name)
 {
     HANDLE m = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, name);
     if (!m) {
         PSECURITY_DESCRIPTOR sd = nullptr;
-        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;WD)", SDDL_REVISION_1, &sd, nullptr)) {
+        if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)", SDDL_REVISION_1, &sd, nullptr)) {
             SECURITY_ATTRIBUTES sa = { sizeof(sa), sd, FALSE };
             m = CreateMutexW(&sa, FALSE, name);
             LocalFree(sd);

@@ -43,6 +43,13 @@ const char* LogName(Action action);
 /// order the presets menu lists them; false when there are none
 bool StepScene(lighting::Engine& engine, int direction);
 
+/// Whether two hotkey-control values register the same shortcut (RegisterHotKey ignores HOTKEYF_EXT)
+inline bool SameShortcut(WORD a, WORD b)
+{
+    constexpr BYTE kModifiers = 0x07; // HOTKEYF_SHIFT | HOTKEYF_CONTROL | HOTKEYF_ALT
+    return LOBYTE(a) != 0 && LOBYTE(a) == LOBYTE(b) && (HIBYTE(a) & kModifiers) == (HIBYTE(b) & kModifiers);
+}
+
 /// Opens the Hotkeys window and returns when it closes. The shortcuts are off on `window` while
 /// it is open (so pressing one assigns it instead of carrying it out) and registered again after.
 void Show(HWND window);

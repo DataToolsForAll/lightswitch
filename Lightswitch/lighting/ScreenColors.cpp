@@ -26,7 +26,9 @@ float ToLinear(uint8_t v)
 
 uint8_t ToSrgb(float linear)
 {
-    float c = std::clamp(linear, 0.f, 1.f);
+    if (!std::isfinite(linear) || linear <= 0.f)
+        return 0;
+    float c = std::min(linear, 1.f);
     float s = c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.f / 2.4f) - 0.055f;
     return uint8_t(std::lround(std::clamp(s, 0.f, 1.f) * 255.f));
 }
@@ -38,7 +40,9 @@ namespace {
 float Weight(const Linear& c)
 {
     float hi = std::max({ c.r, c.g, c.b }), lo = std::min({ c.r, c.g, c.b });
-    float sat = hi > 0.f ? (hi - lo) / hi : 0.f;
+    if (!std::isfinite(hi) || !std::isfinite(lo) || hi <= 0.f)
+        return 0.04f;
+    float sat = (hi - std::max(lo, 0.f)) / hi;
     return 0.04f + sat * std::sqrt(hi);
 }
 
@@ -59,10 +63,13 @@ struct Sum
     float w = 0.f;
     void Add(const Linear& x)
     {
-        float k = Weight(x);
-        c.r += x.r * k;
-        c.g += x.g * k;
-        c.b += x.b * k;
+        Linear s { std::isfinite(x.r) && x.r > 0.f ? x.r : 0.f,
+                   std::isfinite(x.g) && x.g > 0.f ? x.g : 0.f,
+                   std::isfinite(x.b) && x.b > 0.f ? x.b : 0.f };
+        float k = Weight(s);
+        c.r += s.r * k;
+        c.g += s.g * k;
+        c.b += s.b * k;
         w += k;
     }
     Linear Mean() const
@@ -87,7 +94,7 @@ float HalfToFloat(uint16_t h)
             bits = sign | exp << 23 | man << 13;
         }
     } else if (exp == 31) {
-        bits = sign | 0x7F800000 | man << 13;
+        return 0.f; // Inf / NaN: never let a corrupt fp16 pixel poison the grid
     } else {
         bits = sign | (exp + 127 - 15) << 23 | man << 13;
     }
@@ -279,7 +286,12 @@ private:
                 if (hdr) {
                     const uint16_t* p = reinterpret_cast<const uint16_t*>(line) + x * 4;
                     // scRGB: 1.0 is 80 nits; SDR white is where the lights' full color is
-                    c = { HalfToFloat(p[0]) / white, HalfToFloat(p[1]) / white, HalfToFloat(p[2]) / white };
+                    // (wide-gamut HDR pixels can go negative; non-finite values are dropped)
+                    auto ch = [&](uint16_t h) {
+                        float v = HalfToFloat(h) / white;
+                        return std::isfinite(v) && v > 0.f ? v : 0.f;
+                    };
+                    c = { ch(p[0]), ch(p[1]), ch(p[2]) };
                 } else {
                     const uint8_t* p = line + x * 4; // B, G, R, A
                     c = { ToLinear(p[2]), ToLinear(p[1]), ToLinear(p[0]) };
@@ -378,17 +390,24 @@ void Sampler::Loop()
             continue;
         }
         auto now = std::chrono::steady_clock::now();
-        float dt = std::chrono::duration<float>(now - last).count();
+        float dt = std::max(0.f, std::chrono::duration<float>(now - last).count());
         last = now;
         if (got == Capture::Got::Picture || !eased.empty()) {
             if (eased.size() != cells.size())
                 eased = cells;
             // Eased toward the picture over about a tenth of a second
             float k = 1.f - std::exp(-dt / 0.1f);
+            if (!std::isfinite(k))
+                k = 1.f;
+            auto step = [k](float& e, float c) {
+                if (!std::isfinite(c) || c < 0.f)
+                    c = 0.f;
+                e = std::isfinite(e) ? e + (c - e) * k : c;
+            };
             for (size_t i = 0; i < cells.size(); i++) {
-                eased[i].r += (cells[i].r - eased[i].r) * k;
-                eased[i].g += (cells[i].g - eased[i].g) * k;
-                eased[i].b += (cells[i].b - eased[i].b) * k;
+                step(eased[i].r, cells[i].r);
+                step(eased[i].g, cells[i].g);
+                step(eased[i].b, cells[i].b);
             }
             auto grid = std::make_shared<const Grid>(Summarize(columns, rows, eased));
             {

@@ -146,11 +146,16 @@ bool SendSwitch(const Route& route, bool on, SwitchStep& step)
                                                            route.target);
     color.enableAdvancedColor = on ? 1u : 0u;
     LONG answer = DisplayConfigSetDeviceInfo(&color.header);
+    if (answer == ERROR_SUCCESS) {
+        step.error = 0;
+        step.colour_error = 0;
+        return true;
+    }
     if (HasHdrRequests())
         step.colour_error = answer;
     else
         step.error = answer;
-    return answer == ERROR_SUCCESS;
+    return false;
 }
 
 /// One display towards the wanted state. Nothing when it has no HDR or refused the request.

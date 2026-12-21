@@ -16,13 +16,14 @@ namespace nova
  * nothing; Nova Lite sets the real volume and reports it here. While the pipe is missing (Nova
  * Lite not running) the thread tries again every few seconds, and Current says nothing is known.
  *
- * `changed` is called on the client's thread whenever what Current returns may have changed
- * (a report came, the pipe went or came back, a hold after Set ended).
+ * `changed(headset)` is called on the client's thread whenever what Current or CurrentHeadset
+ * returns may have changed (`headset` is true when the connection, active endpoint or headset
+ * info/controls changed, false for a volume update alone).
  */
 class Client
 {
 public:
-    explicit Client(std::function<void()> changed);
+    explicit Client(std::function<void(bool headset)> changed);
     ~Client();
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;

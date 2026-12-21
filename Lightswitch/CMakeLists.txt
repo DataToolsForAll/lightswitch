@@ -113,4 +113,7 @@ if(MINGW)
     # libusb-1.0.dll is loaded only by the Lian Li driver, from the program's folder (LianLi.cpp):
     # the program starts without it
     target_link_options(Lightswitch PRIVATE -Wl,--delayload=libusb-1.0.dll)
+elseif(MSVC)
+    target_link_options(Lightswitch PRIVATE /DEPENDENTLOADFLAG:0x800 /DELAYLOAD:libusb-1.0.dll)
+    target_link_libraries(Lightswitch PRIVATE delayimp)
 endif()

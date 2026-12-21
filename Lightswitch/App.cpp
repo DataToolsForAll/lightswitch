@@ -321,6 +321,7 @@ Controller::Controller(HWND window_)
     audio->Remember(settings::GetAudioRemember(), false);
     // (what is connected now: a scene on a device connecting waits for the next one)
     SceneDevicesChanged();
+    MicIndicatorFollows();
     BuildFlyout();
     hotkeys::RegisterAll(window);
     // A rule that came into force while the program wasn't running
@@ -887,11 +888,19 @@ void Controller::IconWheel(Icon which, int notches)
         wheel_volume_until = now + 700;
         std::wstring id = output->id;
         bool muted = output->muted;
+        bool changed = false;
         if (to != output->volume)
-            audio->SetVolume(id, to);
+            changed |= audio->SetVolume(id, to);
         // Turning it up unmutes, as Windows' own volume does
         if (muted && notches > 0)
-            audio->SetMute(id, false);
+            changed |= audio->SetMute(id, false);
+        if (changed) {
+            if (flyout)
+                flyout->OnAudioLevels();
+            if (audio_flyout)
+                audio_flyout->OnAudioLevels();
+            AudioIconFollows();
+        }
     } else if (which == Icon::Main && brightness) {
         /* Every display, as Link displays sets them: SDR content where HDR is on, the monitor
          * backlight where it is off (each from the primary display's value, else the first one's) */
@@ -948,10 +957,12 @@ void Controller::IconWheel(Icon which, int notches)
 /// audio moves to its own icon)
 void Controller::BuildAudioIcon()
 {
+    MicIndicatorFollows();
     if (!audio_tray) {
         // The glyph is drawn at run time: the volume of the default output, by level
         auto draw = [this](UINT, int width, int height, bool light) {
-            return tray_glyph::FromFont(AudioGlyph(), width, height, light, 0xE995, AudioBar(), 255, MicMuted() ? 0xE81123u : 0u);
+            return tray_glyph::FromFont(AudioGlyph(), width, height, light, 0xE995, AudioBar(), 255,
+                                        mic_muted_shown ? 0xE81123u : 0u);
         };
         audio_tray = std::make_unique<Tray>(Tray::Wiring { window, kMsgAudioTrayIcon, kTimerAudioTrayRetry }, kAudioIconNumber,
                                             std::move(draw));
@@ -1058,8 +1069,10 @@ void Controller::AudioChanged()
      * out again, since doing that for every step of a dragged slider would make the drag stutter.
      * A page on screen is only drawn again: the new values are in the service already, so its own
      * reads about 30 times a second see no change and would not redraw it. */
-    if (audio->Update() & audio::kDevices) {
+    unsigned bits = audio->Update();
+    if (bits & audio::kDevices)
         SceneDevicesChanged();
+    if (bits & (audio::kDevices | audio::kHeadset)) {
         AudioShown();
         return;
     }

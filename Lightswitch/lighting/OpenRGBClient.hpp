@@ -109,6 +109,8 @@ public:
     bool IsConnected() const { return sock != ~uintptr_t(0); }
     /// Connected, but the server stopped answering requests (OpenRGB hung)
     bool IsUnresponsive() const { return IsConnected() && consecutive_timeouts >= 2; }
+    /// Clear any fallback to protocol 5 so the next connect tries protocol 6 again
+    void ResetProtocol() { force_protocol5 = false; }
     uint32_t ProtocolVersion() const { return protocol; }
 
     /// Fetch all controllers
@@ -154,7 +156,7 @@ private:
     bool RequestIds(std::vector<uint32_t>& out);
     /// What goes in a packet's device field for controller number `index`
     uint32_t Wire(uint32_t index) const { return protocol >= 6 && index < ids.size() ? ids[index] : index; }
-    bool ParseController(const std::vector<uint8_t>& data, Controller& out) const;
+    bool ParseController(const std::vector<uint8_t>& data, Controller& out, bool* cap_exceeded = nullptr) const;
 };
 
 } // namespace orgb

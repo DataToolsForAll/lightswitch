@@ -85,6 +85,8 @@ bool Allowed(WORD key)
     return vk && (IsFunctionKey13To24(vk) || (mods & (HOTKEYF_CONTROL | HOTKEYF_ALT)));
 }
 
+static_assert((HOTKEYF_SHIFT | HOTKEYF_CONTROL | HOTKEYF_ALT) == 0x07 && (HOTKEYF_EXT & 0x07) == 0);
+
 /// The hotkey control's modifiers in RegisterHotKey's terms
 UINT Modifiers(WORD key, bool repeats)
 {
@@ -306,7 +308,7 @@ struct Window
         if (!Allowed(key))
             return L"Add Ctrl or Alt so the key still works for typing.";
         for (int i = 0; i < kCount; i++)
-            if (i != row && keys[i] == key)
+            if (i != row && SameShortcut(keys[i], key))
                 return std::wstring(L"Already used for ") + kActions[i].label + L".";
         // Tried with Windows first: one another program holds is refused there
         if (!RegisterHotKey(hwnd, kTestId, Modifiers(key, kActions[row].repeats), LOBYTE(key))) {

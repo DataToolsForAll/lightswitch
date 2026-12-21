@@ -1363,8 +1363,6 @@ struct Window
         case ID_SWITCH:
             if (r && r->supported) {
                 bool on = !(r->device_on && r->zone_on);
-                if (on && !r->device_on)
-                    engine->SetDeviceOn(r->device, true);
                 engine->SetZoneOn(r->zone, on);
                 SetTimer(hwnd, 1, 1200, nullptr);
             }
@@ -1670,7 +1668,11 @@ bool PickScreenBackground(HWND owner, lighting::Engine& engine)
 
 void Close()
 {
-    if (instance)
+    if (stats_options::instance && stats_options::instance->hwnd)
+        DestroyWindow(stats_options::instance->hwnd);
+    if (split_dialog::instance && split_dialog::instance->hwnd)
+        DestroyWindow(split_dialog::instance->hwnd);
+    if (instance && instance->hwnd)
         DestroyWindow(instance->hwnd);
 }
 

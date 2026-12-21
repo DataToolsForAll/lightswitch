@@ -112,6 +112,8 @@ bool Client::Connect(const char* host, uint16_t port, int timeout_ms)
     timeval tv = { timeout_ms / 1000, (timeout_ms % 1000) * 1000 };
     if (select(0, nullptr, &write_set, &error_set, &tv) <= 0 || FD_ISSET(s, &error_set)) {
         closesocket(s);
+        // The server is gone (restarting, or updated): try protocol 6 again when it comes back
+        force_protocol5 = false;
         return false;
     }
     nonblocking = 0;
@@ -224,8 +226,11 @@ bool Client::ReadExact(void* buf, size_t size, uint64_t deadline, size_t* got)
             return false;
         }
         int n = recv(static_cast<SOCKET>(sock), p, static_cast<int>(std::min<size_t>(size, 1 << 20)), 0);
-        if (n <= 0)
+        if (n <= 0) {
+            if (n == 0)
+                WSASetLastError(WSAECONNRESET); // graceful close (recv == 0 leaves thread last error stale)
             return false;
+        }
         p += n;
         size -= n;
         if (got)
@@ -428,8 +433,10 @@ public:
 };
 } // anonymous namespace
 
-bool Client::ParseController(const std::vector<uint8_t>& data, Controller& c) const
+bool Client::ParseController(const std::vector<uint8_t>& data, Controller& c, bool* cap_exceeded) const
 {
+    if (cap_exceeded)
+        *cap_exceeded = false;
     Reader r(data);
     r.Get<uint32_t>(); // data size
     c.type = r.Get<int32_t>();
@@ -468,8 +475,11 @@ bool Client::ParseController(const std::vector<uint8_t>& data, Controller& c) co
             m.colors.push_back(r.Get<uint32_t>());
     };
     uint16_t num_modes = r.Get<uint16_t>();
-    if (num_modes > max_modes)
+    if (num_modes > max_modes) {
+        if (cap_exceeded)
+            *cap_exceeded = true;
         return false;
+    }
     c.active_mode = r.Get<int32_t>();
     c.modes.clear();
     for (uint16_t i = 0; i < num_modes && r.ok; i++) {
@@ -526,8 +536,9 @@ bool Client::ParseController(const std::vector<uint8_t>& data, Controller& c) co
         c.zones.push_back(std::move(z));
     }
     c.num_leds = r.Get<uint16_t>();
-    if (protocol >= 6 && r.ok) {
-        // A misread zone shows as LED counts that don't add up
+    if (protocol >= 6 && r.ok && !c.zones.empty()) {
+        // A misread zone shows as LED counts that don't add up (a controller with no zones at
+        // all still reports its total LED count in c.num_leds)
         uint64_t sum = 0;
         for (const Zone& z : c.zones)
             sum += z.leds_count;
@@ -569,13 +580,17 @@ bool Client::GetControllers(std::vector<Controller>& controllers)
             return false;
         }
         Controller c;
-        if (!ParseController(data, c)) {
+        bool cap_exceeded = false;
+        if (!ParseController(data, c, &cap_exceeded)) {
             hdrlog::Write("OpenRGB: could not parse controller %u (%zu bytes, protocol %u)", i, data.size(), protocol);
-            if (protocol >= 6) {
+            if (protocol >= 6 && !cap_exceeded) {
                 // Rather a list with no zone colors than none at all: older protocol from now on
                 hdrlog::Write("OpenRGB: using protocol 5 from the next connection on");
                 force_protocol5 = true;
                 Disconnect();
+            } else if (protocol < 6 && force_protocol5) {
+                // Protocol 5 couldn't parse it either: don't keep protocol 5 latched
+                force_protocol5 = false;
             }
             return false;
         }

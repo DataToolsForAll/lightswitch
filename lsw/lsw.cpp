@@ -126,13 +126,14 @@ int Explain(int result, const char* what, const std::vector<hdrctl::SwitchStep>&
     for (const hdrctl::SwitchStep& step : steps) {
         if (step.after == wanted)
             continue;
-        access_denied |= step.sent && (step.error == long(ERROR_ACCESS_DENIED) || step.colour_error == long(ERROR_ACCESS_DENIED));
+        access_denied |= step.sent && !step.taken
+            && (step.error == long(ERROR_ACCESS_DENIED) || step.colour_error == long(ERROR_ACCESS_DENIED));
         std::string part = ToUtf8(step.name) + ": ";
         if (step.before == hdrctl::State::Unavailable)
             part += "no HDR";
         else if (step.after == hdrctl::State::Unavailable)
             part += "no HDR reported afterwards";
-        else if (!step.sent || (!step.error && !step.colour_error))
+        else if (!step.sent || step.taken || (!step.error && !step.colour_error))
             part += std::string("still ") + Word(step.after);
         else if (step.colour_error)
             part += "refused by Windows (error " + std::to_string(step.error) + ", then " + std::to_string(step.colour_error) + ")";

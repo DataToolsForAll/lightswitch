@@ -67,6 +67,8 @@ public:
     virtual bool Tick() { return false; }
     /// The page came on screen (the flyout opened on it, or its tab was chosen) or went
     virtual void Shown(bool /*visible*/) {}
+    /// Release resources tied to the host's render target (device lost, teardown, preview bitmap)
+    virtual void DiscardResources() {}
 };
 
 #endif // FLYOUTPAGE_HPP_

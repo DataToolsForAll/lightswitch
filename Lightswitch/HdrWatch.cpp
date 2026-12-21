@@ -82,9 +82,9 @@ std::string Steps(const std::vector<hdrctl::SwitchStep>& steps, bool on)
             part += ": no HDR";
         else if (!step.sent)
             part += std::string(": ") + Word(step.before) + " already";
-        else if (step.colour_error)
+        else if (!step.taken && step.colour_error)
             part += ": refused by Windows, error " + ErrorText(step.error) + ", then " + ErrorText(step.colour_error);
-        else if (step.error && step.after != wanted)
+        else if (!step.taken && step.error && step.after != wanted)
             part += ": refused by Windows, error " + ErrorText(step.error);
         else if (step.after == wanted)
             part += std::string(" ") + Word(step.before) + " -> " + Word(step.after);
@@ -136,7 +136,7 @@ bool HdrWatch::BeginSwitch(const char* origin, std::optional<bool> to)
         bool on = to.value_or(now != hdrctl::State::On);
         std::vector<hdrctl::SwitchStep> steps;
         bool tried = to || now != hdrctl::State::Unavailable;
-        std::optional<hdrctl::State> after = tried ? hdrctl::SwitchAll(on, &steps) : hdrctl::State::Unavailable;
+        std::optional<hdrctl::State> after = tried ? hdrctl::SwitchAll(on, &steps) : std::nullopt;
         if (know_pointer)
             SetCursorPos(pointer.x, pointer.y);
         if (tried)
