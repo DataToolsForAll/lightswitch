@@ -5,7 +5,7 @@ audio controls and your PC's RGB lighting behind one tray icon. It can also show
 page on a small USB display.
 
 It is free and open source, with no account, no ads and no internet connection of its own.
-Version 0.10 is a beta, tested on one PC. [Download it](#download-and-install).
+Version 0.11 is a beta, tested on one PC. [Download it](#download-and-install).
 
 <p>
   <a href="docs/images/display-page-dark.png"><img src="docs/images/display-page-dark.png" height="220" align="top" alt="The Display page: each monitor with its brightness slider, and the HDR, Night light and Lighting switches"></a>
@@ -22,14 +22,12 @@ The Lighting page and Lighting setup show the developer's own PC.
 - **Brightness for every display.** Laptop screens, and monitors with DDC/CI. One slider each,
   or one for all.
 - **Night light switch** for the Night light built into Windows.
-- **Audio in the tray.** Volume, mute, default devices, enhancements, spatial sound and each
-  app's volume. In the flyout or in an icon of its own.
-- **RGB lighting in one place.** Every device, grouped by type, with its own switch and color.
-  Six effects, among them **Heat**, which follows the graphics card's temperature.
-- **Scenes.** Save a lighting set-up and bring it back from the menu or at a set time.
+- **Audio in the tray.** Volume, mute, default devices (remembered when they reconnect), per-app device routing, enhancements, spatial sound and each app's volume. In the flyout or in an icon of its own.
+- **RGB lighting in one place.** Every device, grouped by type, with its own switch and color. Seven effects, among them **Screen** (follows the display) and **Heat** (follows the GPU or CPU temperature).
+- **Scenes.** Save a lighting and audio set-up and bring it back from the menu, at a set time, or on events (a program starting or closing, lock/unlock, or an audio device connecting).
 - **Lights out.** The lights go dark when the PC is locked or asleep or the displays go off, and
   come back when you return. Signing out and shutting down leave them dark too.
-- **Hotkeys** for lighting, HDR and scenes, in every program.
+- **Hotkeys** for lighting, HDR, scenes and microphone mute, in every program.
 - **Small USB display.** Show a picture, a GIF or a live stats page.
 - **Export and import** all your settings as one text file.
 - **Hands devices back.** Quit, and each device goes back to its own software.
@@ -41,8 +39,7 @@ The Lighting page and Lighting setup show the developer's own PC.
   <a href="docs/images/lighting-own-icon-dark.png"><img src="docs/images/lighting-own-icon-dark.png" height="260" align="top" alt="The Lighting page opened from a tray icon of its own, with Back into Lightswitch at the foot"></a>
 </p>
 
-New in 0.10: the Audio page with its volume mixer, and Audio or Lighting in a tray icon of their
-own. The mouse wheel over an icon sets the volume, the lighting or the displays' brightness.
+The Audio page with its volume mixer, and Audio or Lighting in a tray icon of their own. The mouse wheel over an icon sets the volume, the lighting or the displays' brightness. New in 0.11: remembered audio devices, per-app routing, microphone levels and mute hotkey, Nova Lite headset controls, **Screen** colors, CPU **Heat**, event-driven scenes, and direct Razer brightness.
 
 <img src="docs/images/stats-page.jpg" width="700" alt="The stats page on a small USB display, with sample readings: clock, CPU, graphics card, memory and network">
 

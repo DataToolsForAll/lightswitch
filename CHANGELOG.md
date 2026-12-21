@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (beta) - 2026-12-21
 
 ### Added
 
@@ -26,7 +26,6 @@
   hears, not only while an app records from it. Lightswitch listens to it meanwhile (and throws
   the sound away), so Windows shows its microphone-in-use icon. Bluetooth microphones are left
   alone: listening would switch the headset to call quality.
-
 - **Nova Lite.** For the Arctis Nova Pro Wireless, whose base station Windows can't set the
   volume of (it always reads 100%): while Nova Lite runs and sets the headset's volume, the
   Output slider and the audio icon show the real volume and set it through Nova Lite's volume
@@ -78,6 +77,14 @@
   of volume or brightness, and on a second display's taskbar kept showing the value from before
   (the lighting's seemed stuck at 100% while it changed). Turns that come faster than they can be
   taken in are added up rather than queued.
+- **Enabling one zone of a multi-zone device** no longer switches its other zones on.
+- **HID LampArray devices with ranged usage descriptors, and OpenRGB protocol 6 controllers with no zones,** are now read cleanly.
+- **Per-display brightness changes** made right after a linked change are no longer overwritten by the linked value, and HDR switching distinguishes displays that disconnected during a switch.
+- **Very large pictures** chosen for the Universal Screen background are scaled down for the preview instead of failing to load or cropping blindly.
+
+### Security
+
+- **The sensor helper's shared bus mutex is restricted to SYSTEM and administrators.** Before, when `lsw-sensors.exe` created the mutex shared with other monitoring programs, any signed-in user could hold or change it.
 
 ## 0.10.0 (beta) - 2026-12-13
 
