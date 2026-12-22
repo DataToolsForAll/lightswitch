@@ -279,7 +279,8 @@ void Use(const std::string& code)
     static const Table* plain[64] = {};               // the program's own languages, loaded once
     static size_t plains = 0;
     if (code.empty() || code == "en") {
-        current.store(nullptr, std::memory_order_release);
+        if (current.exchange(nullptr, std::memory_order_acq_rel))
+            hdrlog::Write("Language: English");
         locale = L"";
         return;
     }
