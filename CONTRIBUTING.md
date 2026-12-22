@@ -69,8 +69,9 @@ These rules protect people's hardware. A pull request that breaks one of them ca
   never send anything to a device or change a setting.
 - **The tray program never gets administrator rights.** Do not add a way for it to ask for
   them. Anything that truly needs them belongs in `lsw-sensors.exe`, which takes no input and
-  does two fixed jobs: it reads the memory and mainboard sensors, and it resets the one USB port
-  the Universal Screen sits on when the screen drops off USB, at most 27 times in a day. Discuss
+  does fixed jobs only: it reads the memory, mainboard and CPU sensors, it resets the one USB port
+  the Universal Screen sits on when the screen drops off USB, at most 27 times in a day, and it
+  holds fan control, which is [locked](docs/HOW-IT-USES-RIGHTS.md#fan-control-locked). Discuss
   it first.
 
 ## Where protocol knowledge comes from
@@ -90,5 +91,31 @@ device with USBPcap while the vendor app changed colors".
 
 ## Translations
 
-The interface is English only for now. Translations need the interface text moved into the
-string table first; please open an issue before starting.
+Lightswitch's translations were not made by native speakers, so corrections are very welcome. For
+one, an issue with the old text and the better one is enough.
+
+Each language is one text file, `Lightswitch/lang/<code>.txt`. Under every English text (`en:`)
+comes its translation; an empty one shows the English.
+
+```
+# a button
+en: Look for displays again
+de: Erneut nach Bildschirmen suchen
+```
+
+- `%1`, `%2` are values (a name, a number). Keep them all, in any order.
+- `&` stands before the letter that opens a menu item with the keyboard. Choose a different one for
+  each item of a menu.
+- `one|many` has the forms for a number: as many as the top of your file says.
+- Short is better than literal. Notes with `max 14` give the letters that fit.
+
+**To try yours without building anything**, put the file in `%APPDATA%\Lightswitch\lang` and choose it
+under **Language** in the settings menu. After a change, choose it again. **Help and
+troubleshooting** > **Open diagnostics log** lists the lines that have a mistake.
+
+**To start a new language:** `python tools/lang.py new sv Svenska`. `python tools/lang.py check` finds
+mistakes, missing texts and texts that are probably too long.
+
+In the source, every text people see is `T(L"...")`, with values through `lang::Fill`. See the top of
+`Lang.hpp`, and run `python tools/lang.py update` after adding or changing one. The log, the self-test
+report and `lsw` stay in English.

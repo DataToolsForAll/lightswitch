@@ -668,15 +668,18 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-LibreHardwareMonitor's board table  (lsw-sensors/boards.inc, compiled into lsw-sensors.exe)
+LibreHardwareMonitor's board tables  (lsw-sensors/boards.inc and lsw-sensors/nuvoton-boards.inc,
+compiled into lsw-sensors.exe)
 ==============================================================================
 
-The sensor helper's table of which fan header and temperature input is what on each
-mainboard with an ITE sensor chip is derived from LibreHardwareMonitor's
+The sensor helper's tables of which fan header and temperature input is what on each
+mainboard with an ITE or a Nuvoton sensor chip are derived from LibreHardwareMonitor's
 LibreHardwareMonitorLib/Hardware/Motherboard/SuperIOHardware.cs and
 LibreHardwareMonitorLib/Hardware/Motherboard/Identification.cs (commit 9e2d677,
-2026-11-11), reduced to indexes. That file stays under the Mozilla Public License 2.0;
-its source is lsw-sensors/boards.inc in Lightswitch's source code, and the original at
+2026-11-11, for boards.inc; commit ca27553, 2026-12-22, for nuvoton-boards.inc), reduced to
+indexes. Both files stay under the Mozilla Public License 2.0; their source is
+lsw-sensors/boards.inc and lsw-sensors/nuvoton-boards.inc in Lightswitch's source code, and
+the original at
 https://github.com/LibreHardwareMonitor/LibreHardwareMonitor.
 Copyright (C) LibreHardwareMonitor and Contributors.
 Partial Copyright (C) Michael Moller <mmoeller@openhardwaremonitor.org> and Contributors.

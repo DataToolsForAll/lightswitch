@@ -22,7 +22,7 @@ hardware it supports.
 
 | Project | What Lightswitch uses | Licence |
 |---|---|---|
-| [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) | The sensor helper's board table (`lsw-sensors/boards.inc`): which fan header and temperature input is the CPU's, and which header is the CPU's second (the pump's), for 138 board names. Derived from its `SuperIOHardware.cs` and `Identification.cs` (commit 9e2d677) by reducing the names to indexes; the file stays under the MPL-2.0, whose text is in `THIRD-PARTY-NOTICES.txt`. | MPL-2.0 |
+| [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) | The sensor helper's two board tables. `lsw-sensors/boards.inc` (ITE chips, 138 board names): which fan header and temperature input is the CPU's, which header is the CPU's second (the pump's), and which headers are plain case fans. `lsw-sensors/nuvoton-boards.inc` (Nuvoton chips, 83 board names): the CPU fan and the CPU's second header. Derived from its `SuperIOHardware.cs` and `Identification.cs` (commits 9e2d677 and ca27553) by reducing the names to indexes; both files stay under the MPL-2.0, whose text is in `THIRD-PARTY-NOTICES.txt`. | MPL-2.0 |
 
 ## Protocol references
 
@@ -32,10 +32,16 @@ No code was copied from these. They document how the hardware or software talks.
 |---|---|---|
 | [OpenRazer](https://github.com/openrazer/openrazer) | The Razer USB report layout, its checksum, the command classes and identifiers. | GPL-2.0-or-later |
 | [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) | Its network protocol (the SDK documentation), which Lightswitch speaks to a running OpenRGB, and its Razer and Alienware controllers. | GPL-2.0-or-later |
-| [lian-li-linux](https://github.com/sgtaziz/lian-li-linux) by sgtaziz | The Lian Li Universal Screen's LCD and LED ring commands. | MIT |
-| [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) | How the sensor helper finds an ITE Super I/O chip and reads its fan tachometers: chip ids, the configuration key and exit, the environment controller's port, the tachometer registers and the RPM formula, the fan control and temperature registers, and the ISA bus mutex (its board table is listed above). | MPL-2.0 |
+| [lian-li-linux](https://github.com/sgtaziz/lian-li-linux) by sgtaziz | The Lian Li Universal Screen's LCD and LED ring commands; the wireless fans' types and LED counts, a receiver's own address, and the Vision 9.2's commands. | MIT |
+| [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) | How the sensor helper finds an ITE Super I/O chip and reads its fan tachometers: chip ids, the configuration key and exit, the environment controller's port, the tachometer registers and the RPM formula, the fan control and temperature registers, how an ITE fan control is set and given back, Nuvoton's registers, and the ISA bus mutex (its board tables are listed above). | MPL-2.0 |
 | [Linux's it87 driver](https://github.com/torvalds/linux/blob/master/drivers/hwmon/it87.c) | The same ITE registers, as a second source, and how the chip says what feeds each temperature input. | GPL-2.0 |
-| [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) by namazso | The ioctls of the SMBus and LPC modules (`SmbusPIIX4`, `LpcIO`) the sensor helper calls. | LGPL-2.1-or-later |
+| Linux's `nct6775`, `nct6683`, `jc42`, `spd5118`, `k10temp` and `coretemp` [drivers](https://github.com/torvalds/linux/tree/master/drivers/hwmon) | The registers of Nuvoton chips, of memory modules' temperature sensors and of the CPUs' own sensors. | GPL-2.0-or-later |
+| [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) by namazso | The ioctls of the modules the sensor helper calls (`SmbusPIIX4`, `SmbusI801`, `LpcIO`, `AMDFamily17`, `IntelMSR`). | LGPL-2.1-or-later |
+| [WLED](https://kno.wled.ge)'s documentation and source | How a WLED light is read and sent colors. | EUPL-1.2 (source) |
+| The Philips Hue developer documentation, Nanoleaf's OpenAPI documentation and Govee's LAN API guide | The local interfaces of those lights. | Public documentation |
+| The public Razer Chroma SDK headers | The key positions of Razer keyboards. | MIT |
+| [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) | The names of keys. | GPL-2.0-or-later |
+| [GitHub's REST documentation](https://docs.github.com/rest/releases/releases), PKWARE's APPNOTE.TXT and RFC 1951 | GitHub's answer about a release, and the zip format, for updating. | Public documentation |
 | Microsoft's HID Usage Tables | The LampArray usages behind Windows Dynamic Lighting. | Public specification |
 
 ## Device support through OpenRGB
@@ -52,6 +58,11 @@ OpenRGB's PawnIO modules, MSI Afterburner, LibreHardwareMonitor, Open Hardware M
 OpenRGB itself. Their interfaces are declared in this source by hand from their public
 documentation or headers (NVAPI, ADL and the Chroma SDK headers are MIT licensed); none of their
 files are included.
+
+## Trademarks
+
+WLED, Philips Hue, Nanoleaf, Govee and the other names of products and companies here belong to their
+owners.
 
 ## Icons
 
