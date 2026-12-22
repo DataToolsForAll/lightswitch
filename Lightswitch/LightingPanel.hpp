@@ -4,6 +4,7 @@
 #ifndef LIGHTINGPANEL_HPP_
 #define LIGHTINGPANEL_HPP_
 
+#include "ColorTools.hpp"
 #include "FlyoutPage.hpp"
 #include "FlyoutUI.hpp"
 #include "lighting/Lighting.hpp"
@@ -45,10 +46,13 @@ public:
         std::function<int(float x, float y, bool filled)> slot_menu;
         /// A zone's "more" button: show its menu below this point and return what was chosen:
         /// 1 identify, 2 the number of LEDs, 3 split into parts, 0 nothing. `actions` says
-        /// which of them the zone has (bit 0, 1, 2).
+        /// which of them the zone has (bit 0, 1, 2). 4: the colors of its keys or LEDs (bit 3; with
+        /// bit 4 they are keys, with bit 5 some have a color).
         std::function<int(float x, float y, unsigned actions)> zone_menu;
         /// Open the devices window at this zone (its LED count, or its Split dialog)
         std::function<void(const std::string& zone_key, bool split)> zone_setup;
+        /// Open the Key colors window for this zone
+        std::function<void(const std::string& zone_key)> key_colors;
     };
 
     LightingPanel(lighting::Engine& engine, Callbacks callbacks);
@@ -198,11 +202,7 @@ private:
      * say (white says nothing at all): what an editor made its color from is kept while its
      * color is still that one, so the saturation slider comes back from white to the same
      * color. */
-    struct Tint
-    {
-        uint32_t base;
-        float amount; ///< 0: white, 1: the base
-    };
+    using Tint = color_tools::Tint;
     struct TintMemo
     {
         uint32_t color;

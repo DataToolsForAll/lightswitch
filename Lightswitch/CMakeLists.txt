@@ -30,7 +30,14 @@ add_executable(Lightswitch
                Flyout.hpp
                FlyoutKeys.hpp
                Flyout.cpp
+               ColorTools.hpp
+               KeyColorsView.hpp
+               KeyColorsWindow.hpp
+               KeyColorsWindow.cpp
+               KeyNames.hpp
+               KeyNames.cpp
                FlyoutUI.hpp
+               UiTheme.hpp
                FlyoutPage.hpp
                Audio.hpp
                AudioChoices.hpp
@@ -76,6 +83,10 @@ add_executable(Lightswitch
                lighting/SlowBus.hpp
                lighting/BrightnessKeys.hpp
                lighting/GpuCounters.hpp
+               lighting/KeyColors.hpp
+               lighting/KeyEditor.hpp
+               lighting/KeyLayout.hpp
+               lighting/KeyLayout.cpp
                lighting/SceneKeys.hpp
                lighting/SwitchOn.hpp
                lighting/IdlePace.hpp

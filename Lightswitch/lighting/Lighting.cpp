@@ -68,6 +68,7 @@ static const wchar_t registry_path[] = L"Software\\Lightswitch\\Lighting";
 static const wchar_t key_device_switches[] = L"DeviceSwitches"; // device key -> DWORD 0/1
 static const wchar_t key_zone_switches[] = L"ZoneSwitches";     // zone key -> DWORD 0/1
 static const wchar_t key_zone_looks[] = L"ZoneLooks";           // zone key -> look (binary)
+static const wchar_t key_key_colors[] = L"KeyColors";           // zone key -> colors of single LEDs (text)
 static const wchar_t key_led_counts[] = L"LedCounts";           // zone key -> DWORD
 static const wchar_t key_zone_splits[] = L"ZoneSplits";         // zone key -> its parts (text)
 static const wchar_t key_device_modes[] = L"DeviceModes";       // device key -> built-in mode name
@@ -894,6 +895,12 @@ struct Engine::Impl
     std::array<std::optional<Look>, GroupCount> group_look;
     std::array<bool, GroupCount> group_adopted {};
     std::map<std::string, Look> zone_look;
+    /* Colors of single LEDs, by whole zone: what is stored, what the open "Key colors" window
+     * tries out instead for one zone, and the two put together for the render threads. That one
+     * is null while there are none, so that a PC without them pays one test per zone. */
+    keycolors::ByZone key_colors;
+    std::optional<std::pair<std::string, keycolors::Colors>> key_preview;
+    std::shared_ptr<const keycolors::ByZone> key_shown;
     /* A look dragged on a slider changes with every mouse move: what SetLook, SetGroupLook and
      * SetZoneLook changed is written to the registry by the lighting thread once the looks have
      * rested for half a second, and as the engine ends (SaveLooksLocked) */
@@ -964,6 +971,15 @@ struct Engine::Impl
     // ---- What was found (mutex)
     std::vector<DeviceView> orgb_devices;    // OpenRGB thread
     std::map<std::string, std::vector<ZoneView>> orgb_whole; // device -> its zones before any split
+    /// Where a zone's LEDs are, for the zones OpenRGB says it of
+    struct Grid
+    {
+        unsigned width = 0, height = 0;
+        std::vector<uint32_t> leds;
+        std::vector<std::string> names;
+    };
+    std::map<std::string, Grid> orgb_grids;  // whole zone -> its grid
+    std::map<std::string, std::shared_ptr<const lamparray::Layout>> lamp_layouts; // zone -> its lamps
     std::set<uint32_t> orgb_usb_ids;         // USB ids of OpenRGB's controllers (a LampArray twin is left alone)
     bool orgb_reassert = false;              // direct mode and colors once more (a twin was handed back)
     std::vector<DeviceView> native_devices;  // lighting thread
@@ -1160,6 +1176,12 @@ struct Engine::Impl
             if (DecodeLook(v.data, l))
                 zone_look[v.name] = l;
         }
+        for (const auto& v : reg::ReadAll(SubPath(key_key_colors), DWORD(keycolors::max_zones))) {
+            auto c = keycolors::Decode(reg::AsString(v));
+            if (!c.empty())
+                key_colors[v.name] = std::move(c);
+        }
+        ShowKeyColorsLocked();
         for (const auto& v : reg::ReadAll(SubPath(key_led_counts))) {
             DWORD n = reg::AsDword(v);
             if (n > 0 && n <= 4096)
@@ -1433,6 +1455,73 @@ struct Engine::Impl
         reg::Write(SubPath(key_zone_looks), key, REG_BINARY, &d, sizeof(d));
     }
 
+    void SaveKeyColors(const std::string& key)
+    {
+        if (!persist)
+            return;
+        auto it = key_colors.find(key);
+        if (it == key_colors.end())
+            reg::Delete(SubPath(key_key_colors), key);
+        else
+            reg::WriteString(SubPath(key_key_colors), key, keycolors::Encode(it->second));
+    }
+
+    /// Stores (or, with none left, forgets) a zone's key colors; ShowKeyColorsLocked comes after
+    /// (mutex held)
+    void StoreKeyColorsLocked(const std::string& key, keycolors::Colors colors)
+    {
+        keycolors::Trim(colors);
+        auto it = key_colors.find(key);
+        if (it == key_colors.end() ? colors.empty() : it->second == colors)
+            return;
+        if (colors.empty()) {
+            key_colors.erase(it);
+        } else if (it != key_colors.end()) {
+            it->second = std::move(colors);
+        } else if (key_colors.size() < keycolors::max_zones) {
+            key_colors.emplace(key, std::move(colors));
+        } else {
+            hdrlog::Write("Lighting: key colors of zone %s not stored: %zu zones have some already",
+                          environment::ShortHash(key).c_str(), key_colors.size());
+            return;
+        }
+        SaveKeyColors(key);
+    }
+
+    /// What the render threads show, after key_colors or key_preview changed (mutex held)
+    void ShowKeyColorsLocked()
+    {
+        auto shown = std::make_shared<keycolors::ByZone>(key_colors);
+        if (key_preview) {
+            if (key_preview->second.empty())
+                shown->erase(key_preview->first);
+            else
+                (*shown)[key_preview->first] = key_preview->second;
+        }
+        if (shown->empty())
+            key_shown.reset();
+        else
+            key_shown = std::move(shown);
+        // The rows' marks, at once
+        for (auto* list : { &orgb_devices, &native_devices })
+            for (auto& d : *list)
+                for (auto& z : d.zones)
+                    z.key_colors = HasKeyColorsLocked(z);
+    }
+
+    bool HasKeyColorsLocked(const ZoneView& z) const
+    {
+        if (key_colors.empty())
+            return false;
+        auto it = key_colors.find(z.whole.empty() ? z.key : z.whole);
+        if (it == key_colors.end())
+            return false;
+        const auto& c = it->second;
+        size_t from = std::min<size_t>(z.first, c.size());
+        size_t to = z.whole.empty() ? c.size() : std::min<size_t>(size_t(z.first) + z.leds, c.size());
+        return std::any_of(c.begin() + ptrdiff_t(from), c.begin() + ptrdiff_t(to), [](uint32_t v) { return v != keycolors::none; });
+    }
+
     /// The looks changed and not written yet, written now (mutex held)
     void SaveLooksLocked()
     {
@@ -1540,6 +1629,7 @@ struct Engine::Impl
             auto lk = zone_look.find(z.key);
             z.look = lk != zone_look.end() ? std::optional<Look>(lk->second) : std::nullopt;
             z.driven = Outputs() && d.on && z.on;
+            z.key_colors = HasKeyColorsLocked(z);
         }
     }
 
@@ -1627,6 +1717,11 @@ struct Engine::Impl
                 SaveZoneLook(nk);
             }
         }
+        if (auto moved = keycolors::MoveKey(key_colors, from, to); !moved.empty()) {
+            for (const auto& k : moved)
+                SaveKeyColors(k);
+            ShowKeyColorsLocked();
+        }
         move_switch(true, from, to);
         if (persist && !to.empty())
             MoveKeyInPresets(from, to);
@@ -1710,6 +1805,31 @@ struct Engine::Impl
         std::optional<Group> alert_group;
         uint32_t alert_color = 0;
         std::set<std::string> held;   ///< zones switched off and held dark
+        std::shared_ptr<const keycolors::ByZone> key_colors; ///< colors of single LEDs; null: none
+
+        /// A zone's key colors as they show now
+        struct KeyPaint
+        {
+            const keycolors::Colors* colors = nullptr;
+            float level = 1.f;
+            /// The color of an LED (its number in the whole zone) the look makes `under`
+            uint32_t operator()(size_t led, uint32_t under) const { return keycolors::Over(colors, level, led, under); }
+        };
+        /// `whole`: the zone's key, or for a part that of the zone it is part of. `full_level`: as
+        /// for Color. An alert and the dark go over them.
+        KeyPaint Keys(const std::string& zone, const std::string& whole, Group g, bool full_level = false) const
+        {
+            if (!key_colors)
+                return {};
+            auto it = key_colors->find(whole);
+            if (it == key_colors->end())
+                return {};
+            Look look = ZoneLook(zone, g);
+            if (look.brightness <= 0 || Alerting(g, look))
+                return {};
+            float b = full_level ? 1.f : look.brightness / 100.f; // (the curve of Render)
+            return { &it->second, b * b };
+        }
 
         bool Driven(const std::string& device, const std::string& zone) const
         {
@@ -1803,6 +1923,7 @@ struct Engine::Impl
         s.zone_on = zone_on;
         s.identify = identify;
         s.device_mode = device_mode;
+        s.key_colors = key_shown;
         s.dark = !master || away;
         s.heat = heat_step / float(heat_steps);
         s.screen_grid = screen_sampler.Latest();
@@ -1841,6 +1962,7 @@ struct Engine::Impl
         std::map<std::string, std::string> vendors;
         std::set<std::string> used;
         std::set<uint32_t> usb_ids;
+        std::map<std::string, Grid> grids;
         for (const auto& c : controllers) {
             if (uint32_t usb = UsbIdIn(c.location))
                 usb_ids.insert(usb);
@@ -1865,6 +1987,7 @@ struct Engine::Impl
                 || ContainsI(c.vendor, "lian li") || ContainsI(c.vendor, "alienware") || ContainsI(c.name, "alienware"))
                 d.note = L"Lightswitch can also control this device directly. Turn on only one of the two.";
             std::set<std::string> zone_names;
+            size_t first_led = 0;
             Group first = Group::Other;
             for (size_t zi = 0; zi < c.zones.size(); zi++) {
                 const auto& z = c.zones[zi];
@@ -1884,6 +2007,14 @@ struct Engine::Impl
                 v.splittable = z.type == 1 && z.leds_count >= 2 && HasDirect(c); // a line of LEDs
                 if (zi == 0)
                     first = v.group;
+                if (d.direct && z.leds_count > 1) {
+                    // Kept where it says more than the plain order of the chain
+                    Grid grid { z.matrix_width, z.matrix_height, z.matrix, c.LedNames(first_led, z.leds_count) };
+                    if (!grid.leds.empty()
+                        || std::any_of(grid.names.begin(), grid.names.end(), [](const auto& n) { return n.rfind("Key: ", 0) == 0; }))
+                        grids[v.key] = std::move(grid);
+                }
+                first_led += z.leds_count;
                 d.zones.push_back(std::move(v));
             }
             // A board's row sits under Motherboard even when its first zone is a header
@@ -1923,6 +2054,7 @@ struct Engine::Impl
         }
         orgb_devices = std::move(list);
         orgb_usb_ids = std::move(usb_ids);
+        orgb_grids = std::move(grids);
         controller_keys = std::move(keys);
         ForgetUnlistedOpenRGBSwitches();
         // (Only the devices listed now: the map was only ever looked up for those, and kept
@@ -2283,6 +2415,7 @@ struct Engine::Impl
                 std::lock_guard lock(mutex);
                 orgb_devices.clear();
                 orgb_whole.clear();
+                orgb_grids.clear();
                 orgb_usb_ids.clear();
             }
             CheckOurOpenRGBEndedAtOnce();
@@ -2432,12 +2565,13 @@ struct Engine::Impl
                     uint32_t first = split ? std::min<uint32_t>(v.first, z.leds_count) : 0;
                     uint32_t n = split ? std::min<uint32_t>(v.leds, z.leds_count - first) : z.leds_count;
                     bool flash = ident(v);
+                    auto keys = s.Keys(v.key, zone_key, v.group);
                     for (uint32_t i = 0; i < n; i++) {
                         uint32_t rgb;
                         if (flash) // each part (each 12-LED fan of a whole zone) a color of its own: the order along the chain shows
                             rgb = ident_on ? ident_palette[(split ? vi : n > 12 ? i / 12 : 8) % std::size(ident_palette)] : 0;
                         else
-                            rgb = s.Color(v.key, v.group, i, n, t, false, slow);
+                            rgb = keys(first + i, s.Color(v.key, v.group, i, n, t, false, slow));
                         colors[first + i] = orgb::MakeColor(uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb));
                     }
                 }
@@ -2553,6 +2687,7 @@ struct Engine::Impl
                     std::lock_guard l(mutex);
                     orgb_devices.clear();
                     orgb_whole.clear();
+                    orgb_grids.clear();
                     orgb_usb_ids.clear();
                 }
                 orgb_connected = false;
@@ -3046,6 +3181,7 @@ struct Engine::Impl
                 z.name = L"Lighting";
                 z.group = d.group;
                 z.leds = u.rows * u.cols;
+                z.rows = u.rows;
                 z.layout = LayoutText(u.rows, u.cols);
                 if (u.probe_needed)
                     d.state = L"LED layout is read when turned on";
@@ -3058,6 +3194,7 @@ struct Engine::Impl
                 for (const auto& p : probed)
                     if (p.id == u.key && p.probed) {
                         z.leds = p.rows * p.cols;
+                        z.rows = p.rows;
                         z.layout = LayoutText(p.rows, p.cols);
                         d.state.clear();
                     }
@@ -3081,6 +3218,7 @@ struct Engine::Impl
                     sz.name = L"Lighting";
                     sz.group = s.group;
                     sz.leds = p.rows * p.cols;
+                    sz.rows = p.rows;
                     sz.layout = LayoutText(p.rows, p.cols);
                     s.zones.push_back(sz);
                     razer_list.push_back(std::move(s));
@@ -3137,9 +3275,12 @@ struct Engine::Impl
             Resolve(d);
             list.push_back(std::move(d));
         }
+        lamp_layouts.clear();
         for (const auto& l : lamps) {
             if (l.claimed)
                 continue;
+            if (l.layout)
+                lamp_layouts["lamp|" + l.id + "|lamps"] = l.layout;
             DeviceView d;
             d.key = "lamp|" + l.id;
             d.backend = Backend::LampArray;
@@ -3160,6 +3301,7 @@ struct Engine::Impl
             z.group = d.group;
             z.leds = l.lamps;
             z.layout = L"lamps, left to right";
+            z.placed = l.layout != nullptr;
             d.zones.push_back(z);
             Resolve(d);
             if (dl_on) {
@@ -3222,6 +3364,7 @@ struct Engine::Impl
                 z.name = Widen(w.model) + (nth > 1 ? L" " + std::to_wstring(nth) : L"");
                 z.group = WirelessGroup(w);
                 z.leds = w.LedCount();
+                z.rows = w.lanes;
                 z.layout = w.lanes > 1 ? std::to_wstring(w.lanes) + L" rows of " + std::to_wstring(w.leds_per_lane) : L"linear";
                 if (!w.verified)
                     z.layout += L", LED count unverified"; // in the device report; too long for the row's name
@@ -3496,9 +3639,11 @@ struct Engine::Impl
                 Look look = s.ZoneLook(zk, g);
                 int level = ident || s.Alerting(g, look) ? 100 : look.brightness;
                 std::vector<uint32_t> colors(info.rows * info.cols);
+                auto keys = s.Keys(zk, zk, g, true);
                 for (unsigned r = 0; r < info.rows; r++)
                     for (unsigned c = 0; c < info.cols; c++)
-                        colors[r * info.cols + c] = ident ? (flash4 ? 0xFFFFFFu : 0u) : s.Color(zk, g, c, info.cols, t, true);
+                        colors[r * info.cols + c] = ident ? (flash4 ? 0xFFFFFFu : 0u)
+                                                             : keys(r * info.cols + c, s.Color(zk, g, c, info.cols, t, true));
                 razer_direct_devs->SetColors(info.id, colors, level);
             }
         }
@@ -3533,13 +3678,22 @@ struct Engine::Impl
             bool ident = s.Identifying(dk, zk, now);
             bool anim = s.Animated(zk, g) || ident;
             animating |= anim;
-            if (!(full || anim || !was(zk) || was(zk + "#ident")))
+            /* Key colors go by lamp id, a frame by the lamps' order from left to right: until that
+             * is read (a moment after the device is switched on) the look alone shows */
+            auto keys = l.layout ? s.Keys(zk, zk, g) : Snapshot::KeyPaint();
+            bool ordered = keys.colors && !was(zk + "#keys");
+            if (keys.colors)
+                driven_now.insert(zk + "#keys");
+            if (!(full || anim || ordered || !was(zk) || was(zk + "#ident")))
                 continue;
             if (ident)
                 driven_now.insert(zk + "#ident");
             std::vector<uint32_t> colors(l.lamps);
-            for (unsigned c = 0; c < l.lamps; c++)
+            for (unsigned c = 0; c < l.lamps; c++) {
                 colors[c] = ident ? (flash4 ? 0xFFFFFFu : 0u) : s.Color(zk, g, c, l.lamps, t);
+                if (keys.colors && !ident && c < l.layout->order.size())
+                    colors[c] = keys(l.layout->order[c], colors[c]);
+            }
             lamp_devs->SetColors(l.id, colors);
         }
 
@@ -3563,8 +3717,9 @@ struct Engine::Impl
                 driven_now.insert(zk + "#ident");
             std::array<uint32_t, alienware::LedCount> colors;
             bool flash2 = static_cast<int>(t * 2) % 2 != 0; // slow: the monitor is slow to update
+            auto keys = s.Keys(zk, zk, Group::Monitor);
             for (int l = 0; l < alienware::LedCount; l++)
-                colors[l] = ident ? (flash2 ? 0xFFFFFFu : 0u) : s.Color(zk, Group::Monitor, l, alienware::LedCount, t, false, true);
+                colors[l] = ident ? (flash2 ? 0xFFFFFFu : 0u) : keys(size_t(l), s.Color(zk, Group::Monitor, l, alienware::LedCount, t, false, true));
             monitors->SetColors(m.id, colors);
         }
 
@@ -3582,8 +3737,9 @@ struct Engine::Impl
                     lianli::Content content;
                     content.frames.emplace_back(60 * 3);
                     auto& frame = content.frames[0];
+                    auto keys = s.Keys(zk, zk, Group::Screen);
                     for (int i = 0; i < 60; i++) {
-                        uint32_t rgb = ident ? (flash4 ? 0xFFFFFFu : 0u) : s.Color(zk, Group::Screen, i, 60, t);
+                        uint32_t rgb = ident ? (flash4 ? 0xFFFFFFu : 0u) : keys(size_t(i), s.Color(zk, Group::Screen, i, 60, t));
                         frame[i * 3] = uint8_t(rgb >> 16);
                         frame[i * 3 + 1] = uint8_t(rgb >> 8);
                         frame[i * 3 + 2] = uint8_t(rgb);
@@ -3622,6 +3778,7 @@ struct Engine::Impl
             if (!all && (!fresh || eff.brightness == 0 || s.Alerting(g, eff)))
                 continue;
             unsigned leds = dev.LedCount();
+            auto keys = s.Keys(zk, zk, g);
             lianli::Content content;
             unsigned frame_count = 1;
             float period = Period(eff);
@@ -3633,7 +3790,7 @@ struct Engine::Impl
                 std::vector<uint8_t> frame(leds * 3);
                 for (unsigned lane = 0; lane < dev.lanes; lane++) {
                     for (unsigned p = 0; p < dev.leds_per_lane; p++) {
-                        uint32_t rgb = s.Color(zk, g, p, dev.leds_per_lane, t, false, true);
+                        uint32_t rgb = keys(lane * dev.leds_per_lane + p, s.Color(zk, g, p, dev.leds_per_lane, t, false, true));
                         size_t idx = (lane * dev.leds_per_lane + p) * 3;
                         frame[idx] = uint8_t(rgb >> 16);
                         frame[idx + 1] = uint8_t(rgb >> 8);
@@ -4635,6 +4792,105 @@ void Engine::SetZoneLook(const std::string& zone_key, std::optional<Look> look)
     impl->cond.notify_all();
 }
 
+std::optional<KeyZone> Engine::GetKeyZone(const std::string& zone_key) const
+{
+    KeyZone out;
+    ZoneView zone;
+    Backend backend = Backend::OpenRGB;
+    uint32_t usb = 0;
+    Impl::Grid grid;
+    std::shared_ptr<const lamparray::Layout> lamps;
+    {
+        std::lock_guard lock(impl->mutex);
+        const DeviceView* device = nullptr;
+        auto look_in = [&](const std::vector<DeviceView>& list) {
+            for (const auto& d : list)
+                for (const auto& z : d.zones)
+                    if (!device && z.key == zone_key && HasKeyColors(d, z)) {
+                        device = &d;
+                        zone = z;
+                    }
+        };
+        if (impl->preview) {
+            look_in(impl->preview->devices);
+        } else {
+            look_in(impl->orgb_devices);
+            look_in(impl->native_devices);
+        }
+        if (!device)
+            return std::nullopt;
+        backend = device->backend;
+        usb = UsbIdIn(device->key);
+        out.key = zone.whole.empty() ? zone.key : zone.whole;
+        out.device = device->name;
+        out.name = zone.name;
+        out.keyboard = HasKeys(*device, zone);
+        out.shown = impl->master && !impl->away && impl->OnLocked(device->key, zone.key)
+            && impl->ZoneLookLocked(zone.key, zone.group).brightness > 0;
+        if (auto c = impl->key_colors.find(out.key); c != impl->key_colors.end())
+            out.colors = c->second;
+        if (auto g = impl->orgb_grids.find(out.key); g != impl->orgb_grids.end())
+            grid = g->second;
+        if (auto l = impl->lamp_layouts.find(out.key); l != impl->lamp_layouts.end())
+            lamps = l->second;
+    }
+    const unsigned leds = zone.whole.empty() ? zone.leds : zone.whole_leds;
+    if (backend == Backend::OpenRGB) {
+        std::vector<std::wstring> names;
+        for (const auto& n : grid.names)
+            names.push_back(Widen(n));
+        HKL keyboard = GetKeyboardLayout(0);
+        out.layout = keylayout::FromMatrix(grid.width, grid.height, grid.leds, leds, names, [keyboard](wchar_t c) -> unsigned {
+            SHORT vk = VkKeyScanExW(wchar_t(towlower(c)), keyboard);
+            return vk == -1 ? 0u : MapVirtualKeyExW(UINT(vk & 0xFF), MAPVK_VK_TO_VSC, keyboard);
+        });
+        out.layout = keylayout::Part(out.layout, zone.first, zone.leds);
+    } else if (backend == Backend::LampArray && lamps) {
+        std::vector<keylayout::Lamp> list;
+        for (size_t i = 0; i < lamps->x.size(); i++)
+            list.push_back({ lamps->x[i], lamps->y[i], lamps->binding[i] });
+        out.layout = keylayout::FromLamps(out.keyboard, list);
+    } else {
+        unsigned rows = zone.rows > 0 && leds % zone.rows == 0 ? zone.rows : 1;
+        bool razer_keyboard = backend == Backend::Razer && out.keyboard && usb >> 16 == 0x1532;
+        out.layout = keylayout::FromRazer(razer_keyboard, uint16_t(usb & 0xFFFF), rows, leds / rows);
+    }
+    return out;
+}
+
+void Engine::SetKeyColors(const std::string& whole_key, keycolors::Colors colors)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        size_t some = size_t(std::count_if(colors.begin(), colors.end(), [](uint32_t c) { return c != keycolors::none; }));
+        impl->StoreKeyColorsLocked(whole_key, std::move(colors));
+        if (impl->key_preview && impl->key_preview->first == whole_key)
+            impl->key_preview.reset();
+        impl->ShowKeyColorsLocked();
+        hdrlog::Write("Lighting: zone %s: %zu LEDs have a color of their own", environment::ShortHash(whole_key).c_str(), some);
+        impl->Changed(true);
+    }
+    impl->cond.notify_all();
+}
+
+void Engine::PreviewKeyColors(const std::string& whole_key, std::optional<keycolors::Colors> colors)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        if (!colors) {
+            if (!impl->key_preview || impl->key_preview->first != whole_key)
+                return;
+            impl->key_preview.reset();
+        } else {
+            keycolors::Trim(*colors);
+            impl->key_preview = { whole_key, std::move(*colors) };
+        }
+        impl->ShowKeyColorsLocked();
+        impl->Changed(false);
+    }
+    impl->cond.notify_all();
+}
+
 bool Engine::GetMaster() const
 {
     return impl->master;
@@ -4887,6 +5143,8 @@ void Engine::SetPreviewStatus(const Status& status)
         impl->group_look.fill(std::nullopt);
         impl->group_adopted.fill(false);
         impl->zone_look.clear();
+        impl->key_colors.clear();
+        impl->ShowKeyColorsLocked();
         impl->custom_colors.fill(std::nullopt);
         impl->color_palette = 0;
         impl->master = status.master; // (what GetMaster answers: the switches read that)
@@ -5512,6 +5770,7 @@ struct PresetData
     std::map<std::string, Look> zone_look;
     std::map<std::string, bool> device_on, zone_on;
     std::map<std::string, std::wstring> device_mode;
+    keycolors::InScene key_colors;
 
     std::wstring Encode() const
     {
@@ -5533,6 +5792,7 @@ struct PresetData
             t += L"zone\t" + Escape(Widen(k)) + (on ? L"\t1\n" : L"\t0\n");
         for (const auto& [k, m] : device_mode)
             t += L"mode\t" + Escape(Widen(k)) + L"\t" + Escape(m) + L"\n";
+        t += key_colors.Lines([](const std::string& k) { return Escape(Widen(k)); });
         return t;
     }
 
@@ -5576,6 +5836,8 @@ struct PresetData
                 zone_on[Narrow(f[1])] = f[2] == L"1";
             else if (f[0] == L"mode" && f.size() >= 3)
                 device_mode[Narrow(f[1])] = f[2];
+            else
+                key_colors.Read(f, Narrow);
         }
         return header;
     }
@@ -5612,6 +5874,7 @@ static void MoveKeyInPresets(const std::string& from, const std::string& to)
         bool changed = move(p.device_on);
         changed |= move(p.zone_on);
         changed |= move(p.zone_look);
+        changed |= !keycolors::MoveKey(p.key_colors.zones, from, to).empty();
         if (changed)
             reg::WriteString(SubPath(key_presets), v.name, p.Encode());
     }
@@ -5660,6 +5923,7 @@ bool Engine::SavePreset(const std::wstring& raw_name)
         p.device_on = impl->device_on;
         p.zone_on = impl->zone_on;
         p.device_mode = impl->device_mode;
+        p.key_colors = { true, impl->key_colors };
         // (a part nobody sees isn't in the scene: it would light the zone once that is whole again)
         for (const auto& [zone, parts] : impl->zone_split)
             if (size_t rows = impl->SplitRows(zone, parts))
@@ -5745,6 +6009,17 @@ bool Engine::ApplyPreset(const std::wstring& name)
         for (const auto& [k, l] : p.zone_look) {
             m.zone_look[k] = l;
             m.SaveZoneLook(k);
+        }
+        if (keycolors::ByZone keys = p.key_colors.Applied(m.key_colors); keys != m.key_colors) {
+            std::vector<std::string> gone;
+            for (const auto& [k, c] : m.key_colors)
+                if (!keys.count(k))
+                    gone.push_back(k);
+            for (const auto& k : gone)
+                m.StoreKeyColorsLocked(k, {});
+            for (const auto& [k, c] : keys)
+                m.StoreKeyColorsLocked(k, c);
+            m.ShowKeyColorsLocked();
         }
         for (const auto& [k, mode] : p.device_mode) {
             m.device_mode[k] = mode;

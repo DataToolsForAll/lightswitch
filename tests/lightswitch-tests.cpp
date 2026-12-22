@@ -82,6 +82,9 @@ static void Absent(const scrub::Context& c, const std::string& in, const std::st
     Check(got.find(must_not_contain) == std::string::npos, in.c_str(), "still has \"" + must_not_contain + "\": " + got);
 }
 
+int KeyColorTests(); // key-colors-tests.cpp
+int KeyColorViewTests(); // key-colors-view-tests.cpp
+
 static void LangTests()
 {
     Check(lang::Fill(L"%1 of %2 on", { L"3", L"16" }) == L"3 of 16 on", "Fill puts the parts in");
@@ -1869,6 +1872,8 @@ int main()
     if (const wchar_t* kind = wcsstr(GetCommandLineW(), L" --stand-in "))
         return StandIn(kind + 12);
     LangTests();
+    failures += KeyColorTests();
+    failures += KeyColorViewTests();
     ScrubTests();
     AudioChoiceTests();
     StartTests();

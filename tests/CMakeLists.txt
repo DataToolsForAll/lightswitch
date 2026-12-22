@@ -24,6 +24,11 @@ add_executable(lightswitch-tests
                ../Lightswitch/AudioChoices.hpp
                ../Lightswitch/LimitedStart.cpp
                ../Lightswitch/LimitedStart.hpp
+               key-colors-tests.cpp
+               key-colors-view-tests.cpp
+               ../Lightswitch/KeyColorsView.hpp
+               ../Lightswitch/KeyNames.cpp
+               ../Lightswitch/KeyNames.hpp
                ../Lightswitch/MicMute.hpp
                ../Lightswitch/NovaLite.cpp
                ../Lightswitch/NovaLiteProtocol.hpp
@@ -42,6 +47,12 @@ add_executable(lightswitch-tests
                ../Lightswitch/lighting/MusicMath.hpp
                ../Lightswitch/lighting/MusicSampler.cpp
                ../Lightswitch/lighting/MusicSampler.hpp
+               ../Lightswitch/lighting/KeyColors.hpp
+               ../Lightswitch/lighting/KeyEditor.hpp
+               ../Lightswitch/lighting/KeyLayout.cpp
+               ../Lightswitch/lighting/KeyLayout.hpp
+               ../Lightswitch/lighting/OpenRGBClient.cpp
+               ../Lightswitch/lighting/OpenRGBClient.hpp
                ../Lightswitch/lighting/ScreenColors.cpp
                ../Lightswitch/lighting/Timing.cpp
                ../Lightswitch/lighting/VendorPrograms.cpp
@@ -63,6 +74,7 @@ target_link_libraries(lightswitch-tests PRIVATE advapi32 user32 d3d11 dxgi ole32
 # (libusb-1.0.dll is loaded, as the Lian Li driver does before anything else, and never called:
 # usb-sim.cpp has the functions)
 add_dependencies(lightswitch-tests libusb)
+target_link_libraries(lightswitch-tests PRIVATE d2d1 d3d11 dwrite dxgi ole32 oleaut32 shell32 ws2_32)
 set_target_properties(lightswitch-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
 # The proof that the mainboard always gets its fans back: the sensor helper's fan processes against a

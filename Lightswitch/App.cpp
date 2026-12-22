@@ -16,6 +16,7 @@
 #include "HdrWish.hpp"
 #include "Hotkeys.hpp"
 #include "Lang.hpp"
+#include "KeyColorsWindow.hpp"
 #include "LightingSetup.hpp"
 #include "MicMute.hpp"
 #include "Modal.hpp"
@@ -211,6 +212,7 @@ private:
     bool selftest_running = false;
     std::string setup_zone;    ///< the zone a flyout row wants the devices window opened at
     bool setup_split = false;  ///< ... and its Split dialog with it
+    std::string key_colors_zone; ///< the zone a flyout row wants the Key colors window for
     // Nobody is looking: the session is locked, the PC is going to sleep, the displays are off
     bool session_locked = false, suspending = false, displays_off = false;
     bool lock_asked = false;  ///< `session_locked` is what Windows answered, not what it told of
@@ -487,6 +489,10 @@ Flyout::Callbacks Controller::FlyoutCallbacks()
         setup_split = split;
         PostMessageW(window, WM_COMMAND, CMD_ZONE_SETUP, 0);
     };
+    on.key_colors = [this](const std::string& zone_key) {
+        key_colors_zone = zone_key;
+        PostMessageW(window, WM_COMMAND, CMD_KEY_COLORS, 0);
+    };
     on.pick_screen_picture = [this] { PostMessageW(window, WM_COMMAND, CMD_SCREEN_PICTURE, 0); };
     on.pick_screen_background = [this] { PostMessageW(window, WM_COMMAND, CMD_SCREEN_BACKGROUND, 0); };
     on.open_screen_stats = [this] { PostMessageW(window, WM_COMMAND, CMD_SCREEN_STATS, 0); };
@@ -531,6 +537,7 @@ void Controller::Stop(bool leave_dark)
         leave_dark = true;
     } else {
         lighting_setup::Close();
+        key_colors_window::Close();
     }
     // The flyouts first: they use the services
     flyout.reset();
@@ -1088,6 +1095,7 @@ void Controller::IconWheel(Icon which, int notches)
         lighting->SetLook(look);
         LightingShown();
         lighting_setup::Refresh();
+        key_colors_window::Refresh();
     }
 }
 
@@ -1789,6 +1797,7 @@ void Controller::Command(UINT id)
         presets_ui::Handle(id, window, *lighting, [this] { scenes_by_time.RulesChanged(); });
         LightingShown();
         lighting_setup::Refresh();
+        key_colors_window::Refresh();
         return;
     }
     // Everything that opens a window of its own closes the flyouts first
@@ -1871,6 +1880,11 @@ void Controller::Command(UINT id)
             lighting_setup::Show(*lighting);
             lighting_setup::SelectZone(setup_zone, setup_split);
         }
+        break;
+    case CMD_KEY_COLORS:
+        hide_flyout();
+        if (lighting)
+            key_colors_window::Show(*lighting, key_colors_zone);
         break;
     case CMD_SCREEN_PICTURE:
     case CMD_SCREEN_BACKGROUND:
@@ -2039,6 +2053,7 @@ void Controller::HotkeyPressed(hotkeys::Action action)
     }
     LightingShown();
     lighting_setup::Refresh();
+    key_colors_window::Refresh();
 }
 
 /// Scenes by time: a rule that has come into force is applied, and what shows the lighting catches up
@@ -2054,6 +2069,7 @@ void Controller::SceneApplied()
     AudioShown();
     LightingShown();
     lighting_setup::Refresh();
+    key_colors_window::Refresh();
 }
 
 /// Scenes on events: an audio device that has become usable since the last look sets off its rules
@@ -2365,6 +2381,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
                 hdrlog::Write("Lighting icon: middle click, now %s", lighting->GetMaster() ? "on" : "off");
                 LightingShown();
                 lighting_setup::Refresh();
+                key_colors_window::Refresh();
             }
             break;
         case WM_MOUSEMOVE:
@@ -2433,6 +2450,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
     case kMsgLighting:
         LightingShown();
         lighting_setup::Refresh();
+        key_colors_window::Refresh();
         AwayChanged(); // (Lighting switched on or off: the monitors are asked again, or no longer)
         return 0;
 

@@ -73,6 +73,10 @@ struct Zone
     uint32_t flags = 0;
     /// Protocol 6 (OpenRGB 1.0): the zone's own mode, -1 when it follows the device's
     int32_t active_mode = -1;
+    /// Where the LEDs are, for a zone that is a grid (a keyboard's keys): matrix_height rows of
+    /// matrix_width LED numbers within the zone, 0xFFFFFFFF where there is none. Empty: no grid.
+    uint32_t matrix_width = 0, matrix_height = 0;
+    std::vector<uint32_t> matrix;
 
     bool IsResizable() const { return leds_min != leds_max; }
 };
@@ -85,6 +89,11 @@ struct Controller
     std::vector<Mode> modes;
     std::vector<Zone> zones;
     uint32_t num_leds = 0;
+    /// The LEDs' names ("Key: A"), all zones' in a row, each ended by a NUL; may stop early
+    std::string led_names;
+
+    /// The names of `count` LEDs from the controller's LED `first` on; fewer where they stop
+    std::vector<std::string> LedNames(size_t first, size_t count) const;
 };
 
 /// Pack an RGB color the way OpenRGB expects (0x00BBGGRR)
