@@ -113,6 +113,9 @@ add_executable(Lightswitch
                lighting/Log.cpp
                lighting/Timing.hpp
                lighting/Timing.cpp
+               lighting/MusicMath.hpp
+               lighting/MusicSampler.hpp
+               lighting/MusicSampler.cpp
                lighting/ScreenColors.hpp
                lighting/ScreenColors.cpp
                lighting/OpenRGBClient.hpp

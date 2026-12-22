@@ -56,6 +56,7 @@ int SessionTests();   // session-tests.cpp
 int LianLiTests();
 int ClosingTests();
 int StandIn(const wchar_t* kind); // lianli-tests.cpp
+int MusicTests(); // music-tests.cpp
 
 static int failures = 0;
 int RazerLevelTests();
@@ -1909,6 +1910,7 @@ int main()
     failures += BoardSensorTests();
     failures += FanTests();
     failures += FanProcessTests();
+    failures += MusicTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }

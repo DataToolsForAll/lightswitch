@@ -40,6 +40,7 @@
 #include "KnownPaths.hpp"
 #include "Timing.hpp"
 #include "ScreenColors.hpp"
+#include "MusicSampler.hpp"
 
 #include <shellapi.h>
 #include <shlobj.h>
@@ -166,6 +167,8 @@ const wchar_t* EffectName(Effect effect)
     case Effect::Gradient: return L"Gradient";
     case Effect::Heat: return L"Heat";
     case Effect::Screen: return L"Screen colors";
+    case Effect::Beat: return T(L"Beat of the music");
+    case Effect::Spectrum: return T(L"Music spectrum");
     default: return L"";
     }
 }
@@ -181,6 +184,8 @@ const wchar_t* EffectShortName(Effect effect)
     case Effect::Gradient: return L"Gradient";
     case Effect::Heat: return L"Heat";
     case Effect::Screen: return L"Screen";
+    case Effect::Beat: return T(L"Beat");
+    case Effect::Spectrum: return T(L"Spectrum");
     default: return L"";
     }
 }
@@ -376,7 +381,8 @@ static bool DecodeLook(const std::vector<BYTE>& data, Look& out)
     LookData d {};
     d.color2 = Look {}.color2;
     memcpy(&d, data.data(), data.size());
-    Look l { int(std::min<DWORD>(d.brightness, 100)), d.color, Effect(std::min<DWORD>(d.effect, DWORD(Effect::Count) - 1)),
+    // (an effect this version doesn't know becomes Static: none that listens or copies the display is taken for it)
+    Look l { int(std::min<DWORD>(d.brightness, 100)), d.color, Effect(std::min<DWORD>(d.effect, DWORD(Effect::Count))),
              int(std::clamp<DWORD>(d.speed, 1, 100)) };
     l.color2 = d.color2;
     out = Sanitize(l);
@@ -856,6 +862,9 @@ struct Engine::Impl
     bool quit = false;
     bool dirty = true;
     bool dirty_orgb = true;
+    /// The music effects' lights began to move or came to rest. (Not `dirty`: that also looks for devices
+    /// and gives every wireless device its content again, which is too much for each pause in a song.)
+    bool music_turned = false;
     bool reconnect = false;
     bool devices_changed = false;
     bool switches_changed = true;   // allow lists and modes need a fresh look
@@ -928,6 +937,13 @@ struct Engine::Impl
     std::atomic<uint64_t> next_heat { 0 }; // (SetHeatSource clears it from the UI thread)
     /// Screen: the main display's colors, copied while a look uses the effect and somebody looks
     screen_colors::Sampler screen_sampler;
+    /// Beat and Spectrum: the sound the PC plays, listened to while a look uses one and somebody looks.
+    /// (The frames stop while nothing plays: the sampler says when the lights move and when they rest.)
+    music::Sampler music_sampler { [this] {
+        std::lock_guard lock(mutex);
+        music_turned = dirty_orgb = true;
+        cond.notify_all();
+    } };
     /// SetAlert: a group shown in one color over its look (mutex)
     std::optional<Group> alert_group;
     uint32_t alert_color = 0;
@@ -1689,6 +1705,8 @@ struct Engine::Impl
         float heat = 0.f;             ///< where the temperature Heat follows is, from cool (0) to hot (1)
         std::shared_ptr<const screen_colors::Grid> screen_grid; ///< what the Screen effect shows
         bool screen_waiting = false; ///< ... which has no picture yet, and none has failed: dark for that moment
+        std::shared_ptr<const music::Levels> sound; ///< what Beat and Spectrum show (none yet: the glow)
+        bool no_sound = false;        ///< ... there is no sound to follow: the look's own color
         std::optional<Group> alert_group;
         uint32_t alert_color = 0;
         std::set<std::string> held;   ///< zones switched off and held dark
@@ -1728,7 +1746,8 @@ struct Engine::Impl
         }
         bool Animated(const std::string& zone, Group g) const
         {
-            return IsAnimated(ZoneLook(zone, g).effect);
+            Effect effect = ZoneLook(zone, g).effect;
+            return IsMusic(effect) ? !no_sound && sound && sound->moving : IsAnimated(effect);
         }
         /// Whether a group's alert shows on a zone with this look (see Engine::SetAlert)
         bool Alerting(Group g, const Look& look) const
@@ -1736,8 +1755,10 @@ struct Engine::Impl
             return adoption::AlertShows(alert_group, g, look);
         }
         /// Color of LED i of n in a zone. `full_level`: at full level whatever the look's level
-        /// (still black at level 0), for a device that is sent the level apart from its colors
-        uint32_t Color(const std::string& zone, Group g, unsigned i, unsigned n, double t, bool full_level = false) const
+        /// (still black at level 0), for a device that is sent the level apart from its colors.
+        /// `slow`: the device takes only a few colors a second (Beat and Spectrum are calmer there)
+        uint32_t Color(const std::string& zone, Group g, unsigned i, unsigned n, double t, bool full_level = false,
+                       bool slow = false) const
         {
             Look look = ZoneLook(zone, g);
             if (Alerting(g, look))
@@ -1754,6 +1775,17 @@ struct Engine::Impl
                 else if (screen_waiting)
                     shown.color = 0;
                 return Render(shown, t, x, heat);
+            }
+            if (IsMusic(look.effect)) {
+                Look shown = look;
+                shown.effect = Effect::Static;
+                if (no_sound)
+                    return Render(shown, t, x, heat);
+                static const music::Shown at_rest;
+                const music::Shown& now = sound ? sound->For(look.speed) : at_rest;
+                music::Light light = look.effect == Effect::Beat ? music::BeatLight(now, slow) : music::SpectrumLight(now, x, n <= 1, slow);
+                shown.color = Blend(look.color, look.color2, light.mix);
+                return Scale(Render(shown, t, x, heat), light.level);
             }
             return Render(look, t, x, heat);
         }
@@ -1775,6 +1807,8 @@ struct Engine::Impl
         s.heat = heat_step / float(heat_steps);
         s.screen_grid = screen_sampler.Latest();
         s.screen_waiting = !s.screen_grid && !screen_sampler.Failed();
+        s.sound = music_sampler.Latest();
+        s.no_sound = music_sampler.Failed();
         s.alert_group = alert_group;
         s.alert_color = alert_color;
         for (const auto& [zone, device] : native_lit)
@@ -2387,6 +2421,7 @@ struct Engine::Impl
                 if (!full && !anim && !owed)
                     continue;
                 std::vector<uint32_t> colors(z.leds_count, 0); // (a part that is off stays dark)
+                const bool slow = c.location.rfind("I2C", 0) == 0;
                 static const uint32_t ident_palette[] = { 0xFF0000, 0xFF8000, 0xFFFF00, 0x00FF00, 0x00FFFF,
                                                           0x0000FF, 0x8000FF, 0xFF00FF, 0xFFFFFF };
                 bool ident_on = std::fmod(t, 1.0) < 0.75;
@@ -2402,7 +2437,7 @@ struct Engine::Impl
                         if (flash) // each part (each 12-LED fan of a whole zone) a color of its own: the order along the chain shows
                             rgb = ident_on ? ident_palette[(split ? vi : n > 12 ? i / 12 : 8) % std::size(ident_palette)] : 0;
                         else
-                            rgb = s.Color(v.key, v.group, i, n, t);
+                            rgb = s.Color(v.key, v.group, i, n, t, false, slow);
                         colors[first + i] = orgb::MakeColor(uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb));
                     }
                 }
@@ -2413,7 +2448,7 @@ struct Engine::Impl
                     slow_bus.Leave(ci, zone_key);
                     continue;
                 }
-                if (c.location.rfind("I2C", 0) == 0) {
+                if (slow) {
                     /* At most four updates a second, the zones taking turns. One that comes sooner is owed, not dropped:
                      * the passes that follow send it as soon as the pause is over. (Dropped, the
                      * last step of a change - the black of "off" right after a brightness
@@ -3529,7 +3564,7 @@ struct Engine::Impl
             std::array<uint32_t, alienware::LedCount> colors;
             bool flash2 = static_cast<int>(t * 2) % 2 != 0; // slow: the monitor is slow to update
             for (int l = 0; l < alienware::LedCount; l++)
-                colors[l] = ident ? (flash2 ? 0xFFFFFFu : 0u) : s.Color(zk, Group::Monitor, l, alienware::LedCount, t);
+                colors[l] = ident ? (flash2 ? 0xFFFFFFu : 0u) : s.Color(zk, Group::Monitor, l, alienware::LedCount, t, false, true);
             monitors->SetColors(m.id, colors);
         }
 
@@ -3568,27 +3603,29 @@ struct Engine::Impl
     }
 
     /// Wireless Lian Li devices store a looping animation; re-rendered only when settings change
-    /// (and at a slow pace for Effect::Screen, one frame at a time)
-    void UpdateWirelessContent(const Snapshot& s, bool screen_only = false)
+    /// (and at a slow pace for the effects that show what happens now, one frame at a time:
+    /// `screen` and `music` say which of them has something new, `all` is every device)
+    void UpdateWirelessContent(const Snapshot& s, bool all, bool screen, bool music)
     {
         for (const auto& dev : lianli->GetDevices()) {
             if (!dev.wireless)
                 continue;
             std::string dk = WirelessDevice(dev), zk = dk + "|" + dev.id;
             if (!s.Driven(dk, zk)) {
-                if (!screen_only)
+                if (all)
                     lianli->Darken(dev.id); // (one black frame if it was lit: it would keep its last colors)
                 continue;
             }
             Group g = WirelessGroup(dev);
             Look eff = s.ZoneLook(zk, g);
-            if (screen_only && (eff.effect != Effect::Screen || eff.brightness == 0 || s.Alerting(g, eff)))
+            const bool fresh = (screen && eff.effect == Effect::Screen) || (music && IsMusic(eff.effect));
+            if (!all && (!fresh || eff.brightness == 0 || s.Alerting(g, eff)))
                 continue;
             unsigned leds = dev.LedCount();
             lianli::Content content;
             unsigned frame_count = 1;
             float period = Period(eff);
-            if (eff.brightness > 0 && IsAnimated(eff.effect) && eff.effect != Effect::Screen)
+            if (eff.brightness > 0 && IsAnimated(eff.effect) && !IsLive(eff.effect))
                 frame_count = eff.effect == Effect::Breathing ? 120 : 150; // compresses to a few KB
             content.frame_ms = frame_count > 1 ? static_cast<unsigned>(period * 1000 / frame_count) : 5000;
             for (unsigned f = 0; f < frame_count; f++) {
@@ -3596,7 +3633,7 @@ struct Engine::Impl
                 std::vector<uint8_t> frame(leds * 3);
                 for (unsigned lane = 0; lane < dev.lanes; lane++) {
                     for (unsigned p = 0; p < dev.leds_per_lane; p++) {
-                        uint32_t rgb = s.Color(zk, g, p, dev.leds_per_lane, t);
+                        uint32_t rgb = s.Color(zk, g, p, dev.leds_per_lane, t, false, true);
                         size_t idx = (lane * dev.leds_per_lane + p) * 3;
                         frame[idx] = uint8_t(rgb >> 16);
                         frame[idx + 1] = uint8_t(rgb >> 8);
@@ -3647,6 +3684,21 @@ struct Engine::Impl
         if (used != screen_sampler.Running()) {
             screen_sampler.Run(used);
             hdrlog::Write("Lighting: %s", used ? "copying the main display's colors (the Screen effect)" : "no longer copying the display");
+        }
+    }
+
+    /// Beat and Spectrum: the same for the sound the PC plays (lighting thread)
+    void UpdateMusic()
+    {
+        bool used;
+        {
+            std::lock_guard lock(mutex);
+            used = Outputs() && master && !away && drive_outputs && (EffectLitLocked(Effect::Beat) || EffectLitLocked(Effect::Spectrum));
+        }
+        if (used != music_sampler.Running()) {
+            music_sampler.Run(used); // (not under the lock: the sampler takes it to say that something changed)
+            if (!used)
+                hdrlog::Write("Lighting: no longer listening to what the PC plays");
         }
     }
 
@@ -3752,6 +3804,7 @@ struct Engine::Impl
         Status st;
         st.heat_celsius = heat_celsius;
         st.screen_colors_failed = screen_sampler.Running() && screen_sampler.Failed() && !screen_sampler.Latest();
+        st.no_sound_to_follow = music_sampler.Failed();
         st.openrgb_connected = orgb_connected;
         st.openrgb_installed = !FindOpenRGB().empty();
         st.openrgb_service = OpenRGBServiceExists();
@@ -4061,12 +4114,16 @@ struct Engine::Impl
         uint64_t next_wireless_screen = 0, last_wireless_screen_gen = 0;
         bool wireless_screen_sent = false;
         bool wireless_waiting = false;
+        uint64_t next_wireless_music = 0;
+        uint32_t last_wireless_music = 0;
+        bool last_no_sound = false;
         std::array<int, lianli::lcd_count> last_screen;
         last_screen.fill(-1);
         std::string last_wireless;
         std::unique_lock lock(mutex);
         while (!quit) {
             bool was_dirty = std::exchange(dirty, false);
+            const bool music_was_turned = std::exchange(music_turned, false);
             bool changed = std::exchange(devices_changed, false);
             bool reopen_lianli = std::exchange(lianli_reconnect, false);
             bool reassert = std::exchange(razer_reassert, false);
@@ -4076,7 +4133,7 @@ struct Engine::Impl
             bool show_status = std::exchange(status_wanted, false);
             lock.unlock();
             uint64_t now = GetTickCount64();
-            if (was_dirty || changed || reassert)
+            if (was_dirty || music_was_turned || changed || reassert)
                 changed_at = now;
             if (reassert)
                 razer_direct_devs->Reassert();
@@ -4115,6 +4172,7 @@ struct Engine::Impl
             for (const auto& [id, percent] : razer_direct_devs->TakeLevelChanges())
                 AdoptLevel(id, percent);
             UpdateScreenColors();
+            UpdateMusic();
             Snapshot s = TakeSnapshot();
 
             bool resend = now >= next_full;
@@ -4122,9 +4180,9 @@ struct Engine::Impl
                 next_full = now + 10000;
             bool animating = false;
             if (drive_outputs) {
-                animating = RenderFrame(s, was_dirty || resend, resend);
+                animating = RenderFrame(s, was_dirty || music_was_turned || resend, resend);
                 std::string wireless;
-                bool wireless_screen = false;
+                bool wireless_screen = false, wireless_music = false;
                 for (const auto& d : lianli->GetDevices()) {
                     if (!d.wireless)
                         continue;
@@ -4137,6 +4195,7 @@ struct Engine::Impl
                         Look eff = s.ZoneLook(zk, g);
                         if (eff.effect == Effect::Screen && eff.brightness > 0 && !s.Alerting(g, eff))
                             wireless_screen = true;
+                        wireless_music |= IsMusic(eff.effect) && eff.brightness > 0 && !s.Alerting(g, eff);
                     }
                 }
                 uint64_t screen_gen = screen_sampler.Generation();
@@ -4145,11 +4204,20 @@ struct Engine::Impl
                     && (!wireless_screen_sent || (screen_gen != last_wireless_screen_gen && now >= next_wireless_screen));
                 // (sent dark while the first picture was awaited, and there won't be one: the look's color)
                 screen_refresh |= wireless_screen && wireless_waiting && !s.screen_waiting && !s.screen_grid;
-                if (wireless_changed || screen_refresh) {
+                // (the loudness: once a second at most too, and only when it has changed)
+                const uint32_t loudness = s.sound ? s.sound->slow_changes : 0;
+                bool music_refresh = wireless_music && now >= next_wireless_music
+                    && (loudness != last_wireless_music || s.no_sound != last_no_sound);
+                if (music_refresh || (wireless_changed && wireless_music)) { // (either way they are given the newest)
+                    last_wireless_music = loudness;
+                    last_no_sound = s.no_sound;
+                    next_wireless_music = now + 1000;
+                }
+                if (wireless_changed || screen_refresh || music_refresh) {
                     wireless_waiting = wireless_screen && s.screen_waiting;
-                    UpdateWirelessContent(s, !wireless_changed);
+                    UpdateWirelessContent(s, wireless_changed, screen_refresh, music_refresh);
                     last_wireless = wireless;
-                    if (wireless_screen && s.screen_grid) {
+                    if (wireless_screen && s.screen_grid && (wireless_changed || screen_refresh)) {
                         wireless_screen_sent = true;
                         last_wireless_screen_gen = screen_gen;
                         next_wireless_screen = now + 1000;
@@ -4213,7 +4281,7 @@ struct Engine::Impl
                     || Watched(tick));
             Moves(moving, animating);
             cond.wait_for(lock, std::chrono::milliseconds(idle_pace::Rest(animating, brisk, tick, changed_at)), [this] {
-                return quit || dirty || razer_reassert || device_levels || lianli_reconnect || status_wanted;
+                return quit || dirty || music_turned || razer_reassert || device_levels || lianli_reconnect || status_wanted;
             });
         }
         bool leave = leaving;

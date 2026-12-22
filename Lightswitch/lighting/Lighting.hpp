@@ -56,22 +56,29 @@ enum class Effect : int
     Gradient,   ///< from the look's color to its second color along the zone
     Heat,       ///< from the color (cool) to the second color (hot) with the graphics card's temperature
     Screen,     ///< what the main display shows: the zone from left to right as the picture is
+    Beat,       ///< the color pulses with the bass of what the PC plays, some beats in the second color
+    Spectrum,   ///< low to high notes along the zone, from the color to the second one, as bright as they are loud
     Count
 };
 /// The order effects are offered in
 /// The effects a look can be given. (Effect::Off is not among them: a switch, or brightness
 /// 0, is how something is made dark. A stored look that says Off is read as brightness 0.)
 inline constexpr Effect effect_order[] = { Effect::Static,   Effect::Breathing, Effect::ColorCycle, Effect::Rainbow,
-                                           Effect::Gradient, Effect::Heat,      Effect::Screen };
+                                           Effect::Gradient, Effect::Heat,      Effect::Screen,     Effect::Beat,
+                                           Effect::Spectrum };
 const wchar_t* EffectName(Effect effect);
 /// Short form for the flyout's effect chips
 const wchar_t* EffectShortName(Effect effect);
+/// The effects that follow the sound the PC plays (see MusicMath.hpp)
+inline bool IsMusic(Effect e) { return e == Effect::Beat || e == Effect::Spectrum; }
+/// The effects that show something that happens now: a wireless device can't be given them as a loop
+inline bool IsLive(Effect e) { return e == Effect::Screen || IsMusic(e); }
 inline bool IsAnimated(Effect e)
 {
-    return e == Effect::Breathing || e == Effect::ColorCycle || e == Effect::Rainbow || e == Effect::Screen;
+    return e == Effect::Breathing || e == Effect::ColorCycle || e == Effect::Rainbow || IsLive(e);
 }
 /// The effects that show the look's second color too
-inline bool UsesTwoColors(Effect e) { return e == Effect::Gradient || e == Effect::Heat; }
+inline bool UsesTwoColors(Effect e) { return e == Effect::Gradient || e == Effect::Heat || IsMusic(e); }
 /// Heat: the first color up to this temperature, the second from that one on (degrees C)
 /// Heat: the defaults for the first color's top and the second color's bottom (degrees C), and the
 /// range the user can set them in (at least heat_min_gap apart)
@@ -104,8 +111,8 @@ struct Look
     int brightness = 100;           ///< 0-100
     uint32_t color = 0xFFFFFF;      ///< 0xRRGGBB
     Effect effect = Effect::Static;
-    int speed = 50;                 ///< 1-100
-    uint32_t color2 = 0xFF0000;     ///< the second color (Gradient: the zone's far end; Heat: hot)
+    int speed = 50;                 ///< 1-100 (Beat and Spectrum: Reaction, from calm to fast)
+    uint32_t color2 = 0xFF0000;     ///< the second color (Gradient, Spectrum: the zone's far end; Heat: hot; Beat: the strong beats)
     bool operator==(const Look&) const = default;
 };
 
@@ -203,6 +210,7 @@ struct Status
     bool openrgb_restarting = false;    ///< A restart was asked for and is under way (openrgb_status says how far)
     int heat_celsius = heat_not_read;   ///< What the Heat effect follows (-1: there is no temperature; heat_not_read: not read now)
     bool screen_colors_failed = false;  ///< The Screen effect is on, and Windows gives no picture of the main display
+    bool no_sound_to_follow = false;    ///< Beat or Spectrum is on, and there is no output whose sound can be followed
     bool screen_can_reconnect = false;  ///< The Universal Screen's hub is known: ReconnectScreen has something to restart
     /// ... and that restart was asked for a moment ago: until the ring or LCD is back, half a
     /// minute at most

@@ -18,6 +18,7 @@ add_executable(lightswitch-tests
                fan-process-tests.cpp
                fan-tests.cpp
                sim-chip.hpp
+               music-tests.cpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
@@ -38,6 +39,9 @@ add_executable(lightswitch-tests
                ../Lightswitch/lighting/ScreenPicture.cpp
                ../Lightswitch/lighting/Log.cpp
                ../Lightswitch/lighting/LookAdoption.hpp
+               ../Lightswitch/lighting/MusicMath.hpp
+               ../Lightswitch/lighting/MusicSampler.cpp
+               ../Lightswitch/lighting/MusicSampler.hpp
                ../Lightswitch/lighting/ScreenColors.cpp
                ../Lightswitch/lighting/Timing.cpp
                ../Lightswitch/lighting/VendorPrograms.cpp

@@ -161,6 +161,8 @@ static void IdlePaceTests()
     Check(RestUntil(5000, 9000) == 4000 && RestUntil(5000, 65000) == 60000, "asleep until the next try");
 }
 
+namespace { // (another test file has a type of the same name)
+
 /// One PC, a lock, and the copies of several people signed in to it
 struct Pc
 {
@@ -218,6 +220,8 @@ struct Pc
         return n;
     }
 };
+
+} // namespace
 
 static void SessionCoreTests()
 {

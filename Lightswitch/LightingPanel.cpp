@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Lightswitch contributors
 
 #include "LightingPanel.hpp"
+#include "Lang.hpp"
 #include "lighting/SwitchOn.hpp"
 
 #include <algorithm>
@@ -45,7 +46,7 @@ static constexpr Palette palettes[] = {
 };
 static constexpr int num_palettes = int(std::size(palettes));
 static constexpr int num_effects = int(std::size(lighting::effect_order));
-static constexpr int effects_per_row = 4;
+static constexpr int effects_per_row = 3;
 
 static constexpr wchar_t glyph_chevron_right[] = L"";
 static constexpr wchar_t glyph_chevron_down[] = L"";
@@ -263,7 +264,8 @@ void LightingPanel::ApplyLook(Scope scope, Group group, const std::string& key, 
     bool relayout = HasSpeed(before.effect) != HasSpeed(look.effect)
         || lighting::UsesTwoColors(before.effect) != lighting::UsesTwoColors(look.effect)
         || (before.effect == Effect::Heat) != (look.effect == Effect::Heat)
-        || (status.screen_colors_failed && (before.effect == Effect::Screen) != (look.effect == Effect::Screen));
+        || (status.screen_colors_failed && (before.effect == Effect::Screen) != (look.effect == Effect::Screen))
+        || lighting::IsMusic(before.effect) != lighting::IsMusic(look.effect);
     switch (scope) {
     case Scope::Group:
         relayout |= !group_looks[int(group)].has_value();
@@ -343,7 +345,7 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
                               bool with_brightness)
 {
     Look look = LookOf(scope, group, key);
-    // Gradient and Heat have two colors: which of them the swatches and bars below work on
+    // Some effects have two colors: which of them the swatches and bars below work on
     if (lighting::UsesTwoColors(look.effect)) {
         float half = (right - left) / 2;
         for (int i = 0; i < 2; i++) {
@@ -403,7 +405,7 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     elements.push_back(saturation);
     y += 14.f + 12.f;
 
-    // Effects, four to a row: Static, Breathing, Color cycle, Rainbow / Gradient, Heat, Screen
+    // Effects, three to a row: Static, Breathing, Color cycle / Rainbow, Gradient, Heat / Screen, Beat, Spectrum
     float chip_w = (right - left) / effects_per_row;
     for (int i = 0; i < num_effects; i++) {
         float cx = left + (i % effects_per_row) * chip_w, cy = y + (i / effects_per_row) * 28.f;
@@ -465,13 +467,26 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
         y += h + 8.f;
     }
 
+    // The same for Beat and Spectrum
+    if (lighting::IsMusic(look.effect) && status.no_sound_to_follow) {
+        const std::wstring text = T(L"There is no sound to follow now, so the lights show the first color. A program may have the "
+                                    L"sound output for itself, or no output is connected.");
+        float h = NoticeHeight(text, right - left);
+        Element note { Kind::Notice, D2D1::RectF(left, y + 2.f, right, y + 2.f + h), scope, group, key };
+        note.text = text;
+        note.secondary = true;
+        elements.push_back(note);
+        y += h + 8.f;
+    }
+
+    const float label_w = lighting::IsMusic(look.effect) ? 66.f : 50.f; // ("Reaction" is longer than "Speed")
     auto slider_row = [&](Field field, const wchar_t* label, const wchar_t* icon) {
         if (icon)
             elements.push_back({ Kind::Icon, D2D1::RectF(left, y, left + 20.f, y + 32.f), scope, group, key, field, 0, Action::None, icon });
         else
-            elements.push_back({ Kind::Caption, D2D1::RectF(left, y, left + 50.f, y + 32.f), scope, group, key, field, 0, Action::None,
+            elements.push_back({ Kind::Caption, D2D1::RectF(left, y, left + label_w, y + 32.f), scope, group, key, field, 0, Action::None,
                                  label });
-        float sl = left + (icon ? 30.f : 56.f) + thumb_outer;
+        float sl = left + (icon ? 30.f : label_w + 6.f) + thumb_outer;
         Element s { Kind::Slider, D2D1::RectF(sl, y, right - 40.f - thumb_outer, y + 32.f), scope, group, key, field };
         s.interactive = true;
         elements.push_back(s);
@@ -483,7 +498,7 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
         slider_row(Field::Brightness, L"Brightness", glyph_brightness);
     // (Screen follows the display: no speed of its own)
     if (HasSpeed(look.effect))
-        slider_row(Field::Speed, L"Speed", nullptr);
+        slider_row(Field::Speed, lighting::IsMusic(look.effect) ? T(L"Reaction") : L"Speed", nullptr);
 
     // Back to the parent's look
     bool own = scope == Scope::Group ? group_looks[int(group)].has_value()
@@ -1006,7 +1021,7 @@ void LightingPanel::Draw(const UiContext& ui)
             {
                 // Leading, trimmed: the caption format is trailing, so a layout of the caption's width
                 float w = std::min(ui.Measure(e.text, ui.fmt_caption) + 1.f, e.rect.right - e.rect.left);
-                bool trailing = e.scope == Scope::Zone; // LED counts line up at the right
+                bool trailing = e.scope == Scope::Zone && e.field == Field::None; // LED counts line up at the right (a slider's label stays left)
                 auto r = trailing ? e.rect : D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + w, e.rect.bottom);
                 if (!trailing && ui.Measure(e.text, ui.fmt_caption) + 1.f > e.rect.right - e.rect.left)
                     ui.Text(e.text, ui.fmt_message, e.rect, c.text_secondary); // (trimmed with an ellipsis)
@@ -1294,6 +1309,10 @@ std::wstring LightingPanel::TipAt(float x, float y) const
             return L"Changes from the first color to the second as the GPU or CPU heats up";
         case Effect::Screen:
             return L"Matches the colors on the main display, left to right along the zone";
+        case Effect::Beat:
+            return T(L"Pulses with the beat of whatever plays on this PC. Strong beats show the second color.");
+        case Effect::Spectrum:
+            return T(L"Shows whatever plays on this PC, from low notes in the first color to high notes in the second");
         default:
             return {};
         }
@@ -2007,7 +2026,7 @@ std::vector<reader::Item> LightingPanel::Describe() const
             item.role = Role::Slider;
             switch (e.field) {
             case Field::Speed:
-                item.name = L"Speed" + of;
+                item.name = (lighting::IsMusic(look.effect) ? T(L"Reaction") : L"Speed") + of;
                 item.number = look.speed;
                 item.low = 1;
                 break;

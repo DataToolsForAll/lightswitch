@@ -94,6 +94,8 @@ int StandIn(const wchar_t* kind)
 
 //---------------------------------------------------------------------------
 
+namespace { // (another test file has a type of the same name)
+
 struct Copy
 {
     std::wstring path;
@@ -217,6 +219,8 @@ struct Pc
             s.running = false;
     }
 };
+
+} // namespace
 
 /// Waiting goes thirty times as fast
 static bool Quick(unsigned ms)
