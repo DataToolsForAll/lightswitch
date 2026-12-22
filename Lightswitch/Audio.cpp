@@ -4,6 +4,7 @@
 #include "Audio.hpp"
 
 #include "AudioChoices.hpp"
+#include "Lang.hpp"
 #include "NovaLite.hpp"
 #include "Settings.hpp"
 #include "lighting/Log.hpp"
@@ -822,19 +823,20 @@ constexpr ULONGLONG kSpatialTimeoutMs = 5000;
 constexpr INT32 kSpatialAccessDenied = 1;
 
 /// What to tell the user when Windows didn't make a spatial sound change, from the result's
-/// status; anything else, a cancel or a timeout included, is a plain refusal
+/// status; anything else, a cancel or a timeout included, is a plain refusal. (It is kept until the
+/// flyout hides, so the page translates it.)
 const wchar_t* SpatialRefusal(INT32 status)
 {
     switch (status) {
     case kSpatialAccessDenied:
-        return L"Turn it on in the format's own app or in Windows Sound settings";
+        return TLater(L"Turn it on in the format's own app or in Windows Sound settings"); // lang: "it" is a format for spatial sound
     case 2: // licence expired
     case 3: // licence not valid for this endpoint
-        return L"The licence has expired or doesn't cover this device";
+        return TLater(L"The licence has expired or doesn't cover this device");
     case 4: // not supported on this endpoint
-        return L"This device can't use that format";
+        return TLater(L"This device can't use that format"); // lang: a format for spatial sound
     default:
-        return L"Windows refused the change";
+        return TLater(L"Windows refused the change");
     }
 }
 
@@ -1334,7 +1336,7 @@ struct Service::Impl
             !ParseGuid(in_use_text.Str(), in_use))
             in_use = kNoGuid; // empty: off
 
-        std::vector<SpatialOption> options { { L"", L"Off" } };
+        std::vector<SpatialOption> options { { L"", L"Off" } }; // (the page has its own word for it)
         std::wstring in_use_name;
         int misses = 0;
         for (DWORD pid = 2; pid < 32 && misses < 3; ++pid) {
@@ -1904,11 +1906,11 @@ struct Service::Impl
         }
         for (auto& app : apps) {
             if (app.system_sounds)
-                app.name = L"System sounds";
+                app.name = T(L"System sounds"); // lang: Windows' own sounds, as the volume mixer calls them
             else if (app.name.empty() && !app.exe_path.empty())
                 app.name = ProgramName(app.exe_path);
             if (app.name.empty())
-                app.name = L"Process " + std::to_wstring(app.pid);
+                app.name = lang::Fill(T(L"Process %1"), { std::to_wstring(app.pid) }); // lang: a program without a name; %1 is its number
         }
         // By name, not by what plays: an app that starts or stops doesn't move under the mouse
         std::sort(apps.begin(), apps.end(), [](const App& a, const App& b) {
