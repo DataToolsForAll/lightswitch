@@ -34,6 +34,7 @@ target_link_libraries(lsw-sensors PRIVATE pathtrust advapi32 cfgmgr32)
 set_target_properties(lsw-sensors PROPERTIES
                       WIN32_EXECUTABLE ON
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+lightswitch_shipped(lsw-sensors)
 if(MINGW)
     # Its imports are resolved from System32 only, never from its own folder (not all of them
     # are KnownDLLs: cfgmgr32 and the C runtime's API sets are not)
