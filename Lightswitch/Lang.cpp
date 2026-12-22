@@ -484,7 +484,7 @@ void Add(HMENU settings)
     if (it != codes.end())
         CheckMenuRadioItem(menu, CMD_LANGUAGE_FIRST, CMD_LANGUAGE_LAST, CMD_LANGUAGE_FIRST + UINT(it - codes.begin()), MF_BYCOMMAND);
     // The English word stays with it: whoever chose a language by mistake finds the way back
-    const wchar_t* label = T(L"Lang&uage");
+    const wchar_t* label = T(L"Lang&uage"); // lang: menu settings
     std::wstring text = label;
     if (lang::Code() != "en" && text.find(L"Language") == std::wstring::npos)
         text += L" (Language)";

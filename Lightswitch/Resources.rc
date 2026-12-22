@@ -19,7 +19,7 @@ MENU_TRAY MENU
 BEGIN
     POPUP "Notification icon"
     BEGIN
-        MENUITEM "Use &HDR",                          CMD_HDR
+        MENUITEM "Use &HDR",                          CMD_HDR // lang: place hdr
         MENUITEM "L&ighting…",                        CMD_LIGHTING_PAGE
         MENUITEM "&Audio…",                           CMD_AUDIO_PAGE
         MENUITEM SEPARATOR
@@ -30,20 +30,20 @@ BEGIN
         BEGIN
             MENUITEM "&Lighting setup…",              CMD_LIGHTING_SETUP
             MENUITEM "Scenes by t&ime and event…",    CMD_SCENE_TIMES
-            MENUITEM "St&ats page…",                  CMD_SCREEN_STATS
+            MENUITEM "St&ats page…",                  CMD_SCREEN_STATS // lang: place stats
             MENUITEM "HDR for &programs…",            CMD_HDR_PROGRAMS
             MENUITEM "Hot&keys…",                     CMD_HOTKEYS
             MENUITEM SEPARATOR
             MENUITEM "&Start when signing in",        CMD_SIGN_IN_START
-            MENUITEM "Tell me abo&ut new versions",   CMD_TELL_VERSIONS
+            MENUITEM "Tell me about ne&w versions",   CMD_TELL_VERSIONS
             MENUITEM "Monitor &backlight while HDR is on", CMD_BACKLIGHT_IN_HDR
             POPUP "Li&ghting options"
             BEGIN
                 MENUITEM "Lighting off &when locked or asleep", CMD_AUTO_DARK
                 MENUITEM "Lighting in its own notification i&con", CMD_LIGHTING_TRAY
-                MENUITEM "Memory &temperatures and CPU fan", CMD_MEMORY_TEMPS
+                MENUITEM "Memory &temperatures and CPU fan", CMD_MEMORY_TEMPS // lang: place temperatures
             END
-            POPUP "A&udio options"
+            POPUP "Audi&o options"
             BEGIN
                 MENUITEM "Remember &audio devices",   CMD_AUDIO_REMEMBER
                 MENUITEM "Audio in its own &notification icon", CMD_AUDIO_TRAY
@@ -58,7 +58,7 @@ BEGIN
         BEGIN
             MENUITEM "Quick &guide…",                 CMD_GUIDE
             MENUITEM "&Full guide (opens your browser)", CMD_WEB_GUIDE
-            MENUITEM "Look for a new &version…", CMD_WEB_RELEASES
+            MENUITEM "Look for a new &version…", CMD_WEB_RELEASES // lang: place version
             MENUITEM "&Run the self-test",            CMD_SELFTEST
             MENUITEM "Open &diagnostics log",         CMD_OPEN_LOG
         END

@@ -17,6 +17,7 @@ source and from Resources.rc's menus and strings. "// lang: ..." behind a text, 
 before it, is a note for the translators and goes into the files. In such a note:
   max 20        a translation of more than 20 characters is reported
   menu settings the text is an item of that menu: its access key (&) must differ from the others'
+  place stats   it takes turns with the texts of the same place, which may have the same access key
 
 Nothing but Python 3.8 or later is needed. The build itself doesn't use this: tools/lang-pack.cpp
 and the unit tests check the files there. Problems are printed as "file:line: error: ...", and
@@ -39,7 +40,7 @@ CJK = {"ja", "ko", "zh-Hans", "zh-Hant"}
 class Text:
     def __init__(self, key, where, line):
         self.key, self.where, self.line = key, where, line
-        self.notes, self.menus, self.most = [], [], 0
+        self.notes, self.menus, self.most, self.place = [], [], 0, ""
         self.places = [where]
 
     def note(self, text):
@@ -50,6 +51,9 @@ class Text:
                 self.most = min(self.most or 999, int(m[1]))
             elif m := re.fullmatch(r"menu ([\w ]+)", part):
                 self.menus.append(m[1])
+                continue
+            elif m := re.fullmatch(r"place (\w+)", part):
+                self.place = m[1]
                 continue
             if part:
                 rest.append(part)
@@ -225,10 +229,12 @@ def from_resources(path, texts):
                 if note:
                     text.note(note[1])
                 if word in ("POPUP", "MENUITEM"):
-                    # The settings button shows the Settings and Help submenus as one list, with Quit
-                    inside = next((s for s in reversed(stack) if s), None)
-                    text.menus.append("settings" if inside in ("&Settings", "Help and &troubleshooting") else "tray")
-                    if "CMD_QUIT" in line:
+                    # (a submenu's own items are a menu for themselves)
+                    inside = next((s for s in reversed(stack) if s), "")
+                    names = {"Notification icon": "tray", "Help and &troubleshooting": "help"}
+                    text.menus.append(names.get(inside, inside.replace("&", "").lower()))
+                    # The settings button shows the Settings items as one list, then the help submenu and Quit
+                    if "CMD_QUIT" in line or key in names:
                         text.menus.append("settings")
             if word == "POPUP":
                 waiting = key
@@ -385,11 +391,13 @@ def width(text):
     return sum(1.8 if ord(c) >= 0x2E80 else 1 for c in re.sub(r"&(.)", r"\1", text))
 
 
-def check_keys(path, menus, lookup, problems, line_of):
+def check_keys(path, menus, texts, lookup, problems, line_of):
     for menu, items in menus.items():
         used = {}
         for key in items:
             letter = access_key(lookup(key))
+            if letter and letter in used and texts[key].place and texts[key].place == texts[used[letter]].place:
+                continue
             if letter and letter in used:
                 problems.warning(path, line_of(key), f'"{lookup(key)}" and "{lookup(used[letter])}" have the same access key in the {menu} menu')
             elif letter:
@@ -405,7 +413,7 @@ def check(strict):
             menus.setdefault(menu, [])
             if key not in menus[menu]:
                 menus[menu].append(key)
-    check_keys(ROOT / "Lightswitch" / "Resources.rc", menus, shown, problems, lambda k: texts[k].line)
+    check_keys(ROOT / "Lightswitch" / "Resources.rc", menus, texts, shown, problems, lambda k: texts[k].line)
     print(f"{len(texts)} texts in the source")
     for path in sorted(LANG.glob("*.txt")):
         file = File(path).read(problems)
@@ -431,7 +439,7 @@ def check(strict):
                 # (the build checks every line of the file, and would stop at this one)
                 if translation and (why := broken(file.code, key, translation)):
                     problems.error(path, line, why)
-        check_keys(path, menus, lambda k: file.entries.get(k, ("",))[0] or shown(k), problems, lambda k: file.entries.get(k, ("", 1))[1])
+        check_keys(path, menus, texts, lambda k: file.entries.get(k, ("",))[0] or shown(k), problems, lambda k: file.entries.get(k, ("", 1))[1])
         print(f"{file.code:8} {done * 100 // max(len(texts), 1):3}%  {missing} missing")
     print("no errors" if not problems.errors else f"{problems.errors} errors")
     return 1 if problems.errors else 0
