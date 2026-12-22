@@ -379,7 +379,8 @@ static bool DecodeLook(const std::vector<BYTE>& data, Look& out)
     LookData d {};
     d.color2 = Look {}.color2;
     memcpy(&d, data.data(), data.size());
-    Look l { int(std::min<DWORD>(d.brightness, 100)), d.color, Effect(std::min<DWORD>(d.effect, DWORD(Effect::Count) - 1)),
+    // (an effect this version doesn't know becomes Static: none that listens or copies the display is taken for it)
+    Look l { int(std::min<DWORD>(d.brightness, 100)), d.color, Effect(std::min<DWORD>(d.effect, DWORD(Effect::Count))),
              int(std::clamp<DWORD>(d.speed, 1, 100)) };
     l.color2 = d.color2;
     out = Sanitize(l);
@@ -3463,21 +3464,23 @@ struct Engine::Impl
     }
 
     /// Wireless Lian Li devices store a looping animation; re-rendered only when settings change
-    /// (and at a slow pace for the effects that show what happens now, one frame at a time)
-    void UpdateWirelessContent(const Snapshot& s, bool live_only = false)
+    /// (and at a slow pace for the effects that show what happens now, one frame at a time:
+    /// `screen` and `music` say which of them has something new, `all` is every device)
+    void UpdateWirelessContent(const Snapshot& s, bool all, bool screen, bool music)
     {
         for (const auto& dev : lianli->GetDevices()) {
             if (!dev.wireless)
                 continue;
             std::string dk = "lianli|dongle", zk = dk + "|" + dev.id;
             if (!s.Driven(dk, zk)) {
-                if (!live_only)
+                if (all)
                     lianli->Darken(dev.id); // (one black frame if it was lit: it would keep its last colors)
                 continue;
             }
             Group g = dev.kind == lianli::DeviceKind::Strimer ? Group::FansStrips : Group::Screen;
             Look eff = s.ZoneLook(zk, g);
-            if (live_only && (!IsLive(eff.effect) || eff.brightness == 0 || s.Alerting(g, eff)))
+            const bool fresh = (screen && eff.effect == Effect::Screen) || (music && IsMusic(eff.effect));
+            if (!all && (!fresh || eff.brightness == 0 || s.Alerting(g, eff)))
                 continue;
             unsigned leds = dev.LedCount();
             lianli::Content content;
@@ -4017,16 +4020,16 @@ struct Engine::Impl
                 const uint32_t loudness = s.sound ? s.sound->slow_changes : 0;
                 bool music_refresh = wireless_music && now >= next_wireless_music
                     && (loudness != last_wireless_music || s.no_sound != last_no_sound);
-                if (music_refresh) {
+                if (music_refresh || (wireless_changed && wireless_music)) { // (either way they are given the newest)
                     last_wireless_music = loudness;
                     last_no_sound = s.no_sound;
                     next_wireless_music = now + 1000;
                 }
                 if (wireless_changed || screen_refresh || music_refresh) {
                     wireless_waiting = wireless_screen && s.screen_waiting;
-                    UpdateWirelessContent(s, !wireless_changed);
+                    UpdateWirelessContent(s, wireless_changed, screen_refresh, music_refresh);
                     last_wireless = wireless;
-                    if (wireless_screen && s.screen_grid) {
+                    if (wireless_screen && s.screen_grid && (wireless_changed || screen_refresh)) {
                         wireless_screen_sent = true;
                         last_wireless_screen_gen = screen_gen;
                         next_wireless_screen = now + 1000;
