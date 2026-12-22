@@ -140,8 +140,8 @@ struct Window
             spoken->ClearHwndProps(status, DWORD(OBJID_CLIENT), CHILDID_SELF, &LiveSetting_Property_GUID, 1);
             spoken->Release();
         }
-        // (a search nobody watches any more; what was asked of the lights themselves goes on)
-        lights->StopSearch();
+        // (what was asked of the lights themselves goes on)
+        lights->Leave();
         DeleteObject(font);
     }
 

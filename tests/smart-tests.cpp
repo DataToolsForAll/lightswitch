@@ -899,6 +899,15 @@ void HueTests()
     sim.pressed = true;
     Check(Until([&] { return Done(*m, Progress::State::Paired); }) && store->secrets.count(bridge) && m->Candidates().size() == 3, "Hue: paired, and its lamps are offered");
     sim.pressed = false;
+    // Closed without adding a lamp: the key doesn't stay behind
+    m->Leave();
+    Check(store->secrets.empty() && m->Candidates().empty(), "Hue: paired for nothing, forgotten again");
+    m->Search();
+    Until([&] { return Done(*m, Progress::State::Searched); });
+    sim.pressed = true;
+    m->Pair(bridge);
+    Check(Until([&] { return Done(*m, Progress::State::Paired); }) && m->Candidates().size() == 3, "Hue: paired once more");
+    sim.pressed = false;
     const std::string a = bridge + "|" + lamp, b = bridge + "|" + strip, c = bridge + "|" + hall;
     m->Add(a);
     m->Add(b);

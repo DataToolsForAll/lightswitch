@@ -172,6 +172,9 @@ public:
     /// Gives it back and forgets it, with its key when it was the last that needs it
     void Forget(const std::string& key);
     void SetDarkWithPc(const std::string& key, bool on);
+    /// The window closes: the search ends, and a bridge that was paired without adding one of its
+    /// lamps is forgotten again, key and all
+    void Leave();
     std::vector<Candidate> Candidates() const;
     Progress GetProgress() const;
 
@@ -183,6 +186,7 @@ private:
     void Post(Progress::State state, const std::string& about, std::function<void()> job);
     void RunJobs();
     void Offer(Candidate candidate);
+    void DropUnusedLocked();
     void SetProgress(Progress::State state, const std::string& about = {});
     bool Cut() const;
     void SearchJob();
@@ -204,6 +208,7 @@ private:
     Progress progress;
     std::deque<std::function<void()>> jobs;
     bool job_running = false;
+    std::vector<std::string> unused; ///< owners paired in this run of which nothing was added yet
     HANDLE job_stop = nullptr;
 };
 

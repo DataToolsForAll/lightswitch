@@ -124,6 +124,15 @@ static void ScrubTests()
     Expect(c, "serial: XYZ123456", "serial: <serial>");
     Expect(c, "serial numbers are removed", "serial numbers are removed");
     Expect(c, "(serial #1f2e3d; the dock's is #a1b2c3)", "(serial #1f2e3d; the dock's is #a1b2c3)");
+    // What tells about a home network: addresses, names and ids of the lights on it
+    Expect(c, "asked 192.168.1.20:80, 10.0.0.7 and 172.20.3.4.", "asked <address>:80, <address> and <address>.");
+    Expect(c, "from fe80::1c2d:3e4f%12 and fd12:3456::1", "from <address> and <address>");
+    Expect(c, "Windows 10.0.22631.4602, version 10.1.2.3, 0.11.1, 172.15.1.1, 8.8.8.8", "Windows 10.0.22631.4602, version 10.1.2.3, 0.11.1, 172.15.1.1, 8.8.8.8");
+    Expect(c, "wled-a1b2c3.local found", "<name>.local found");
+    Expect(c, "id a0b1c2d3e4f5, bridge 001788fffe0a0b0c", "id <id>, bridge <id>");
+    Expect(c, "wled-a0b1c2d3e4f5 and mac:a0b1c2d3e4f5", "wled-<id> and mac:<id>");
+    Expect(c, "govee 1F:80:C5:32:32:36:72:4E", "govee <id>");
+    Expect(c, "after 123456789012 ms at 12:34:56.789, effaced deadbeef", "after 123456789012 ms at 12:34:56.789, effaced deadbeef");
     // Control characters (a forged second line)
     Expect(c, std::string("name\r12:00:00.000 Start: user x"), "name?12:00:00.000 Start: user x");
     // Several lines

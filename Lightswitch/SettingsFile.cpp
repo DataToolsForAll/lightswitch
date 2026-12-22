@@ -42,6 +42,7 @@
 #include "SettingsFile.hpp"
 
 #include "AppIds.h"
+#include "Lang.hpp"
 #include "Modal.hpp"
 #include "Settings.hpp"
 #include "ShellRun.hpp"
@@ -84,8 +85,13 @@ constexpr size_t kMaxDataBytes = 1024 * 1024;
  *   Lighting\Stats  what the stats page's network tile measured on this PC (its fastest speeds
  *                   and today's traffic): no setting, and meaningless on another PC.
  *   Brightness      which of this PC's monitors answered DDC/CI (for "lights out"): a
- *                   measurement, learned again by itself, keyed by this PC's device paths. */
-constexpr const wchar_t* kNotMoved[] = { L"Lighting\\Razer", L"Lighting\\Stats", L"Brightness" };
+ *                   measurement, learned again by itself, keyed by this PC's device paths.
+ *   Lighting\SmartKeys    the keys that Hue bridges and Nanoleaf controllers gave this PC:
+ *                   secrets, and encrypted for this Windows account, so of no use elsewhere.
+ *   Lighting\SmartBefore  how each smart light was before Lightswitch took it over: true for
+ *                   the moment only. */
+constexpr const wchar_t* kNotMoved[] = { L"Lighting\\Razer", L"Lighting\\Stats", L"Brightness", L"Lighting\\SmartKeys",
+                                         L"Lighting\\SmartBefore" };
 
 constexpr wchar_t kExportTitle[] = L"Lightswitch — Export settings";
 constexpr wchar_t kImportTitle[] = L"Lightswitch — Import settings";
@@ -938,6 +944,18 @@ void Export(HWND owner)
         left_out = L"\n\n" + std::to_wstring(walk.left_out)
             + (walk.left_out == 1 ? L" item not created by Lightswitch was left out."
                                   : L" items not created by Lightswitch were left out.");
+    // The lights are in the file, what lets Lightswitch control them isn't: said where there are any
+    HKEY keys = nullptr;
+    if (RegOpenKeyExW(settings::UserHive(), FullPath(L"Lighting\\SmartKeys").c_str(), 0, KEY_READ, &keys) == ERROR_SUCCESS) {
+        DWORD count = 0;
+        if (RegQueryInfoKeyW(keys, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &count, nullptr, nullptr, nullptr, nullptr)
+                == ERROR_SUCCESS
+            && count)
+            left_out += std::wstring(L"\n\n")
+                + T(L"The keys of your Hue and Nanoleaf lights aren’t in the file, because anyone who has them could control the lights. "
+                    L"On another PC, pair them again under Smart lights.");
+        RegCloseKey(keys);
+    }
     Tell(owner,
          L"Settings saved to “" + name
              + L"”.\n\nTo restore them after a reinstall or on another PC, choose Import settings… and select this file." + left_out,

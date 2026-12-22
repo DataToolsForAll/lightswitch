@@ -751,6 +751,7 @@ void Manager::Stop()
 {
     std::lock_guard lock(mutex);
     stopped = true;
+    DropUnusedLocked();
     jobs.clear();
     if (job_stop)
         SetEvent(job_stop);
@@ -899,6 +900,23 @@ void Manager::StopSearch()
     else if (progress.state == Progress::State::PressHue || progress.state == Progress::State::HoldNanoleaf
              || progress.state == Progress::State::AskingAddress)
         progress.state = Progress::State::Nothing;
+}
+
+void Manager::DropUnusedLocked()
+{
+    for (const auto& owner : unused)
+        if (std::none_of(lights.begin(), lights.end(), [&](const Stored& l) { return l.Owner() == owner; }))
+            store->RemoveSecret(owner);
+    unused.clear();
+}
+
+void Manager::Leave()
+{
+    StopSearch();
+    std::lock_guard lock(mutex);
+    DropUnusedLocked();
+    candidates.clear();
+    progress = {};
 }
 
 bool Manager::AskWled(uint32_t ip, Stored& light)
@@ -1181,6 +1199,7 @@ void Manager::PairJob(Candidate c)
     {
         std::lock_guard lock(mutex);
         std::erase_if(candidates, [&](const Candidate& k) { return k.pair && k.light.Owner() == asked_for; });
+        unused.push_back(owner);
         if (auto link = links.find(owner); link != links.end())
             link->second->Pair(secret, c.light.ip);
         for (auto& l : lights)
