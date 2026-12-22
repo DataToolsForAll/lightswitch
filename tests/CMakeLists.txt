@@ -4,6 +4,7 @@
 # Run: out\lightswitch-tests.exe (exit code = number of failures)
 add_executable(lightswitch-tests
                lightswitch-tests.cpp
+               ready-scenes-tests.cpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp

@@ -504,7 +504,7 @@ int RenderFlyoutPreviews(const std::wstring& dir)
             for (int i = 0, n = GetMenuItemCount(tray); i < n; i++)
                 if (GetMenuItemID(tray, i) == CMD_LIGHTING_PAGE)
                     scenes_at = i + 1;
-            HMENU scenes = presets_ui::BuildMenu(lighting_engine);
+            HMENU scenes = presets_ui::BuildMenu(lighting_engine, 144);
             InsertMenuW(tray, UINT(scenes_at), MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(scenes), L"S&cenes");
             for (int i = 0, n = GetMenuItemCount(tray); i < n; i++)
                 if (HMENU sub = GetSubMenu(tray, i); sub && GetMenuState(sub, CMD_HOTKEYS, MF_BYCOMMAND) != UINT(-1))
@@ -515,6 +515,11 @@ int RenderFlyoutPreviews(const std::wstring& dir)
         }
         if (resource)
             DestroyMenu(resource); // (the Scenes submenu with it)
+        // The Lighting page's Scenes… menu
+        HMENU scenes = presets_ui::BuildMenu(lighting_engine, 144);
+        ok &= flyout.RenderMenuPreview((dir + L"\\menu-scenes.png").c_str(), 144, true, scenes, -1);
+        ok &= flyout.RenderMenuPreview((dir + L"\\menu-scenes-light.png").c_str(), 144, false, scenes, -1);
+        DestroyMenu(scenes);
     }
     flyout.SetLinked(false);
     flyout.SetTab(Flyout::kScreenTab);

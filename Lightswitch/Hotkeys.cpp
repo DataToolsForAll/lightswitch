@@ -9,6 +9,7 @@
 #include "WindowParts.hpp"
 #include "lighting/Lighting.hpp"
 #include "lighting/Log.hpp"
+#include "lighting/ReadyScenes.hpp"
 
 #include <commctrl.h>
 #include <shellscalingapi.h>
@@ -469,11 +470,9 @@ void SceneRenamed(const std::wstring& from, const std::wstring& to)
         last_scene = to;
 }
 
-bool StepScene(lighting::Engine& engine, int direction)
+lighting::SceneResult StepScene(lighting::Engine& engine, int direction)
 {
-    std::vector<std::wstring> names = engine.ListPresets();
-    if (names.empty())
-        return false;
+    const std::vector<std::wstring> names = lighting::ready_scenes::ForStepping(engine.ListPresets());
     int n = int(names.size()), at = -1;
     for (int i = 0; i < n; i++)
         if (_wcsicmp(names[i].c_str(), last_scene.c_str()) == 0)

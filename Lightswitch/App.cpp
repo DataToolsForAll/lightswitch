@@ -41,6 +41,7 @@
 #include <vector>
 
 #include <dbt.h>
+#include <shellscalingapi.h>
 #include <wtsapi32.h>
 #include <windowsx.h>
 
@@ -1567,6 +1568,14 @@ bool Controller::HasScreen() const
     return lighting->GetStatus().ScreenShown();
 }
 
+/// The scale of the display a menu opens on
+static UINT DpiAt(POINT at)
+{
+    UINT x = 96, y = 96;
+    GetDpiForMonitor(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &x, &y);
+    return x;
+}
+
 void Controller::TrayMenu(HWND owner, POINT at, Tray::Anchor anchor)
 {
     HMENU menu = tray.Menu();
@@ -1600,7 +1609,7 @@ void Controller::TrayMenu(HWND owner, POINT at, Tray::Anchor anchor)
             if (GetMenuItemID(menu, i) == CMD_LIGHTING_PAGE)
                 presets_at = UINT(i + 1);
         if (presets_at) {
-            presets = presets_ui::BuildMenu(*lighting);
+            presets = presets_ui::BuildMenu(*lighting, DpiAt(at));
             InsertMenuW(menu, presets_at, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(presets), L"S&cenes");
         }
     }
@@ -1650,7 +1659,7 @@ void Controller::PresetsMenu(HWND owner, POINT at)
 {
     if (!lighting)
         return;
-    HMENU menu = presets_ui::BuildMenu(*lighting);
+    HMENU menu = presets_ui::BuildMenu(*lighting, DpiAt(at));
     UINT chosen = 0;
     {
         modal::Scope menu_loop;
@@ -1674,7 +1683,8 @@ void Controller::Command(UINT id)
         // A preset changes what the Lighting page shows; naming one opens a small dialog
         if (presets_ui::OpensDialog(id))
             HideFlyouts();
-        presets_ui::Handle(id, window, *lighting, [this] { scenes_by_time.RulesChanged(); });
+        presets_ui::Handle(id, window, *lighting, [this] { scenes_by_time.RulesChanged(); },
+                           [this](const std::wstring& text) { Balloon(text); });
         LightingShown();
         lighting_setup::Refresh();
         return;
@@ -1901,11 +1911,16 @@ void Controller::HotkeyPressed(hotkeys::Action action)
         break;
     case Action::NextScene:
     case Action::PreviousScene:
-        // With no presets saved there is nothing to go to
-        if (!hotkeys::StepScene(*lighting, action == Action::NextScene ? 1 : -1))
+    {
+        // (with none saved, through the ready-made ones)
+        const auto result = hotkeys::StepScene(*lighting, action == Action::NextScene ? 1 : -1);
+        if (result == lighting::SceneResult::Failed)
             return;
+        if (std::wstring text = presets_ui::NoticeFor(result, *lighting); !text.empty())
+            Balloon(text);
         hdrlog::Write("Hotkeys: %s", hotkeys::LogName(action));
         break;
+    }
     case Action::Brighter:
     case Action::Dimmer: {
         lighting::Look look = lighting->GetLook();

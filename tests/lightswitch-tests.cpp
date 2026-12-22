@@ -50,6 +50,8 @@
 #include <set>
 #include <string>
 
+int ReadyScenesTests(); // ready-scenes-tests.cpp
+
 static int failures = 0;
 
 static void Check(bool ok, const char* what, const std::string& detail = {})
@@ -1801,6 +1803,7 @@ int main()
     SlowBusTests();
     HeatTests();
     SceneTests();
+    failures += ReadyScenesTests();
     ProcessTests();
     SensorTests();
     VendorTests();

@@ -4,11 +4,13 @@
 #include "SceneTimes.hpp"
 
 #include "AppIds.h"
+#include "Lang.hpp"
 #include "Modal.hpp"
 #include "Processes.hpp"
 #include "Settings.hpp"
 #include "WindowParts.hpp"
 #include "lighting/Log.hpp"
+#include "lighting/ReadyScenes.hpp"
 
 #include <algorithm>
 #include <cwchar>
@@ -115,17 +117,8 @@ bool ParseRule(const wchar_t* s, Rule& rule)
         return false;
     rule.minute = hours * 60 + minutes;
     // (empty for a rule with only audio devices)
-    rule.scene = lighting::Engine::CleanPresetName(s + used);
+    rule.scene = lighting::ready_scenes::FromStored(s + used, lighting::Engine::CleanPresetName);
     return true;
-}
-
-/// The engine's own spelling of `scene` (names compare without case), or empty when it is gone
-std::wstring Existing(const std::vector<std::wstring>& scenes, const std::wstring& scene)
-{
-    for (const auto& s : scenes)
-        if (_wcsicmp(s.c_str(), scene.c_str()) == 0)
-            return s;
-    return {};
 }
 
 /// The rule in force now and the day it came into force on
@@ -212,7 +205,7 @@ std::vector<Rule> Load()
         Rule rule;
         rule.trigger = name->trigger;
         rule.what = Watches(rule.trigger) ? parts[1] : L"";
-        rule.scene = lighting::Engine::CleanPresetName(parts[2]);
+        rule.scene = lighting::ready_scenes::FromStored(parts[2], lighting::Engine::CleanPresetName);
         rule.output = parts[3];
         rule.input = parts[4];
         if ((Watches(rule.trigger) && rule.what.empty())
@@ -397,14 +390,18 @@ bool Scheduler::Apply(const Rule& rule, const std::wstring& name, lighting::Engi
             applied = set || applied;
         }
     }
-    std::wstring scene = Existing(engine.ListPresets(), rule.scene);
+    std::wstring scene = lighting::ready_scenes::Resolve(engine.ListPresets(), rule.scene);
     if (scene.empty()) {
         if (!rule.scene.empty())
             hdrlog::Write("Scenes: the scene for %ls doesn't exist any more", name.c_str());
         return applied;
     }
-    bool lit = engine.ApplyPreset(scene);
-    hdrlog::Write(lit ? "Scenes: the scene for %ls applied" : "Scenes: the scene for %ls couldn't be applied", name.c_str());
+    const lighting::SceneResult result = engine.ApplyPreset(scene);
+    const bool lit = result != lighting::SceneResult::Failed;
+    hdrlog::Write(result == lighting::SceneResult::NothingOn ? "Scenes: the scene for %ls applied (no device is switched on)"
+                      : lit                                  ? "Scenes: the scene for %ls applied"
+                                                             : "Scenes: the scene for %ls couldn't be applied",
+                  name.c_str());
     return lit || applied;
 }
 
@@ -519,7 +516,8 @@ struct Window
     UINT dpi = 96;
     HWND list = nullptr;
     std::vector<Rule> rules;
-    std::vector<std::wstring> scenes; ///< as they were when the window opened
+    std::vector<std::wstring> scenes; ///< as they were when the window opened, then the ready ones
+    size_t saved = 0;                 ///< how many of them the user saved
     AudioDevices devices;             ///< the same
     std::vector<std::wstring> device_ids; ///< the "When a device connects" list's devices, in its order
     const std::function<void()>* changed = nullptr;
@@ -650,9 +648,9 @@ struct Window
         };
         HWND combo = choices(ID_SCENE, L"No change", [this](HWND c) {
             for (const auto& s : scenes)
-                SendMessageW(c, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s.c_str()));
+                SendMessageW(c, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(lighting::ready_scenes::Shown(s).c_str()));
         });
-        SendMessageW(combo, CB_SETCURSEL, have_scenes ? 1 : 0, 0);
+        SendMessageW(combo, CB_SETCURSEL, saved ? 1 : 0, 0);
         Child(L"STATIC", L"Sound:", SS_CENTERIMAGE, ID_OUTPUT_LABEL);
         HWND output = choices(ID_OUTPUT, L"No change", [this](HWND c) {
             for (const auto& d : devices.outputs)
@@ -666,7 +664,7 @@ struct Window
         });
         SendMessageW(input, CB_SETCURSEL, 0, 0);
         Child(WC_BUTTONW, L"Add", (have_any ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON) | WS_TABSTOP, ID_ADD);
-        Child(L"STATIC", have_scenes ? L"" : L"No scenes yet. Save one with Scenes… on the Lighting page.", SS_CENTERIMAGE, ID_NOTE);
+        Child(L"STATIC", saved ? L"" : T(L"Save your own scenes with Scenes… on the Lighting page."), SS_CENTERIMAGE, ID_NOTE);
         Child(WC_BUTTONW, L"Close", (have_any ? BS_PUSHBUTTON : BS_DEFPUSHBUTTON) | WS_TABSTOP, ID_CLOSE);
         // Enter adds what was just picked; with nothing to pick it closes
         SendMessageW(hwnd, DM_SETDEFID, have_any ? ID_ADD : ID_CLOSE, 0);
@@ -748,8 +746,11 @@ struct Window
             // "07:00  Day  ·  Sound: Arctis Nova Pro Wireless  ·  Mic: …", only the parts it has
             std::wstring parts;
             auto part = [&parts](const std::wstring& p) { parts += (parts.empty() ? L"" : L"  ·  ") + p; };
-            if (!r.scene.empty())
-                part(r.scene + (Existing(scenes, r.scene).empty() ? L" (scene deleted)" : L""));
+            if (!r.scene.empty()) {
+                const std::wstring scene = lighting::ready_scenes::Resolve(scenes, r.scene);
+                part(scene.empty() ? (lighting::ready_scenes::IsReference(r.scene) ? r.scene.substr(1) : r.scene) + L" (scene deleted)"
+                                   : lighting::ready_scenes::Shown(scene));
+            }
             if (!r.output.empty())
                 part(L"Sound: " + name(devices.outputs, r.output));
             if (!r.input.empty())
@@ -957,6 +958,9 @@ void Show(HWND owner, const lighting::Engine& engine, const AudioDevices& device
     }
     Window window;
     window.scenes = engine.ListPresets();
+    window.saved = window.scenes.size();
+    for (const auto& ready : lighting::ready_scenes::All())
+        window.scenes.push_back(lighting::ready_scenes::Reference(ready));
     window.devices = devices;
     window.changed = &changed;
     RunDialog(owner, L"Lightswitch — Scenes by time and event", WindowProc, &window);

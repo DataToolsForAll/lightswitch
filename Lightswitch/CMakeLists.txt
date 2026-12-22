@@ -68,6 +68,7 @@ add_executable(Lightswitch
                lighting/SlowBus.hpp
                lighting/BrightnessKeys.hpp
                lighting/GpuCounters.hpp
+               lighting/ReadyScenes.hpp
                lighting/SceneKeys.hpp
                lighting/SwitchOn.hpp
                lighting/Lighting.cpp

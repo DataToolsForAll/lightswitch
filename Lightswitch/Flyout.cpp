@@ -3087,6 +3087,7 @@ struct Flyout::Impl : reader::Host
         std::wstring text;
         bool separator = false, checked = false, disabled = false;
         HMENU sub = nullptr;
+        HBITMAP picture = nullptr; ///< in the tick's column (a 32-bit section, premultiplied)
     };
     static constexpr float menu_pad = 4.f;       // above the first row and below the last
     static constexpr float menu_row = 30.f;
@@ -3101,12 +3102,13 @@ struct Flyout::Impl : reader::Host
             wchar_t text[256] = {};
             MENUITEMINFOW info {};
             info.cbSize = sizeof(info);
-            info.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_STRING | MIIM_SUBMENU;
+            info.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_STRING | MIIM_SUBMENU | MIIM_BITMAP;
             info.dwTypeData = text;
             info.cch = UINT(std::size(text));
             if (!GetMenuItemInfoW(menu, UINT(i), TRUE, &info))
                 continue;
             MenuRow row;
+            row.picture = info.hbmpItem;
             row.separator = (info.fType & MFT_SEPARATOR) != 0;
             row.checked = (info.fState & MFS_CHECKED) != 0;
             row.disabled = (info.fState & MFS_DISABLED) != 0;
@@ -3192,6 +3194,16 @@ struct Flyout::Impl : reader::Host
             D2D1_COLOR_F ink = row.disabled ? grey : text;
             if (row.checked)
                 DrawTextIn(L"", fmt_menu_icon, D2D1::RectF(x + 8.f, top, x + menu_text_left - 8.f, top + menu_row), ink);
+            if (DIBSECTION dib {}; row.picture && GetObjectW(row.picture, sizeof(dib), &dib) == sizeof(dib) && dib.dsBm.bmBits) {
+                ID2D1Bitmap* b = nullptr;
+                auto props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+                if (SUCCEEDED(render_target->CreateBitmap(D2D1::SizeU(UINT32(dib.dsBm.bmWidth), UINT32(dib.dsBm.bmHeight)), dib.dsBm.bmBits,
+                                                          UINT32(dib.dsBm.bmWidthBytes), &props, &b))) {
+                    auto at = D2D1::RectF(x + 12.f, top + menu_row / 2 - 8.f, x + 28.f, top + menu_row / 2 + 8.f);
+                    render_target->DrawBitmap(b, &at, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
+                    b->Release();
+                }
+            }
             DrawTextIn(row.text, fmt_menu, D2D1::RectF(x + menu_text_left, top, x + size.width - menu_text_right + 8.f, top + menu_row),
                        ink);
             if (row.sub)

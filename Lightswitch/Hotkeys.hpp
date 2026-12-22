@@ -11,6 +11,7 @@
 
 namespace lighting {
 class Engine;
+enum class SceneResult;
 }
 
 /**
@@ -45,8 +46,8 @@ const char* LogName(Action action);
 void SceneRenamed(const std::wstring& from, const std::wstring& to);
 
 /// Applies the saved preset after (+1) or before (-1) the one the last call applied, in the
-/// order the presets menu lists them; false when there are none
-bool StepScene(lighting::Engine& engine, int direction);
+/// order the scenes menu lists them. With none saved it goes through the ready-made ones.
+lighting::SceneResult StepScene(lighting::Engine& engine, int direction);
 
 /// Whether two hotkey-control values register the same shortcut (RegisterHotKey ignores HOTKEYF_EXT)
 inline bool SameShortcut(WORD a, WORD b)

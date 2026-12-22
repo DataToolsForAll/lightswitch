@@ -4,11 +4,15 @@
 
 #include "Modal.hpp"
 #include "Hotkeys.hpp"
+#include "Lang.hpp"
 #include "SceneTimes.hpp"
 #include "WindowParts.hpp"
+#include "lighting/ReadyScenes.hpp"
 
 #include <commctrl.h>
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -22,10 +26,76 @@ constexpr UINT update_base = first_id + 0x100;  // + preset index: save the curr
 constexpr UINT rename_base = first_id + 0x200;  // + preset index
 constexpr UINT delete_base = first_id + 0x300;  // + preset index
 constexpr UINT save_new = first_id + 0x400;
-constexpr size_t max_listed = 0x100;
+constexpr UINT undo = first_id + 0x401;
+constexpr UINT ready_base = first_id + 0x410;      // + ready scene index
+constexpr UINT ready_copy_base = first_id + 0x430; // + ready scene index: save a copy of it
+constexpr UINT copy_base = first_id + 0x500;       // + preset index: the same
+constexpr size_t max_listed = 0x100, max_ready = 0x20;
+/// With more saved scenes than this, the ready ones go into a submenu: the menu stays on the screen
+constexpr size_t many_saved = 10;
 
 /// The names as the menu was built: the command comes back after the menu has closed
 std::vector<std::wstring> listed;
+
+//---------------------------------------------------------------------------
+// Swatches: a disc in a ready scene's colors, in the tick's column of its item
+
+std::vector<HBITMAP> swatches;
+
+void DropSwatches()
+{
+    for (HBITMAP b : swatches)
+        DeleteObject(b);
+    swatches.clear();
+}
+
+/// The scene's color at x (0-1 across the disc)
+uint32_t SwatchColor(const lighting::Look& look, float x)
+{
+    auto part = [](uint32_t c, int shift) { return float((c >> shift) & 0xFF); };
+    float r, g, b;
+    if (look.effect == lighting::Effect::Rainbow) {
+        auto wave = [x](float at) { return 255.f * std::clamp(std::fabs(std::fmod(x * 6.f + at, 6.f) - 3.f) - 1.f, 0.f, 1.f); };
+        r = wave(0.f), g = wave(4.f), b = wave(2.f);
+    } else {
+        float t = look.effect == lighting::Effect::Gradient ? x : 0.f;
+        r = part(look.color, 16) + (part(look.color2, 16) - part(look.color, 16)) * t;
+        g = part(look.color, 8) + (part(look.color2, 8) - part(look.color, 8)) * t;
+        b = part(look.color, 0) + (part(look.color2, 0) - part(look.color, 0)) * t;
+    }
+    // A dim scene looks dimmer, and still has its color
+    float level = 0.45f + 0.55f * float(look.brightness) / 100.f;
+    return (uint32_t(r * level) << 16) | (uint32_t(g * level) << 8) | uint32_t(b * level);
+}
+
+/// A 32-bit bitmap with its transparency (premultiplied, as menus want it), `size` pixels square
+HBITMAP Swatch(const lighting::Look& look, int size)
+{
+    BITMAPINFO info {};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = size;
+    info.bmiHeader.biHeight = -size;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* pixels = nullptr;
+    HBITMAP bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+    if (!bitmap)
+        return nullptr;
+    auto* out = static_cast<uint32_t*>(pixels);
+    const float middle = float(size) / 2.f, radius = middle - 1.f;
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++) {
+            float from_middle = std::hypot(float(x) + 0.5f - middle, float(y) + 0.5f - middle);
+            float cover = std::clamp(radius - from_middle + 0.5f, 0.f, 1.f);
+            uint32_t c = SwatchColor(look, std::clamp((float(x) + 0.5f - middle + radius) / (2.f * radius), 0.f, 1.f));
+            // (a slightly darker edge: white is seen on a white menu too)
+            float edge = from_middle > radius - 1.f ? 0.7f : 1.f;
+            auto premultiplied = [&](int shift) { return uint32_t(float((c >> shift) & 0xFF) * cover * edge) << shift; };
+            out[y * size + x] = (uint32_t(255.f * cover) << 24) | premultiplied(16) | premultiplied(8) | premultiplied(0);
+        }
+    return bitmap;
+}
 
 //---------------------------------------------------------------------------
 // A one-line name prompt, from an in-memory dialog template (no resource needed)
@@ -33,9 +103,10 @@ std::vector<std::wstring> listed;
 struct Prompt
 {
     std::wstring text, value;
+    bool* checked = nullptr; ///< the box under the name, when there is one
 };
 
-constexpr int id_edit = 1001, id_text = 1002;
+constexpr int id_edit = 1001, id_text = 1002, id_check = 1003;
 
 INT_PTR CALLBACK PromptProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
 {
@@ -49,6 +120,8 @@ INT_PTR CALLBACK PromptProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
             SetDlgItemTextW(dlg, id_edit, p->value.c_str());
             SendDlgItemMessageW(dlg, id_edit, EM_LIMITTEXT, 60, 0);
             SendDlgItemMessageW(dlg, id_edit, EM_SETSEL, 0, -1);
+            if (p->checked)
+                CheckDlgButton(dlg, id_check, *p->checked ? BST_CHECKED : BST_UNCHECKED);
             SetForegroundWindow(dlg);
             SetFocus(GetDlgItem(dlg, id_edit));
         }
@@ -59,6 +132,8 @@ INT_PTR CALLBACK PromptProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
             wchar_t buf[128] = {};
             GetDlgItemTextW(dlg, id_edit, buf, 128);
             p->value = buf;
+            if (p->checked)
+                *p->checked = IsDlgButtonChecked(dlg, id_check) == BST_CHECKED;
             EndDialog(dlg, IDOK);
             return TRUE;
         }
@@ -97,15 +172,18 @@ struct TemplateWriter
     }
 };
 
-bool AskName(HWND owner, const std::wstring& title, const std::wstring& text, std::wstring& value)
+/// Asks for a name; with `check_text` there is a box to tick under it, `checked` before and after
+bool AskName(HWND owner, const std::wstring& title, const std::wstring& text, std::wstring& value,
+             const wchar_t* check_text = nullptr, bool* checked = nullptr)
 {
     TemplateWriter t;
+    const short lower = check_text ? 18 : 0; // the box's row
     // DLGTEMPLATE
     // (no modal frame: the title bar shows the program's icon, as the settings windows' do)
     t.Dword(DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU);
     t.Dword(0);
-    t.Word(4); // items
-    t.Word(0), t.Word(0), t.Word(240), t.Word(78);
+    t.Word(check_text ? 5 : 4); // items
+    t.Word(0), t.Word(0), t.Word(240), t.Word(WORD(78 + lower));
     t.Word(0); // no menu
     t.Word(0); // default class
     t.String(title.c_str());
@@ -113,10 +191,12 @@ bool AskName(HWND owner, const std::wstring& title, const std::wstring& text, st
     t.String(L"Segoe UI");
     t.Item(SS_LEFT, 8, 8, 224, 20, id_text, 0x0082, L"");
     t.Item(ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 32, 224, 14, id_edit, 0x0081, L"");
-    t.Item(BS_DEFPUSHBUTTON | WS_TABSTOP, 128, 56, 50, 14, IDOK, 0x0080, L"OK");
-    t.Item(BS_PUSHBUTTON | WS_TABSTOP, 182, 56, 50, 14, IDCANCEL, 0x0080, L"Cancel");
+    if (check_text)
+        t.Item(BS_AUTOCHECKBOX | WS_TABSTOP, 8, 53, 224, 12, id_check, 0x0080, check_text);
+    t.Item(BS_DEFPUSHBUTTON | WS_TABSTOP, 128, short(56 + lower), 50, 14, IDOK, 0x0080, L"OK");
+    t.Item(BS_PUSHBUTTON | WS_TABSTOP, 182, short(56 + lower), 50, 14, IDCANCEL, 0x0080, L"Cancel");
     t.Align();
-    Prompt p { text, value };
+    Prompt p { text, value, check_text ? checked : nullptr };
     INT_PTR r;
     {
         modal::Scope scope;
@@ -148,14 +228,18 @@ std::wstring Existing(lighting::Engine& engine, const std::wstring& name)
 
 bool OpensDialog(UINT id)
 {
-    return id == save_new || (id >= rename_base && id < delete_base + max_listed);
+    return id == save_new || (id >= rename_base && id < delete_base + max_listed) || (id >= copy_base && id < copy_base + max_listed)
+        || (id >= ready_copy_base && id < ready_copy_base + max_ready);
 }
 
-HMENU BuildMenu(lighting::Engine& engine)
+HMENU BuildMenu(lighting::Engine& engine, UINT dpi)
 {
     listed = engine.ListPresets();
     if (listed.size() > max_listed)
         listed.resize(max_listed);
+    DropSwatches();
+    const auto ready = lighting::ready_scenes::All();
+    static_assert(ready_copy_base - ready_base >= max_ready && ready_copy_base + max_ready <= copy_base);
     HMENU menu = CreatePopupMenu();
     // An ampersand in a name would underline the next letter: doubled for the menu
     auto label = [](const std::wstring& name) {
@@ -164,27 +248,85 @@ HMENU BuildMenu(lighting::Engine& engine)
             s += c == L'&' ? std::wstring(L"&&") : std::wstring(1, c);
         return s;
     };
-    if (listed.empty())
-        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"No scenes saved yet");
-    for (size_t i = 0; i < listed.size(); i++)
-        AppendMenuW(menu, MF_STRING, apply_base + UINT(i), label(listed[i]).c_str());
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    auto heading = [](HMENU to, const wchar_t* text) { AppendMenuW(to, MF_STRING | MF_GRAYED, 0, text); };
+    auto separator = [&menu] { AppendMenuW(menu, MF_SEPARATOR, 0, nullptr); };
+
+    // The user's own, then the ready-made ones, each under its heading
+    if (!listed.empty()) {
+        heading(menu, T(L"My scenes"));
+        for (size_t i = 0; i < listed.size(); i++)
+            AppendMenuW(menu, MF_STRING, apply_base + UINT(i), label(listed[i]).c_str());
+        separator();
+    }
+    HMENU for_ready = listed.size() > many_saved ? CreatePopupMenu() : menu;
+    if (for_ready == menu)
+        heading(menu, T(L"Ready-made scenes (colors only)"));
+    const int size = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+    for (size_t i = 0; i < ready.size() && i < max_ready; i++) {
+        AppendMenuW(for_ready, MF_STRING, ready_base + UINT(i), label(ready[i].name).c_str());
+        if (HBITMAP swatch = Swatch(ready[i].look, size)) {
+            swatches.push_back(swatch);
+            MENUITEMINFOW item {};
+            item.cbSize = sizeof(item);
+            item.fMask = MIIM_BITMAP;
+            item.hbmpItem = swatch;
+            SetMenuItemInfoW(for_ready, ready_base + UINT(i), FALSE, &item);
+        }
+    }
+    if (for_ready != menu)
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(for_ready), T(L"Ready-made scenes (colors only)"));
+    if (std::wstring scene = engine.UndoablePreset(); !scene.empty()) {
+        separator();
+        AppendMenuW(menu, MF_STRING, undo, lang::Fill(T(L"U&ndo “%1” (back to the colors before)"), { label(scene) }).c_str());
+    }
+    separator();
     AppendMenuW(menu, MF_STRING, save_new, L"&Save the current lighting as a scene…");
+    HMENU copy = CreatePopupMenu();
     if (!listed.empty()) {
         HMENU update = CreatePopupMenu(), rename = CreatePopupMenu(), remove = CreatePopupMenu();
         for (size_t i = 0; i < listed.size(); i++) {
             AppendMenuW(update, MF_STRING, update_base + UINT(i), label(listed[i]).c_str());
             AppendMenuW(rename, MF_STRING, rename_base + UINT(i), label(listed[i]).c_str());
             AppendMenuW(remove, MF_STRING, delete_base + UINT(i), label(listed[i]).c_str());
+            AppendMenuW(copy, MF_STRING, copy_base + UINT(i), label(listed[i]).c_str());
         }
+        AppendMenuW(copy, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(update), L"&Update with the current lighting");
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(rename), L"&Rename");
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(copy), T(L"Save a &copy"));
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(remove), L"&Delete");
+    } else {
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(copy), T(L"Save a &copy"));
     }
+    for (size_t i = 0; i < ready.size() && i < max_ready; i++)
+        AppendMenuW(copy, MF_STRING, ready_copy_base + UINT(i), label(ready[i].name).c_str());
     return menu;
 }
 
-bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<void()>& rules_changed)
+std::wstring NoticeFor(lighting::SceneResult result, const lighting::Engine& engine)
+{
+    if (result != lighting::SceneResult::NothingOn)
+        return {};
+    if (engine.GetStatus().devices.empty())
+        return T(L"The scene's colors are set, but no lighting device has been found. The Lighting page says what to do.");
+    return T(L"The scene's colors are set, but no device is switched on. Switch on the devices you want to light on the Lighting page.");
+}
+
+/// The scene `from` (a saved one's name or a ready one's reference) saved again under another name
+static void SaveCopy(HWND owner, lighting::Engine& engine, const std::wstring& from)
+{
+    const auto ready = lighting::ready_scenes::Find(from);
+    std::wstring name = ready ? ready->name : lang::Fill(T(L"%1 copy"), { from });
+    if (!AskName(owner, T(L"Save a copy"), T(L"Name for the copy:"), name) || name == from)
+        return;
+    if (std::wstring old = Existing(engine, name); !old.empty()
+        && Ask(owner, L"A scene named “" + old + L"” already exists. Replace it?", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+        return;
+    engine.CopyPreset(from, name);
+}
+
+bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<void()>& rules_changed,
+            const std::function<void(const std::wstring&)>& notice)
 {
     if (id < first_id || id > last_id)
         return false;
@@ -192,15 +334,36 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
         size_t i = id - base;
         return i < listed.size() ? &listed[i] : nullptr;
     };
+    auto pick_ready = [&](UINT base) {
+        const auto all = lighting::ready_scenes::All();
+        size_t i = id - base;
+        return i < all.size() ? lighting::ready_scenes::Reference(all[i]) : std::wstring();
+    };
+    auto apply = [&](const std::wstring& scene) {
+        if (std::wstring text = NoticeFor(engine.ApplyPreset(scene), engine); !text.empty() && notice)
+            notice(text);
+    };
     if (id == save_new) {
         std::wstring name;
-        if (!AskName(owner, L"Save scene",
-                     L"Scene name (saves the current colors, effects and which devices are on):", name))
+        bool with_switches = true;
+        if (!AskName(owner, L"Save scene", T(L"Scene name (saves the current colors, effects and brightness):"), name,
+                     T(L"Also &remember which devices are on"), &with_switches))
             return true;
         if (std::wstring old = Existing(engine, name); !old.empty()
             && Ask(owner, L"Replace the scene “" + old + L"” with the current lighting?", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
             return true;
-        engine.SavePreset(name);
+        engine.SavePreset(name, with_switches);
+    } else if (id == undo) {
+        engine.UndoPreset();
+    } else if (id >= ready_base && id < ready_base + max_ready) {
+        if (const std::wstring scene = pick_ready(ready_base); !scene.empty())
+            apply(scene);
+    } else if (id >= ready_copy_base && id < ready_copy_base + max_ready) {
+        if (const std::wstring scene = pick_ready(ready_copy_base); !scene.empty())
+            SaveCopy(owner, engine, scene);
+    } else if (id >= copy_base && id < copy_base + max_listed) {
+        if (const auto* listed_name = pick(copy_base))
+            SaveCopy(owner, engine, std::wstring(*listed_name)); // (a copy, as below)
     } else if (id >= delete_base && id < delete_base + max_listed) {
         // (a copy of the name: a menu opened while the question is open lists the scenes anew)
         if (const auto* listed_name = pick(delete_base)) {
@@ -227,11 +390,12 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
                 rules_changed();
         }
     } else if (id >= update_base && id < update_base + max_listed) {
+        // (one that holds colors only goes on holding colors only)
         if (const auto* name = pick(update_base))
-            engine.SavePreset(*name);
+            engine.SavePreset(*name, engine.PresetHasSwitches(*name));
     } else if (id >= apply_base && id < apply_base + max_listed) {
         if (const auto* name = pick(apply_base))
-            engine.ApplyPreset(*name);
+            apply(*name);
     }
     return true;
 }
