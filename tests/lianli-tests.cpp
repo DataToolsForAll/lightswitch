@@ -385,8 +385,10 @@ static void SilentReceiver()
     TheBus().Clear();
     Air air;
     air.radios = { Strimer(cable24, home, 2, 132, 8, 1), Strimer(cable_b, second_home, 3, 174, 12, 1) };
-    Receiver a(air, 1, { 1 }, home), b(air, 2, { 1 }, second_home);
+    Receiver a(air, 1, { 4 }, home), b(air, 1, { 4 }, second_home);
     a.tells_address = false;
+    b.tx->ports = { 4, 3 }; // (their parts on one hub, without one of their own each)
+    b.rx->ports = { 4, 4 };
     Manager m(false);
     m.Expect(There(2));
     m.SetContent("02:aa:00:00:00:24", Plain(132, 1, 2, 3));
@@ -396,6 +398,31 @@ static void SilentReceiver()
            "one that doesn't say which it is gets the cables that are left");
     std::lock_guard lock(TheBus().mutex);
     Expect(OnlyItsOwn(a, air, home) && OnlyItsOwn(b, air, second_home), "and never another's");
+}
+
+/// L-Connect has one of two receivers open, and lets go of it later
+static void OneHeld()
+{
+    TheBus().Clear();
+    Air air;
+    air.radios = { Strimer(cable24, home, 2, 132, 8, 1), Strimer(cable_b, second_home, 3, 174, 12, 1) };
+    Receiver a(air, 1, { 1 }, home), b(air, 1, { 2 }, second_home);
+    a.tx->held = true;
+    Manager m(false);
+    m.Expect(There(2));
+    m.SetContent("02:aa:00:00:00:24", Plain(132, 1, 2, 3));
+    m.SetContent("02:bb:00:00:00:33", Plain(174, 4, 5, 6));
+    m.SetEnabled(true, false, false);
+    Expect(Until([&] { return air.radios[1].uploads == 1; }), "one held by another program doesn't stop the other");
+    Expect(m.GetStatus().find("busy") != std::string::npos, "and is said to be busy", m.GetStatus());
+    {
+        std::lock_guard lock(TheBus().mutex);
+        a.tx->held = false;
+    }
+    m.Check();
+    Expect(Until([&] { return air.radios[0].uploads == 1; }), "let go of, it is driven too");
+    std::lock_guard lock(TheBus().mutex);
+    Expect(OnlyItsOwn(a, air, home) && OnlyItsOwn(b, air, second_home), "each its own");
 }
 
 /// One receiver, and a neighbor's cables in the air (more of them than its own)
@@ -603,6 +630,7 @@ int LianLiTests()
     OneOfEach();
     TwoReceivers();
     SilentReceiver();
+    OneHeld();
     Neighbor();
     Fans();
     TwoScreens();

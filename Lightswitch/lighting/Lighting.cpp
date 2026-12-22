@@ -3195,7 +3195,7 @@ struct Engine::Impl
             for (unsigned i = 0; lianli_presence.ring && i < std::clamp(lianli_presence.screens, 1u, lianli::screen_count); i++) {
                 ZoneView z;
                 z.key = d.key + ScreenZone("|ring", i);
-                z.name = i ? T(L"LED ring of the second screen") : L"LED ring";
+                z.name = i ? T(L"LED ring 2") : L"LED ring";
                 z.group = Group::Screen;
                 z.leds = 60;
                 z.layout = L"ring";
@@ -3205,7 +3205,7 @@ struct Engine::Impl
             for (unsigned i = 0; lianli_presence.lcd && i < std::clamp(lianli_presence.screens, 1u, lianli::screen_count); i++) {
                 ZoneView z;
                 z.key = d.key + ScreenZone("|lcd", i);
-                z.name = i ? T(L"LCD of the second screen") : L"LCD";
+                z.name = i ? T(L"LCD 2") : L"LCD";
                 z.group = Group::Screen;
                 z.layout = L"backlight";
                 z.backlight = true;

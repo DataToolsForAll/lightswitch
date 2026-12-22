@@ -461,8 +461,8 @@ static constexpr size_t RGB_MAX_COMPRESSED_BYTES = 12288;
 /// The two parts of a receiver, as they are on the bus
 struct ReceiverParts
 {
-    std::string place;  ///< the hub inside it
     OnBus tx, rx;
+    const std::string& Place() const { return tx.path; }
 };
 
 /// The receivers there are. A receiver's two parts are on one hub; parts that share none are
@@ -472,11 +472,11 @@ static std::vector<ReceiverParts> ListReceivers(libusb_context* ctx)
     std::vector<ReceiverParts> all;
     std::vector<OnBus> rx = ListOnBus(ctx, { { 0x0416, 0x8041 }, { 0x1A86, 0xE305 } });
     for (auto& tx : ListOnBus(ctx, { { 0x0416, 0x8040 }, { 0x1A86, 0xE304 } }))
-        all.push_back({ HubOf(tx.path), tx, {} });
+        all.push_back({ tx, {} });
     auto give = [&](bool same_hub) {
         for (auto& r : all)
             for (auto it = rx.begin(); r.rx.path.empty() && it != rx.end(); ++it)
-                if (!same_hub || HubOf(it->path) == r.place) {
+                if (!same_hub || HubOf(it->path) == HubOf(r.tx.path)) {
                     r.rx = *it;
                     rx.erase(it);
                     break;
@@ -1180,17 +1180,17 @@ struct Manager::Impl
             if (alone) {
                 open = dongle.Open(im.ctx);
                 if (open) {
-                    opened_at = HubOf(dongle.Path());
+                    opened_at = dongle.Path();
                     im.receiver_places.Set(0, opened_at);
                 }
             } else {
                 std::vector<ReceiverParts> all = ListReceivers(im.ctx);
                 std::vector<std::string> places;
                 for (const auto& r : all)
-                    places.push_back(r.place);
+                    places.push_back(r.Place());
                 im.receiver_places.Assign(places, used);
                 std::string mine = im.receiver_places.At(index);
-                auto it = std::find_if(all.begin(), all.end(), [&](const ReceiverParts& r) { return r.place == mine; });
+                auto it = std::find_if(all.begin(), all.end(), [&](const ReceiverParts& r) { return r.Place() == mine; });
                 open = dongle.Open(im.ctx, it != all.end() ? *it : ReceiverParts {});
                 if (open) {
                     // Whose devices it drives is found out anew: it may be another receiver than the
@@ -1351,6 +1351,10 @@ struct Manager::Impl
                     e.has_uploaded = false;
                     e.last_effect = 0;
                     e.retries = 0;
+                    // (switched off meanwhile: no black frame waits for the day it stops following)
+                    std::lock_guard lock(im.mutex);
+                    if (im.dark_once.erase(id))
+                        im.wanted.erase(id);
                     continue;
                 }
                 // Delivery check: the device reports the effect index of the last upload it applied

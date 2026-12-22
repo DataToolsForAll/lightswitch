@@ -362,6 +362,37 @@ static lighting::Status DemoStatus(int which)
     return st;
 }
 
+/// Two Lian Li receivers, two Universal Screens, and what is untested: switched off, and on
+static lighting::Status DemoLianLi(bool untested_on)
+{
+    using lighting::Backend;
+    using lighting::Group;
+    lighting::Status st;
+    st.master = st.outputs_enabled = true;
+    st.openrgb_status = L"OpenRGB isn't installed";
+    st.lianli_status = L"Connected";
+    st.devices.push_back(DemoDevice("rx", L"Lian Li wireless receiver", Backend::LianLi, L"Wireless receiver", Group::FansStrips,
+                                    { { L"24-pin Strimer", 132 }, { L"GPU Strimer", 174 }, { L"GPU Strimer 2", 174 } }, true));
+    st.devices.push_back(DemoDevice("fans", L"Lian Li wireless fans and coolers", Backend::LianLi, L"Wireless fans", Group::FansStrips,
+                                    { { L"SL V3 fans", 120 }, { L"HydroShift II cooler", 96 } }, untested_on,
+                                    { Group::FansStrips, Group::Cooling }));
+    st.devices.push_back(DemoDevice("scr", L"Lian Li Universal Screen", Backend::LianLi, L"Screen", Group::Screen,
+                                    { { L"LED ring", 60 }, { L"LED ring 2", 60 }, { L"LCD", 0 }, { L"LCD 2", 0 } }, true));
+    st.devices.push_back(DemoDevice("vis", L"Lian Li Vision 9.2 screen", Backend::LianLi, L"Screen", Group::Screen, { { L"LCD", 0 } }, untested_on));
+    for (auto& d : st.devices)
+        for (auto& z : d.zones)
+            if (z.leds == 0) {
+                z.backlight = true;
+                z.layout = L"backlight";
+            }
+    for (size_t i : { 1u, 3u }) {
+        st.devices[i].untested = true;
+        st.devices[i].state = untested_on ? L"Untested" : L"Untested, off until you switch it on";
+    }
+    st.screen_lcd = true;
+    return st;
+}
+
 /// A made-up display for the design previews: its HDR state, which controls it has, and whether
 /// the backlight is written with HDR on ("Monitor backlight while HDR is on")
 struct DemoDisplay
@@ -602,6 +633,16 @@ int RenderFlyoutPreviews(const std::wstring& dir)
         flyout.PreviewLightingExpanded(false);
         flyout.OnLightingChanged();
         ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-openrgb-restart-dark.png").c_str(), 144, true);
+    }
+    // Lian Li's untested devices, off and on
+    for (bool on : { false, true }) {
+        flyout.PreviewScreenSection();
+        lighting_engine.SetPreviewStatus(DemoLianLi(on));
+        flyout.PreviewLightingExpanded(true);
+        flyout.OnLightingChanged();
+        if (!on)
+            read("Lighting, Lian Li");
+        ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-demo-lian-li" + (on ? L"-on-light.png" : L"-dark.png")).c_str(), 144, !on);
     }
     if (FILE* f = _wfopen((dir + L"\\screen-reader.txt").c_str(), L"wb")) {
         fputs(read_out.c_str(), f);
