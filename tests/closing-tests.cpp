@@ -136,7 +136,9 @@ struct Pc
         fs::create_directories(fs::path(c.path).parent_path(), error);
         wchar_t self[MAX_PATH] = {};
         GetModuleFileNameW(nullptr, self, MAX_PATH);
-        fs::copy_file(self, c.path, fs::copy_options::overwrite_existing, error);
+        // (another name of the same file, where %TEMP% is on its drive: quicker than a copy)
+        if (!CreateHardLinkW(c.path.c_str(), self, nullptr))
+            fs::copy_file(self, c.path, fs::copy_options::overwrite_existing, error);
         std::wstring line = L"\"" + c.path + L"\" --stand-in " + kind;
         STARTUPINFOW si {};
         si.cb = sizeof(si);
