@@ -615,8 +615,8 @@ struct Flyout::Impl : reader::Host
         case Target::Redetect:
             return T(L"Look for displays again");
         case Target::ScreenReconnect:
-            return L"Restart the screen's USB connection, like unplugging and replugging its cable. "
-                   L"Needs administrator rights.";
+            return T(L"Restart the screen's USB connection, like unplugging and replugging its cable. "
+                     L"Needs administrator rights."); // lang: the small USB screen in the PC (Universal Screen)
         default:
             return {};
         }
@@ -755,7 +755,7 @@ struct Flyout::Impl : reader::Host
                 return ui_text::Get(TXT_PRIMARY);
             if (any_primary && secondaries == 1)
                 return ui_text::Get(TXT_SECONDARY);
-            return s.name;
+            return brightness::ShownName(s.name);
         };
         std::vector<const brightness::DisplayState*> moved;
         for (const auto& s : state)
@@ -863,8 +863,9 @@ struct Flyout::Impl : reader::Host
         screen_mode = int(scr.mode);
         screen_rotation = int(scr.rotation);
         screen_backlight = lighting->GetScreenBacklight();
-        screen_status = st.screen_status;
-        screen_title = st.screen_name;
+        // (the engine's words are English: its log has them too)
+        screen_status = T(st.screen_status.c_str());
+        screen_title = T(st.screen_name.c_str());
         changed |= screen_reconnecting != st.screen_reconnecting || screen_can_reconnect != st.screen_can_reconnect
             || screen_port_reset != st.screen_port_reset;
         screen_can_reconnect = st.screen_can_reconnect;
@@ -902,7 +903,7 @@ struct Flyout::Impl : reader::Host
         Invalidate();
     }
 
-    std::wstring OpenRgbButtonText() const { return openrgb_restarting ? L"Restarting OpenRGB…" : L"Restart OpenRGB"; }
+    std::wstring OpenRgbButtonText() const { return openrgb_restarting ? T(L"Restarting OpenRGB…") : T(L"Restart OpenRGB"); }
 
     /// Reads the Night light state; true when its switch comes or goes
     bool ReadNightLight()
@@ -981,7 +982,7 @@ struct Flyout::Impl : reader::Host
             size_t from = new_items.size();
             auto start = [&](Item& item) {
                 item.key = s.key;
-                item.name = s.name;
+                item.name = brightness::ShownName(s.name);
                 item.internal = s.internal;
                 item.hdr_state = s.hdr_state;
                 item.first = new_items.size() == from;
@@ -1345,12 +1346,26 @@ struct Flyout::Impl : reader::Host
         page->SetFocus(focus >= 0 ? after : -1, show_focus);
     }
 
+    /// The Screen tab's line while the screen isn't on USB: while the sensor helper resets its port, that;
+    /// after it gave up, or without it, what he can do
+    std::wstring ScreenNote() const
+    {
+        // lang: it: the small USB screen in the PC; "Reconnect" is the button below
+        return screen_port_reset == 1 ? T(L"Not on USB: resetting its port. Changes apply when it's back.")
+            : screen_can_reconnect    ? T(L"Not on USB: try Reconnect. Changes apply when it's back.")
+            : screen_port_reset == 2  ? T(L"Not on USB: turn the power supply off for a minute")
+                                      : T(L"Not on USB: replug its cable. Changes apply when it's back.");
+    }
+
     /* The Screen tab: the header like a display's, Off / Picture / Stats, the three pickers in one
      * row, then rotation and backlight, each with its name at the left like "Built-in mode" on the
      * Lighting page */
     void LayoutScreenTab(float& y, float right)
     {
-        constexpr float label_w = 90.f; // where the rotation and the backlight start
+        // Where the rotation and the backlight start: further right where the language in use has longer names for them
+        float label_w = 90.f;
+        for (const wchar_t* label : { T(L"Rotation"), T(L"Backlight") })
+            label_w = std::clamp(MeasureText(label, fmt_caption, flyout_width) + 8.f, label_w, 140.f);
         // All of it on one card, as a display's
         y = card_top;
         screen_card = D2D1::RectF(pad_x - 8.f, y, right + 8.f, y);
@@ -1359,8 +1374,8 @@ struct Flyout::Impl : reader::Host
         y += header_height;
         screen_note = {};
         if (!screen_on_usb) {
-            screen_note = D2D1::RectF(pad_x, y, right, y + caption_height);
-            y += caption_height;
+            screen_note = D2D1::RectF(pad_x, y, right, y + NoteHeight(ScreenNote()));
+            y = screen_note.bottom;
         }
         y += 6.f;
         float seg_w = (right - pad_x) / 3;
@@ -1385,7 +1400,10 @@ struct Flyout::Impl : reader::Host
         // For a frozen picture: the software's way of unplugging the cable
         y += 4.f;
         screen_reconnect_row = D2D1::RectF(pad_x, y, right, y + control_height);
-        screen_reconnect_rect = D2D1::RectF(right - 120.f, y, right, y + control_height);
+        float reconnect_w = 120.f;
+        for (const wchar_t* text : { T(L"Reconnect"), T(L"Reconnecting…") })
+            reconnect_w = std::clamp(MeasureText(text, fmt_small, flyout_width) + 16.f, reconnect_w, 200.f);
+        screen_reconnect_rect = D2D1::RectF(right - reconnect_w, y, right, y + control_height);
         y += control_height + card_pad;
         screen_card.bottom = y;
     }
@@ -2080,9 +2098,10 @@ struct Flyout::Impl : reader::Host
         case Target::LightingSwitch: is_switch(T(L"All lighting"), lighting_on, lighting_toggle_rect); break;
         case Target::DisplaySettings: button(T(L"Windows display settings"), display_settings_rect); break;
         case Target::Settings: button(T(L"Settings and help"), settings_rect); break;
-        case Target::OpenRGB: button(L"Restart OpenRGB", openrgb_rect); break;
+        case Target::OpenRGB: button(T(L"Restart OpenRGB"), openrgb_rect); break;
         case Target::ScreenMode: {
-            static const wchar_t* const modes[3] = { L"Screen off", L"Screen shows a picture", L"Screen shows stats" };
+            // lang: for a screen reader: what the small USB screen in the PC shows
+            const wchar_t* const modes[3] = { T(L"Screen off"), T(L"Screen shows a picture"), T(L"Screen shows stats") };
             if (hit.index >= 0 && hit.index < 3) {
                 item.role = Role::Choice;
                 item.name = modes[hit.index];
@@ -2091,21 +2110,21 @@ struct Flyout::Impl : reader::Host
             }
             break;
         }
-        case Target::ScreenPicture: button(L"Choose picture", screen_picture_rect); break;
-        case Target::ScreenBackground: button(L"Choose background", screen_background_rect); break;
-        case Target::ScreenStats: button(L"Stats page options", screen_stats_rect); break;
+        case Target::ScreenPicture: button(T(L"Choose picture"), screen_picture_rect); break;
+        case Target::ScreenBackground: button(T(L"Choose background"), screen_background_rect); break;
+        case Target::ScreenStats: button(T(L"Stats page options"), screen_stats_rect); break;
         case Target::ScreenRotation:
-            button(L"Rotation", screen_rotation_rects[1]);
-            item.value = screen::RotationName(screen::Rotation(screen_rotation));
+            button(T(L"Rotation"), screen_rotation_rects[1]);
+            item.value = T(screen::RotationName(screen::Rotation(screen_rotation)));
             break;
         case Target::ScreenBacklight:
             item.role = Role::Slider;
-            item.name = L"Screen backlight";
+            item.name = T(L"Screen backlight");
             item.number = screen_backlight;
             item.rect = D2D1::RectF(backlight_x0, screen_backlight_row.top, backlight_x1, screen_backlight_row.bottom);
             break;
         case Target::ScreenReconnect:
-            button(screen_reconnecting ? L"Reconnecting the screen" : L"Reconnect the screen, asks for administrator rights", screen_reconnect_rect);
+            button(screen_reconnecting ? T(L"Reconnecting the screen") : T(L"Reconnect the screen, asks for administrator rights"), screen_reconnect_rect);
             break;
         default: break;
         }
@@ -2161,9 +2180,9 @@ struct Flyout::Impl : reader::Host
                     if (items[i].note)
                         text(L"note" + std::to_wstring(i), items[i].name + CardHead(items[i]) + L", " + items[i].note_text, items[i].caption);
             } else if (ScreenTabShown() && !screen_on_usb) {
-                text(L"screen", screen_title + L" is not on USB", screen_note);
+                text(L"screen", lang::Fill(T(L"%1 is not on USB"), { screen_title }), screen_note); // lang: %1 is "Universal Screen"
             } else if (ScreenTabShown()) {
-                text(L"screen", screen_title + L": " + screen_status, screen_header);
+                text(L"screen", lang::Fill(T(L"%1: %2"), { screen_title, screen_status }), screen_header);
             }
         };
         for (size_t i = 0; i < order.size(); i++) {
@@ -2874,7 +2893,8 @@ struct Flyout::Impl : reader::Host
         DrawTextIn(glyph_monitor, fmt_icon_small, icon_rect, c.text_secondary);
         /* Off USB: what it is set to show, and the line under the header saying where it is
          * (with its hub running, the LCD dropped off it, and Reconnect is what brings it back) */
-        static const wchar_t* modes[3] = { L"Off", L"Picture", L"Stats" };
+        // lang: a switch: what the small USB screen in the PC shows; max 14
+        const wchar_t* modes[3] = { TC(L"screen", L"Off"), T(L"Picture"), T(L"Stats") };
         std::wstring status = screen_on_usb ? screen_status : modes[std::clamp(screen_mode, 0, 2)];
         // A long picture name ends in an ellipsis before it reaches the title
         float caption_width = MeasureText(status, fmt_caption, flyout_width);
@@ -2884,14 +2904,17 @@ struct Flyout::Impl : reader::Host
                                         screen_header.bottom);
         DrawTextIn(status, fmt_status, caption_rect, c.text_secondary);
         if (!screen_on_usb) {
-            // While the sensor helper resets its port, that; after it gave up, or without it, what he can do
-            std::wstring note = screen_port_reset == 1 ? L"Not on USB: resetting its port. Changes apply when it's back."
-                : screen_can_reconnect                 ? L"Not on USB: try Reconnect. Changes apply when it's back."
-                : screen_port_reset == 2               ? L"Not on USB: turn the power supply off for a minute"
-                                                       : L"Not on USB: replug its cable. Changes apply when it's back.";
-            float w = std::min(MeasureText(note, fmt_caption, flyout_width) + 1.f, screen_note.right - screen_note.left);
-            DrawTextIn(note, fmt_caption, D2D1::RectF(screen_note.left, screen_note.top, screen_note.left + w, screen_note.bottom),
-                       c.text_secondary);
+            const std::wstring note = ScreenNote();
+            IDWriteTextLayout* lines = screen_note.bottom - screen_note.top > caption_height ? NoteLayout(note) : nullptr;
+            if (lines) {
+                SetColor(c.text_secondary);
+                render_target->DrawTextLayout(D2D1::Point2F(screen_note.left, screen_note.top), lines, brush);
+                lines->Release();
+            } else {
+                float w = std::min(MeasureText(note, fmt_caption, flyout_width) + 1.f, screen_note.right - screen_note.left);
+                DrawTextIn(note, fmt_caption, D2D1::RectF(screen_note.left, screen_note.top, screen_note.left + w, screen_note.bottom),
+                           c.text_secondary);
+            }
         }
         auto name_rect = D2D1::RectF(screen_header.left + 26.f, screen_header.top, caption_rect.left - 10.f, screen_header.bottom);
         DrawTextIn(screen_title, fmt_heading, name_rect, c.text);
@@ -2910,24 +2933,24 @@ struct Flyout::Impl : reader::Host
             if (show_focus && FocusTarget() == self)
                 DrawFocusRect(r, 5.f);
         }
-        DrawButton(screen_picture_rect, L"Picture…", { Target::ScreenPicture, -1 });
-        DrawButton(screen_background_rect, L"Background…", { Target::ScreenBackground, -1 });
-        DrawButton(screen_stats_rect, L"Stats page…", { Target::ScreenStats, -1 });
+        DrawButton(screen_picture_rect, T(L"Picture…"), { Target::ScreenPicture, -1 }); // lang: a button: chooses the picture; max 16
+        DrawButton(screen_background_rect, T(L"Background…"), { Target::ScreenBackground, -1 }); // lang: a button: what is behind the stats; max 16
+        DrawButton(screen_stats_rect, T(L"Stats page…"), { Target::ScreenStats, -1 }); // lang: a button: what the stats page shows; max 16
 
         // Rotation: its name between two arrows
-        DrawRowLabel(L"Rotation", screen_rotation_row, screen_rotation_rects[0].left - 6.f);
+        DrawRowLabel(T(L"Rotation"), screen_rotation_row, screen_rotation_rects[0].left - 6.f); // lang: which way up the picture is; max 18
         for (int i = 0; i < 3; i++) {
             HitResult self { Target::ScreenRotation, i - 1 };
             ui.ButtonBack(screen_rotation_rects[i], hover == self, pressed == self);
         }
         DrawTextIn(L"", fmt_icon_small, screen_rotation_rects[0], c.text_secondary);
         DrawTextIn(L"", fmt_icon_small, screen_rotation_rects[2], c.text_secondary);
-        DrawTextIn(screen::RotationName(screen::Rotation(screen_rotation)), fmt_small, screen_rotation_rects[1], c.text);
+        DrawTextIn(T(screen::RotationName(screen::Rotation(screen_rotation))), fmt_small, screen_rotation_rects[1], c.text);
         if (show_focus && FocusTarget() == HitResult { Target::ScreenRotation, 0 })
             DrawFocusRect(screen_rotation_rects[1], 4.f);
 
         // Backlight: a slider and its value, like a display's brightness
-        DrawRowLabel(L"Backlight", screen_backlight_row, backlight_x0 - thumb_outer_radius - 6.f);
+        DrawRowLabel(T(L"Backlight"), screen_backlight_row, backlight_x0 - thumb_outer_radius - 6.f); // lang: the small screen's brightness; max 18
         float cy = (screen_backlight_row.top + screen_backlight_row.bottom) / 2;
         ui.Slider(backlight_x0, backlight_x1, cy, screen_backlight / 100.f, true, backlight_thumb);
         auto value_rect = D2D1::RectF(screen_backlight_row.right - 36.f, screen_backlight_row.top, screen_backlight_row.right,
@@ -2939,8 +2962,8 @@ struct Flyout::Impl : reader::Host
                           6.f);
 
         // Reconnect: what to press when the picture has frozen
-        DrawRowLabel(L"Frozen or missing?", screen_reconnect_row, screen_reconnect_rect.left - 6.f);
-        DrawButton(screen_reconnect_rect, screen_reconnecting ? L"Reconnecting…" : L"Reconnect", { Target::ScreenReconnect, -1 });
+        DrawRowLabel(T(L"Frozen or missing?"), screen_reconnect_row, screen_reconnect_rect.left - 6.f); // lang: the picture on the small screen: then "Reconnect" helps
+        DrawButton(screen_reconnect_rect, screen_reconnecting ? T(L"Reconnecting…") : T(L"Reconnect"), { Target::ScreenReconnect, -1 }); // lang: a button; max 22
     }
 
     /// A row's name at its left, in the caption's size (fmt_caption is right aligned: measured and placed)
@@ -3767,8 +3790,8 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
             HMENU menu = CreatePopupMenu();
             if (!menu)
                 return 0;
-            AppendMenuW(menu, MF_STRING, 1, filled ? L"&Replace with the current color" : L"&Save the current color here");
-            AppendMenuW(menu, MF_STRING | (filled ? 0u : MF_GRAYED), 2, L"R&emove");
+            AppendMenuW(menu, MF_STRING, 1, filled ? T(L"&Replace with the current color") : T(L"&Save the current color here")); // lang: a place for a color of one's own; menu color
+            AppendMenuW(menu, MF_STRING | (filled ? 0u : MF_GRAYED), 2, T(L"R&emove")); // lang: menu color
             int chosen;
             {
                 modal::Scope menu_loop;
@@ -3786,14 +3809,14 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
             if (!menu)
                 return 0;
             if (actions & 1)
-                AppendMenuW(menu, MF_STRING, 1, L"&Identify (flash for 10 seconds)");
+                AppendMenuW(menu, MF_STRING, 1, T(L"&Identify (flash for 10 seconds)")); // lang: menu lighting device
             if (actions & 8)
                 AppendMenuW(menu, MF_STRING | (actions & 32 ? MF_CHECKED : 0u), 4,
-                            actions & 16 ? T(L"&Key colors…") : T(L"LED &colors…"));
+                            actions & 16 ? T(L"&Key colors…") : T(L"LED &colors…")); // lang: menu lighting device
             if (actions & 2)
-                AppendMenuW(menu, MF_STRING, 2, L"&Number of LEDs…");
+                AppendMenuW(menu, MF_STRING, 2, T(L"&Number of LEDs…")); // lang: menu lighting device
             if (actions & 4)
-                AppendMenuW(menu, MF_STRING, 3, L"&Split into parts…");
+                AppendMenuW(menu, MF_STRING, 3, T(L"&Split into parts…")); // lang: menu lighting device
             int chosen;
             {
                 modal::Scope menu_loop;
@@ -3817,11 +3840,11 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
             {
                 modal::Scope modal_loop;
                 answer = MessageBoxW(nullptr,
-                                     L"Install OpenRGB now?\n\nLightswitch will run \"winget install OpenRGB.OpenRGB\". winget "
-                                     L"opens its own window and may ask you to accept its source terms and for administrator "
-                                     L"rights. If winget isn't available, the OpenRGB website opens instead.\n\nOpenRGB is a "
-                                     L"separate free program with its own licence.",
-                                     L"Lightswitch — Install OpenRGB", MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND);
+                                     T(L"Install OpenRGB now?\n\nLightswitch will run \"winget install OpenRGB.OpenRGB\". winget "
+                                       L"opens its own window and may ask you to accept its source terms and for administrator "
+                                       L"rights. If winget isn't available, the OpenRGB website opens instead.\n\nOpenRGB is a "
+                                       L"separate free program with its own licence."), // lang: winget is Windows' own installer; the command in quotes stays
+                                     T(L"Lightswitch — Install OpenRGB"), MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND);
             }
             if (answer == IDOK && impl->lighting)
                 impl->lighting->InstallOpenRGB();
@@ -4048,7 +4071,7 @@ void Flyout::PreviewScreenSection(PreviewScreen state)
     impl->screen_mode = int(shows ? screen::Mode::Stats : screen::Mode::Off);
     impl->screen_rotation = int(screen::Rotation::Right);
     impl->screen_backlight = 80;
-    impl->screen_status = shows ? L"Stats on a picture" : L"Off";
+    impl->screen_status = shows ? T(L"Stats on a picture") : TC(L"screen", L"Off"); // lang: what the small USB screen in the PC shows
     impl->openrgb_installed = true;
     impl->openrgb_service = true;
     impl->Relayout();
