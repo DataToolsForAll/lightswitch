@@ -32,6 +32,13 @@
 #include <string>
 #include <vector>
 
+// One copy of each in the program: there are hundreds of texts, and a text is looked up in nanoseconds
+#ifdef _MSC_VER
+#define LANG_ONE_COPY __declspec(noinline)
+#else
+#define LANG_ONE_COPY __attribute__((noinline))
+#endif
+
 namespace lang {
 
 /// FNV-1a over UTF-16, one step a character
@@ -69,7 +76,7 @@ struct Table
 inline std::atomic<const Table*> current { nullptr };
 
 /// The text in the language in use, or the English
-inline const wchar_t* Text(const wchar_t* english)
+LANG_ONE_COPY inline const wchar_t* Text(const wchar_t* english)
 {
     const Table* table = current.load(std::memory_order_acquire);
     if (!table)
@@ -79,7 +86,7 @@ inline const wchar_t* Text(const wchar_t* english)
 }
 
 /// The same with a context (in the language files the text is "context##English")
-inline const wchar_t* Text(const wchar_t* context, const wchar_t* english)
+LANG_ONE_COPY inline const wchar_t* Text(const wchar_t* context, const wchar_t* english)
 {
     const Table* table = current.load(std::memory_order_acquire);
     if (!table)
@@ -91,7 +98,7 @@ inline const wchar_t* Text(const wchar_t* context, const wchar_t* english)
 /// Which of a language's forms of a text goes with a number: 0 for the first. (CLDR's rules for
 /// whole numbers, https://www.unicode.org/cldr/charts/latest/supplemental/language_plural_rules.html,
 /// facts written down here from that page.)
-inline int PluralForm(const std::string& code, long long number)
+LANG_ONE_COPY inline int PluralForm(const std::string& code, long long number)
 {
     unsigned long long n = number < 0 ? 0ull - static_cast<unsigned long long>(number) : static_cast<unsigned long long>(number);
     unsigned long long ones = n % 10, tens = n % 100;
@@ -116,7 +123,7 @@ inline int PluralForms(const std::string& code)
 }
 
 /// Form number `form` of "one|few|many" (its last form where it has fewer)
-inline std::wstring Form(const wchar_t* forms, int form)
+LANG_ONE_COPY inline std::wstring Form(const wchar_t* forms, int form)
 {
     std::wstring all = forms;
     size_t from = 0;
@@ -130,7 +137,7 @@ inline std::wstring Form(const wchar_t* forms, int form)
 }
 
 /// "%1 of %2" with its places filled; "%%" is a percent sign, anything else stays as it is
-inline std::wstring Fill(const wchar_t* text, std::initializer_list<std::wstring> parts)
+LANG_ONE_COPY inline std::wstring Fill(const wchar_t* text, std::initializer_list<std::wstring> parts)
 {
     std::wstring out;
     for (const wchar_t* p = text; *p; p++) {
@@ -145,7 +152,7 @@ inline std::wstring Fill(const wchar_t* text, std::initializer_list<std::wstring
 }
 
 /// The form of "one|other" that goes with `number`, still with its places
-inline std::wstring Counted(const wchar_t* forms, long long number)
+LANG_ONE_COPY inline std::wstring Counted(const wchar_t* forms, long long number)
 {
     const Table* table = current.load(std::memory_order_acquire);
     const wchar_t* text = table ? table->Find(Hash(forms)) : nullptr;
@@ -159,8 +166,8 @@ inline const wchar_t* TC(const wchar_t* context, const wchar_t* english) { retur
 constexpr const wchar_t* TLater(const wchar_t* english) { return english; }
 
 /// %1 is the number; what else the text has places for comes after it, as %2, %3...
-inline std::wstring TN(const wchar_t* forms, long long number) { return lang::Fill(lang::Counted(forms, number).c_str(), { std::to_wstring(number) }); }
-inline std::wstring TN(const wchar_t* forms, long long number, const std::wstring& second)
+LANG_ONE_COPY inline std::wstring TN(const wchar_t* forms, long long number) { return lang::Fill(lang::Counted(forms, number).c_str(), { std::to_wstring(number) }); }
+LANG_ONE_COPY inline std::wstring TN(const wchar_t* forms, long long number, const std::wstring& second)
 {
     return lang::Fill(lang::Counted(forms, number).c_str(), { std::to_wstring(number), second });
 }
@@ -168,10 +175,10 @@ inline std::wstring TN(const wchar_t* forms, long long number, const std::wstrin
 namespace lang {
 
 /// "40%" as the language writes it ("40 %")
-inline std::wstring Percent(int number) { return Fill(T(L"%1%%"), { std::to_wstring(number) }); }
+LANG_ONE_COPY inline std::wstring Percent(int number) { return Fill(T(L"%1%%"), { std::to_wstring(number) }); }
 
 /// "a, b, c"
-inline std::wstring List(const std::vector<std::wstring>& texts)
+LANG_ONE_COPY inline std::wstring List(const std::vector<std::wstring>& texts)
 {
     std::wstring out;
     for (const auto& text : texts)

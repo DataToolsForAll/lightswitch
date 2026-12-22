@@ -227,11 +227,19 @@ std::wstring_view TranslateView(std::wstring_view english)
 
 std::vector<Language> Languages(bool files)
 {
-    std::vector<Language> all;
+    std::vector<Language> all; // by name
+    auto add = [&all](Language&& language) {
+        auto at = std::find_if(all.begin(), all.end(), [&](const Language& l) {
+            return CompareStringEx(LOCALE_NAME_INVARIANT, LINGUISTIC_IGNORECASE, language.name.c_str(), -1, l.name.c_str(), -1, nullptr,
+                                   nullptr, 0)
+                == CSTR_LESS_THAN;
+        });
+        all.insert(at, std::move(language));
+    };
     lang_file::Container c = BuiltIn();
     for (uint32_t i = 0; i < c.count; i++) {
         const auto& p = c.languages[i];
-        all.push_back({ p.code, reinterpret_cast<const wchar_t*>(p.name), Percent(p, c.keys), false });
+        add({ p.code, reinterpret_cast<const wchar_t*>(p.name), Percent(p, c.keys), false });
     }
     if (files)
         for (const OutsideFile& f : OutsideFiles()) {
@@ -239,12 +247,8 @@ std::vector<Language> Languages(bool files)
             if (same != all.end())
                 same->from_file = true;
             else
-                all.push_back({ f.code, f.name.empty() ? std::wstring(f.code.begin(), f.code.end()) : f.name, 100, true });
+                add({ f.code, f.name.empty() ? std::wstring(f.code.begin(), f.code.end()) : f.name, 100, true });
         }
-    std::sort(all.begin(), all.end(), [](const Language& a, const Language& b) {
-        return CompareStringEx(LOCALE_NAME_INVARIANT, LINGUISTIC_IGNORECASE, a.name.c_str(), -1, b.name.c_str(), -1, nullptr, nullptr, 0)
-            == CSTR_LESS_THAN;
-    });
     return all;
 }
 
