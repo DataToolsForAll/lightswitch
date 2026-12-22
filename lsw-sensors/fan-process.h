@@ -74,8 +74,9 @@ struct Host
     Timing timing;
 };
 
-/// Finds the chip on a bus just opened (or finds it again); false: not there, or the bus is busy
-bool FindChip(Host& host, sensors::Lpc& bus, sensors::SuperIo& chip);
+/// Finds the chip on a bus just opened (or finds it again); false: not there, or the bus is busy.
+/// `regardless`: a program that holds the bus for longer than `patience` hangs, and isn't waited for.
+bool FindChip(Host& host, sensors::Lpc& bus, sensors::SuperIo& chip, bool regardless = false);
 
 struct GuardEvents
 {

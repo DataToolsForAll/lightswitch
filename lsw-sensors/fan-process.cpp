@@ -61,7 +61,8 @@ struct Worker
         shared = static_cast<Shared*>(MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, sizeof(Shared)));
         if (!shared)
             return false;
-        shared->guard_beat = shared->worker_beat = LONG64(GetTickCount64());
+        shared->guard_beat = LONG64(GetTickCount64());
+        shared->worker_beat = shared->guard_beat;
         shared->degrees = -1;
 
         // Only these three handles go to it
@@ -121,13 +122,13 @@ struct Reach
     std::unique_ptr<sensors::Lpc> bus;
     sensors::SuperIo chip;
 
-    bool Ready(Host& host)
+    bool Ready(Host& host, bool regardless = false)
     {
         if (bus && chip.ite)
             return true;
         if (!bus)
             bus = host.OpenBus();
-        return bus && FindChip(host, *bus, chip);
+        return bus && FindChip(host, *bus, chip, regardless);
     }
     /// Tries once; what it was reached through is opened afresh when that didn't work
     bool GiveBack(Host& host)
@@ -135,7 +136,7 @@ struct Reach
         Note note;
         if (!host.Notes().Load(note))
             return true;
-        if (Ready(host) && Recover(*bus, chip, host.Notes(), host.timing.patience))
+        if (Ready(host, true) && Recover(*bus, chip, host.Notes(), host.timing.patience))
             return true;
         bus.reset();
         chip = sensors::SuperIo();
@@ -167,11 +168,11 @@ bool GiveBackAll(Host& host, Reach& reach, HANDLE stop, int tries)
 
 } // namespace
 
-bool FindChip(Host& host, sensors::Lpc& bus, sensors::SuperIo& chip)
+bool FindChip(Host& host, sensors::Lpc& bus, sensors::SuperIo& chip, bool regardless)
 {
     const std::wstring maker = host.Maker(), product = host.Product();
     sensors::Hold held(bus, host.timing.patience);
-    return held && chip.Detect(bus, maker, product, false) == memsensors::FanStatus::Ok && chip.ite;
+    return (held || regardless) && chip.Detect(bus, maker, product, false) == memsensors::FanStatus::Ok && chip.ite;
 }
 
 bool GiveBackLeftovers(Host& host, int tries, HANDLE stop)
