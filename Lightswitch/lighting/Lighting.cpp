@@ -89,6 +89,13 @@ static constexpr DWORD max_switch_scan = 65536;
 /// OpenRGB's server port (OpenRGB's own default), on this PC
 static constexpr uint16_t openrgb_port = 6742;
 
+/// A device or zone as the log names it. A smart light by the four characters its device line has: its key
+/// holds its hardware address (MAC), which could be worked out from a longer hash.
+static std::string LogHash(const std::string& key)
+{
+    return key.starts_with("net|") ? net::Tag(key) : environment::ShortHash(key);
+}
+
 /* A device key with the part Windows makes up from the USB port path left out ("*" in its
  * place), or "" when the key has no such part. Windows names a USB device it has no serial
  * number for after where it sits: the "7&1a2b3c4d&0&2" in "usb\vid_1532&pid_xxxx\7&1a2b3c4d&0&2"
@@ -1498,7 +1505,7 @@ struct Engine::Impl
             key_colors.emplace(key, std::move(colors));
         } else {
             hdrlog::Write("Lighting: key colors of zone %s not stored: %zu zones have some already",
-                          environment::ShortHash(key).c_str(), key_colors.size());
+                          LogHash(key).c_str(), key_colors.size());
             return;
         }
         SaveKeyColors(key);
@@ -5017,7 +5024,7 @@ void Engine::SetKeyColors(const std::string& whole_key, keycolors::Colors colors
         if (impl->key_preview && impl->key_preview->first == whole_key)
             impl->key_preview.reset();
         impl->ShowKeyColorsLocked();
-        hdrlog::Write("Lighting: zone %s: %zu LEDs have a color of their own", environment::ShortHash(whole_key).c_str(), some);
+        hdrlog::Write("Lighting: zone %s: %zu LEDs have a color of their own", LogHash(whole_key).c_str(), some);
         impl->Changed(true);
     }
     impl->cond.notify_all();
@@ -5101,7 +5108,7 @@ void Engine::SetDeviceOn(const std::string& device_key, bool on)
             impl->MasterOnLocked();
         }
         impl->SaveZoneSwitches(device_key);
-        hdrlog::Write("Lighting: device %s switched %s", environment::ShortHash(device_key).c_str(), on ? "on" : "off");
+        hdrlog::Write("Lighting: device %s switched %s", LogHash(device_key).c_str(), on ? "on" : "off");
         impl->Changed(true);
     }
     impl->cond.notify_all();
@@ -5392,9 +5399,9 @@ void Engine::SetZoneSplit(const std::string& zone_key, std::vector<SplitPart> pa
             impl->zone_split[zone_key] = parts;
         }
         if (parts.empty())
-            hdrlog::Write("Lighting: zone %s is whole again", environment::ShortHash(zone_key).c_str());
+            hdrlog::Write("Lighting: zone %s is whole again", LogHash(zone_key).c_str());
         else
-            hdrlog::Write("Lighting: zone %s split into %zu parts", environment::ShortHash(zone_key).c_str(), parts.size());
+            hdrlog::Write("Lighting: zone %s split into %zu parts", LogHash(zone_key).c_str(), parts.size());
         // The rows, at once (the device list is otherwise only made when OpenRGB's changes)
         for (auto& d : impl->orgb_devices) {
             auto whole = impl->orgb_whole.find(d.key);
