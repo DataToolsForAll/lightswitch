@@ -16,6 +16,8 @@
 #include "Hotkeys.hpp"
 #include "MicMute.hpp"
 #include "NovaLiteProtocol.hpp"
+#include "lighting/BrightnessKeys.hpp"
+#include "lighting/GpuCounters.hpp"
 #include "lighting/LookAdoption.hpp"
 #include "lighting/SceneKeys.hpp"
 #include "lighting/ScreenColors.hpp"
@@ -1025,6 +1027,41 @@ static void DdcTests()
     Check(DdcToPercent(5, 0) == 0, "a monitor that says its maximum is 0");
 }
 
+/// A changed brightness on a device: its keys, or the program that sets it up
+static void BrightnessKeyTests()
+{
+    using namespace brightness_keys;
+    bool stable = true;
+    for (int p = 1; p <= 100; p++)
+        stable &= At(Raw(p), p); // or it would be written again at every check
+    for (int raw = 1; raw <= 255; raw++)
+        stable &= At(raw, Percent(raw));
+    Check(stable, "a level that was set, or taken from the device, counts as reached");
+    Check(!At(41, 45), "another doesn't");
+    Check(Raw(0) == 0 && Raw(1) == 1 && Raw(100) == 255, "the ends of the scale");
+    Check(KeyStep(52, 41, 255, true), "a key's step");
+    Check(KeyStep(16, 41, 255, true), "two at once, down");
+    Check(!KeyStep(255, 41, 255, true), "back to the device's own level");
+    Check(!KeyStep(114, 41, 255, true), "a jump");
+    Check(!KeyStep(50, 41, 50, true), "a small step that ends at the device's own level");
+    Check(!KeyStep(52, 41, 255, false), "nothing before Lightswitch's level was there");
+    Check(!KeyStep(0, 13, 255, true), "dark");
+    Check(!KeyStep(41, 41, 255, true), "no change");
+}
+
+static void GpuCounterTests()
+{
+    using namespace gpu_counters;
+    const std::wstring tag = LuidTag(0, 0xC0DE);
+    Check(tag == L"luid_0x00000000_0x0000c0de", "a counter's name for an adapter");
+    std::vector<std::pair<std::wstring, double>> list { { L"luid_0x00000000_0x0000C0DE_phys_0", 5 },
+                                                        { L"pid_4_luid_0x00000000_0x0000c0de_phys_0", 2 },
+                                                        { L"luid_0x00000000_0x00001111_phys_0", 100 } };
+    Check(SumOf(list, tag) == 7.0, "only that adapter's count, in any case");
+    Check(!SumOf(list, LuidTag(1, 0xC0DE)), "none of another's");
+    Check(SumOf(list, L"") == 107.0, "all of them without a name");
+}
+
 static void WindowSizeTests()
 {
     // 1366x768 without the taskbar at 150%, and 1920x1080 at 200%: the window asked for is higher
@@ -1045,6 +1082,8 @@ int main()
     HotkeyTests();
     HdrProgramTests();
     DdcTests();
+    BrightnessKeyTests();
+    GpuCounterTests();
     WindowSizeTests();
     MicMuteTests();
     LookAdoptionTests();

@@ -919,6 +919,7 @@ struct Engine::Impl
     static constexpr int heat_steps = 15;
     std::atomic<int> heat_step { 0 };
     std::atomic<int> heat_celsius { heat_not_read };
+    uint64_t heat_resumed = 0; // when Heat was first read after a pause (lighting thread)
     std::atomic<uint64_t> next_heat { 0 }; // (SetHeatSource clears it from the UI thread)
     /// Screen: the main display's colors, copied while a look uses the effect and somebody looks
     screen_colors::Sampler screen_sampler;
@@ -971,6 +972,8 @@ struct Engine::Impl
     uint64_t last_connect_tick = 0;
     uint64_t next_connect = 0;
     int connect_failures = 0;
+    bool orgb_missing = false;   // OpenRGB was not on this PC at an earlier try (OpenRGB thread, as the next)
+    uint64_t orgb_found_at = 0;  // when it was first seen after that
     std::atomic<bool> auto_started { false };
     uint64_t last_controller_refresh = 0;
     size_t orgb_peak = 0;
@@ -1668,6 +1671,7 @@ struct Engine::Impl
         bool dark = false;            ///< the master switch is off: everything driven shows black
         float heat = 0.f;             ///< where the temperature Heat follows is, from cool (0) to hot (1)
         std::shared_ptr<const screen_colors::Grid> screen_grid; ///< what the Screen effect shows
+        bool screen_waiting = false; ///< ... which has no picture yet, and none has failed: dark for that moment
         std::optional<Group> alert_group;
         uint32_t alert_color = 0;
         std::set<std::string> held;   ///< zones switched off and held dark
@@ -1730,6 +1734,8 @@ struct Engine::Impl
                 shown.effect = Effect::Static;
                 if (screen_grid)
                     shown.color = n > 1 ? screen_grid->At(x) : screen_grid->overall;
+                else if (screen_waiting)
+                    shown.color = 0;
                 return Render(shown, t, x, heat);
             }
             return Render(look, t, x, heat);
@@ -1751,6 +1757,7 @@ struct Engine::Impl
         s.dark = !master || away;
         s.heat = heat_step / float(heat_steps);
         s.screen_grid = screen_sampler.Latest();
+        s.screen_waiting = !s.screen_grid && !screen_sampler.Failed();
         s.alert_group = alert_group;
         s.alert_color = alert_color;
         for (const auto& [zone, device] : native_lit)
@@ -1872,8 +1879,32 @@ struct Engine::Impl
         vendor_of = std::move(vendors);
     }
 
+    /// Whether OpenRGB is on this PC and complete: one installed in this run gets half a minute, as
+    /// its installer writes the program before the files it needs
+    bool OpenRGBReady(uint64_t now)
+    {
+        if (FindOpenRGB().empty()) {
+            orgb_missing = true;
+            orgb_found_at = 0;
+            return false;
+        }
+        if (!orgb_missing)
+            return true;
+        if (!orgb_found_at)
+            orgb_found_at = now;
+        return now - orgb_found_at >= 30000;
+    }
+
+    /// The controllers are replaced or gone: nothing is held back for them any more
+    void ForgetSlowBus()
+    {
+        slow_bus = {};
+        orgb_owed.clear();
+    }
+
     void RefreshControllers()
     {
+        ForgetSlowBus();
         std::vector<orgb::Controller> list;
         if (!openrgb.GetControllers(list)) {
             controllers.clear();
@@ -2192,6 +2223,7 @@ struct Engine::Impl
             }
             if (!controllers.empty() || listed) {
                 controllers.clear();
+                ForgetSlowBus();
                 controller_keys.clear();
                 last_zone_colors.clear();
                 custom_mode_set.clear();
@@ -2234,13 +2266,13 @@ struct Engine::Impl
                     hdrlog::Write("OpenRGB: can't connect to 127.0.0.1:6742 (service %s, app %s)",
                                   OpenRGBServiceExists() ? "installed" : "not installed",
                                   FindOpenRGB().empty() ? "not found" : "found");
-                } else if (connect_failures >= 2 && !auto_started && Outputs() && !FindOpenRGB().empty()
-                           && !OpenRGBServiceExists() && !ProcessRunning(L"OpenRGB.exe")) {
+                } else if (connect_failures >= 2 && !auto_started && Outputs() && OpenRGBReady(now)) {
                     // Installed as an app (not a service) and not running: start its server in
                     // the background, once the user has switched lighting on. Once a run, from
                     // when it is there: it may be installed while Lightswitch runs.
                     auto_started = true;
-                    LaunchOpenRGB();
+                    if (!OpenRGBServiceExists() && !ProcessRunning(L"OpenRGB.exe"))
+                        LaunchOpenRGB();
                 }
             }
         } else if (openrgb.CheckDeviceListChanged()) {
@@ -2454,6 +2486,7 @@ struct Engine::Impl
                 hdrlog::Write("OpenRGB: not enough memory for what the server sent; disconnecting");
                 openrgb.Disconnect();
                 controllers.clear();
+                ForgetSlowBus();
                 controllers.shrink_to_fit();
                 controller_keys.clear();
                 {
@@ -3482,7 +3515,11 @@ struct Engine::Impl
     void UpdateHeat(uint64_t now)
     {
         // (nobody is looking: the graphics card is not asked; it is at once when somebody is back)
-        if (now < next_heat || away)
+        if (away) {
+            heat_resumed = 0;
+            return;
+        }
+        if (now < next_heat)
             return;
         next_heat = now + 2000;
         bool used;
@@ -3497,14 +3534,18 @@ struct Engine::Impl
         if (!used) {
             next_heat = 0; // (read at once when the lights with it come on)
             heat_celsius = heat_not_read;
+            heat_resumed = 0;
             return;
         }
+        if (!heat_resumed)
+            heat_resumed = now;
         nvddc::GpuStats gpu;
         if (source == HeatSource::Cpu) {
             gpu.temperature = cpu_temperature.Read();
-            if (gpu.temperature == heat_not_read) {
-                /* Its thread has only just been asked (the start, or somebody is back): the lights
-                 * stay as they are until it has an answer, rather than turn cold for a moment */
+            if (gpu.temperature == heat_not_read || (gpu.temperature < 0 && now - heat_resumed < 10000)) {
+                /* Its thread has only just been asked (the start, or somebody is back), or what it
+                 * asks has nothing new yet after a sleep: the lights stay as they are until there is
+                 * an answer, rather than turn cold for a moment */
                 next_heat = now + 250;
                 heat_celsius = heat_not_read;
                 return;

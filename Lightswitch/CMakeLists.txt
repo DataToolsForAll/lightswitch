@@ -62,6 +62,8 @@ add_executable(Lightswitch
                lighting/Lighting.hpp
                lighting/LookAdoption.hpp
                lighting/SlowBus.hpp
+               lighting/BrightnessKeys.hpp
+               lighting/GpuCounters.hpp
                lighting/SceneKeys.hpp
                lighting/Lighting.cpp
                lighting/Environment.hpp

@@ -7,6 +7,7 @@
 #include "Log.hpp"
 #include "NvidiaDdc.hpp"
 #include "AmdGpu.hpp"
+#include "GpuCounters.hpp"
 #include "Sensors.hpp"
 #include "MemorySensors.h"
 #include "../Settings.hpp"
@@ -1081,11 +1082,13 @@ struct GenericGpuMeter
     LUID luid {};                 // the adapter's (its load counters carry it in their names)
     unsigned vendor = 0, device = 0; // its PCI ids (AMD's library is asked for this one)
     PDH_HQUERY query = nullptr;
-    PDH_HCOUNTER counter = nullptr;
+    PDH_HCOUNTER counter = nullptr, memory = nullptr;
     uint64_t next_try = 0;
     bool logged = false;
 
-    ~GenericGpuMeter()
+    ~GenericGpuMeter() { Close(); }
+
+    void Close()
     {
         if (adapter)
             adapter->Release();
@@ -1093,6 +1096,54 @@ struct GenericGpuMeter
             factory->Release();
         if (query)
             PdhCloseQuery(query);
+        adapter = nullptr;
+        factory = nullptr;
+        query = nullptr;
+        counter = memory = nullptr;
+    }
+
+    /// The displays or the graphics cards changed. After a driver update the card is another one to
+    /// Windows, and its counters have another name; most often it is the same one still.
+    void Renew()
+    {
+        IDXGIFactory1* fresh = nullptr;
+        if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&fresh))))
+            return;
+        DXGI_ADAPTER_DESC1 desc {};
+        IDXGIAdapter3* found = PickMainGpu(fresh, desc);
+        factory->Release();
+        factory = fresh;
+        if (!found)
+            return; // (none for the moment: asked again at the next change)
+        adapter->Release();
+        adapter = found;
+        Describe(desc);
+    }
+
+    void Describe(const DXGI_ADAPTER_DESC1& desc)
+    {
+        name = desc.Description;
+        total_mb = int(desc.DedicatedVideoMemory / (1024 * 1024));
+        luid = desc.AdapterLuid;
+        vendor = desc.VendorId, device = desc.DeviceId;
+    }
+
+    /// The instances of a counter with a reading
+    static std::vector<std::pair<std::wstring, double>> Instances(PDH_HCOUNTER from)
+    {
+        std::vector<std::pair<std::wstring, double>> out;
+        DWORD size = 0, count = 0;
+        PDH_STATUS st = from ? PdhGetFormattedCounterArrayW(from, PDH_FMT_DOUBLE, &size, &count, nullptr) : ERROR_NOT_FOUND;
+        if ((st != PDH_STATUS(PDH_MORE_DATA) && st != ERROR_SUCCESS) || !size)
+            return out;
+        std::vector<BYTE> buf(size);
+        auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
+        if (PdhGetFormattedCounterArrayW(from, PDH_FMT_DOUBLE, &size, &count, items) != ERROR_SUCCESS)
+            return out;
+        for (DWORD i = 0; i < count; i++)
+            if (items[i].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA || items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA)
+                out.push_back({ items[i].szName ? items[i].szName : L"", items[i].FmtValue.doubleValue });
+        return out;
     }
 
     bool Init()
@@ -1109,16 +1160,17 @@ struct GenericGpuMeter
         adapter = PickMainGpu(factory, desc);
         if (!adapter)
             return false;
-        name = desc.Description;
-        total_mb = int(desc.DedicatedVideoMemory / (1024 * 1024));
-        luid = desc.AdapterLuid;
-        vendor = desc.VendorId, device = desc.DeviceId;
+        Describe(desc);
         if (PdhOpenQueryW(nullptr, 0, &query) == ERROR_SUCCESS) {
+            // What every program uses of the card's own memory (DXGI only tells a program its own)
+            if (PdhAddEnglishCounterW(query, L"\\GPU Adapter Memory(*)\\Dedicated Usage", 0, &memory) != ERROR_SUCCESS)
+                memory = nullptr;
             if (PdhAddEnglishCounterW(query, L"\\GPU Engine(*engtype_3D)\\Utilization Percentage", 0, &counter) == ERROR_SUCCESS)
                 PdhCollectQueryData(query);
             else {
                 PdhCloseQuery(query);
                 query = nullptr;
+                counter = memory = nullptr;
             }
         }
         if (!logged)
@@ -1132,38 +1184,23 @@ struct GenericGpuMeter
     {
         if (!Init())
             return;
+        if (!factory->IsCurrent())
+            Renew();
         out.name = name;
         out.memory_total_mb = total_mb;
-        DXGI_QUERY_VIDEO_MEMORY_INFO mem {};
-        if (SUCCEEDED(adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mem)))
-            out.memory_used_mb = int(mem.CurrentUsage / (1024 * 1024));
-        if (query && PdhCollectQueryData(query) == ERROR_SUCCESS) {
-            DWORD size = 0, count = 0;
-            PDH_STATUS st = PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &size, &count, nullptr);
-            if ((st == PDH_MORE_DATA || st == ERROR_SUCCESS) && size) {
-                std::vector<BYTE> buf(size);
-                auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
-                if (PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &size, &count, items) == ERROR_SUCCESS) {
-                    // One instance per process and engine; the 3D engines of all of them add up. Only
-                    // this adapter's ("pid_1234_luid_0x..._0x..._phys_0_eng_0_engtype_3D"): another
-                    // card's or an iGPU's work isn't its load (all of them if the names carry no LUID)
-                    wchar_t tag[40];
-                    swprintf(tag, 40, L"luid_0x%08lx_0x%08lx", static_cast<unsigned long>(luid.HighPart), luid.LowPart);
-                    double sum = 0, mine = 0;
-                    bool named = false;
-                    for (DWORD i = 0; i < count; i++)
-                        if (items[i].FmtValue.CStatus == PDH_CSTATUS_VALID_DATA || items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA) {
-                            sum += items[i].FmtValue.doubleValue;
-                            std::wstring n = items[i].szName ? items[i].szName : L"";
-                            for (auto& c : n)
-                                c = towlower(c);
-                            named |= n.find(L"luid_0x") != std::wstring::npos;
-                            if (n.find(tag) != std::wstring::npos)
-                                mine += items[i].FmtValue.doubleValue;
-                        }
-                    out.utilization = int(std::lround(std::min(named ? mine : sum, 100.0)));
-                }
-            }
+        if (!query || PdhCollectQueryData(query) != ERROR_SUCCESS)
+            return;
+        // Only this adapter's instances ("pid_1234_luid_0x..._0x..._phys_0_eng_0_engtype_3D"): another
+        // card's or an iGPU's work isn't its load
+        const std::wstring tag = gpu_counters::LuidTag(luid.HighPart, luid.LowPart);
+        if (auto used = gpu_counters::SumOf(Instances(memory), tag))
+            out.memory_used_mb = int(*used / (1024 * 1024));
+        // One instance per process and engine; the 3D engines of all of them add up (all of them if
+        // the names carry no LUID)
+        if (auto engines = Instances(counter); !engines.empty()) {
+            bool named = gpu_counters::SumOf(engines, L"luid_0x").has_value();
+            double load = gpu_counters::SumOf(engines, named ? tag : std::wstring()).value_or(0);
+            out.utilization = int(std::lround(std::min(load, 100.0)));
         }
     }
 };
@@ -2207,10 +2244,12 @@ struct Panel::Impl
             + std::to_wstring(s.background_crop.w) + L"," + std::to_wstring(s.background_crop.h) + L"|" + std::to_wstring(int(s.rotation));
         if (key == background_key)
             return;
-        background_key = key;
+        background_key.clear(); // (kept only once it is read: its drive may not have been ready yet)
         background = Canvas();
-        if (s.background.empty())
+        if (s.background.empty()) {
+            background_key = key;
             return;
+        }
         std::vector<Canvas> decoded;
         std::vector<unsigned> delays;
         std::wstring error;
@@ -2218,6 +2257,7 @@ struct Panel::Impl
             hdrlog::Write("Screen: background %ls: %ls", s.background.substr(s.background.find_last_of(L"\\/") + 1).c_str(), error.c_str());
             return;
         }
+        background_key = key;
         const Canvas& img = decoded[0];
         UINT cw, ch;
         ContentSize(s.rotation, cw, ch);

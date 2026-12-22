@@ -748,6 +748,10 @@ void Watch::Tick(uint64_t now)
             first_cycle_at += asleep;
         if (nothing_since)
             nothing_since += asleep;
+        // The 24 hours are of time awake, as the schedule within them. Not for an outage that went
+        // quiet: that one ends in real time, so that a failure days later is a new one.
+        if (block.since && block.state != uint8_t(PortState::None))
+            block.since += asleep;
     }
     last_tick = now;
     if (now < next_look)

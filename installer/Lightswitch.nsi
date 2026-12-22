@@ -307,7 +307,20 @@ Function SkipDirOnUpgrade
   ${EndIf}
 FunctionEnd
 
+; 1 while an upgrade has taken the sensor helper's task away and not put it back yet
+Var HelperWasOn
+
+; The upgrade stopped in between, at a file another program holds: the helper that is there goes
+; on, rather than being off without a word (and off for the next upgrade too)
+Function .onInstFailed
+  ${If} $HelperWasOn = 1
+  ${AndIf} ${FileExists} "$INSTDIR\${HELPER}"
+    ExecWait '"$INSTDIR\${HELPER}" install' $0
+  ${EndIf}
+FunctionEnd
+
 Function .onInit
+  StrCpy $HelperWasOn 0
   ${IfNot} ${RunningX64}
     MessageBox MB_OK|MB_ICONSTOP "${NAME} needs 64-bit Windows."
     Abort
@@ -462,6 +475,7 @@ Section "${NAME} (required)" SEC_MAIN
   ${AndIf} $R0 == $INSTDIR
   ${AndIf} ${FileExists} "$INSTDIR\${HELPER}"
     StrCpy $8 1
+    StrCpy $HelperWasOn 1
     ExecWait '"$INSTDIR\${HELPER}" uninstall' $0
     StrCpy $R1 "$INSTDIR\${HELPER}"
     Call WaitWritable
@@ -484,6 +498,9 @@ Section "${NAME} (required)" SEC_MAIN
     DetailPrint "The install folder's access list could not be set ($0, $1); Memory temperatures and CPU fan will refuse to install"
   ${EndIf}
   SetOverwrite on
+  ; A file that can't be replaced stops the install: a silent one would otherwise leave the old
+  ; file and still count as the new version
+  AllowSkipFiles off
   File "${STAGE}\${EXE}"
   File "${STAGE}\${CLI}"
   File "${STAGE}\${HELPER}"
@@ -527,6 +544,7 @@ Section "${NAME} (required)" SEC_MAIN
     ${Else}
       DetailPrint "Sensor helper (Memory temperatures and CPU fan) installed again"
     ${EndIf}
+    StrCpy $HelperWasOn 0
   ${EndIf}
 
   ; A silent upgrade (winget's) that closed a running copy starts it again, as the signed-in

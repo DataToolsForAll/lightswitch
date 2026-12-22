@@ -103,16 +103,16 @@ float HalfToFloat(uint16_t h)
     return f;
 }
 
-/// SDR white on that display, as a multiple of scRGB's 1.0 (80 nits); 1 where it can't be read
-float SdrWhite(const wchar_t* gdi_name)
+/// SDR white on that display, as a multiple of scRGB's 1.0 (80 nits); nothing where it can't be read
+std::optional<float> SdrWhite(const wchar_t* gdi_name)
 {
     UINT32 paths = 0, modes = 0;
     if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &paths, &modes) != ERROR_SUCCESS)
-        return 1.f;
+        return std::nullopt;
     std::vector<DISPLAYCONFIG_PATH_INFO> path(paths);
     std::vector<DISPLAYCONFIG_MODE_INFO> mode(modes);
     if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &paths, path.data(), &modes, mode.data(), nullptr) != ERROR_SUCCESS)
-        return 1.f;
+        return std::nullopt;
     for (UINT32 i = 0; i < paths; i++) {
         DISPLAYCONFIG_SOURCE_DEVICE_NAME source = {};
         source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
@@ -129,7 +129,7 @@ float SdrWhite(const wchar_t* gdi_name)
         if (DisplayConfigGetDeviceInfo(&white.header) == ERROR_SUCCESS && white.SDRWhiteLevel > 0)
             return white.SDRWhiteLevel / 1000.f;
     }
-    return 1.f;
+    return std::nullopt;
 }
 
 /// The main display's output and the adapter it is on
@@ -166,11 +166,12 @@ public:
         ComPtr<IDXGIAdapter1> adapter;
         ComPtr<IDXGIOutput> output;
         if (!FindMainOutput(adapter, output))
-            return false;
+            return CantCopy(DXGI_ERROR_NOT_FOUND);
         D3D_FEATURE_LEVEL level;
-        if (FAILED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                                     D3D11_SDK_VERSION, &device, &level, &context)))
-            return false;
+        if (HRESULT made = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                             nullptr, 0, D3D11_SDK_VERSION, &device, &level, &context);
+            FAILED(made))
+            return CantCopy(made);
         DXGI_OUTPUT_DESC desc;
         output->GetDesc(&desc);
         display = desc.DeviceName;
@@ -186,13 +187,8 @@ public:
             if (SUCCEEDED(output.As(&output1)))
                 hr = output1->DuplicateOutput(device.Get(), &dup);
         }
-        if (FAILED(hr)) {
-            if (!said_failed)
-                hdrlog::Write("Lighting: the Screen effect can't copy the main display (0x%08lX)", static_cast<unsigned long>(hr));
-            said_failed = true;
-            Close();
-            return false;
-        }
+        if (FAILED(hr))
+            return CantCopy(hr);
         said_failed = false;
         DXGI_OUTDUPL_DESC dd = {};
         dup->GetDesc(&dd);
@@ -203,9 +199,20 @@ public:
         return true;
     }
 
+    /// False, with a line in the log the first time in a row
+    bool CantCopy(HRESULT hr)
+    {
+        if (!said_failed)
+            hdrlog::Write("Lighting: the Screen effect can't copy the main display (0x%08lX)", static_cast<unsigned long>(hr));
+        said_failed = true;
+        Close();
+        return false;
+    }
+
     void ReadWhite()
     {
-        white = SdrWhite(display.c_str());
+        // (not read this once, while the displays change say: the last one read stays)
+        white = SdrWhite(display.c_str()).value_or(white);
         white_at = GetTickCount64();
     }
 
@@ -392,6 +399,7 @@ void Sampler::Run(bool on)
         return;
     if (on) {
         quit = false;
+        failed = false;
         thread = std::thread([this] { Loop(); });
     } else {
         quit = true;
@@ -417,6 +425,8 @@ void Sampler::Loop()
     auto last = std::chrono::steady_clock::now(), picture_at = last;
     while (!quit) {
         if (!capture.IsOpen() && !capture.Open()) {
+            if (!failed.exchange(true))
+                generation++; // (the lights waited for a picture; they show the look's color now)
             for (int i = 0; i < 20 && !quit; i++)
                 Sleep(100); // (tried again in two seconds)
             continue;
@@ -429,8 +439,10 @@ void Sampler::Loop()
         auto now = std::chrono::steady_clock::now();
         float dt = std::max(0.f, std::chrono::duration<float>(now - last).count());
         last = now;
-        if (got == Capture::Got::Picture)
+        if (got == Capture::Got::Picture) {
             picture_at = now;
+            failed = false;
+        }
         // (two seconds after the last picture the easing has long arrived: nothing to work out)
         if (got == Capture::Got::Picture || (!eased.empty() && now - picture_at < std::chrono::seconds(2))) {
             if (eased.size() != cells.size())

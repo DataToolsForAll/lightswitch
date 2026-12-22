@@ -69,6 +69,9 @@ public:
     bool Running() const { return thread.joinable(); }
     /// The latest grid, eased; nullptr until the first picture
     std::shared_ptr<const Grid> Latest() const;
+    /// The display couldn't be copied since the last picture (or at all): without a grid, the
+    /// lights show their look's own color. Until then a missing grid is only a moment's wait.
+    bool Failed() const { return failed; }
     /// Changes every time a grid with other colors is there (for the caller to render again)
     uint64_t Generation() const { return generation; }
 
@@ -76,6 +79,7 @@ private:
     void Loop();
     std::thread thread;
     std::atomic<bool> quit { false };
+    std::atomic<bool> failed { false };
     mutable std::mutex mutex;
     std::shared_ptr<const Grid> latest;
     std::atomic<uint64_t> generation { 0 };

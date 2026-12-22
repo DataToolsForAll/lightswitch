@@ -1906,9 +1906,9 @@ void Controller::MemoryTemperaturesDone(bool wanted, bool started, unsigned long
                   now_on ? "on" : "off");
     // Done only when the helper says so (exit code 0) and the setting it keeps in HKLM agrees
     if (exit_code == 0 && wanted == now_on) {
-        // (said on every PC: they are shown nowhere else, and without the screen they are of no use)
-        Balloon(now_on ? L"Memory temperatures and CPU fan are on. They'll appear on the Lian Li Universal Screen's stats page "
-                         L"within a few seconds. The sensor helper also resets the screen's USB connection if it drops out."
+        // (said on every PC: these are the only places that use them)
+        Balloon(now_on ? L"Memory temperatures and CPU fan are on. The Lian Li Universal Screen's stats page and the Heat effect "
+                         L"(set to CPU) use them. The sensor helper also resets the screen's USB connection if it drops out."
                        : L"Memory temperatures and CPU fan are off. The sensor helper and its scheduled task were removed.");
         return;
     }

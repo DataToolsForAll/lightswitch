@@ -89,8 +89,9 @@ Brightness has a slider per display:
   content inside its own window (WebView2) follows once it rests. No other program gets the
   message (sent to every program, it cost Explorer alone a noticeable moment of work each
   time and slowed the slider down). A display with no
-  slider that works says why ("Not adjustable: turn on DDC/CI in its menu", or "Not
-  adjustable: a virtual display" for a streaming program's display).
+  slider that works says why ("Not adjustable: turn on DDC/CI in the monitor's menu", "Not
+  adjustable while displays are duplicated", as Lightswitch can't tell which of the two it would
+  set, or "Not adjustable: a virtual display" for a streaming program's display).
 - With HDR off the backlight is the slider that works, and 100 is all the monitor gives in
   its SDR mode. That is often less bright than SDR content at 100 with HDR on (480 nits), so
   the same picture can look darker with HDR off.

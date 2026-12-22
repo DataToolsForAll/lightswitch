@@ -82,8 +82,8 @@ saved-color slot, the gear) and a tooltip says what it does.
   that changes its brightness now, named for what it sets: **SDR content** while HDR is on (the
   brightness Windows gives SDR pictures in HDR), **Monitor backlight** while it is off. When HDR
   switches, the sliders change with it. A display with no slider that works says why instead
-  ("Not adjustable: turn on DDC/CI in its menu", "Not adjustable while HDR is on", "Not
-  adjustable: a virtual display"). Next to each display's name is a tag with its HDR state
+  ("Not adjustable: turn on DDC/CI in the monitor's menu", "Not adjustable while HDR is on",
+  "Not adjustable while displays are duplicated", "Not adjustable: a virtual display"). Next to each display's name is a tag with its HDR state
   and, with more than one display, Primary or Secondary. **Link displays** at the foot of the
   Display page sets all displays with one slider of each kind; with HDR on for some displays and
   off for others, SDR content sets those with HDR on and Monitor backlight those with it off.
@@ -178,14 +178,16 @@ before the restart (the message stays for ten seconds), or that OpenRGB did not 
   already holds that color. A right-click opens a menu with the same two choices.
 - **A color bar** for any color, and **a saturation slider** that takes it from white to the
   full color.
-- **The effects**, in two rows of three: Static, Breathe, Cycle, Rainbow, Gradient, Heat. When
+- **The effects**: Static, Breathe, Cycle, Rainbow, Gradient, Heat and Screen. When
   the effect uses two colors (Gradient and Heat), a **First color / Second color** choice
   sits on top, and the color tools work on the one chosen.
 - **Brightness**, and **Speed** for the effects that move (Screen follows the display instead).
 
 **Heat** reads the graphics card's temperature every two seconds, and only while a look uses
-the effect. Windows offers no CPU temperature, so Heat follows the graphics card only. When
-there is no reading, the first color shows, and the editor says so.
+the effect and the lights are on. It can follow the CPU instead: Windows offers no CPU
+temperature, so that one comes from the sensor helper (**Memory temperatures and CPU fan**),
+MSI Afterburner or LibreHardwareMonitor. When there is no reading, the first color shows, and
+the editor says so.
 
 **Screen** copies the main display's picture about 30 times a second, only while a look uses
 the effect and the lights are on, and keeps nothing of it: each zone shows the colors from the
@@ -376,8 +378,8 @@ In the order of the settings menu. **Lighting setup…** is described under
 - **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next
   scene, previous scene, lighting brighter, lighting dimmer (in steps of 10), microphone mute.
   None is set at first. Microphone mute mutes every microphone, or unmutes them all when all
-  are muted; while muted, the audio icon has a red dot and the lights picked under **Muted
-  microphone lights up** in the Settings menu (the keyboard at first) turn red. A shortcut needs Ctrl or Alt; F13 to F24 also work alone. A shortcut that another
+  are muted; while muted, the audio icon has a red dot and the lights picked under **Light up
+  when microphone is muted** in the Settings menu (the keyboard at first) turn red. A shortcut needs Ctrl or Alt; F13 to F24 also work alone. A shortcut that another
   program uses already is refused. They work in every program while Lightswitch runs.
 - **Start when signing in** is off at first (the guide shown on first start offers it too).
   It starts Lightswitch when you sign in to Windows, for your account only.
