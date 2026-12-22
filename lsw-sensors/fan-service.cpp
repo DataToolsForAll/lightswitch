@@ -543,11 +543,11 @@ Outcome Choose(Profile profile, const std::wstring& program)
         if (!SensorsOn())
             return Outcome::SensorsOff;
         // Ours back first. When none can be taken then (another fan program has them all), that is said now
-        // rather than promised and quietly not done, and the board stays chosen
+        // rather than promised and quietly not done, and the board stays chosen. (When they couldn't be given
+        // back, the service is started all the same: its guard goes on trying)
         StopNow();
-        if (const Outcome back = Leftovers(); back != Outcome::Done)
-            return back;
-        if (const Look look = LookNow(); look.read && !AnyFor(look.offers)) {
+        const bool back = Leftovers() == Outcome::Done;
+        if (const Look look = back ? LookNow() : Look(); look.read && !AnyFor(look.offers)) {
             const Outcome board = Choose(Profile::Board, program);
             return board == Outcome::Done ? Outcome::NothingToTake : board;
         }
