@@ -1845,6 +1845,8 @@ struct Service::Impl
                 if (FAILED(control2->GetProcessId(&pid)))
                     pid = 0;
                 std::wstring path;
+                if (pid == GetCurrentProcessId())
+                    continue; // (the music effects' listening: Lightswitch plays nothing)
                 if (!system && (pid == 0 || !ReadProcess(pid, path)))
                     continue; // its program has quit; Windows drops the session in a while
                 std::wstring key = device.id + L"|" + (system ? std::wstring(L"system") : std::to_wstring(pid));
