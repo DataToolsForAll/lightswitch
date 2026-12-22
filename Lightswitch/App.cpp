@@ -1035,7 +1035,7 @@ void Controller::IconWheel(Icon which, int notches)
             // From the last value the wheel set while that is fresh, not from a report that
             // may not have caught up with it yet
             int from = held && wheel >= 0 ? wheel : *base->Of(kind).percent;
-            int to = std::clamp(from + notches * kWheelBrightnessStep, 0, 100);
+            int to = brightness::StepTo(from, notches * kWheelBrightnessStep, base->Of(kind).steps);
             wheel = to;
             if (to != from || to != *base->Of(kind).percent) {
                 brightness->SetBrightnessAll(kind, to);

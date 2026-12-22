@@ -188,6 +188,7 @@ struct Item
     bool enabled = false;   // a slider (not a note): it can be dragged
     bool has_value = false;
     int value = 0;
+    unsigned steps = 100; ///< how many the control has (see brightness::StepTo)
     /// Linked: the displays it moves are not all at `value` (it shows the first one's)
     bool values_differ = false;
     steady_clock::time_point last_user_change;
@@ -1071,6 +1072,7 @@ struct Flyout::Impl : reader::Host
                 item.enabled = true;
                 item.has_value = c.percent.has_value();
                 item.value = c.percent.value_or(0);
+                item.steps = c.steps;
                 new_items.push_back(std::move(item));
             }
             if (new_items.size() == from) {
@@ -1114,6 +1116,7 @@ struct Flyout::Impl : reader::Host
                     if (c.percent && !item.has_value) {
                         item.has_value = true;
                         item.value = *c.percent;
+                        item.steps = c.steps;
                     } else if (c.percent && *c.percent != item.value) {
                         item.values_differ = true;
                     }
@@ -3595,6 +3598,8 @@ struct Flyout::Impl : reader::Host
         value = (value / 2) * 2;
         if (steps < 0 && item.value % 2 != 0)
             value = (item.value / 2) * 2 + (steps + 1) * 2;
+        if (item.steps < 50) // (its own steps are larger)
+            value = brightness::StepTo(item.value, steps * 2, item.steps);
         SetValue(index, value);
     }
 
@@ -3672,20 +3677,21 @@ struct Flyout::Impl : reader::Host
                 if (!backlight && !items[ft.index].has_value && key != VK_HOME && key != VK_END)
                     return true; // no reading yet ("–"): there is nothing to step from
                 int value = backlight ? screen_backlight : items[ft.index].value;
+                const unsigned steps = backlight ? 100 : items[ft.index].steps;
                 switch (key) {
                 case VK_LEFT:
                 case VK_DOWN:
-                    value -= 1;
+                    value = brightness::StepTo(value, -1, steps);
                     break;
                 case VK_RIGHT:
                 case VK_UP:
-                    value += 1;
+                    value = brightness::StepTo(value, 1, steps);
                     break;
                 case VK_PRIOR:
-                    value += 10;
+                    value = brightness::StepTo(value, 10, steps);
                     break;
                 case VK_NEXT:
-                    value -= 10;
+                    value = brightness::StepTo(value, -10, steps);
                     break;
                 case VK_HOME:
                     value = 0;

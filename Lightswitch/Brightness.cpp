@@ -214,6 +214,7 @@ struct Service::Worker
 
         // WMI
         std::wstring wmi_instance;
+        unsigned wmi_steps = 100; ///< from its darkest level to its brightest
 
         std::optional<int> percent;     // backlight
         std::optional<int> sdr_percent; // SDR content brightness
@@ -447,8 +448,9 @@ struct Service::Worker
         }
     }
 
-    // Query instance names and current brightness of all WMI-controllable displays
-    std::vector<std::pair<std::wstring, int>> QueryWMIBrightness()
+    // Query instance names and current brightness of all WMI-controllable displays; `steps`: how
+    // many steps each has, in the same order
+    std::vector<std::pair<std::wstring, int>> QueryWMIBrightness(std::vector<unsigned>* steps = nullptr)
     {
         std::vector<std::pair<std::wstring, int>> result;
         if (!ConnectWMI())
@@ -456,7 +458,7 @@ struct Service::Worker
 
         ComPtr<IEnumWbemClassObject> enumerator;
         Bstr wql(L"WQL");
-        Bstr query(L"SELECT InstanceName, CurrentBrightness, Active FROM WmiMonitorBrightness");
+        Bstr query(L"SELECT InstanceName, CurrentBrightness, Active, Levels FROM WmiMonitorBrightness");
         HRESULT hr = wmi->ExecQuery(wql, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &enumerator);
         if (FAILED(hr)) {
             DropWMIIfLost(hr);
@@ -474,7 +476,7 @@ struct Service::Worker
                 break;
             }
 
-            Variant name, value, active;
+            Variant name, value, active, levels;
             if (FAILED(obj->Get(L"InstanceName", 0, &name.v, nullptr, nullptr)) || name.v.vt != VT_BSTR)
                 continue;
             if (SUCCEEDED(obj->Get(L"Active", 0, &active.v, nullptr, nullptr)) && active.v.vt == VT_BOOL
@@ -485,6 +487,11 @@ struct Service::Worker
             if (FAILED(VariantChangeType(&value.v, &value.v, 0, VT_I4)))
                 continue;
             result.emplace_back(name.v.bstrVal, static_cast<int>(value.v.lVal));
+            if (steps) {
+                bool known = SUCCEEDED(obj->Get(L"Levels", 0, &levels.v, nullptr, nullptr))
+                    && SUCCEEDED(VariantChangeType(&levels.v, &levels.v, 0, VT_I4)) && levels.v.lVal > 1;
+                steps->push_back(known ? unsigned(levels.v.lVal - 1) : 100u);
+            }
         }
         return result;
     }
@@ -994,13 +1001,15 @@ struct Service::Worker
         }
 
         // WMI brightness (built-in displays)
-        auto wmi_values = QueryWMIBrightness();
+        std::vector<unsigned> wmi_steps;
+        auto wmi_values = QueryWMIBrightness(&wmi_steps);
         std::vector<bool> wmi_used(wmi_values.size());
         for (auto& d : displays) {
             auto instance_id = DevicePathToInstanceId(d.info.monitor_device_path);
             for (size_t i = 0; i < wmi_values.size(); i++) {
                 if (!wmi_used[i] && WmiInstanceToInstanceId(wmi_values[i].first) == instance_id) {
                     d.wmi_instance = wmi_values[i].first;
+                    d.wmi_steps = wmi_steps[i];
                     wmi_used[i] = true;
                     break;
                 }
@@ -1013,6 +1022,7 @@ struct Service::Worker
             for (size_t i = 0; i < wmi_values.size(); i++) {
                 if (!wmi_used[i]) {
                     d.wmi_instance = wmi_values[i].first;
+                    d.wmi_steps = wmi_steps[i];
                     wmi_used[i] = true;
                     break;
                 }
@@ -1496,6 +1506,9 @@ struct Service::Worker
             s.backlight.method = GetMethod(d, Kind::Backlight);
             s.backlight.percent = s.backlight.method != Method::None ? d.percent : std::nullopt;
             s.backlight.applies = Applies(d, Kind::Backlight);
+            s.backlight.steps = s.backlight.method == Method::DDC ? d.ddc_max
+                : s.backlight.method == Method::WMI               ? d.wmi_steps
+                                                                  : 100;
             s.sdr.method = GetMethod(d, Kind::SdrContent);
             s.sdr.percent = s.sdr.method != Method::None ? d.sdr_percent : std::nullopt;
             s.sdr.applies = Applies(d, Kind::SdrContent);

@@ -905,6 +905,7 @@ struct Engine::Impl
     /// nothing is handed back, until it is on again. False where the master was never on.
     std::atomic<bool> lights_out { false };
     bool running = false;                   // mutex; the threads run (not: let go for another session)
+    bool moving = false, moving_orgb = false; // mutex; an effect moves, on the native devices and through OpenRGB
     std::atomic<bool> away { false };       // nobody is looking: dark for the time being (SetAway)
     uint64_t dark_since = 0;                // when the lights last went from lit to dark (mutex)
     /* The Windows session ends with the lights out (EndSession; mutex): nothing is handed back
@@ -1064,7 +1065,7 @@ struct Engine::Impl
         Load();
         // The 1 ms timer only while lighting is on (Init took it: kept from the start then)
         if (drive_outputs)
-            timing::Hold(master);
+            timing::Hold(master && !timing::FineWaits());
     }
 
     //------------------------------------------------------------------
@@ -1439,17 +1440,25 @@ struct Engine::Impl
         HoldTimer();
     }
 
-    /* The 1 ms timer while lights may be lit: the master on, and somebody looking or an Identify
-     * flash still running (it shows in the dark too; the timer is then kept until somebody is
-     * back). Mutex held, or before the threads start; called before the threads are woken, so
-     * none paces a lit frame without it. */
+    /* The 1 ms timer while an effect moves: a still color needs none, and it keeps the processor
+     * from its deeper sleep. Where short waits are coarse without it, for as long as lights may be
+     * lit: the master on, and somebody looking or an Identify flash still running (it shows in the
+     * dark too; the timer is then kept until somebody is back). Mutex held, or before the threads
+     * start; called before the threads are woken, so none paces a lit frame without it. */
     void HoldTimer()
     {
         if (!drive_outputs)
             return;
         uint64_t now = GetTickCount64();
         bool flashing = std::any_of(identify.begin(), identify.end(), [now](const auto& i) { return i.second > now; });
-        timing::Hold(running && master && (!away || flashing));
+        timing::Hold(running && master && (!away || flashing) && (moving || moving_orgb || !timing::FineWaits()));
+    }
+
+    /// An effect started or stopped moving on this thread's devices (`which`: its member below)
+    void Moves(bool& which, bool now)
+    {
+        if (std::exchange(which, now) != now)
+            HoldTimer();
     }
 
     /* A header switched on gets its saved LED count now: one that was off when the count was set
@@ -2530,6 +2539,7 @@ struct Engine::Impl
             bool brisk = !animating
                 && (had || openrgb_restarting || orgb_settle_at || orgb_reassert_again || orgb_short_since || orgb_unresponsive_since
                     || !orgb_owed.empty() || Watched(tick));
+            Moves(moving_orgb, animating);
             unsigned rest = idle_pace::Rest(animating, brisk, tick, changed_at);
             if (!animating && !had && !openrgb_restarting && !openrgb.IsConnected())
                 rest = idle_pace::RestUntil(tick, next_connect);
@@ -4081,6 +4091,7 @@ struct Engine::Impl
                     || (next_heat && !away) || tick < screen_reconnect_until || tick < screen_back_until
                     || std::any_of(identify.begin(), identify.end(), [tick](const auto& i) { return i.second > tick; })
                     || Watched(tick));
+            Moves(moving, animating);
             cond.wait_for(lock, std::chrono::milliseconds(idle_pace::Rest(animating, brisk, tick, changed_at)), [this] {
                 return quit || dirty || razer_reassert || device_levels || lianli_reconnect || status_wanted;
             });
@@ -4188,6 +4199,11 @@ struct Engine::Impl
 
 //---------------------------------------------------------------------------
 
+Engine::Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs, bool away)
+    : Engine(notify_wnd, notify_msg, drive_outputs, away, true)
+{
+}
+
 Engine::Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs, bool away, bool start)
     : impl(std::make_unique<Impl>(notify_wnd, notify_msg, drive_outputs))
 {
@@ -4245,6 +4261,7 @@ void Engine::End()
     {
         std::lock_guard lock(impl->mutex);
         impl->quit = true;
+        impl->running = false; // (a thread left behind doesn't take the timer again)
         impl->SaveLooksLocked();
     }
     impl->cond.notify_all();

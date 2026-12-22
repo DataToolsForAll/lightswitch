@@ -269,8 +269,9 @@ public:
     /// With drive_outputs = false nothing is sent to devices and no setting is stored (diagnostics)
     /// `away`: nobody is looking from the start (see SetAway), so nothing lights up before the
     /// first SetAway(false)
+    Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs = true, bool away = false);
     /// `start` false: as after LetGo, until TakeBack
-    Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs = true, bool away = false, bool start = true);
+    Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs, bool away, bool start);
     ~Engine();
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;

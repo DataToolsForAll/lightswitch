@@ -9,6 +9,7 @@
 
 #include <commctrl.h>
 #include <d2d1.h>
+#include <shellscalingapi.h>
 #include <wincodec.h>
 #include <windowsx.h>
 
@@ -472,10 +473,17 @@ Result Pick(HWND owner, const std::wstring& path, bool horizontal, screen::Crop&
         registered = RegisterClassExW(&wc) != 0;
     }
     current = &picker;
-    UINT dpi = owner ? GetDpiForWindow(owner) : GetDpiForSystem();
+    // On the monitor the pointer is on, as the other settings windows, at that monitor's scale
+    POINT pt {};
+    GetCursorPos(&pt);
+    HMONITOR monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
+    UINT dpi = 96, dummy;
+    GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi, &dummy);
     int w = MulDiv(horizontal ? 1000 : 640, dpi, 96), h = MulDiv(horizontal ? 420 : 760, dpi, 96);
-    RECT area = { 0, 0, 0, 0 };
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    MONITORINFO mi {};
+    mi.cbSize = sizeof(mi);
+    GetMonitorInfoW(monitor, &mi);
+    const RECT area = mi.rcWork;
     // No larger than the work area, and its title bar on it (a small or high-scale display)
     w = std::min(w, int(area.right - area.left)), h = std::min(h, int(area.bottom - area.top));
     int x = std::max(int(area.left + area.right - w) / 2, int(area.left));
