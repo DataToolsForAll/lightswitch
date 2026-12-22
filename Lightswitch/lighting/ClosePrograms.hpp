@@ -11,6 +11,7 @@
 #ifndef LIGHTING_CLOSEPROGRAMS_HPP_
 #define LIGHTING_CLOSEPROGRAMS_HPP_
 
+#include "Environment.hpp"
 #include "VendorPrograms.hpp"
 
 #include <functional>
@@ -39,9 +40,31 @@ struct Plan
     std::wstring Programs() const;
 };
 
+/// A Windows service as it is now
+struct ServiceNow
+{
+    bool running = false;  ///< (also while it starts or stops)
+    uint32_t pid = 0;
+    std::wstring command;  ///< what Windows starts it with (empty: not known)
+};
+
+/// What is asked of Windows about other programs, and the one step with administrator rights: the
+/// tests put stand-ins here
+struct Host
+{
+    std::function<std::vector<environment::VendorApp>()> apps;             ///< the vendor programs that run
+    std::function<std::vector<vendor_programs::Process>()> processes;      ///< every process that runs
+    std::function<std::wstring(vendor_programs::Home)> folder;             ///< a known folder of this PC (empty: not known)
+    std::function<ServiceNow(const wchar_t* name)> service;
+    /// Runs `exe` through the UAC prompt and waits for it, a minute at most; false when it did not
+    /// start (`error` says why) or did not finish
+    std::function<bool(const std::wstring& exe, const std::wstring& params, const std::wstring& dir, unsigned long& error)> elevated;
+};
+const Host& ThisPc();
+
 /// Looks now (process list and services) for what "Close them" would close of `programs`
 /// (places in vendor_programs::Table(); only closable ones count)
-Plan Make(const std::set<size_t>& programs);
+Plan Make(const std::set<size_t>& programs, const Host& host = ThisPc());
 
 /// The confirmation's text: each thing to be closed on a line of its own, what else stops for
 /// a program that does more than light, how each is closed, what needs administrator rights,
@@ -54,7 +77,7 @@ std::wstring ConfirmText(const Plan& plan);
  * then left as it is, not ended, and nothing asks for rights. Returns one line for the status:
  * what was closed, a refused prompt, a service that would not stop or came back.
  */
-std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait);
+std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait, const Host& host = ThisPc());
 
 } // namespace close_programs
 

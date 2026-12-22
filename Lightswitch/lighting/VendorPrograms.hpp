@@ -21,6 +21,11 @@ struct Service
     const wchar_t* name;    ///< its short name, as Windows knows it ("LConnectService")
     const wchar_t* display; ///< the name Windows' Services list shows
     const wchar_t* image;   ///< its program file, ended by force when the service does not stop (null: none known)
+    /// The folder its file is in, under the program's home_base (null: the program's own, `home`)
+    const wchar_t* home = nullptr;
+    /// It counts only while one of the program's windows runs: left behind on its own it holds no
+    /// device as far as is known, and the user has closed the program already
+    bool with_window = false;
 };
 
 /// The folder a program is installed in, under one of Windows' known folders

@@ -172,6 +172,9 @@ struct DeviceView
     std::wstring vendor_app;    ///< a running vendor program that may hold this device
     bool can_identify = false;
     std::string id_hash;        ///< short hash of serial/path for reports (never the serial itself)
+    /// Built from public documentation and never tried on a real one: only its own switch, or that
+    /// of a group with nothing else in it, switches it on
+    bool untested = false;
     std::vector<ZoneView> zones;
     bool operator==(const DeviceView&) const = default;
 };
@@ -252,6 +255,7 @@ struct Status
     /// Whether the flyout's Screen tab (and the menu's "Stats page…") is there: a Universal Screen
     /// is on USB, or Lightswitch is bringing it back after a short drop (Reconnect, or the sensor
     /// helper's port reset). Unplugged or not found for longer, it is not.
+    std::wstring screen_name = L"Universal Screen"; ///< what the Screen tab calls it
     bool ScreenShown() const { return screen_on_usb || screen_lcd || screen_reconnecting || screen_port_returning; }
 };
 

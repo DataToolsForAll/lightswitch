@@ -73,9 +73,14 @@ std::vector<std::wstring> RunningServices()
 
 std::vector<VendorApp> FindVendorApps()
 {
+    return VendorApps(RunningProcesses(), RunningServices());
+}
+
+std::vector<VendorApp> VendorApps(const std::vector<vendor_programs::Process>& processes, const std::vector<std::wstring>& services)
+{
     std::vector<VendorApp> result;
     const auto& table = vendor_programs::Table();
-    for (auto& m : vendor_programs::Find(RunningProcesses(), RunningServices())) {
+    for (auto& m : vendor_programs::Find(processes, services)) {
         const auto& k = table[m.program];
         VendorApp a;
         a.program = m.program;

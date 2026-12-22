@@ -1125,7 +1125,7 @@ struct Window
         if (st.lianli_present)
             text += L"\r\nLian Li: " + st.lianli_status;
         if (!st.screen_status.empty())
-            text += L"\r\nUniversal Screen LCD: " + st.screen_status;
+            text += L"\r\n" + st.screen_name + L" LCD: " + st.screen_status;
         for (const auto& c : st.conflicts)
             text += L"\r\n" + c.app + L" " + c.running + L". " + c.advice;
         if (st.closing)

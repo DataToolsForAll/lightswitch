@@ -1652,7 +1652,9 @@ void LightingPanel::Activate(const Element& e)
                 break;
             case Scope::Group:
                 engine.SetGroupOn(e.group, on);
-                for (auto& d : status.devices) {
+                for (bool spare = on && lighting::SparesUntested(e.group, status.devices); auto& d : status.devices) {
+                    if (spare && d.untested)
+                        continue;
                     bool in = d.zones.empty() && d.group == e.group, others = false;
                     for (auto& z : d.zones) {
                         if (z.group == e.group) {

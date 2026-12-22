@@ -19,6 +19,8 @@
 #include "SceneKeys.hpp"
 #include "SlowBus.hpp"
 #include "IdlePace.hpp"
+#include "SwitchOn.hpp"
+#include "../Lang.hpp"
 #include "../Settings.hpp"
 #include "../ShellRun.hpp"
 
@@ -3172,11 +3174,18 @@ struct Engine::Impl
             d.kind = L"Wireless receiver";
             d.group = Group::FansStrips;
             d.id_hash = environment::ShortHash("dongle");
+            bool others = false;
+            std::map<std::string, unsigned> alike;
             for (const auto& [id, w] : lianli_seen) {
+                if (w.untested) {
+                    others = true; // (a device of their own, below)
+                    continue;
+                }
                 ZoneView z;
                 z.key = d.key + "|" + id;
-                z.name = Widen(w.model);
-                z.group = w.kind == lianli::DeviceKind::Strimer ? Group::FansStrips : Group::Screen;
+                unsigned nth = ++alike[w.model];
+                z.name = Widen(w.model) + (nth > 1 ? L" " + std::to_wstring(nth) : L"");
+                z.group = WirelessGroup(w);
                 z.leds = w.LedCount();
                 z.layout = w.lanes > 1 ? std::to_wstring(w.lanes) + L" rows of " + std::to_wstring(w.leds_per_lane) : L"linear";
                 if (!w.verified)
@@ -3184,12 +3193,33 @@ struct Engine::Impl
                 d.zones.push_back(z);
             }
             if (d.zones.empty())
-                d.state = L"Paired devices appear when turned on";
+                d.state = others ? T(L"Only fans and coolers are paired") : L"Paired devices appear when turned on";
             if (lianli_status.find("busy") != std::string::npos)
                 d.state = L"Busy: close L-Connect";
             Resolve(d);
             // A dongle switched on with nothing paired known yet is still "driven": it is opened
             // to find out what is paired
+            list.push_back(std::move(d));
+        }
+        ListWirelessFans(list);
+        if (lianli_presence.vision) {
+            DeviceView d;
+            d.key = "lianli|vision";
+            d.backend = Backend::LianLi;
+            d.name = L"Lian Li Vision 9.2 screen";
+            d.kind = L"Screen";
+            d.group = Group::Screen;
+            d.id_hash = environment::ShortHash("vision");
+            d.untested = true;
+            ZoneView z;
+            z.key = d.key + "|lcd";
+            z.name = L"LCD";
+            z.group = Group::Screen;
+            z.layout = L"backlight";
+            z.backlight = true;
+            d.zones.push_back(z);
+            Resolve(d);
+            SayUntested(d);
             list.push_back(std::move(d));
         }
         if (lianli_presence.ring || lianli_presence.lcd) {
@@ -3200,20 +3230,20 @@ struct Engine::Impl
             d.kind = L"Screen";
             d.group = Group::Screen;
             d.id_hash = environment::ShortHash("screen");
-            if (lianli_presence.ring) {
+            for (unsigned i = 0; lianli_presence.ring && i < std::clamp(lianli_presence.screens, 1u, lianli::screen_count); i++) {
                 ZoneView z;
-                z.key = d.key + "|ring";
-                z.name = L"LED ring";
+                z.key = d.key + ScreenZone("|ring", i);
+                z.name = i ? T(L"LED ring 2") : L"LED ring";
                 z.group = Group::Screen;
                 z.leds = 60;
                 z.layout = L"ring";
                 d.zones.push_back(z);
                 d.can_identify = true;
             }
-            if (lianli_presence.lcd) {
+            for (unsigned i = 0; lianli_presence.lcd && i < std::clamp(lianli_presence.screens, 1u, lianli::screen_count); i++) {
                 ZoneView z;
-                z.key = d.key + "|lcd";
-                z.name = L"LCD";
+                z.key = d.key + ScreenZone("|lcd", i);
+                z.name = i ? T(L"LCD 2") : L"LCD";
                 z.group = Group::Screen;
                 z.layout = L"backlight";
                 z.backlight = true;
@@ -3225,11 +3255,76 @@ struct Engine::Impl
         native_devices = std::move(list);
     }
 
+    /* A wireless Lian Li device belongs to one of two rows: the receiver's, with what was tried on
+     * real hardware (the Strimers), or the fans' and coolers', which are untested and have a switch
+     * of their own. */
+    static std::string WirelessDevice(const lianli::DeviceInfo& w) { return w.untested ? "lianli|fans" : "lianli|dongle"; }
+    static Group WirelessGroup(const lianli::DeviceInfo& w)
+    {
+        if (w.kind == lianli::DeviceKind::Cooling)
+            return w.fans ? Group::FansStrips : w.cooler ? Group::Cooling : Group::Case;
+        return w.kind == lianli::DeviceKind::Strimer ? Group::FansStrips : Group::Screen;
+    }
+    /// "|ring", and "|ring2" on the second Universal Screen
+    static std::string ScreenZone(const char* part, unsigned screen) { return screen ? part + std::to_string(screen + 1) : part; }
+    /// The LCDs (by their number in lianli::Parts::lcd): device and zone
+    static std::pair<std::string, std::string> LcdZone(unsigned lcd)
+    {
+        std::string device = lcd == lianli::lcd_vision ? "lianli|vision" : "lianli|screen";
+        return { device, device + ScreenZone("|lcd", lcd == lianli::lcd_vision ? 0 : lcd) };
+    }
+
+    /// What an untested device's row says, once its switches are known
+    static void SayUntested(DeviceView& d)
+    {
+        d.state = d.on ? T(L"Untested") : T(L"Untested, off until you switch it on");
+        d.note = T(L"Made from public information and never tried on a real one. Please say on GitHub whether it works.");
+    }
+
+    /// The wireless fans, coolers and case lighting paired to the receivers (mutex held)
+    void ListWirelessFans(std::vector<DeviceView>& list)
+    {
+        DeviceView d;
+        d.key = "lianli|fans";
+        d.backend = Backend::LianLi;
+        d.name = T(L"Lian Li wireless fans and coolers");
+        d.kind = L"Wireless fans";
+        d.group = Group::FansStrips;
+        d.id_hash = environment::ShortHash("fans");
+        d.untested = true;
+        size_t following = 0;
+        std::map<std::string, unsigned> alike;
+        for (const auto& [id, w] : lianli_seen) {
+            if (!w.untested)
+                continue;
+            ZoneView z;
+            z.key = d.key + "|" + id;
+            unsigned nth = ++alike[w.model];
+            z.name = Widen(w.model) + (nth > 1 ? L" " + std::to_wstring(nth) : L"");
+            z.group = WirelessGroup(w);
+            z.leds = w.LedCount();
+            z.layout = w.fans > 1 ? lang::Fill(T(L"%1 fans of %2"), { std::to_wstring(w.fans), std::to_wstring(w.leds_per_lane) }) : L"linear";
+            following += w.follows_board;
+            d.zones.push_back(z);
+        }
+        if (d.zones.empty())
+            return;
+        Resolve(d);
+        SayUntested(d);
+        if (following && d.on) {
+            if (following == d.zones.size())
+                d.state = T(L"Set to follow the mainboard’s lighting");
+            d.note += std::wstring(L" ") + T(L"What is set to follow the mainboard’s lighting takes no colors: change that in L-Connect.");
+        }
+        list.push_back(std::move(d));
+    }
+
     /// Tell the drivers what they may touch (lighting thread)
     void ApplyAllowLists()
     {
         std::set<std::string> razer_allowed, razer_on, lamp_allowed;
-        bool dongle = false, ring = false, lcd = false, sdk = false;
+        bool sdk = false;
+        lianli::Parts parts;
         {
             std::lock_guard lock(mutex);
             bool dl_on = dynamic_lighting == environment::DynamicLighting::On;
@@ -3261,19 +3356,23 @@ struct Engine::Impl
                     break;
                 case Backend::LianLi:
                     if (d.key == "lianli|dongle")
-                        dongle = device;
-                    else
-                        for (const auto& z : d.zones) {
-                            if (z.key == d.key + "|ring")
-                                ring = DrivenLocked(d.key, z.key);
-                            if (z.key == d.key + "|lcd")
-                                lcd = DrivenLocked(d.key, z.key);
-                        }
+                        parts.dongle |= device;
+                    for (const auto& z : d.zones) {
+                        for (unsigned i = 0; i < lianli::screen_count; i++)
+                            if (z.key == "lianli|screen" + ScreenZone("|ring", i))
+                                parts.ring[i] = DrivenLocked(d.key, z.key);
+                        for (unsigned i = 0; i < lianli::lcd_count; i++)
+                            if (z.key == LcdZone(i).second)
+                                parts.lcd[i] = DrivenLocked(d.key, z.key);
+                    }
                     break;
                 default:
                     break;
                 }
             }
+            // (the fans are known, and listed, only once a receiver was opened: their switch opens it)
+            auto fans = device_on.find("lianli|fans");
+            parts.dongle |= Outputs() && lianli_presence.dongle && fans != device_on.end() && fans->second;
         }
         razer_direct_devs->SetAllowed(razer_allowed, razer_on);
         razer_direct_devs->SetEnabled(drive_outputs && razer_via_openrgb && !razer_allowed.empty());
@@ -3281,7 +3380,10 @@ struct Engine::Impl
         lamp_devs->SetEnabled(drive_outputs && !lamp_allowed.empty(), razer_via_openrgb);
         // (while the screen's hub is restarted nothing holds its ring or LCD open: an open device would keep the hub from stopping)
         bool screen_held = GetTickCount64() < screen_reconnect_until;
-        lianli->SetEnabled(drive_outputs && dongle, drive_outputs && ring && !screen_held, drive_outputs && lcd && !screen_held);
+        if (screen_held)
+            parts = { parts.dongle };
+        lianli->Expect(lianli_presence);
+        lianli->SetEnabled(drive_outputs ? parts : lianli::Parts {});
         // Synapse's SDK session: in SDK mode for the Razer devices; in direct mode it is kept
         // open while Razer devices are driven, so Synapse stands back (Synapse 4 paints nothing
         // through its broken SDK proxy while a Chroma app is registered); a Razer device driven
@@ -3432,8 +3534,8 @@ struct Engine::Impl
         }
 
         // The Universal Screen's wired ring: streamed
-        {
-            std::string dk = "lianli|screen", zk = dk + "|ring";
+        for (unsigned n = 0; n < lianli::screen_count; n++) {
+            std::string dk = "lianli|screen", zk = dk + ScreenZone("|ring", n);
             if (s.Driven(dk, zk)) {
                 driven_now.insert(zk);
                 bool ident = s.Identifying(dk, zk, now);
@@ -3451,16 +3553,16 @@ struct Engine::Impl
                         frame[i * 3 + 1] = uint8_t(rgb >> 8);
                         frame[i * 3 + 2] = uint8_t(rgb);
                     }
-                    lianli->SetContent("ring", std::move(content));
+                    lianli->SetContent(ScreenZone("ring", n), std::move(content));
                 }
             } else if (was(zk)) {
-                lianli->ClearContent("ring");
+                lianli->ClearContent(ScreenZone("ring", n));
             }
-            // The LCD backlight
-            std::string lk = dk + "|lcd";
-            if (s.Driven(dk, lk))
-                driven_now.insert(lk);
         }
+        // The LCDs' backlight
+        for (unsigned i = 0; i < lianli::lcd_count; i++)
+            if (auto [dk, lk] = LcdZone(i); s.Driven(dk, lk))
+                driven_now.insert(lk);
         was_driven = std::move(driven_now);
         return animating;
     }
@@ -3472,13 +3574,13 @@ struct Engine::Impl
         for (const auto& dev : lianli->GetDevices()) {
             if (!dev.wireless)
                 continue;
-            std::string dk = "lianli|dongle", zk = dk + "|" + dev.id;
+            std::string dk = WirelessDevice(dev), zk = dk + "|" + dev.id;
             if (!s.Driven(dk, zk)) {
                 if (!screen_only)
                     lianli->Darken(dev.id); // (one black frame if it was lit: it would keep its last colors)
                 continue;
             }
-            Group g = dev.kind == lianli::DeviceKind::Strimer ? Group::FansStrips : Group::Screen;
+            Group g = WirelessGroup(dev);
             Look eff = s.ZoneLook(zk, g);
             if (screen_only && (eff.effect != Effect::Screen || eff.brightness == 0 || s.Alerting(g, eff)))
                 continue;
@@ -3865,8 +3967,10 @@ struct Engine::Impl
                 st.resizable_zones |= z.resizable;
         }
         st.razer_present |= !razer_usb.empty();
-        st.screen_on_usb = lianli_presence.ring || lianli_presence.lcd;
-        st.lianli_present |= lianli_presence.dongle || lianli_presence.ring || lianli_presence.lcd || !lianli_seen.empty()
+        st.screen_on_usb = lianli_presence.ring || lianli_presence.lcd || lianli_presence.vision;
+        if (lianli_presence.vision && !lianli_presence.ring && !lianli_presence.lcd && !st.screen_reconnecting && !st.screen_port_returning)
+            st.screen_name = L"Vision 9.2 screen";
+        st.lianli_present |= lianli_presence.dongle || st.screen_on_usb || !lianli_seen.empty()
             || st.screen_known;
         // Hardware only OpenRGB reaches, and no OpenRGB
         st.openrgb_hint_text = openrgb_hint;
@@ -3875,6 +3979,16 @@ struct Engine::Impl
         status = std::move(st);
         if (changed && notify_wnd)
             PostMessageW(notify_wnd, notify_msg, 0, 0);
+    }
+
+    /// Whether an LCD that is on USB is switched on
+    bool AnyLcdLit(const Snapshot& s) const
+    {
+        for (unsigned i = 0; i < lianli::lcd_count; i++)
+            if (auto [dk, zk] = LcdZone(i);
+                s.Driven(dk, zk) && (i == lianli::lcd_vision ? lianli_presence.vision : lianli_presence.lcd && i < std::max(lianli_presence.screens, 1u)))
+                return true;
+        return false;
     }
 
     /* The session ends and this thread's dark pass has been handed to the drivers (lighting
@@ -3887,7 +4001,7 @@ struct Engine::Impl
     void SettleDark(const Snapshot& s, bool& lcd_dark, bool& wireless_dark)
     {
         constexpr uint64_t settle_ms = 800;
-        bool lcd = drive_outputs && lianli_presence.lcd && s.Driven("lianli|screen", "lianli|screen|lcd");
+        bool lcd = drive_outputs && AnyLcdLit(s);
         uint64_t settled_at, until;
         {
             std::lock_guard lock(mutex);
@@ -3900,7 +4014,7 @@ struct Engine::Impl
             wireless_dark = true;
             if (drive_outputs)
                 for (const auto& d : lianli->GetDevices())
-                    if (d.wireless && !d.confirmed && s.Driven("lianli|dongle", "lianli|dongle|" + d.id))
+                    if (d.wireless && !d.confirmed && s.Driven(WirelessDevice(d), WirelessDevice(d) + "|" + d.id))
                         wireless_dark = false;
             uint64_t now = GetTickCount64();
             if ((lcd_dark && !writing && wireless_dark && now >= settled_at) || now >= until)
@@ -3947,7 +4061,8 @@ struct Engine::Impl
         uint64_t next_wireless_screen = 0, last_wireless_screen_gen = 0;
         bool wireless_screen_sent = false;
         bool wireless_waiting = false;
-        int last_screen = -1;
+        std::array<int, lianli::lcd_count> last_screen;
+        last_screen.fill(-1);
         std::string last_wireless;
         std::unique_lock lock(mutex);
         while (!quit) {
@@ -4013,11 +4128,12 @@ struct Engine::Impl
                 for (const auto& d : lianli->GetDevices()) {
                     if (!d.wireless)
                         continue;
-                    std::string dk = "lianli|dongle", zk = dk + "|" + d.id;
+                    std::string dk = WirelessDevice(d), zk = dk + "|" + d.id;
                     bool driven = s.Driven(dk, zk);
-                    wireless += d.id + (driven ? "+" : "-");
+                    // (with its LEDs: a fan group may be listed with more fans than before)
+                    wireless += d.id + (driven ? "+" : "-") + std::to_string(d.LedCount());
                     if (driven) {
-                        Group g = d.kind == lianli::DeviceKind::Strimer ? Group::FansStrips : Group::Screen;
+                        Group g = WirelessGroup(d);
                         Look eff = s.ZoneLook(zk, g);
                         if (eff.effect == Effect::Screen && eff.brightness > 0 && !s.Alerting(g, eff))
                             wireless_screen = true;
@@ -4044,20 +4160,24 @@ struct Engine::Impl
                     last_wireless_screen_gen = 0;
                     next_wireless_screen = 0;
                 }
-                bool lcd = s.Driven("lianli|screen", "lianli|screen|lcd");
-                int screen = lcd ? (s.Identifying("lianli|screen", "lianli|screen|lcd", now) ? 100 : s.backlight) : -1;
+                std::array<int, lianli::lcd_count> lcds; // each LCD's brightness (-1: not driven)
+                for (unsigned i = 0; i < lianli::lcd_count; i++) {
+                    auto [dk, zk] = LcdZone(i);
+                    lcds[i] = !s.Driven(dk, zk) ? -1 : s.Identifying(dk, zk, now) ? 100 : s.backlight;
+                }
                 /* Nothing is drawn for an LCD nobody can see (switched off, dark, at brightness 0 or
                  * not on USB): the panel is set to Off meanwhile, and its own settings bring the page
                  * back at once */
                 if (panel) {
                     screen::Settings shown = s.screen;
-                    if (screen <= 0 || !lianli_presence.lcd)
+                    if (*std::max_element(lcds.begin(), lcds.end()) <= 0 || !AnyLcdLit(s))
                         shown.mode = screen::Mode::Off;
                     panel->Set(shown);
                 }
-                if (screen >= 0 && screen != last_screen)
-                    lianli->SetScreenBrightness(screen);
-                last_screen = screen;
+                for (unsigned n = 0; n < lianli::lcd_count; n++)
+                    if (lcds[n] >= 0 && lcds[n] != last_screen[n])
+                        lianli->SetScreenBrightness(lcds[n], n);
+                last_screen = lcds;
             }
             if (leave) {
                 /* No more pictures for the LCD, and the stats page ends here: it saves today's
@@ -4540,9 +4660,10 @@ void Engine::SetGroupOn(Group group, bool on)
 {
     {
         std::lock_guard lock(impl->mutex);
+        bool spare = on && SparesUntested(group, impl->orgb_devices, impl->native_devices);
         for (const auto* list : { &impl->orgb_devices, &impl->native_devices }) {
             for (const auto& d : *list) {
-                if (!d.supported)
+                if (!d.supported || (spare && d.untested))
                     continue;
                 // A device that shows no zones yet (a wireless receiver lists what is paired with
                 // it only once it is on) goes by the group its row is in
@@ -5023,12 +5144,12 @@ std::string Engine::EndSession(DWORD ms)
             alienware++;
             break;
         case Backend::LianLi:
-            if (d.key == "lianli|dongle")
+            if (d.key == "lianli|dongle" || d.key == "lianli|fans") {
                 wireless = true;
-            for (const auto& z : d.zones) {
-                ring |= z.key == d.key + "|ring" && impl->DrivenLocked(d.key, z.key);
-                lcd |= z.key == d.key + "|lcd" && impl->DrivenLocked(d.key, z.key);
+                break;
             }
+            for (const auto& z : d.zones)
+                (z.backlight ? lcd : ring) |= impl->DrivenLocked(d.key, z.key);
             break;
         default:
             break;

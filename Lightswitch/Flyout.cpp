@@ -323,6 +323,7 @@ struct Flyout::Impl : reader::Host
     int screen_rotation = 0;
     int screen_backlight = 0;
     std::wstring screen_status;
+    std::wstring screen_title = L"Universal Screen"; ///< which screen the tab is for
     /// The screen's LCD is on USB. When its ring is and its LCD is not (the LCD dropped off), the
     /// tab stays, its controls are stored for when the LCD is back, and a note line says so.
     bool screen_on_usb = true;
@@ -934,6 +935,7 @@ struct Flyout::Impl : reader::Host
         screen_rotation = int(scr.rotation);
         screen_backlight = lighting->GetScreenBacklight();
         screen_status = st.screen_status;
+        screen_title = st.screen_name;
         changed |= screen_reconnecting != st.screen_reconnecting || screen_can_reconnect != st.screen_can_reconnect
             || screen_port_reset != st.screen_port_reset;
         screen_can_reconnect = st.screen_can_reconnect;
@@ -2215,9 +2217,9 @@ struct Flyout::Impl : reader::Host
                     if (items[i].note)
                         text(L"note" + std::to_wstring(i), items[i].name + CardHead(items[i]) + L", " + items[i].note_text, items[i].caption);
             } else if (ScreenTabShown() && !screen_on_usb) {
-                text(L"screen", L"Universal Screen is not on USB", screen_note);
+                text(L"screen", screen_title + L" is not on USB", screen_note);
             } else if (ScreenTabShown()) {
-                text(L"screen", L"Universal Screen: " + screen_status, screen_header);
+                text(L"screen", screen_title + L": " + screen_status, screen_header);
             }
         };
         for (size_t i = 0; i < order.size(); i++) {
@@ -2896,7 +2898,7 @@ struct Flyout::Impl : reader::Host
         std::wstring status = screen_on_usb ? screen_status : modes[std::clamp(screen_mode, 0, 2)];
         // A long picture name ends in an ellipsis before it reaches the title
         float caption_width = MeasureText(status, fmt_caption, flyout_width);
-        float room = screen_header.right - screen_header.left - 26.f - MeasureText(L"Universal Screen", fmt_heading, flyout_width) - 11.f;
+        float room = screen_header.right - screen_header.left - 26.f - MeasureText(screen_title, fmt_heading, flyout_width) - 11.f;
         caption_width = std::max(0.f, std::min(caption_width, room));
         auto caption_rect = D2D1::RectF(screen_header.right - caption_width - 1.f, screen_header.top, screen_header.right,
                                         screen_header.bottom);
@@ -2912,7 +2914,7 @@ struct Flyout::Impl : reader::Host
                        c.text_secondary);
         }
         auto name_rect = D2D1::RectF(screen_header.left + 26.f, screen_header.top, caption_rect.left - 10.f, screen_header.bottom);
-        DrawTextIn(L"Universal Screen", fmt_heading, name_rect, c.text);
+        DrawTextIn(screen_title, fmt_heading, name_rect, c.text);
 
         // Off / Picture / Stats as a segmented switch, like the tabs
         UiContext ui = MakeUiContext();
