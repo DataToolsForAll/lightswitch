@@ -5,6 +5,7 @@
 #include "LightingSetup.hpp"
 
 #include "AppIds.h"
+#include "Availability.hpp"
 
 #include "ResourceIds.h"
 #include "ScreenBackground.hpp"
@@ -951,6 +952,7 @@ struct Window
      * with a program it closes in the way, the OpenRGB button with OpenRGB, Reconnect with a
      * Universal Screen. The row of the Razer option and "Close them" goes when neither is there. */
     bool show_razer = true, show_close = false, show_openrgb = true, show_reconnect = false;
+    bool razer_seen = false; ///< this PC has had a Razer device
     bool OptionRow() const { return show_razer || show_close; }
     int status_h = 0;     ///< the status lines' height as last laid out
     window_parts::Row field; ///< the zone row: it has a field
@@ -1136,7 +1138,8 @@ struct Window
         std::wstring intro = IntroText(st);
         if (TextOf(GetDlgItem(hwnd, ID_INTRO)) != intro)
             SetDlgItemTextW(hwnd, ID_INTRO, intro.c_str());
-        bool razer = st.razer_present, closer = st.can_close || st.closing;
+        // (a mouse that sleeps or is switched off takes no option away)
+        bool razer = st.razer_present || razer_seen, closer = st.can_close || st.closing;
         bool openrgb = st.openrgb_installed || st.openrgb_connected || st.openrgb_service;
         bool moved = razer != show_razer || closer != show_close || openrgb != show_openrgb
             || st.screen_can_reconnect != show_reconnect;
@@ -1541,7 +1544,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-void Show(lighting::Engine& engine)
+void Show(lighting::Engine& engine, unsigned seen)
 {
     if (instance) {
         ShowWindow(instance->hwnd, SW_SHOWNORMAL);
@@ -1563,6 +1566,7 @@ void Show(lighting::Engine& engine)
     }
     instance = new Window;
     instance->engine = &engine;
+    instance->razer_seen = (seen & availability::Razer) != 0;
     POINT pt;
     GetCursorPos(&pt);
     HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);

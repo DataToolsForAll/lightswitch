@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+#ifndef AVAILABILITY_HPP_
+#define AVAILABILITY_HPP_
+
+/**
+ * What this PC can use, and what it could at any time before. A control for something this PC has
+ * never had (an HDR display, lighting, a Universal Screen) only stands in the way: it is left out,
+ * and named under "Not available on this PC" with what would bring it. Something that was there
+ * before is only away for now (a monitor switched off, a cable out): its control stays where it
+ * was, greyed, so that nothing seems to have vanished.
+ */
+namespace availability {
+
+/// Bits, as they are stored: never give one another meaning
+enum Feature : unsigned
+{
+    Hdr = 1,    ///< a display Windows can switch to HDR
+    Lights = 2, ///< any lighting device (or OpenRGB, which brings them)
+    Screen = 4, ///< a Lian Li Universal Screen
+    Razer = 8,  ///< a Razer device
+};
+constexpr unsigned kEverything = Hdr | Lights | Screen | Razer;
+
+enum class State
+{
+    Never, ///< not once so far
+    Away,  ///< it was there before
+    Here,
+};
+
+constexpr State Of(Feature feature, unsigned here, unsigned seen)
+{
+    return (here & feature) ? State::Here : (seen & feature) ? State::Away : State::Never;
+}
+
+/// What an older version's settings tell about this PC, for the first start of a version that
+/// remembers: someone who set these up had the thing, even if it is switched off just now
+struct Traces
+{
+    bool hdr_programs = false;       ///< programs listed under HDR for programs
+    bool backlight_in_hdr = false;
+    bool device_switches = false;    ///< a lighting device was found once
+    bool screen_switch = false;      ///< the Universal Screen was
+};
+
+constexpr unsigned Inferred(const Traces& t)
+{
+    return (t.hdr_programs || t.backlight_in_hdr ? unsigned(Hdr) : 0u) | (t.device_switches || t.screen_switch ? unsigned(Lights) : 0u)
+        | (t.screen_switch ? unsigned(Screen) : 0u);
+}
+
+/// What is there now and what was seen so far; new ones are stored as they turn up. A note about
+/// this PC, not a setting: export and import leave it out.
+class Memory
+{
+public:
+    Memory(); ///< reads what is stored
+    /// True when the feature's state has changed by it
+    bool Note(Feature feature, bool is_here);
+    State Of(Feature feature) const { return availability::Of(feature, here, seen); }
+    unsigned Seen() const { return seen; }
+
+private:
+    unsigned here = 0, seen = 0;
+};
+
+} // namespace availability
+
+#endif // AVAILABILITY_HPP_

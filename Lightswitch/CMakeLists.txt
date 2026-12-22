@@ -42,6 +42,10 @@ add_executable(Lightswitch
                LightingPanel.cpp
                LightingSetup.hpp
                LightingSetup.cpp
+               Availability.hpp
+               Availability.cpp
+               Menus.hpp
+               Menus.cpp
                Presets.hpp
                Presets.cpp
                SceneTimes.hpp

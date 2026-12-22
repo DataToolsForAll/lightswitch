@@ -50,7 +50,8 @@
 #include <set>
 #include <string>
 
-int ReadyScenesTests(); // ready-scenes-tests.cpp
+int ReadyScenesTests();  // ready-scenes-tests.cpp
+int AvailabilityTests(); // availability-tests.cpp
 
 static int failures = 0;
 
@@ -1804,6 +1805,7 @@ int main()
     HeatTests();
     SceneTests();
     failures += ReadyScenesTests();
+    failures += AvailabilityTests();
     ProcessTests();
     SensorTests();
     VendorTests();

@@ -132,16 +132,10 @@ private:
  * same Settings and Help items as one list, so that every settings window and switch is one
  * click after the button. */
 namespace tray_menu {
-/// The settings button's menu, made from the icon's menu (Tray::Menu or the MENU_TRAY
-/// resource's first popup): the Settings items, the Help items, Quit. The caller destroys it.
-HMENU BuildSettings(HMENU tray_menu);
-/// The settings items' ticks and texts as the stored settings have them, in either menu.
-/// `helper_busy`: the sensor helper is being installed or removed.
-void FillSettings(HMENU menu, bool helper_busy);
-/// "Stats page…" (the Universal Screen's stats page options) before "HDR for programs…", in
-/// either menu; RemoveStatsPage takes it out again (the icon's menu is kept between uses)
-void AddStatsPage(HMENU menu);
-void RemoveStatsPage(HMENU menu);
+/// The settings items' ticks and texts as the stored settings have them, in a menu made from the
+/// MENU_TRAY resource (see Menus.hpp). `helper_busy`: the sensor helper is being installed or
+/// removed. `with_mic_light`: there is lighting that can show a muted microphone.
+void FillSettings(HMENU menu, bool helper_busy, bool with_mic_light);
 } // namespace tray_menu
 
 /* Notification icon glyphs drawn from Windows' own icon font, so that an icon made at run time

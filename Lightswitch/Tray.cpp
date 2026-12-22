@@ -364,64 +364,22 @@ namespace tray_menu {
 
 namespace {
 
-/// The submenu of `menu` that holds this command, or none
-HMENU SubmenuWith(HMENU menu, UINT command)
+/// The menu that has this command among its own items: `menu` itself or one under it; or none
+HMENU HolderOf(HMENU menu, UINT command)
 {
     for (int i = 0, n = GetMenuItemCount(menu); i < n; i++) {
-        HMENU sub = GetSubMenu(menu, i);
-        if (sub && GetMenuState(sub, command, MF_BYCOMMAND) != UINT(-1))
-            return sub;
+        if (GetMenuItemID(menu, i) == command)
+            return menu;
+        if (HMENU sub = GetSubMenu(menu, i))
+            if (HMENU holder = HolderOf(sub, command))
+                return holder;
     }
     return nullptr;
 }
 
-/// Appends a copy of each of `from`'s items (text, command, state; separators) to `to`
-void AppendCopies(HMENU to, HMENU from)
-{
-    for (int i = 0, n = GetMenuItemCount(from); i < n; i++) {
-        wchar_t text[256] = {};
-        MENUITEMINFOW item {};
-        item.cbSize = sizeof(item);
-        item.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STATE | MIIM_STRING | MIIM_SUBMENU;
-        item.dwTypeData = text;
-        item.cch = UINT(std::size(text));
-        if (!GetMenuItemInfoW(from, UINT(i), TRUE, &item) || item.hSubMenu)
-            continue;
-        item.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STATE | ((item.fType & MFT_SEPARATOR) ? 0u : MIIM_STRING);
-        item.dwTypeData = text;
-        InsertMenuItemW(to, UINT(GetMenuItemCount(to)), TRUE, &item);
-    }
-}
-
-void AppendSeparator(HMENU menu)
-{
-    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-}
-
 } // namespace
 
-HMENU BuildSettings(HMENU tray_menu)
-{
-    if (!tray_menu)
-        return nullptr;
-    HMENU menu = CreatePopupMenu();
-    if (!menu)
-        return nullptr;
-    if (HMENU settings = SubmenuWith(tray_menu, CMD_HOTKEYS)) {
-        AppendCopies(menu, settings);
-        AppendSeparator(menu);
-    }
-    if (HMENU help = SubmenuWith(tray_menu, CMD_GUIDE)) {
-        AppendCopies(menu, help);
-        AppendSeparator(menu);
-    }
-    wchar_t quit[128] = {};
-    GetMenuStringW(tray_menu, CMD_QUIT, quit, int(std::size(quit)), MF_BYCOMMAND);
-    AppendMenuW(menu, MF_STRING, CMD_QUIT, quit);
-    return menu;
-}
-
-void FillSettings(HMENU menu, bool helper_busy)
+void FillSettings(HMENU menu, bool helper_busy, bool with_mic_light)
 {
     auto tick = [menu](UINT id, bool on) { CheckMenuItem(menu, id, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED)); };
     tick(CMD_SIGN_IN_START, settings::StartsAtSignIn());
@@ -432,12 +390,10 @@ void FillSettings(HMENU menu, bool helper_busy)
     tick(CMD_LIGHTING_TRAY, settings::GetLightingTray());
 
     // Which lights turn red while the microphone is muted (the hotkey's mute, or any other).
-    // In the tray menu the settings live in their own submenu; in the gear menu they are at the top level.
-    HMENU target = SubmenuWith(menu, CMD_AUDIO_REMEMBER);
-    if (!target)
-        target = menu;
-    HMENU lights = SubmenuWith(target, CMD_MIC_LIGHT_BASE);
-    if (!lights) {
+    // The submenu goes after "Remember audio devices", wherever that is.
+    HMENU target = with_mic_light ? HolderOf(menu, CMD_AUDIO_REMEMBER) : nullptr;
+    HMENU lights = target ? HolderOf(target, CMD_MIC_LIGHT_BASE) : nullptr;
+    if (target && !lights) {
         if ((lights = CreatePopupMenu()) != nullptr) {
             struct Choice
             {
@@ -492,17 +448,6 @@ void FillSettings(HMENU menu, bool helper_busy)
                  MFS_DISABLED);
         break;
     }
-}
-
-void AddStatsPage(HMENU menu)
-{
-    if (GetMenuState(menu, CMD_SCREEN_STATS, MF_BYCOMMAND) == UINT(-1))
-        InsertMenuW(menu, CMD_HDR_PROGRAMS, MF_BYCOMMAND | MF_STRING, CMD_SCREEN_STATS, L"St&ats page…");
-}
-
-void RemoveStatsPage(HMENU menu)
-{
-    DeleteMenu(menu, CMD_SCREEN_STATS, MF_BYCOMMAND);
 }
 
 } // namespace tray_menu

@@ -3,6 +3,8 @@
 #ifndef HOTKEYS_HPP_
 #define HOTKEYS_HPP_
 
+#include "Availability.hpp"
+
 #include "WinSdk.h"
 
 #include <optional>
@@ -56,9 +58,16 @@ inline bool SameShortcut(WORD a, WORD b)
     return LOBYTE(a) != 0 && LOBYTE(a) == LOBYTE(b) && (HIBYTE(a) & kModifiers) == (HIBYTE(b) & kModifiers);
 }
 
-/// Opens the Hotkeys window and returns when it closes. The shortcuts are off on `window` while
+/// Whether the Hotkeys window has a row for an action on a PC that has had `seen`
+/// (availability::Feature bits)
+constexpr bool RowApplies(Action action, unsigned seen)
+{
+    return action == Action::MicMute || (seen & (action == Action::HdrOnOff ? availability::Hdr : availability::Lights));
+}
+
+/// Opens the Hotkeys window (`seen`: see RowApplies) and returns when it closes. The shortcuts are off on `window` while
 /// it is open (so pressing one assigns it instead of carrying it out) and registered again after.
-void Show(HWND window);
+void Show(HWND window, unsigned seen);
 
 } // namespace hotkeys
 
