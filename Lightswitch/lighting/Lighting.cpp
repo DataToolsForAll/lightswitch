@@ -4296,8 +4296,9 @@ struct Engine::Impl
             for (auto& d : st.devices) {
                 std::wstring text = Lower(d.name + L" " + Widen(vendor_of.count(d.key) ? vendor_of.at(d.key) : std::string()));
                 bool match = app.everything;
+                // (a smart light's name is the user's own, and none of these programs' business)
                 for (const auto& b : app.brands)
-                    match |= text.find(b) != std::wstring::npos;
+                    match |= d.backend != Backend::Network && text.find(b) != std::wstring::npos;
                 if (app.board_suite && d.backend == Backend::OpenRGB
                     && (d.group == Group::Motherboard || d.group == Group::Memory || d.group == Group::FansStrips))
                     match = true;
