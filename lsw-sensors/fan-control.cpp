@@ -18,7 +18,8 @@ using sensors::SuperIo;
 namespace {
 
 constexpr uint8_t automatic = 0x80; ///< a control register's bit 7: the board's own control runs the fan
-constexpr int max_rests = 5;        ///< tries after a temperature problem, for one start of the worker
+constexpr int max_rests = 5;        ///< tries after something was amiss, until the fans were run for a while
+constexpr int longest_rest = 10;    ///< times Timing::rest
 
 uint8_t DutyOf(int percent) { return uint8_t((std::clamp(percent, floor_percent, 100) * 255 + 50) / 100); }
 
@@ -228,6 +229,16 @@ uint8_t OursOf(const sensors::ItePart& part, uint8_t board_control)
     return part.id == 0x8689 ? uint8_t(0x7F) : uint8_t(board_control & ~automatic);
 }
 
+bool AnyManual(Lpc& bus, const SuperIo& chip, const Note& note)
+{
+    for (unsigned i = 0; i < note.count; i++) {
+        uint8_t control = 0;
+        if (note.fan[i].ours && (!chip.ite || !In(bus, chip, IteControl(*chip.ite, note.fan[i].index), control) || !(control & automatic)))
+            return true;
+    }
+    return false;
+}
+
 Restored GiveBack(Lpc& bus, const SuperIo& chip, const Note& note, uint64_t boot)
 {
     if (!chip.ite)
@@ -367,12 +378,18 @@ std::vector<Offer> Offers(Lpc& bus, const SuperIo& chip, const Readings& now)
     return out;
 }
 
+bool AnyFor(const std::vector<Offer>& offers)
+{
+    using Why = Offer::Why;
+    return std::any_of(offers.begin(), offers.end(), [](const Offer& o) { return o.why == Why::Yes || o.why == Why::Stands || o.why == Why::MaybePump || o.why == Why::NoAnswer; });
+}
+
 // ---- The rounds ----
 
 Timing Timing::Faster(uint32_t by) const
 {
     Timing t = *this;
-    for (uint32_t* v : { &t.round, &t.bus, &t.patience, &t.blind, &t.stuck, &t.rest, &t.jump, &t.settle, &t.worker_hangs, &t.guard_hangs,
+    for (uint32_t* v : { &t.round, &t.bus, &t.patience, &t.blind, &t.stuck, &t.rest, &t.calm, &t.jump, &t.settle, &t.worker_hangs, &t.guard_hangs,
                          &t.crash_rest, &t.crash_window, &t.alive, &t.dead })
         *v = std::max(1u, *v / by);
     return t;
@@ -386,7 +403,7 @@ const char* ReasonText(Reason reason)
     case Reason::NothingToTake: return "no fan here can be taken";
     case Reason::OtherProgram: return "another program set a fan";
     case Reason::BoardTookBack: return "the board took a fan back";
-    case Reason::NoTemperature: return "the CPU's temperature couldn't be read";
+    case Reason::NoTemperature: return "the CPU's temperature couldn't be read, or stood still for minutes";
     case Reason::TooHot: return "the CPU reached 90 degrees";
     case Reason::FanStands: return "a fan stopped turning";
     case Reason::ChipRefused: return "the chip didn't keep a value";
@@ -413,12 +430,15 @@ bool Driver::End(Reason why)
     return true;
 }
 
-void Driver::Rest(uint64_t now, Reason why)
+void Driver::Rest(uint64_t now, Reason why, bool counts)
 {
     const bool back = End(why);
-    next_try = now + timing.rest;
+    /* A CPU that gets hot under load is no fault, however often it does (many are made to run at 95 degrees):
+     * only looked at less and less often. Nor is a temperature that stands still, on a PC that idles. */
+    hot = why == Reason::TooHot ? std::min(hot + 1, longest_rest) : 0;
+    next_try = now + uint64_t(timing.rest) * uint64_t(std::max(hot, 1));
     // Not given back: finished here, and the guard goes on trying
-    state = !back || ++rests > max_rests ? State::Finished : State::Resting;
+    state = !back || (counts && ++rests > max_rests) ? State::Finished : State::Resting;
 }
 
 bool Driver::Set(Note::Fan& fan, int to)
@@ -487,13 +507,14 @@ void Driver::Take(uint64_t now)
         reason = Reason::NothingToTake;
         return;
     }
-    if (degrees < 0 || degrees > limit_degrees - 10) {
-        if (++rests > max_rests)
+    if (degrees < 0 || degrees > limit_degrees - 10 || degrees == stood_at) {
+        if (degrees < 0 && ++rests > max_rests)
             state = State::Finished;
-        reason = degrees < 0 ? Reason::NoTemperature : Reason::TooHot;
+        reason = degrees > limit_degrees - 10 ? Reason::TooHot : Reason::NoTemperature;
         next_try = now + timing.rest;
         return;
     }
+    stood_at = -1;
     plan.chip = chip.id;
     plan.port = chip.port;
     plan.boot = store.Boot();
@@ -547,12 +568,14 @@ void Driver::Take(uint64_t now)
     }
     state = State::Driving;
     reason = Reason::None;
-    last_seen = last_change = now;
+    last_seen = last_change = taken_at = now;
 }
 
 void Driver::Drive(uint64_t now)
 {
     Reason amiss = Reason::None;
+    if (now - taken_at >= timing.calm)
+        rests = hot = 0;
     {
         Hold held(bus, timing.bus);
         if (!held) {
@@ -584,8 +607,10 @@ void Driver::Drive(uint64_t now)
                 }
                 if (degrees >= limit_degrees)
                     amiss = Reason::TooHot;
-                else if (now - last_seen >= timing.blind || now - last_change >= timing.stuck)
+                else if (now - last_seen >= timing.blind)
                     amiss = Reason::NoTemperature;
+                else if (now - last_change >= timing.stuck)
+                    amiss = Reason::NoTemperature, stood_at = degrees;
                 for (unsigned i = 0; i < mine && amiss == Reason::None; i++) {
                     const uint8_t index = note.fan[i].index;
                     rpm[i] = r.rpm[index];
@@ -611,7 +636,7 @@ void Driver::Drive(uint64_t now)
     case Reason::TooHot:
     case Reason::NoTemperature:
     case Reason::BusBusy:
-    case Reason::BoardTookBack: Rest(now, amiss); return;
+    case Reason::BoardTookBack: Rest(now, amiss, amiss != Reason::TooHot && stood_at < 0); return;
     default: // (another program too: a program that runs the fans sets them again in a moment, and one that only
              // meddled leaves no fan stuck)
         state = State::Finished;

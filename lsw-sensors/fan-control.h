@@ -101,6 +101,9 @@ enum class Restored
 /// is read back). Writes nothing but the control and duty registers of those fans.
 Restored GiveBack(sensors::Lpc& bus, const sensors::SuperIo& chip, const Note& note, uint64_t boot);
 
+/// One of the note's fans that are ours isn't run by the board, or can't be read; holding the bus. Reads only.
+bool AnyManual(sensors::Lpc& bus, const sensors::SuperIo& chip, const Note& note);
+
 /// The fans the note has as given back that have exactly a state we left them in, the same `rounds` looks in a
 /// row: given back again, holding the bus. True when one was.
 struct Seen
@@ -129,6 +132,9 @@ struct Offer
 /// Reads only.
 std::vector<Offer> Offers(sensors::Lpc& bus, const sensors::SuperIo& chip, const sensors::Readings& now);
 
+/// One of them can be taken, or perhaps in a moment (it stands still, or still turns fast from before)
+bool AnyFor(const std::vector<Offer>& offers);
+
 /// Times, in milliseconds
 struct Timing
 {
@@ -137,7 +143,8 @@ struct Timing
     uint32_t patience = 3000;       ///< how long giving back does
     uint32_t blind = 6000;          ///< without a reading for this long: back to the board
     uint32_t stuck = 300000;        ///< the same temperature for this long isn't a reading
-    uint32_t rest = 60000;          ///< after giving back for a temperature, until the next try
+    uint32_t rest = 60000;          ///< after giving back for a temperature, until the next try (longer when it was too hot again and again)
+    uint32_t calm = 600000;         ///< run for this long: what was amiss before is forgotten
     uint32_t jump = 8000;           ///< a round this long was a sleep
     uint32_t settle = 10000;        ///< after a sleep or a start, until the fans are taken
     uint32_t worker_hangs = 8000, guard_hangs = 8000;
@@ -202,7 +209,8 @@ public:
 private:
     void Take(uint64_t now);
     void Drive(uint64_t now);
-    void Rest(uint64_t now, Reason why);
+    /// `counts`: something was amiss, which is only tried so many times
+    void Rest(uint64_t now, Reason why, bool counts);
     bool Set(Note::Fan& fan, int percent);
 
     sensors::Lpc& bus;
@@ -212,8 +220,9 @@ private:
     const Timing timing;
     Glide glide[max_controlled];
     int standing[max_controlled] = {};
-    uint64_t last_round = 0, last_seen = 0, last_change = 0, next_try = 0;
-    int rests = 0;
+    uint64_t last_round = 0, last_seen = 0, last_change = 0, next_try = 0, taken_at = 0;
+    int rests = 0, hot = 0;
+    int stood_at = -1; ///< the temperature that stood still too long: no fan is taken until it moves
     Seen seen;
 };
 

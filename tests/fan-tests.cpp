@@ -258,6 +258,48 @@ void AmissTests()
         });
     }
     {
+        // Hot for an hour under the board's own control, as a game does it: that isn't something being wrong
+        World w;
+        driving(w, now, [&](Process& p) {
+            for (int i = 0; i < 1800; i++) {
+                w.chip.celsius = 93;
+                p.driver->Round(now += 2000);
+            }
+            Check(p.driver->state == Driver::State::Resting && p.driver->reason == Reason::TooHot && sim::IsOriginal(w.chip), "an hour of heat is waited out");
+            w.chip.celsius = 45;
+            p.Rounds(400, now);
+            Check(p.driver->state == Driver::State::Driving, "and the fans are run again after it");
+        });
+    }
+    {
+        // A temperature that stands still while the PC idles, night after night
+        World w;
+        driving(w, now, [&](Process& p) {
+            for (int hour = 0; hour < 3; hour++) {
+                w.chip.stuck_temperature = 1;
+                p.Rounds(1800, now);
+                Check(p.driver->state == Driver::State::Resting && p.driver->reason == Reason::NoTemperature && sim::IsOriginal(w.chip), "a temperature that stands still for an hour: the board's");
+                w.chip.stuck_temperature = 0;
+                w.chip.celsius = 45;
+                p.Rounds(60, now);
+                Check(p.driver->state == Driver::State::Driving, "ours again once it moves");
+            }
+        });
+    }
+    {
+        // Something short every hour isn't the same thing six times in a row
+        World w;
+        driving(w, now, [&](Process& p) {
+            for (int hour = 0; hour < 12; hour++) {
+                w.chip.no_temperature = 1;
+                p.Rounds(5, now);
+                w.chip.no_temperature = 0;
+                p.Rounds(1800, now);
+            }
+            Check(p.driver->state == Driver::State::Driving, "a short trouble every hour doesn't end it");
+        });
+    }
+    {
         World w;
         driving(w, now, [&](Process& p) {
             w.chip.standing = 2;
@@ -300,6 +342,15 @@ void AmissTests()
             w.chip.reg[sim::control[i]] &= 0x7F; // FanControl or the like runs them already
         const sim::Chip before = w.chip;
         Process p(w);
+        {
+            sensors::Readings r;
+            sim::Pass(w.chip, 1);
+            p.chip.Read(p.bus, r);
+            Check(!AnyFor(Offers(p.bus, p.chip, r)), "none to take while another program has them all");
+            w.chip.reg[sim::control[2]] |= 0x80;
+            Check(AnyFor(Offers(p.bus, p.chip, r)), "one is enough");
+            w.chip.reg[sim::control[2]] &= 0x7F;
+        }
         p.Rounds(5, now);
         bool same = true;
         for (int i = 0; i < 4; i++)

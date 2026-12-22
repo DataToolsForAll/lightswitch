@@ -208,6 +208,7 @@ void RunGuard(Host& host, const GuardEvents& events)
     Reason ended = Reason::Stopped;
     std::vector<uint64_t> lost; // when workers were lost
     uint32_t wait = t.settle;
+    int not_found = 0;
     if (starts > t.guard_crashes) {
         host.Event(L"started " + std::to_wstring(starts) + L" times in a short while: the board keeps its fans until the next start of Windows");
         ended = Reason::Crashed;
@@ -221,13 +222,22 @@ void RunGuard(Host& host, const GuardEvents& events)
         const uint64_t until = GetTickCount64() + wait;
         while (GetTickCount64() < until && WaitForSingleObject(events.stop, DWORD(std::min<uint64_t>(until - GetTickCount64(), t.settle))) == WAIT_TIMEOUT) { }
         const uint64_t asleep_since = AwakeTime();
-        while (!stopping() && WaitForSingleObject(events.sleep, 0) == WAIT_OBJECT_0 && AwakeTime() - asleep_since < t.rest)
+        while (!stopping() && WaitForSingleObject(events.sleep, 0) == WAIT_OBJECT_0) {
+            if (AwakeTime() - asleep_since >= t.rest)
+                ResetEvent(events.sleep); // awake for that long: nobody said so, and nobody will
             WaitForSingleObject(events.stop, t.round / 2);
+        }
         if (stopping())
             break;
 
-        // The guard's own way to the chip is open before anything is taken
+        // The guard's own way to the chip is open before anything is taken. (Windows may start this before
+        // PawnIO's driver, and another program may hold the bus just now: looked for a few times.)
         if (!reach.Ready(host)) {
+            reach = Reach(); // afresh
+            if (++not_found < 5) {
+                wait = t.rest;
+                continue;
+            }
             host.Event(L"no chip here whose fans can be set, or it doesn't answer: the board keeps its fans");
             ended = Reason::NothingToTake;
             break;
@@ -363,7 +373,8 @@ int RunWorker(Host& host)
         InterlockedExchange64(&shared->worker_beat, LONG64(GetTickCount64()));
         // (the guard may have gone since the last wait: nothing is set without one)
         const bool guarded = WaitForSingleObject(guard, 0) == WAIT_TIMEOUT;
-        if (guarded)
+        // (nor when the PC went to sleep while this process was started)
+        if (guarded && WaitForSingleObject(stop, 0) == WAIT_TIMEOUT)
             driver.Round(GetTickCount64());
         shared->degrees = driver.degrees;
         shared->count = LONG(driver.mine);
@@ -430,17 +441,25 @@ void Lookout::Round(Host& host, sensors::Lpc* bus, const sensors::SuperIo* chip)
     HANDLE hand = host.OpenHand();
     const bool mine = TakeMutex(hand, 0);
     if (!note.AnyOurs()) {
-        sensors::Hold held(*bus, host.timing.bus);
-        if (mine && held && UndoLeft(*bus, *chip, note, seen, 3))
+        bool undone = false;
+        {
+            sensors::Hold held(*bus, host.timing.bus);
+            undone = mine && held && UndoLeft(*bus, *chip, note, seen, 3);
+        }
+        if (undone)
             host.Event(L"another program had put back what it had found, Lightswitch's speeds: the board runs its fans again");
     } else if (mine) {
         if (Recover(*bus, *chip, host.Notes(), host.timing.patience))
             host.Event(L"the sensor helper gave the fans back to the board: nothing else was looking after them");
     } else {
-        // Whoever holds the hand hangs. The note stays for whoever comes after it.
+        // Whoever holds the hand hangs. The note stays for whoever comes after it, so this comes by every
+        // round: nothing is written again to fans the board runs
         sensors::Hold held(*bus, host.timing.patience);
-        GiveBack(*bus, *chip, note, boot);
+        if (!given_back || AnyManual(*bus, *chip, note))
+            given_back = GiveBack(*bus, *chip, note, boot) == Restored::Yes;
     }
+    if (mine)
+        given_back = false;
     if (mine)
         ReleaseMutex(hand);
     if (hand)

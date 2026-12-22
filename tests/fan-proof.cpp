@@ -253,7 +253,7 @@ int Guard(const Names& names)
     if (!w)
         return 90;
     ProofHost host(*w, names, role_guard);
-    GuardEvents events = { OpenEventW(SYNCHRONIZE, FALSE, names(L"stop").c_str()), OpenEventW(SYNCHRONIZE, FALSE, names(L"sleep").c_str()),
+    GuardEvents events = { OpenEventW(SYNCHRONIZE, FALSE, names(L"stop").c_str()), OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, names(L"sleep").c_str()),
                            OpenEventW(EVENT_MODIFY_STATE | SYNCHRONIZE, FALSE, names(L"rest").c_str()) };
     RunGuard(host, events);
     return 0;

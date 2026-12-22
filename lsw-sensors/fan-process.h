@@ -103,6 +103,7 @@ public:
 
 private:
     Seen seen;
+    bool given_back = false; ///< while another process hangs with the right to set the fans: done, only watched
 };
 
 /// Gives back what a note says was taken, with a bus of its own, for up to `tries` seconds
