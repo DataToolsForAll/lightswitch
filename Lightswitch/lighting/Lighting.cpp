@@ -4731,11 +4731,13 @@ void Engine::LetGo()
     bool drive_outputs = impl->drive_outputs, away = impl->away;
     std::optional<Group> alert_group;
     uint32_t alert_color;
+    std::optional<std::pair<std::string, keycolors::Colors>> key_preview;
     Status status;
     {
         std::lock_guard lock(impl->mutex);
         alert_group = impl->alert_group;
         alert_color = impl->alert_color;
+        key_preview = impl->key_preview;
         status = impl->status;
     }
     End();
@@ -4744,6 +4746,8 @@ void Engine::LetGo()
     impl->away = away;
     impl->alert_group = alert_group;
     impl->alert_color = alert_color;
+    impl->key_preview = std::move(key_preview); // (the Key colors window may still be open)
+    impl->ShowKeyColorsLocked();
     impl->status = std::move(status);
     impl->HoldTimer();
 }

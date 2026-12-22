@@ -621,6 +621,8 @@ void Controller::SessionEnds(LPARAM how)
 void Controller::LetGo()
 {
     HideFlyouts();
+    // (it talks to the lights through what the engine gives up now: opened again, it gets the new one)
+    smart_lights_window::Close();
     if (lighting)
         lighting->LetGo();
     if (audio)
