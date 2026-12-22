@@ -1264,7 +1264,7 @@ public:
                                            : T(L"Saves the color of the selected LEDs here");
                 break;
             case Part::Row: tip_text = lang::Fill(T(L"Colors in this row: %1"), { RowName() }); break;
-            case Part::Clear: 
+            case Part::Clear:
                 tip_text = zone.keyboard ? T(L"The selected keys show the look again") : T(L"The selected LEDs show the look again");
                 break;
             default: break;
