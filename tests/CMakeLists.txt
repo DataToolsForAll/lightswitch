@@ -19,6 +19,8 @@ add_executable(lightswitch-tests
                ../Lightswitch/TrayTip.hpp
                ../Lightswitch/lighting/Environment.cpp
                ../Lightswitch/lighting/LianLi.cpp
+               ../Lightswitch/lighting/LianLiRadio.hpp
+               ../Lightswitch/lighting/ScreenPicture.cpp
                ../Lightswitch/lighting/Log.cpp
                ../Lightswitch/lighting/LookAdoption.hpp
                ../Lightswitch/lighting/ScreenColors.cpp
@@ -29,7 +31,7 @@ add_executable(lightswitch-tests
                ../common/ScreenPortMemory.h)
 target_compile_definitions(lightswitch-tests PRIVATE UNICODE _UNICODE)
 target_include_directories(lightswitch-tests PRIVATE ../Lightswitch ../common ../ext ../ext/libusb/libusb)
-target_link_libraries(lightswitch-tests PRIVATE d3d11 dxgi ole32 oleaut32 shell32 bcrypt cfgmgr32 setupapi wtsapi32 tinyuz)
+target_link_libraries(lightswitch-tests PRIVATE d3d11 dxgi ole32 oleaut32 shell32 bcrypt cfgmgr32 setupapi wtsapi32 tinyuz windowscodecs)
 # (libusb-1.0.dll is loaded, as the Lian Li driver does before anything else, and never called:
 # usb-sim.cpp has the functions)
 add_dependencies(lightswitch-tests libusb)

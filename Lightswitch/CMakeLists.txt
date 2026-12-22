@@ -95,6 +95,9 @@ add_executable(Lightswitch
                FirstRun.cpp
                lighting/LianLi.hpp
                lighting/LianLi.cpp
+               lighting/LianLiRadio.hpp
+               lighting/ScreenPicture.hpp
+               lighting/ScreenPicture.cpp
                lighting/ScreenPanel.hpp
                lighting/ScreenPanel.cpp
                lighting/Log.hpp
