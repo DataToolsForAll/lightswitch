@@ -309,7 +309,7 @@ Plan Make(const std::set<size_t>& programs, const Host& host)
 std::wstring ConfirmText(const Plan& plan)
 {
     const auto& table = vendor_programs::Table();
-    std::wstring list = T(L"Lightswitch will close:\n") /* lang: a list follows, one name a line */;
+    std::wstring list = std::wstring(T(L"Lightswitch will close:")) /* lang: a list follows, one name a line */ + L"\n";
     std::set<size_t> programs;
     std::set<std::wstring> listed;
     int services = 0;

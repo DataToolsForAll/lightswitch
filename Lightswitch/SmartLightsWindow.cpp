@@ -177,6 +177,16 @@ struct Window
     }
     int ButtonWidth(int id, int least) const { return std::max(Scale(least), TextWidth(id) + Scale(24)); }
 
+    /// The window's width that the buttons and the option beside them need, in the language in use
+    int LeastWidth() const
+    {
+        RECT rc, frame;
+        GetClientRect(hwnd, &rc);
+        GetWindowRect(hwnd, &frame);
+        int row = add_width + ButtonWidth(ID_FORGET, 84) + 3 * Scale(kGap) + TextWidth(ID_DARK) + Scale(24);
+        return row + 2 * Scale(kMargin) + int(frame.right - frame.left) - int(rc.right);
+    }
+
     /// Three lines, the longest thing said there: the list doesn't jump with what is said
     int StatusHeight(int width) const { return std::max(TextHeight(ID_STATUS, width), Scale(48)); }
 
@@ -617,7 +627,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
             UINT dpi = GetDpiForWindow(hwnd);
-            mmi->ptMinTrackSize = window_parts::LeastSize(hwnd, { MulDiv(500, dpi, 96), MulDiv(440, dpi, 96) });
+            LONG least = w && w->add_width ? w->LeastWidth() : 0;
+            mmi->ptMinTrackSize = window_parts::LeastSize(hwnd, { std::max<LONG>(MulDiv(500, dpi, 96), least), MulDiv(440, dpi, 96) });
         }
         return 0;
     case WM_COMMAND:
@@ -694,6 +705,10 @@ void Show(lighting::Engine& engine)
         instance = nullptr;
         return;
     }
+    RECT now;
+    GetWindowRect(hwnd, &now);
+    if (int narrow = instance->LeastWidth() - int(now.right - now.left); narrow > 0)
+        window_parts::Grow(hwnd, narrow, 0);
     ShowWindow(hwnd, SW_SHOWNORMAL);
     SetForegroundWindow(hwnd);
 }
