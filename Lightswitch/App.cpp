@@ -1791,8 +1791,8 @@ void Controller::PresetsMenu(HWND owner, POINT at)
 }
 
 /// Another language: the flyouts, the menu and the tooltips are made again in it. (The windows
-/// without a loop of their own are closed, but for Key colors, which may hold changes: it draws
-/// itself in the new language, and keeps its title until it is opened again.)
+/// without a loop of their own are closed, but for Key colors, which may hold changes: it goes on
+/// in the new language.)
 void Controller::LanguageChanged()
 {
     // Never while a menu or dialog, one of the flyout's own perhaps, has its loop on the stack
@@ -1805,7 +1805,7 @@ void Controller::LanguageChanged()
     HideFlyouts();
     lighting_setup::Close();
     smart_lights_window::Close();
-    key_colors_window::Refresh();
+    key_colors_window::LanguageChanged();
     EndWheelTip();
     tray.ReloadMenu();
     int tab = flyout ? flyout->GetTab() : 0;

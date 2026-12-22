@@ -463,6 +463,11 @@ Window::~Window()
     shared->host = nullptr;
 }
 
+void Window::Rename(std::wstring name)
+{
+    shared->name = std::move(name);
+}
+
 IRawElementProviderSimple* Window::Root() const
 {
     return new Provider(shared, {});

@@ -516,6 +516,17 @@ void Refresh()
         instance->view->Update();
 }
 
+void LanguageChanged()
+{
+    if (!instance)
+        return;
+    instance->view->Update();
+    instance->view->LanguageChanged();
+    SetWindowTextW(instance->hwnd, Title(instance->keyboard));
+    if (instance->access)
+        instance->access->Rename(Title(instance->keyboard));
+}
+
 void Close()
 {
     if (instance && !instance->loops) // (never with one of its loops on the stack: see Controller::Stop)
