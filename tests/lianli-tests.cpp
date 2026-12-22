@@ -247,6 +247,16 @@ static void Decisions()
                && FansReversed(two, 1) == two,
            "the fans' order is turned, each fan's own LEDs are not");
 
+    UsbCount usb;
+    for (const wchar_t* id : { L"USB\\VID_0416&PID_8040\\5&1", L"USB\\VID_0416&PID_8041\\5&2", L"USB\\VID_0416&PID_8050\\5&3",
+                               L"USB\\VID_0416&PID_8050&MI_00\\6&1", L"USB\\VID_0416&PID_8050&MI_01\\6&2", L"USB\\VID_1CBE&PID_A088\\1" })
+        usb.Add(id);
+    Presence one = usb.Seen();
+    Expect(one.dongle && one.ring && one.lcd && !one.vision && one.receivers == 1 && one.screens == 1, "one of each, whatever its parts");
+    usb.Add(L"USB\\VID_1A86&PID_E304\\5&4");
+    usb.Add(L"USB\\VID_1CBE&PID_A092\\1");
+    Expect(usb.Seen().receivers == 2 && usb.Seen().vision, "a second receiver of the other revision, and a Vision");
+
     // Whose devices
     std::vector<Record> air { Rec(cable24, home, 2), Rec(cable_b, second_home, 3, 12), Rec(cable_c, second_home, 2, 12) };
     auto pick = [&](std::optional<Mac> own, bool several, std::vector<Mac> others, bool first) {

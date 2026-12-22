@@ -17,10 +17,42 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <cwchar>
 
 namespace lianli {
 
 using Mac = std::array<uint8_t, 6>;
+
+/// What Lian Li hardware is on USB, from the ids Windows gives the devices plugged in
+struct UsbCount
+{
+    unsigned tx = 0, rx = 0, rings = 0, lcds = 0, visions = 0;
+
+    /// `id`: an instance id in capitals
+    void Add(const wchar_t* id)
+    {
+        if (wcsstr(id, L"&MI_"))
+            return; // one function of a device that is counted itself
+        auto has = [&](const wchar_t* s) { return wcsstr(id, s) != nullptr; };
+        tx += has(L"VID_0416&PID_8040") || has(L"VID_1A86&PID_E304");
+        rx += has(L"VID_0416&PID_8041") || has(L"VID_1A86&PID_E305");
+        rings += has(L"VID_0416&PID_8050");
+        lcds += has(L"VID_1CBE&PID_A088");
+        visions += has(L"VID_1CBE&PID_A092");
+    }
+    Presence Seen() const
+    {
+        Presence p;
+        p.dongle = tx || rx;
+        p.ring = rings > 0;
+        p.lcd = lcds > 0;
+        p.vision = visions > 0;
+        // (a receiver of which only one part has arrived yet counts)
+        p.receivers = std::max(tx, rx);
+        p.screens = std::max(rings, lcds);
+        return p;
+    }
+};
 
 /// A wireless device as the receiver lists it
 struct Record

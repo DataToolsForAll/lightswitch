@@ -1690,6 +1690,12 @@ static void SwitchOnAllTests()
     Check(all.devices == 3, "a device that can't be driven isn't counted");
     Check(all.groups == std::set<Group> { Group::Motherboard, Group::FansStrips, Group::Memory, Group::Keyboard },
           "the group of every zone, and of a device with no zone yet");
+    DeviceView fans = device(true, Group::FansStrips, { Group::FansStrips, Group::Cooling }), strip = device(true, Group::FansStrips, { Group::FansStrips });
+    fans.untested = true;
+    all = WhatSwitchesOn({ fans, strip });
+    Check(all.devices == 1 && all.groups == std::set<Group> { Group::FansStrips }, "an untested device isn't among all");
+    Check(SparesUntested(Group::FansStrips, std::vector { strip }, std::vector { fans }) && !SparesUntested(Group::Cooling, std::vector { fans }, std::vector { strip }),
+          "a group's switch leaves an untested device, unless it is all there is");
 }
 
 /// Keys of the flyout

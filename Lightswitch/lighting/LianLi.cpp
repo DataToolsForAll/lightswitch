@@ -2530,7 +2530,7 @@ Presence Detect()
     /* Windows' own list of present USB devices, by hardware id: nothing is opened. The dongle
      * pair has two ids per chip maker (Nuvoton 0416, WCH 1A86). */
     Presence p;
-    unsigned tx = 0, rx = 0, rings = 0, lcds = 0;
+    UsbCount count;
     HDEVINFO set = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_ALLCLASSES | DIGCF_PRESENT);
     if (set == INVALID_HANDLE_VALUE)
         return p;
@@ -2541,21 +2541,12 @@ Presence Detect()
             continue;
         for (auto& c : id)
             c = towupper(c);
-        auto has = [&](const wchar_t* s) { return wcsstr(id, s) != nullptr; };
-        tx += has(L"VID_0416&PID_8040") || has(L"VID_1A86&PID_E304");
-        rx += has(L"VID_0416&PID_8041") || has(L"VID_1A86&PID_E305");
-        rings += has(L"VID_0416&PID_8050");
-        lcds += has(screen_lcd_hardware_id);
-        p.vision |= has(vision_hardware_id);
+        count.Add(id);
     }
-    p.dongle = tx || rx;
-    p.ring = rings > 0;
-    p.lcd = lcds > 0;
-    p.receivers = std::max(tx, rx);
-    p.screens = std::max(rings, lcds);
+    p = count.Seen();
     SetupDiDestroyDeviceInfoList(set);
     // A ring without the LCD of the same screen: has Windows seen that LCD before?
-    if (rings > lcds) {
+    if (count.rings > count.lcds) {
         set = SetupDiGetClassDevsW(nullptr, L"USB", nullptr, DIGCF_ALLCLASSES);
         if (set != INVALID_HANDLE_VALUE) {
             for (DWORD i = 0; !p.lcd_dropped && SetupDiEnumDeviceInfo(set, i, &dev); i++) {
@@ -2564,7 +2555,7 @@ Presence Detect()
                 if (SetupDiGetDeviceInstanceIdW(set, &dev, id, MAX_DEVICE_ID_LEN, nullptr)
                     && UpperW(id).find(screen_lcd_hardware_id) != std::wstring::npos)
                     // (with two screens the other one's LCD is there)
-                    p.lcd_dropped = lcds == 0 || CM_Get_DevNode_Status(&status, &problem, dev.DevInst, 0) != CR_SUCCESS;
+                    p.lcd_dropped = count.lcds == 0 || CM_Get_DevNode_Status(&status, &problem, dev.DevInst, 0) != CR_SUCCESS;
             }
             SetupDiDestroyDeviceInfoList(set);
         }
@@ -2602,6 +2593,7 @@ std::wstring ScreenHubInstanceId()
      * the screen once was takes the screen's old hub id: only a hub with nothing on it but parts of
      * the screen (or devices Windows could not set up) is taken, and one with the LCD or the ring
      * on it now before one that is empty. A hub whose ports cannot be read is not taken. */
+    unsigned found_parts = 0; // parts of a screen on it now
     for (const auto& p : parents) {
         auto hub = running.find(p);
         if (hub == running.end())
@@ -2609,19 +2601,23 @@ std::wstring ScreenHubInstanceId()
         std::vector<screenmemory::Child> kids;
         if (!screenmemory::Children(hub->second, kids))
             continue;
-        bool other = false, part = false;
+        bool other = false;
+        unsigned parts = 0;
         for (const auto& k : kids) {
             if (screenmemory::IsScreenPart(k.id))
-                part = true;
+                parts++;
             else if (!screenmemory::IsUnknownDevice(k.id))
                 other = true;
         }
         if (other)
             continue;
-        if (part || found.empty())
+        // (of two screens the one with a part missing: it is the one a restart is for)
+        if (parts && (!found_parts || parts < found_parts)) {
             found = p;
-        if (part)
-            break;
+            found_parts = parts;
+        } else if (found.empty()) {
+            found = p;
+        }
     }
     /* Windows lists neither part (their entries were deleted, as Device Manager's "uninstall"
      * does): the hub on the port where the sensor helper last saw the screen's hub, when it has the
