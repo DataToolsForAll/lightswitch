@@ -13,6 +13,7 @@
 #include "AudioChoices.hpp"
 #include "Hotkeys.hpp"
 #include "NovaLiteProtocol.hpp"
+#include "lighting/LookAdoption.hpp"
 #include "lighting/ScreenColors.hpp"
 #include "MemorySensors.h"
 #include "ScreenPortMemory.h"
@@ -599,11 +600,116 @@ static void HotkeyTests()
     Check(!SameShortcut(0, 0) && !SameShortcut(MAKEWORD(0, HOTKEYF_EXT), 0), "unassigned shortcuts never collide");
 }
 
+/// Hardware-adopted group look behavior and migration (LookAdoption.hpp)
+static void LookAdoptionTests()
+{
+    using namespace lighting;
+    using namespace lighting::adoption;
+
+    Look global;
+    global.brightness = 100;
+    global.color = 0xFFFFFF;
+    global.effect = Effect::Static;
+    global.speed = 10;
+    global.color2 = 0xFFFFFF;
+
+    // Hardware key change from main creates an adopted group look
+    std::optional<Look> group;
+    bool adopted = false;
+    Check(AdoptGroupLevel(global, group, adopted, 65) == AdoptResult::Adopted && adopted && group
+              && group->brightness == 65 && group->color == 0xFFFFFF,
+          "hardware key away from main creates adopted group look");
+
+    // Repeated same level is unchanged
+    Check(AdoptGroupLevel(global, group, adopted, 65) == AdoptResult::Unchanged && adopted && group
+              && group->brightness == 65,
+          "repeating adopted level leaves state unchanged");
+
+    // Out-of-range brightness percent is clamped to [0, 100]
+    Check(AdoptGroupLevel(global, group, adopted, -15) == AdoptResult::Adopted && adopted && group
+              && group->brightness == 0,
+          "hardware brightness below 0 clamps to 0");
+    Check(AdoptGroupLevel(global, group, adopted, 150) == AdoptResult::ReturnedToMain && !adopted && !group,
+          "hardware brightness above 100 clamps to 100 and returns to main");
+
+    // Hardware key returning to main brightness clears override
+    Check(AdoptGroupLevel(global, group, adopted, 40) == AdoptResult::Adopted && adopted && group
+              && group->brightness == 40,
+          "hardware key sets adopted level again");
+    Check(AdoptGroupLevel(global, group, adopted, 100) == AdoptResult::ReturnedToMain && !adopted && !group,
+          "hardware key returning to main brightness clears group look");
+
+    // Main color/effect/speed change (brightness unchanged) syncs into adopted look while keeping brightness
+    AdoptGroupLevel(global, group, adopted, 40);
+    Look main_color = global;
+    main_color.color = 0x00D8FF;
+    main_color.effect = Effect::Breathing;
+    main_color.speed = 70;
+    main_color.color2 = 0xFF0000;
+    Check(SyncAdoptedOnMainLook(global, main_color, group, adopted) && adopted && group
+              && group->brightness == 40 && group->color == 0x00D8FF && group->effect == Effect::Breathing
+              && group->speed == 70 && group->color2 == 0xFF0000,
+          "main color/effect/speed change syncs to adopted group while keeping its brightness");
+    Check(!SyncAdoptedOnMainLook(main_color, main_color, group, adopted),
+          "identical main look produces no sync change");
+
+    // Main brightness catching up to adopted brightness clears it
+    Look main_catch_up = main_color;
+    main_catch_up.brightness = 40;
+    Check(SyncAdoptedOnMainLook(main_color, main_catch_up, group, adopted) && !adopted && !group,
+          "main brightness matching adopted brightness rejoins group to main");
+
+    // Moving main brightness slider clears adopted group look even when target differs
+    AdoptGroupLevel(global, group, adopted, 30);
+    Look main_dim = global;
+    main_dim.brightness = 80;
+    Check(SyncAdoptedOnMainLook(global, main_dim, group, adopted) && !adopted && !group,
+          "main brightness change clears adopted group look");
+
+    // User-chosen group look claims ownership even when equal to adopted look, and ignores main sync
+    AdoptGroupLevel(global, group, adopted, 55);
+    Look same_as_adopted = *group;
+    Check(ApplyUserGroupLook(group, adopted, same_as_adopted) && !adopted && group && *group == same_as_adopted,
+          "explicit user edit equal to adopted look clears adopted flag");
+    Check(!ApplyUserGroupLook(group, adopted, same_as_adopted),
+          "repeating identical user look returns false");
+    Check(!SyncAdoptedOnMainLook(global, main_dim, group, adopted) && !adopted && group && *group == same_as_adopted,
+          "user-chosen group look is not overwritten by main look changes");
+
+    // Hardware key change on user-chosen group look updates brightness while keeping adopted false
+    Check(AdoptGroupLevel(global, group, adopted, 25) == AdoptResult::UpdatedOwn && !adopted && group
+              && group->brightness == 25,
+          "hardware key updates user-chosen group brightness without marking it adopted");
+    Check(AdoptGroupLevel(global, group, adopted, 25) == AdoptResult::Unchanged && !adopted,
+          "repeating user-chosen group brightness is unchanged");
+    // Even matching global brightness keeps user-chosen group look owned
+    Check(AdoptGroupLevel(global, group, adopted, 100) == AdoptResult::UpdatedOwn && !adopted && group
+              && group->brightness == 100,
+          "hardware key matching global on user-chosen group keeps group override");
+
+    // Clearing user look resets both group and adopted
+    Check(ApplyUserGroupLook(group, adopted, std::nullopt) && !adopted && !group,
+          "clearing group look resets optional and adopted flag");
+
+    // DropIfMatchesGlobal drops stale look identical to global and leaves differing look alone
+    group = global;
+    adopted = false;
+    Check(DropIfMatchesGlobal(global, group, adopted) && !group && !adopted,
+          "DropIfMatchesGlobal clears stale group look identical to main look");
+    Look custom = global;
+    custom.color = 0xFF0000;
+    group = custom;
+    adopted = false;
+    Check(!DropIfMatchesGlobal(global, group, adopted) && group && *group == custom && !adopted,
+          "DropIfMatchesGlobal keeps user group look that differs from main look");
+}
+
 int main()
 {
     ScrubTests();
     AudioChoiceTests();
     HotkeyTests();
+    LookAdoptionTests();
     NovaLiteTests();
     ScreenColorTests();
     SensorTests();

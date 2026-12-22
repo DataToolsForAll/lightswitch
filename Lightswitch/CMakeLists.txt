@@ -57,6 +57,7 @@ add_executable(Lightswitch
                Theme.cpp
                WindowParts.hpp
                lighting/Lighting.hpp
+               lighting/LookAdoption.hpp
                lighting/Lighting.cpp
                lighting/Environment.hpp
                lighting/Environment.cpp

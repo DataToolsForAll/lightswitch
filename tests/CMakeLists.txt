@@ -10,6 +10,7 @@ add_executable(lightswitch-tests
                ../Lightswitch/Scrub.hpp
                ../Lightswitch/SdrNotice.hpp
                ../Lightswitch/lighting/Log.cpp
+               ../Lightswitch/lighting/LookAdoption.hpp
                ../Lightswitch/lighting/ScreenColors.cpp
                ../Lightswitch/lighting/VendorPrograms.cpp
                ../Lightswitch/lighting/VendorPrograms.hpp

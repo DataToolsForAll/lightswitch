@@ -386,6 +386,7 @@ struct Dev
     int fw_written = -1;          // its brightness as last set or read here (0-255; -1: not yet)
     int adopted = -1;             // a level turned on the device, for the lighting thread; under mutex
     int adopted_pending = -1;     // ... not yet come back as the level wanted
+    bool level_override = false;  // new level from caller after TakeAdopted; under mutex
     /* A level written that it didn't read back at once: a reading of it a moment later is that
      * write landing late, not a key press */
     int fw_late = -1;
@@ -2184,6 +2185,8 @@ struct Unit
                 for (auto& [id, d] : devices) {
                     if (std::exchange(d.reprepare, false))
                         d.prepared = false;
+                    if (std::exchange(d.level_override, false))
+                        d.adopted_pending = -1;
                     if (std::exchange(d.reassert_brightness, false)) {
                         d.prepared = false;
                         // (the dock's reading means nothing: its brightness is set again without one)
@@ -2595,6 +2598,8 @@ struct Unit
                 // A new level: sent with the next frame, its brightness set first (see Dev::reprepare)
                 d.wanted_level = level;
                 d.sent.clear();
+                if (d.adopted < 0)
+                    d.level_override = true;
                 if (d.info.pid != mouse_dock_pro || d.relayed)
                     d.reprepare = true;
             }

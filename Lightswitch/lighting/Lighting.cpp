@@ -15,6 +15,7 @@
  * Devices without direct control (OpenRGB controllers with no direct or custom mode) get their
  * own built-in modes instead. */
 #include "Lighting.hpp"
+#include "LookAdoption.hpp"
 #include "../Settings.hpp"
 #include "../ShellRun.hpp"
 
@@ -65,7 +66,8 @@ static const wchar_t key_led_counts[] = L"LedCounts";           // zone key -> D
 static const wchar_t key_zone_splits[] = L"ZoneSplits";         // zone key -> its parts (text)
 static const wchar_t key_device_modes[] = L"DeviceModes";       // device key -> built-in mode name
 static const wchar_t key_groups[] = L"Groups";                  // group id -> look (binary)
-static constexpr DWORD scheme_version = 2;
+// Scheme 3 tracks AdoptedGroups and drops stale Groups\<id> entries equal to global left by 0.11.0's AdoptLevel
+static constexpr DWORD scheme_version = 3;
 /* At most this many device switches, and as many zone switches, are stored and loaded. A PC
  * has tens of devices and some hundreds of zones; the names come from devices and from
  * whatever answers on OpenRGB's port, so without a limit a program posing as OpenRGB could
@@ -880,6 +882,7 @@ struct Engine::Impl
     HeatRange heat_range;
     screen::CpuTemperatureReader cpu_temperature; // (Heat on the CPU)
     std::array<std::optional<Look>, GroupCount> group_look;
+    std::array<bool, GroupCount> group_adopted {};
     std::map<std::string, Look> zone_look;
     /* A look dragged on a slider changes with every mouse move: what SetLook, SetGroupLook and
      * SetZoneLook changed is written to the registry by the lighting thread once the looks have
@@ -1068,11 +1071,14 @@ struct Engine::Impl
         if (reg::ReadDword(registry_path, L"RazerViaOpenRGB", via))
             razer_via_openrgb = via != 0;
 
+        DWORD adopted_mask = 0;
         for (const auto& v : reg::ReadAll(registry_path)) {
             if (v.name == "ScreenKnown" || v.name == "ScreenMode" || v.name == "ScreenBacklight")
                 screen_known = true; // (the screen's settings are written only from its own controls)
             if (v.name == "Look")
                 DecodeLook(v.data, global);
+            else if (v.name == "AdoptedGroups")
+                adopted_mask = reg::AsDword(v);
             else if (v.name == "OutputsEnabled")
                 master = reg::AsDword(v) == 1;
             else if (v.name == "LightsOut")
@@ -1105,6 +1111,20 @@ struct Engine::Impl
                     group_look[g] = l;
             }
         }
+        DWORD clean_mask = 0;
+        bool cleaned = false;
+        for (int g = 0; g < GroupCount; g++) {
+            group_adopted[g] = group_look[g].has_value() && ((adopted_mask & (1u << g)) != 0);
+            if ((scheme < 3 || group_adopted[g]) && adoption::DropIfMatchesGlobal(global, group_look[g], group_adopted[g])) {
+                SaveGroupLook(Group(g));
+                hdrlog::Write("Lighting: cleared redundant group look for %ls (matched the main colors)", GroupName(Group(g)));
+                cleaned = true;
+            }
+            if (group_adopted[g] && group_look[g])
+                clean_mask |= (1u << g);
+        }
+        if (cleaned || clean_mask != adopted_mask)
+            SaveAdoptedGroups();
         // The layout these settings are in, so a later version can tell what it reads
         if (scheme < scheme_version && persist)
             reg::WriteDword(registry_path, "Scheme", scheme_version);
@@ -1211,6 +1231,21 @@ struct Engine::Impl
         }
         auto d = EncodeLook(*group_look[int(g)]);
         reg::Write(SubPath(key_groups), name, REG_BINARY, &d, sizeof(d));
+    }
+
+    void SaveAdoptedGroups()
+    {
+        static_assert(GroupCount <= 32);
+        if (!persist)
+            return;
+        DWORD mask = 0;
+        for (int g = 0; g < GroupCount; g++)
+            if (group_adopted[g] && group_look[g])
+                mask |= (1u << g);
+        if (mask)
+            reg::WriteDword(registry_path, "AdoptedGroups", mask);
+        else
+            reg::Delete(registry_path, "AdoptedGroups");
     }
 
     void SaveSwitch(bool device, const std::string& key, bool on)
@@ -1381,6 +1416,8 @@ struct Engine::Impl
             SaveGroupLook(Group(g));
         for (const auto& key : zone_looks_unsaved)
             SaveZoneLook(key);
+        if (!group_looks_unsaved.empty())
+            SaveAdoptedGroups();
         group_looks_unsaved.clear();
         zone_looks_unsaved.clear();
     }
@@ -3966,6 +4003,7 @@ struct Engine::Impl
             }
         std::string zk = "razer|" + id + "|led";
         bool own = false;
+        adoption::AdoptResult result = adoption::AdoptResult::Unchanged;
         {
             std::lock_guard lock(mutex);
             auto z = zone_look.find(zk);
@@ -3976,18 +4014,19 @@ struct Engine::Impl
                 z->second.brightness = percent;
                 zone_looks_unsaved.insert(zk);
             } else {
-                Look l = GroupLookLocked(g);
-                if (group_look[int(g)] && l.brightness == percent)
+                result = adoption::AdoptGroupLevel(global, group_look[int(g)], group_adopted[int(g)], percent);
+                if (result == adoption::AdoptResult::Unchanged)
                     return;
-                l.brightness = percent;
-                group_look[int(g)] = l;
                 group_looks_unsaved.insert(int(g));
             }
             look_changed_at = GetTickCount64();
             Changed(false);
         }
-        hdrlog::Write("Lighting: %ls set to %d%% on the device itself; the level of its %s is now that", name.c_str(), percent,
-                      own ? "own look" : "group");
+        if (result == adoption::AdoptResult::ReturnedToMain)
+            hdrlog::Write("Lighting: %ls set to %d%% on the device itself; its group follows the main colors again", name.c_str(), percent);
+        else
+            hdrlog::Write("Lighting: %ls set to %d%% on the device itself; the level of its %s is now that", name.c_str(), percent,
+                          own ? "own look" : "group");
         if (notify_wnd)
             PostMessageW(notify_wnd, notify_msg, 0, 0);
     }
@@ -4137,17 +4176,27 @@ void Engine::SetHeatSource(HeatSource source)
 
 void Engine::SetLook(const Look& look)
 {
+    bool notify = false;
     {
         std::lock_guard lock(impl->mutex);
         Look l = Sanitize(look);
         if (impl->global == l)
             return;
+        Look prev = impl->global;
         impl->global = l;
+        for (int g = 0; g < GroupCount; g++) {
+            if (adoption::SyncAdoptedOnMainLook(prev, l, impl->group_look[g], impl->group_adopted[g])) {
+                impl->group_looks_unsaved.insert(g);
+                notify = true;
+            }
+        }
         impl->look_unsaved = true;
         impl->look_changed_at = GetTickCount64();
         impl->Changed(false);
     }
     impl->cond.notify_all();
+    if (notify && impl->notify_wnd)
+        PostMessageW(impl->notify_wnd, impl->notify_msg, 0, 0);
 }
 
 std::optional<Look> Engine::GetGroupLook(Group group) const
@@ -4166,9 +4215,8 @@ void Engine::SetGroupLook(Group group, std::optional<Look> look)
         std::lock_guard lock(impl->mutex);
         if (look)
             look = Sanitize(*look);
-        if (impl->group_look[int(group)] == look)
+        if (!adoption::ApplyUserGroupLook(impl->group_look[int(group)], impl->group_adopted[int(group)], look))
             return;
-        impl->group_look[int(group)] = look;
         impl->group_looks_unsaved.insert(int(group));
         impl->look_changed_at = GetTickCount64();
         impl->Changed(false);
@@ -4436,6 +4484,7 @@ void Engine::SetPreviewStatus(const Status& status)
         // A made-up PC shows the colors of a first start, not this user's own (in memory only)
         impl->global = Look {};
         impl->group_look.fill(std::nullopt);
+        impl->group_adopted.fill(false);
         impl->zone_look.clear();
         impl->custom_colors.fill(std::nullopt);
         impl->color_palette = 0;
@@ -5270,6 +5319,8 @@ bool Engine::ApplyPreset(const std::wstring& name)
                 m.SaveGroupLook(Group(g));
             }
         }
+        m.group_adopted.fill(false);
+        m.SaveAdoptedGroups();
         std::vector<std::string> dropped;
         for (const auto& [k, l] : m.zone_look)
             if (!p.zone_look.count(k))

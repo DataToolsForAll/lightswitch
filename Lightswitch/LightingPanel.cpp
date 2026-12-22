@@ -280,6 +280,14 @@ void LightingPanel::ApplyLook(Scope scope, Group group, const std::string& key, 
     default:
         main_look = look;
         engine.SetLook(look);
+        for (int g = 0; g < lighting::GroupCount; g++) {
+            auto updated = engine.GetGroupLook(Group(g));
+            if (updated != group_looks[g]) {
+                relayout |= group_looks[g].has_value() != updated.has_value() && editor_scope == Scope::Group
+                    && editor_group == Group(g);
+                group_looks[g] = updated;
+            }
+        }
         break;
     }
     Changed(relayout);
