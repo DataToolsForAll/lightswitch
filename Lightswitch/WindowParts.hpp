@@ -9,6 +9,7 @@
 
 #include "WinSdk.h"
 
+#include "LangUse.hpp"
 #include "ResourceIds.h"
 
 #include <commctrl.h>
@@ -33,6 +34,28 @@ inline RECT FitInto(const RECT& work, int x, int y, int width, int height)
     x = std::clamp(x, int(work.left), int(work.right) - width);
     y = std::clamp(y, int(work.top), int(work.bottom) - height);
     return { x, y, x + width, y + height };
+}
+
+/// Where a window goes that gets `wider`: as far left as it takes to stay in `work`, and no wider than that
+inline RECT Widened(const RECT& work, const RECT& frame, int wider)
+{
+    RECT at = frame;
+    if (wider <= 0)
+        return at;
+    LONG now = frame.right - frame.left, width = std::max(now, std::min(now + LONG(wider), work.right - work.left));
+    if (frame.left + width > work.right)
+        at.left = std::min(frame.left, std::max(work.left, work.right - width));
+    at.right = at.left + width;
+    return at;
+}
+
+/// Makes a window larger, for texts that need the room (see Widened)
+inline void Grow(HWND hwnd, int wider, int taller)
+{
+    RECT frame;
+    GetWindowRect(hwnd, &frame);
+    RECT at = Widened(WorkArea(hwnd), frame, wider);
+    SetWindowPos(hwnd, nullptr, at.left, at.top, at.right - at.left, at.bottom - at.top + taller, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 /// The smallest size a window may be dragged to: `least`, but never more than its monitor has room for
@@ -92,6 +115,52 @@ inline Row Measure(HWND parent, HFONT font)
     return row;
 }
 
+/// The width of `text` in one line, "&" for an access key left out (as labels and buttons show it)
+inline int TextWidth(HWND hwnd, HFONT font, const wchar_t* text)
+{
+    HDC dc = GetDC(hwnd);
+    HGDIOBJ old = SelectObject(dc, font);
+    RECT rc {};
+    DrawTextW(dc, text, -1, &rc, DT_CALCRECT | DT_SINGLELINE);
+    SelectObject(dc, old);
+    ReleaseDC(hwnd, dc);
+    return int(rc.right);
+}
+
+/// A push button's width: `least`, or what its text needs in the language in use
+inline int ButtonWidth(HWND hwnd, HFONT font, const wchar_t* text, int least, UINT dpi)
+{
+    return std::max(least, TextWidth(hwnd, font, text) + MulDiv(20, int(dpi), 96));
+}
+
+/// The width of a child of `parent` for its text in one line: `least`, or more where the language in
+/// use needs it. A label's is its text's; a button's has air beside it.
+inline int WidthFor(HWND parent, int id, int least)
+{
+    HWND child = GetDlgItem(parent, id);
+    wchar_t cls[16] = {}, text[256] = {};
+    GetClassNameW(child, cls, int(std::size(cls)));
+    GetWindowTextW(child, text, int(std::size(text)));
+    auto font = reinterpret_cast<HFONT>(SendMessageW(child, WM_GETFONT, 0, 0));
+    int dpi = int(GetDpiForWindow(parent)), air = _wcsicmp(cls, WC_BUTTONW) == 0 ? 20 : 2;
+    return std::max(least, TextWidth(parent, font, text) + MulDiv(air, dpi, 96));
+}
+
+/// The height of a child of `parent` for its text wrapped to `width`: `least`, or more
+inline int HeightFor(HWND parent, int id, int width, int least)
+{
+    HWND child = GetDlgItem(parent, id);
+    std::wstring text(size_t(GetWindowTextLengthW(child)) + 1, L'\0');
+    GetWindowTextW(child, text.data(), int(text.size()));
+    HDC dc = GetDC(parent);
+    HGDIOBJ old = SelectObject(dc, reinterpret_cast<HGDIOBJ>(SendMessageW(child, WM_GETFONT, 0, 0)));
+    RECT rc = { 0, 0, width, 0 };
+    DrawTextW(dc, text.c_str(), -1, &rc, DT_CALCRECT | DT_WORDBREAK | DT_EXPANDTABS);
+    SelectObject(dc, old);
+    ReleaseDC(parent, dc);
+    return std::max(least, int(rc.bottom));
+}
+
 /**
  * For a window moved to a monitor with another scale (WM_DPICHANGED): Windows' message font,
  * which the settings windows use, made again at `dpi` and given to every child of `parent`.
@@ -102,7 +171,7 @@ inline HFONT Refont(HWND parent, HFONT old, UINT dpi)
     NONCLIENTMETRICSW ncm = { sizeof(ncm) };
     if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi))
         return old;
-    HFONT font = CreateFontIndirectW(&ncm.lfMessageFont);
+    HFONT font = lang::UiFont(ncm.lfMessageFont);
     if (!font)
         return old;
     for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))

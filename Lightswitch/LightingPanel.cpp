@@ -3,6 +3,7 @@
 
 #include "LightingPanel.hpp"
 #include "Lang.hpp"
+#include "LangUse.hpp"
 #include "lighting/SwitchOn.hpp"
 
 #include <algorithm>
@@ -74,7 +75,7 @@ LightingPanel::LightingPanel(lighting::Engine& engine, Callbacks callbacks)
             fonts->Release();
         }
         if (SUCCEEDED(dwrite->CreateTextFormat(family, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-                                               DWRITE_FONT_STRETCH_NORMAL, 12.f, L"", &fmt_wrap))) {
+                                               DWRITE_FONT_STRETCH_NORMAL, 12.f, lang::Locale(), &fmt_wrap))) {
             fmt_wrap->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
             fmt_wrap->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
             fmt_wrap->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);

@@ -228,7 +228,7 @@ INT_PTR RunDialog(HWND owner, const wchar_t* title, DLGPROC proc, void* param)
     t.push_back(0); // default class
     string(title);
     t.push_back(9);
-    string(L"Segoe UI");
+    string(lang::DialogFace());
     modal::Scope scope;
     return DialogBoxIndirectParamW(g_module, reinterpret_cast<LPCDLGTEMPLATEW>(t.data()), owner, proc,
                                    reinterpret_cast<LPARAM>(param));
@@ -266,7 +266,7 @@ struct Frame
         NONCLIENTMETRICSW ncm {};
         ncm.cbSize = sizeof(ncm);
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
-        font = CreateFontIndirectW(&ncm.lfMessageFont);
+        font = lang::UiFont(ncm.lfMessageFont);
         RECT rc = { 0, 0, Scale(width), Scale(height) };
         AdjustWindowRectExForDpi(&rc, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE, DWORD(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)),
                                  dpi);
@@ -409,9 +409,11 @@ struct Picker : Frame
         dpi = GetDpiForWindow(hwnd);
         RECT rc;
         GetClientRect(hwnd, &rc);
-        int w = rc.right, h = rc.bottom, m = Scale(12), row = Scale(26), gap = Scale(8), bw = Scale(90);
-        MoveWindow(GetDlgItem(hwnd, ID_PICK_INTRO), m, m, w - 2 * m, Scale(20), TRUE);
-        int y = m + Scale(26);
+        int w = rc.right, h = rc.bottom, m = Scale(12), row = Scale(26), gap = Scale(8);
+        int bw = std::max(window_parts::WidthFor(hwnd, IDCANCEL, Scale(90)), window_parts::WidthFor(hwnd, ID_PICK_ADD, 0));
+        int intro_h = window_parts::HeightFor(hwnd, ID_PICK_INTRO, w - 2 * m, Scale(20));
+        MoveWindow(GetDlgItem(hwnd, ID_PICK_INTRO), m, m, w - 2 * m, intro_h, TRUE);
+        int y = m + intro_h + Scale(6);
         int list_w = w - 2 * m, list_h = h - y - m - row - gap;
         MoveWindow(list, m, y, list_w, list_h, TRUE);
         int file_w = Scale(150);
@@ -531,8 +533,11 @@ struct ListWindow : Frame
         RECT rc;
         GetClientRect(hwnd, &rc);
         int w = rc.right, h = rc.bottom, m = Scale(12), row = Scale(26), gap = Scale(8), bw = Scale(170);
-        MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, Scale(36), TRUE);
-        int y = m + Scale(44);
+        for (int id : { ID_ADD_RUNNING, ID_ADD_FILE, ID_REMOVE })
+            bw = window_parts::WidthFor(hwnd, id, bw);
+        int intro_h = window_parts::HeightFor(hwnd, ID_INTRO, w - 2 * m, Scale(36));
+        MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, intro_h, TRUE);
+        int y = m + intro_h + Scale(8);
         int list_w = w - 3 * m - bw, list_h = h - y - m - row - 2 * gap;
         MoveWindow(list, m, y, list_w, list_h, TRUE);
         ListView_SetColumnWidth(list, 0, list_w - GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) - Scale(6));
@@ -540,7 +545,8 @@ struct ListWindow : Frame
         MoveWindow(GetDlgItem(hwnd, ID_ADD_RUNNING), x, y, bw, row, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_ADD_FILE), x, y + row + gap, bw, row, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_REMOVE), x, y + 2 * (row + gap), bw, row, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - Scale(90), h - m - row, Scale(90), row, TRUE);
+        int close_w = window_parts::WidthFor(hwnd, ID_CLOSE, Scale(90));
+        MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - close_w, h - m - row, close_w, row, TRUE);
     }
 
     void FillList(int select)

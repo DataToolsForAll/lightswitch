@@ -116,6 +116,14 @@ jobs:
           cmake --version
           ninja --version
 
+      # (the build stops at a translation that can't be used; this one says more, and lists what each
+      # language lacks)
+      - name: Check the texts and translations
+        shell: pwsh
+        run: |
+          python tools/lang.py check
+          if ($LASTEXITCODE -ne 0) { throw "a text or translation is wrong" }
+
       - name: Build
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         shell: pwsh

@@ -29,6 +29,7 @@ add_executable(lightswitch-tests
                ../Lightswitch/UpdateNet.cpp
                ../Lightswitch/UpdateNet.hpp
                signin-tests.cpp
+               language-tests.cpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
@@ -99,6 +100,9 @@ target_include_directories(lightswitch-tests PRIVATE ../Lightswitch ../common ..
 # (libusb-1.0.dll is loaded, as the Lian Li driver does before anything else, and never called:
 # usb-sim.cpp has the functions)
 add_dependencies(lightswitch-tests libusb)
+# The language files are checked where they are
+set_source_files_properties(language-tests.cpp PROPERTIES COMPILE_DEFINITIONS
+                            "LANGUAGES_FOLDER=L\"${PROJECT_SOURCE_DIR}/Lightswitch/lang\"")
 set_target_properties(lightswitch-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
 # The proof that the mainboard always gets its fans back: the sensor helper's fan processes against a

@@ -23,6 +23,7 @@
 #include "Flyout.hpp"
 #include "KeyColorsWindow.hpp"
 #include "Menus.hpp"
+#include "LangUse.hpp"
 #include "Presets.hpp"
 #include "ResourceIds.h"
 #include "Tray.hpp"
@@ -527,6 +528,8 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     {
         HMENU resource = LoadMenuW(g_module, MAKEINTRESOURCEW(MENU_TRAY));
         HMENU source = resource ? GetSubMenu(resource, 0) : nullptr;
+        if (source)
+            lang::TranslateMenu(source);
         auto place_of = [](HMENU menu, UINT command) {
             for (int i = 0, n = GetMenuItemCount(menu); i < n; i++)
                 if (HMENU sub = GetSubMenu(menu, i); sub && GetMenuState(sub, command, MF_BYCOMMAND) != UINT(-1))

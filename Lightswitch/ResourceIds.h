@@ -68,6 +68,9 @@
 #define CMD_MISSING_LIGHTS            0x4071
 #define CMD_MISSING_SCREEN            0x4072
 #define CMD_MISSING_SENSORS           0x4073
+/* The Language submenu (LangUse.hpp): Automatic, English, then the others by name */
+#define CMD_LANGUAGE_FIRST            0x4100
+#define CMD_LANGUAGE_LAST             0x413F
 
 // Strings, by where they are shown
 #define TXT_PRODUCT                   300

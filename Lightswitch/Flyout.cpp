@@ -10,6 +10,7 @@
 #include "FlyoutUI.hpp"
 #include "UiTheme.hpp"
 #include "Lang.hpp"
+#include "LangUse.hpp"
 #include "LightingPanel.hpp"
 #include "LightingSetup.hpp"
 #include "Lang.hpp"
@@ -181,6 +182,7 @@ struct Item
     bool first = true;   // the display's first (or only) slider
     bool note = false;   // no slider: the line in `note_text`, under the header
     std::wstring note_text;
+    float note_line = caption_height; ///< its height: more where it takes a second line
     brightness::Method method = brightness::Method::None;
     hdrctl::State hdr_state = hdrctl::State::Unavailable;
     bool enabled = false;   // a slider (not a note): it can be dragged
@@ -282,6 +284,7 @@ struct Flyout::Impl : reader::Host
 
     // Content
     std::vector<Item> items;
+    std::vector<UiCutText> cut_texts; ///< the last frame's texts that had too little room
     bool ready = false;
     bool linked = false;
     /// More displays than fit on the screen: shown linked, whatever the setting
@@ -456,7 +459,7 @@ struct Flyout::Impl : reader::Host
         IDWriteTextFormat* fmt = nullptr;
         if (!dwrite_factory
             || FAILED(dwrite_factory->CreateTextFormat(family, nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
-                                                       DWRITE_FONT_STRETCH_NORMAL, size, L"", &fmt)))
+                                                       DWRITE_FONT_STRETCH_NORMAL, size, lang::Locale(), &fmt)))
             return nullptr;
         fmt->SetTextAlignment(align);
         fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -565,41 +568,52 @@ struct Flyout::Impl : reader::Host
         SendMessageW(tip_window, TTM_SETDELAYTIME, TTDT_AUTOPOP, 12000);
     }
 
+    /// What the tooltip says at this point: a text that is drawn shortened there, whole, and what
+    /// the control has to say of itself
     std::wstring TipAt(float x, float y) const
     {
         if (dragging >= 0 || backlight_drag || panel_capture)
             return {};
+        std::wstring tip = ControlTip(x, y);
+        for (const UiCutText& cut : cut_texts)
+            if (Contains(cut.rect, x, y) && tip.find(cut.text) == std::wstring::npos)
+                return tip.empty() ? cut.text : cut.text + L"\n" + tip;
+        return tip;
+    }
+
+    std::wstring ControlTip(float x, float y) const
+    {
         if (FlyoutPage* page = CurrentPage(); page && InViewport(y))
             return page->TipAt(x, PanelY(y));
         if (int t = PopOutAt(x, y); t >= 0)
-            return t == kAudioTab ? L"Pop out audio to its own tray icon" : L"Pop out lighting to its own tray icon";
+            return t == kAudioTab ? T(L"Pop out audio to its own tray icon") : T(L"Pop out lighting to its own tray icon");
         // Tabs that show their icons alone say their names here
         if (int at = TabAt(x, y); at >= 0 && tab_icons_only)
             return TabText(Tabs()[at]);
         switch (HitTest(x, y).target) {
         case Target::Settings:
-            return L"Settings and help";
+            return T(L"Settings and help");
         case Target::Toggle:
             // (the bar has no room for the state in words: "Switching…" and "not supported" are said here)
             if (hdr_switching)
-                return L"HDR: " + ui_text::Get(TXT_STATE_SWITCHING);
+                return lang::Fill(T(L"HDR: %1"), { ui_text::Get(TXT_STATE_SWITCHING) });
             if (hdr_state == hdrctl::State::Unavailable)
                 return T(L"The HDR display is off or not connected");
-            return L"Turn HDR on or off. You can also middle-click the tray icon.";
+            return T(L"Turn HDR on or off. You can also middle-click the tray icon.");
         case Target::NightLight:
-            return L"Turn Windows Night light on or off for warmer colors";
+            return T(L"Turn Windows Night light on or off for warmer colors");
         case Target::LightingSwitch:
-            return L"Turn all lighting on or off";
+            return T(L"Turn all lighting on or off");
         case Target::DisplaySettings:
-            return L"Windows display settings";
+            return T(L"Windows display settings");
         case Target::LinkDisplays:
             if (forced_linked)
-                return L"Linked because there are too many displays to list separately";
+                return T(L"Linked because there are too many displays to list separately");
             if (display_count < 2)
-                return L"There is only one display";
-            return L"Use one set of sliders for all displays";
+                return T(L"There is only one display");
+            return T(L"Use one set of sliders for all displays");
         case Target::Redetect:
-            return L"Look for displays again";
+            return T(L"Look for displays again");
         case Target::ScreenReconnect:
             return L"Restart the screen's USB connection, like unplugging and replugging its cable. "
                    L"Needs administrator rights.";
@@ -700,7 +714,7 @@ struct Flyout::Impl : reader::Host
         float h = 0.f;
         if (item.first)
             h += (after_another ? card_gap : 0.f) + 2 * card_pad + header_height + (item.displays.empty() ? 0.f : slider_tag_gap);
-        return h + (item.note ? note_height : caption_height + display_row_height);
+        return h + (item.note ? note_height - caption_height + item.note_line : caption_height + display_row_height);
     }
 
     /// (a PC that never had an HDR display isn't told of each one that it has none)
@@ -997,6 +1011,7 @@ struct Flyout::Impl : reader::Host
                 start(item);
                 item.note = true;
                 item.note_text = NoControlNote({ s }, false);
+                item.note_line = NoteHeight(item.note_text);
                 new_items.push_back(std::move(item));
             }
         }
@@ -1058,6 +1073,7 @@ struct Flyout::Impl : reader::Host
                 item.tag = LinkedTag(state);
                 item.note = true;
                 item.note_text = NoControlNote(state, true);
+                item.note_line = NoteHeight(item.note_text);
                 new_items.push_back(std::move(item));
             }
         }
@@ -1094,7 +1110,7 @@ struct Flyout::Impl : reader::Host
         // (the gaps between displays count too, not only the number of sliders, and a note is shorter than a
         // slider; the displays' tags beside linked sliders have room above them)
         bool layout_changed = !std::equal(new_items.begin(), new_items.end(), items.begin(), items.end(), [](const Item& a, const Item& b) {
-            return a.first == b.first && a.note == b.note && a.displays.empty() == b.displays.empty();
+            return a.first == b.first && a.note == b.note && a.note_line == b.note_line && a.displays.empty() == b.displays.empty();
         });
         // A drag follows its display, not its position in the list (displays come and go); a
         // slider that has become a note (no usable control left) ends it
@@ -1203,10 +1219,10 @@ struct Flyout::Impl : reader::Host
                 }
                 if (item.note) {
                     // The line saying why, where the sliders would be; nothing to drag
-                    item.caption = D2D1::RectF(pad_x, y, right, y + caption_height);
+                    item.caption = D2D1::RectF(pad_x, y, right, y + item.note_line);
                     item.row = {};
                     item.rail_x0 = item.rail_x1 = 0.f;
-                    y += note_height;
+                    y += note_height - caption_height + item.note_line;
                     continue;
                 }
                 item.caption = D2D1::RectF(pad_x, y, right, y + caption_height);
@@ -1223,10 +1239,12 @@ struct Flyout::Impl : reader::Host
             y += item_gap;
             link_row = D2D1::RectF(pad_x, y, right, y + control_height);
             float cy = y + control_height / 2;
-            float label_w = MeasureText(ui_text::Get(TXT_LINK_DISPLAYS), fmt_message, 300.f);
+            // (names too long for the row: Redetect has at most two fifths of it, Link displays what is left)
+            float redetect_w = std::min(MeasureText(ui_text::Get(TXT_REDETECT), fmt_small, 1000.f) + 32.f, (right - pad_x) * 0.4f);
+            float label_w = std::min(MeasureText(ui_text::Get(TXT_LINK_DISPLAYS), fmt_message, 1000.f),
+                                     right - pad_x - redetect_w - toggle_width - 24.f);
             float toggle_left = pad_x + label_w + 12.f;
             link_toggle_rect = D2D1::RectF(toggle_left, cy - toggle_height / 2, toggle_left + toggle_width, cy + toggle_height / 2);
-            float redetect_w = MeasureText(ui_text::Get(TXT_REDETECT), fmt_small, 300.f) + 32.f;
             redetect_rect = D2D1::RectF(right - redetect_w, y, right, y + control_height);
             y += control_height;
         }
@@ -1397,7 +1415,7 @@ struct Flyout::Impl : reader::Host
         Invalidate();
     }
 
-    UiContext MakeUiContext() const
+    UiContext MakeUiContext()
     {
         UiContext ui;
         ui.rt = render_target;
@@ -1412,6 +1430,7 @@ struct Flyout::Impl : reader::Host
         ui.fmt_small = fmt_small;
         ui.c = &colors;
         ui.scale = Scale();
+        ui.cut = &cut_texts;
         return ui;
     }
 
@@ -1428,10 +1447,10 @@ struct Flyout::Impl : reader::Host
     static const wchar_t* TabText(int t)
     {
         switch (t) {
-        case kLightingTab: return L"Lighting";
-        case kScreenTab: return L"Screen";
-        case kAudioTab: return L"Audio";
-        default: return L"Display";
+        case kLightingTab: return T(L"Lighting"); // lang: a tab; max 14
+        case kScreenTab: return T(L"Screen"); // lang: a tab: the small Universal Screen with stats or a picture; max 14
+        case kAudioTab: return T(L"Audio"); // lang: a tab; max 14
+        default: return T(L"Display"); // lang: a tab: the monitors' brightness; max 14
         }
     }
 
@@ -1554,7 +1573,13 @@ struct Flyout::Impl : reader::Host
         auto clip = D2D1::RectF(0, viewport_top, flyout_width, viewport_top + viewport_height);
         render_target->PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
         render_target->SetTransform(D2D1::Matrix3x2F::Translation(0, viewport_top - scroll));
+        size_t cut_before = cut_texts.size();
         page->Draw(ui);
+        // (what is scrolled out of the viewport isn't there for the pointer)
+        for (size_t i = cut_before; i < cut_texts.size(); i++) {
+            cut_texts[i].rect.top = std::max(cut_texts[i].rect.top, clip.top);
+            cut_texts[i].rect.bottom = std::min(cut_texts[i].rect.bottom, clip.bottom);
+        }
         render_target->SetTransform(D2D1::Matrix3x2F::Identity());
         render_target->PopAxisAlignedClip();
         // Scroll indicator
@@ -1997,7 +2022,7 @@ struct Flyout::Impl : reader::Host
 
     std::wstring AccessName() const
     {
-        return kind == Kind::Audio ? L"Lightswitch audio" : kind == Kind::Lighting ? L"Lightswitch lighting" : L"Lightswitch";
+        return kind == Kind::Audio ? T(L"Lightswitch audio") : kind == Kind::Lighting ? T(L"Lightswitch lighting") : L"Lightswitch";
     }
 
     /// One of the flyout's own controls (not a page's)
@@ -2008,7 +2033,7 @@ struct Flyout::Impl : reader::Host
         item.id = L"f" + std::to_wstring(int(hit.target)) + L"." + std::to_wstring(hit.index);
         item.role = Role::Button;
         item.enabled = Enabled(hit);
-        auto is_switch = [&](const wchar_t* name, bool on, const D2D1_RECT_F& rect) {
+        auto is_switch = [&](const std::wstring& name, bool on, const D2D1_RECT_F& rect) {
             item.role = Role::Switch;
             item.name = name;
             item.on = on;
@@ -2031,7 +2056,7 @@ struct Flyout::Impl : reader::Host
             break;
         }
         case Target::PopOut:
-            button(hit.index == kAudioTab ? L"Give audio its own tray icon" : L"Give lighting its own tray icon", popout_rects[hit.index]);
+            button(hit.index == kAudioTab ? T(L"Give audio its own tray icon") : T(L"Give lighting its own tray icon"), popout_rects[hit.index]);
             break;
         case Target::Slider: {
             const Item& s = items[hit.index];
@@ -2040,21 +2065,21 @@ struct Flyout::Impl : reader::Host
             item.name = LabelFor(s) + L", " + s.name + CardHead(s) + (s.displays.empty() ? L"" : L", " + s.displays);
             item.number = s.value;
             if (!s.has_value)
-                item.value = L"unknown";
+                item.value = T(L"unknown"); // lang: a brightness, as a screen reader says it
             else if (std::wstring note = NoteFor(s); !note.empty())
                 item.value = std::to_wstring(s.value) + L", " + note;
             item.rect = s.row;
             break;
         }
-        case Target::LinkDisplays: is_switch(L"Link displays", linked, link_toggle_rect); break;
-        case Target::Redetect: button(L"Redetect displays", redetect_rect); break;
+        case Target::LinkDisplays: is_switch(ui_text::Get(TXT_LINK_DISPLAYS), linked, link_toggle_rect); break;
+        case Target::Redetect: button(T(L"Redetect displays"), redetect_rect); break;
         case Target::Toggle:
-            is_switch(hdr_switching ? L"HDR, switching" : L"HDR", hdr_state == hdrctl::State::On, toggle_rect);
+            is_switch(hdr_switching ? T(L"HDR, switching") : L"HDR", hdr_state == hdrctl::State::On, toggle_rect);
             break;
-        case Target::NightLight: is_switch(L"Night light", night_on, night_toggle_rect); break;
-        case Target::LightingSwitch: is_switch(L"All lighting", lighting_on, lighting_toggle_rect); break;
-        case Target::DisplaySettings: button(L"Windows display settings", display_settings_rect); break;
-        case Target::Settings: button(L"Settings and help", settings_rect); break;
+        case Target::NightLight: is_switch(ui_text::Get(TXT_NIGHT_LIGHT), night_on, night_toggle_rect); break;
+        case Target::LightingSwitch: is_switch(T(L"All lighting"), lighting_on, lighting_toggle_rect); break;
+        case Target::DisplaySettings: button(T(L"Windows display settings"), display_settings_rect); break;
+        case Target::Settings: button(T(L"Settings and help"), settings_rect); break;
         case Target::OpenRGB: button(L"Restart OpenRGB", openrgb_rect); break;
         case Target::ScreenMode: {
             static const wchar_t* const modes[3] = { L"Screen off", L"Screen shows a picture", L"Screen shows stats" };
@@ -2525,11 +2550,7 @@ struct Flyout::Impl : reader::Host
 
     void DrawTextIn(const std::wstring& text, IDWriteTextFormat* fmt, const D2D1_RECT_F& rect, const D2D1_COLOR_F& color)
     {
-        if (!fmt || text.empty())
-            return;
-        SetColor(color);
-        render_target->DrawText(text.c_str(), static_cast<UINT32>(text.size()), fmt, &rect, brush,
-                                D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+        MakeUiContext().Text(text, fmt, rect, color);
     }
 
     float MeasureText(const std::wstring& text, IDWriteTextFormat* fmt, float max_width)
@@ -2544,6 +2565,34 @@ struct Flyout::Impl : reader::Host
         layout->GetMetrics(&metrics);
         layout->Release();
         return metrics.widthIncludingTrailingWhitespace;
+    }
+
+    /// A display's note wrapped to its card, for one too long for a line (null: no text drawing)
+    IDWriteTextLayout* NoteLayout(const std::wstring& text)
+    {
+        IDWriteTextLayout* layout = nullptr;
+        if (!fmt_caption || !dwrite_factory
+            || FAILED(dwrite_factory->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), fmt_caption,
+                                                       flyout_width - 2 * pad_x, 200.f, &layout)))
+            return nullptr;
+        layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+        layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        layout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        return layout;
+    }
+
+    /// The height a display's note takes: a caption line's, or that of its lines
+    float NoteHeight(const std::wstring& text)
+    {
+        if (MeasureText(text, fmt_caption, 2000.f) + 1.f <= flyout_width - 2 * pad_x)
+            return caption_height;
+        IDWriteTextLayout* layout = NoteLayout(text);
+        if (!layout)
+            return caption_height;
+        DWRITE_TEXT_METRICS m = {};
+        layout->GetMetrics(&m);
+        layout->Release();
+        return std::max(caption_height, std::ceil(m.height));
     }
 
     void DrawFocusRect(const D2D1_RECT_F& rect, float radius)
@@ -2626,6 +2675,14 @@ struct Flyout::Impl : reader::Host
         // A display with no slider that works now: why, in the caption's words and color
         const auto& cap = item.caption;
         if (item.note) {
+            if (item.note_line > caption_height) {
+                if (IDWriteTextLayout* lines = NoteLayout(item.note_text)) {
+                    SetColor(c.text_secondary);
+                    render_target->DrawTextLayout(D2D1::Point2F(cap.left, cap.top), lines, brush);
+                    lines->Release();
+                }
+                return;
+            }
             float w = std::min(MeasureText(item.note_text, fmt_caption, flyout_width) + 1.f, cap.right - cap.left);
             DrawTextIn(item.note_text, fmt_caption, D2D1::RectF(cap.left, cap.top, cap.left + w, cap.bottom), c.text_secondary);
             return;
@@ -2803,7 +2860,7 @@ struct Flyout::Impl : reader::Host
         bool enabled = Enabled(self);
         bool hot = enabled && hover == self, down = enabled && pressed == self;
         MakeUiContext().Button(r, hot, down, enabled);
-        DrawTextIn(text, fmt_small, r, !enabled ? c.text_disabled : down ? c.text_secondary : c.text);
+        DrawTextIn(text, fmt_small, D2D1::RectF(r.left + 4.f, r.top, r.right - 4.f, r.bottom), !enabled ? c.text_disabled : down ? c.text_secondary : c.text);
         if (show_focus && FocusTarget() == self)
             DrawFocusRect(r, 4.f);
     }
@@ -2896,6 +2953,7 @@ struct Flyout::Impl : reader::Host
     void Draw()
     {
         render_target->SetTransform(D2D1::Matrix3x2F::Identity());
+        cut_texts.clear();
         if (colors.fill_background)
             render_target->Clear(&colors.background);
         else {
@@ -3500,7 +3558,7 @@ struct Flyout::Impl : reader::Host
             bool next_follows = i + 1 < items.size() && !items[i + 1].first;
             float top = item.first ? item.header.top - item_gap / 2 : item.caption.top;
             // (a note has no row: its line ends the item, so the wheel over it moves nothing)
-            float bottom = (item.note ? item.caption.top + note_height : item.row.bottom) + (next_follows ? 0.f : item_gap / 2);
+            float bottom = (item.note ? item.caption.bottom + note_height - caption_height : item.row.bottom) + (next_follows ? 0.f : item_gap / 2);
             if (pt.y / scale >= top && pt.y / scale < bottom) {
                 index = static_cast<int>(i);
                 break;
@@ -3816,8 +3874,8 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
         class_registered = true;
     }
 
-    auto title = kind == Kind::Audio      ? std::wstring(L"Audio")
-                 : kind == Kind::Lighting ? std::wstring(L"Lighting")
+    auto title = kind == Kind::Audio      ? std::wstring(T(L"Audio"))
+                 : kind == Kind::Lighting ? std::wstring(T(L"Lighting"))
                                           : std::wstring(ui_text::View(TXT_BRIGHTNESS));
     CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, flyout_class_name, title.c_str(), WS_POPUP, 0, 0, int(flyout_width), 200,
                     nullptr, nullptr, g_module, this);

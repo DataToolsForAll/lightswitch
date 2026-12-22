@@ -1876,12 +1876,26 @@ static void WindowSizeTests()
     }
     RECT r = window_parts::FitInto({ 0, 0, 2560, 1400 }, 100, 80, 500, 560);
     Check(r.left == 100 && r.top == 80 && r.right == 600 && r.bottom == 640, "one that fits stays where it is asked for");
+
+    // One that grows for longer texts: in place where there is room, else moved left, never wider than the display
+    const RECT work = { 0, 0, 1366, 696 };
+    r = window_parts::Widened(work, { 100, 80, 900, 600 }, 200);
+    Check(r.left == 100 && r.right == 1100 && r.top == 80 && r.bottom == 600, "a window grows in place");
+    r = window_parts::Widened(work, { 500, 80, 1300, 600 }, 200);
+    Check(r.left == 366 && r.right == 1366, "a window that grows stays on its display");
+    r = window_parts::Widened(work, { 500, 80, 1300, 600 }, 900);
+    Check(r.left == 0 && r.right == 1366, "a window grows to its display's width at most");
+    r = window_parts::Widened(work, { -200, 80, 1300, 600 }, 100);
+    Check(r.left == -200 && r.right == 1300, "one that is wider already keeps its place");
+    r = window_parts::Widened(work, { 900, 80, 1500, 600 }, 0);
+    Check(r.left == 900 && r.right == 1500, "one that doesn't grow isn't moved");
 }
 
 int BoardSensorTests(); // board-sensors-tests.cpp
 int FanTests(); // fan-tests.cpp
 int FanProcessTests(); // fan-process-tests.cpp
 int SignInTests(); // signin-tests.cpp
+int LanguageTests();
 
 int main()
 {
@@ -1891,6 +1905,7 @@ int main()
     LangTests();
     failures += KeyColorTests();
     failures += KeyColorViewTests();
+    failures += LanguageTests();
     ScrubTests();
     AudioChoiceTests();
     StartTests();

@@ -5,9 +5,16 @@
 
 #include "WinSdk.h"
 
-#include <cwchar>
+#include <atomic>
 
 namespace ui_text {
+
+static std::atomic<Translator> translate { nullptr };
+
+void SetTranslator(Translator translator)
+{
+    translate.store(translator);
+}
 
 std::wstring_view View(unsigned id)
 {
@@ -17,15 +24,25 @@ std::wstring_view View(unsigned id)
     int count = LoadStringW(GetModuleHandleW(nullptr), id, reinterpret_cast<wchar_t*>(&chars), 0);
     if (count <= 0 || chars == nullptr)
         return {};
-    return { chars, size_t(count) };
+    std::wstring_view text { chars, size_t(count) };
+    Translator to = translate.load();
+    return to ? to(text) : text;
 }
 
 std::wstring WithNumber(unsigned id, int number)
 {
-    std::wstring pattern = Get(id);
-    std::wstring out(pattern.size() + 16, L'\0');
-    int written = std::swprintf(out.data(), out.size(), pattern.c_str(), number);
-    out.resize(written > 0 ? size_t(written) : 0);
+    // Not printf: the text may come from a translator's file
+    std::wstring_view pattern = View(id);
+    std::wstring out;
+    for (size_t i = 0; i < pattern.size(); i++) {
+        wchar_t next = pattern[i] == L'%' && i + 1 < pattern.size() ? pattern[i + 1] : L'\0';
+        if (next == L'd')
+            out += std::to_wstring(number), i++;
+        else if (next == L'%')
+            out += L'%', i++;
+        else
+            out += pattern[i];
+    }
     return out;
 }
 

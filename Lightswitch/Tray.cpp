@@ -4,6 +4,7 @@
 #include "Tray.hpp"
 
 #include "Lang.hpp"
+#include "LangUse.hpp"
 #include "ResourceIds.h"
 #include "Lang.hpp"
 #include "Settings.hpp"
@@ -56,8 +57,7 @@ Tray::Tray(const Wiring& wiring_, UINT number_, GlyphMaker glyph_maker)
 {
     // Explorer broadcasts this registered message when it (and so the taskbar) starts again
     taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
-    menu_resource = LoadMenuW(g_module, MAKEINTRESOURCEW(MENU_TRAY));
-    menu = menu_resource ? GetSubMenu(menu_resource, 0) : nullptr;
+    ReloadMenu();
     light_glyph = theme::TaskbarNeedsLightIcons();
     theme::MatchMenusToTaskbar(light_glyph);
 }
@@ -69,6 +69,16 @@ Tray::~Tray()
         DestroyIcon(glyph);
     if (menu_resource)
         DestroyMenu(menu_resource);
+}
+
+void Tray::ReloadMenu()
+{
+    if (menu_resource)
+        DestroyMenu(menu_resource);
+    menu_resource = LoadMenuW(g_module, MAKEINTRESOURCEW(MENU_TRAY));
+    menu = menu_resource ? GetSubMenu(menu_resource, 0) : nullptr;
+    if (menu)
+        lang::TranslateMenu(menu);
 }
 
 NOTIFYICONDATAW Tray::Base() const
@@ -440,6 +450,9 @@ void FillSettings(HMENU menu, bool helper_busy, bool with_mic_light)
     // A newer version that was found stays in sight here, after its one notice has gone
     std::wstring newer = update_watch::KnownVersion();
     set_item(CMD_WEB_RELEASES, newer.empty() ? std::wstring(T(L"Look for a new &version…")) : lang::Fill(T(L"New &version: %1…"), { newer }), 0);
+
+    if (HMENU settings_menu = HolderOf(menu, CMD_HOTKEYS))
+        lang_menu::Add(settings_menu);
 
     // Memory temperatures and the CPU fan come from the helper installed beside this program;
     // where there is none, or it can't be trusted, the item is greyed and says why

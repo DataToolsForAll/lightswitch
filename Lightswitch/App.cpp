@@ -18,6 +18,7 @@
 #include "Hotkeys.hpp"
 #include "Lang.hpp"
 #include "KeyColorsWindow.hpp"
+#include "LangUse.hpp"
 #include "LightingSetup.hpp"
 #include "SmartLightsWindow.hpp"
 #include "Menus.hpp"
@@ -100,6 +101,7 @@ enum : UINT_PTR
     kTimerScenePrograms, ///< while scenes wait for programs: a look at what runs
     kTimerSessions,      ///< shortly after another session came or went: whose turn it is
     kTimerNewVersion,    ///< the weekly look for a new version, while that is on
+    kTimerLanguage,      ///< the change to another language, held back while a menu or dialog is open
 };
 
 /// The notification icons: the program's own (the sun), audio's and lighting's
@@ -330,6 +332,7 @@ private:
     /// What this PC has now is noted, and what shows it follows (see Availability.hpp)
     void PcChanged();
     menus::Shape MenuShape();
+    void LanguageChanged();
     void TrayMenu(HWND owner, POINT at, Tray::Anchor anchor);
     void SettingsMenu(HWND owner, POINT at);
     void PresetsMenu(HWND owner, POINT at);
@@ -1785,8 +1788,47 @@ void Controller::PresetsMenu(HWND owner, POINT at)
         PostMessageW(window, WM_COMMAND, chosen, 0);
 }
 
+/// Another language: the flyouts, the menu and the tooltips are made again in it. (A window that
+/// is open keeps its texts until it is opened again; Lighting setup, which has no loop of its own,
+/// is closed.)
+void Controller::LanguageChanged()
+{
+    // Never while a menu or dialog, one of the flyout's own perhaps, has its loop on the stack
+    if (modal::Active()) {
+        SetTimer(window, kTimerLanguage, 250, nullptr);
+        return;
+    }
+    KillTimer(window, kTimerLanguage);
+    bool was_open = flyout && flyout->IsVisible();
+    HideFlyouts();
+    lighting_setup::Close();
+    EndWheelTip();
+    tray.ReloadMenu();
+    int tab = flyout ? flyout->GetTab() : 0;
+    flyout.reset();
+    BuildFlyout();
+    flyout->SetTab(tab);
+    RefreshTooltip();
+    if (audio_flyout) {
+        audio_flyout.reset();
+        BuildAudioIcon();
+        audio_tray->SetTooltip(AudioTooltip());
+    }
+    if (lighting_flyout) {
+        lighting_flyout.reset();
+        BuildLightingIcon();
+        lighting_tray->SetTooltip(LightingTooltip());
+    }
+    if (was_open)
+        OpenFlyout();
+}
+
 void Controller::Command(UINT id)
 {
+    if (lang_menu::Chosen(id)) {
+        LanguageChanged();
+        return;
+    }
     if (id >= CMD_MIC_LIGHT_BASE && id <= CMD_MIC_LIGHT_LAST) {
         settings::SetMicMuteLight(int(id - CMD_MIC_LIGHT_BASE));
         MicIndicatorFollows();
@@ -2646,6 +2688,9 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         case kTimerLightingMove:
             KillTimer(window, kTimerLightingMove);
             PostMessageW(window, WM_COMMAND, CMD_LIGHTING_TRAY, 0);
+            break;
+        case kTimerLanguage:
+            LanguageChanged();
             break;
         case kTimerNotice:
             KillTimer(window, kTimerNotice);
