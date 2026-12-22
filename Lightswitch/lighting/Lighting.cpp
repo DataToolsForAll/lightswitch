@@ -1172,7 +1172,7 @@ struct Engine::Impl
         DWORD clean_mask = 0;
         bool cleaned = false;
         for (int g = 0; g < GroupCount; g++) {
-            group_adopted[g] = group_look[g].has_value() && ((adopted_mask & (1u << g)) != 0);
+            group_adopted[g] = group_look[g].has_value() && ((adopted_mask & (1u << g)) != 0) && adoption::FollowsMain(global, *group_look[g]);
             if (((scheme < 3 && adoption::CanBeAdopted(Group(g))) || group_adopted[g]) && adoption::DropIfMatchesGlobal(global, group_look[g], group_adopted[g])) {
                 SaveGroupLook(Group(g));
                 hdrlog::Write("Lighting: cleared redundant group look for %ls (matched the main colors)", GroupName(Group(g)));

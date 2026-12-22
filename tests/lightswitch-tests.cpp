@@ -57,6 +57,7 @@ int LianLiTests();
 int ClosingTests();
 int StandIn(const wchar_t* kind); // lianli-tests.cpp
 int MusicTests(); // music-tests.cpp
+int EngineTests(); // engine-tests.cpp
 int ReadyScenesTests();  // ready-scenes-tests.cpp
 int AvailabilityTests(); // availability-tests.cpp
 int MenusTests();        // menus-tests.cpp
@@ -2018,6 +2019,7 @@ int main()
     HeatTests();
     SceneTests();
     failures += ReadyScenesTests();
+    failures += EngineTests();
     failures += AvailabilityTests();
     failures += MenusTests();
     failures += RemoteTests();
