@@ -177,6 +177,12 @@ public:
     void Check();
     /// Windows Audio didn't answer and is to be asked again in a moment: Check does that
     bool RereadWanted() const;
+    /// A device that is back hasn't taken its kept volume yet: RetryVolumes tries again (for the
+    /// few seconds it is given)
+    bool VolumesWaiting() const;
+    void RetryVolumes();
+    /// Every active device's volume and mute as they are now
+    void ReadMutes();
 
     /**
      * Windows measures a microphone only while something records from it. While on, the service

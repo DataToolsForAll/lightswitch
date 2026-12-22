@@ -3,6 +3,7 @@
 #include "Presets.hpp"
 
 #include "Modal.hpp"
+#include "Hotkeys.hpp"
 #include "SceneTimes.hpp"
 #include "WindowParts.hpp"
 
@@ -218,7 +219,11 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
                 && Ask(owner, L"A scene named “" + other + L"” already exists. Replace it?", MB_OKCANCEL | MB_ICONQUESTION)
                     != IDOK)
                 return true;
-            if (engine.RenamePreset(name, to) && scene_times::RenameScene(name, lighting::Engine::CleanPresetName(to)) && rules_changed)
+            if (!engine.RenamePreset(name, to))
+                return true;
+            const std::wstring now = lighting::Engine::CleanPresetName(to);
+            hotkeys::SceneRenamed(name, now);
+            if (scene_times::RenameScene(name, now) && rules_changed)
                 rules_changed();
         }
     } else if (id >= update_base && id < update_base + max_listed) {

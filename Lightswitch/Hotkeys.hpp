@@ -7,6 +7,8 @@
 
 #include <optional>
 
+#include <string>
+
 namespace lighting {
 class Engine;
 }
@@ -38,6 +40,9 @@ void UnregisterAll(HWND window);
 std::optional<Action> FromId(WPARAM id);
 /// For the log
 const char* LogName(Action action);
+
+/// A scene has another name: the next step goes on from it
+void SceneRenamed(const std::wstring& from, const std::wstring& to);
 
 /// Applies the saved preset after (+1) or before (-1) the one the last call applied, in the
 /// order the presets menu lists them; false when there are none

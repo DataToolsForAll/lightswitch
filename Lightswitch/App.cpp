@@ -112,6 +112,8 @@ constexpr int kWheelLightingStep = 10;
 constexpr UINT kAudioCheckMs = 5000;
 /// ... and how soon Windows Audio is asked again when it didn't answer (kTimerAudioRetry)
 constexpr UINT kAudioRetryMs = 2500;
+/// ... and a device that is back, when it hasn't taken its kept volume
+constexpr UINT kVolumeRetryMs = 400;
 
 /// Two events closer than this are one gesture (a click that closed the flyout, a double Enter)
 constexpr ULONGLONG kSameGestureMs = 300;
@@ -259,6 +261,8 @@ private:
     {
         if (audio && audio->RereadWanted())
             SetTimer(window, kTimerAudioRetry, kAudioRetryMs, nullptr);
+        else if (audio && audio->VolumesWaiting())
+            SetTimer(window, kTimerAudioRetry, kVolumeRetryMs, nullptr);
     }
     void AudioShown();
     void AudioIconFollows();
@@ -1211,15 +1215,11 @@ void Controller::ToggleMicMute()
         return;
     std::vector<std::wstring> active;
     size_t unreadable = 0, done = 0;
-    bool mute = true;
-    /* Twice at most: after Windows Audio has restarted (a driver update does that) every call
-     * fails until the devices are read again */
-    for (int attempt = 0; attempt < 2 && done == 0; attempt++) {
-        if (attempt)
-            audio->Refresh();
+    bool all_muted = true;
+    auto look = [&] {
         active.clear();
         unreadable = 0;
-        bool all_muted = true;
+        all_muted = true;
         for (const audio::Device& d : audio->Get().inputs) {
             if (d.state != audio::State::Active)
                 continue;
@@ -1230,14 +1230,37 @@ void Controller::ToggleMicMute()
             active.push_back(d.id);
             all_muted &= d.muted;
         }
-        mute = active.empty() || !all_muted;
+    };
+    bool read_again = false;
+    auto again = [&] {
+        audio->Refresh();
+        read_again = true;
+        look();
+    };
+    // (as they are now: another program may have switched one on since)
+    audio->ReadMutes();
+    look();
+    if (active.empty() || unreadable)
+        again();
+    const bool mute = active.empty() || !all_muted;
+    auto set = [&] {
+        done = 0;
         for (const std::wstring& id : active)
             done += audio->SetMute(id, mute) ? 1 : 0;
+    };
+    set();
+    /* After Windows Audio has restarted (a driver update does that) every call fails until the
+     * devices are read again: once more then, the same way */
+    if (done < active.size() && !read_again) {
+        again();
+        set();
     }
     hdrlog::Write("Hotkeys: microphone mute, %zu of %zu inputs now %s", done, active.size() + unreadable, mute ? "muted" : "on");
     // (Windows reports the change as well; the lights and the badge follow at once)
     MicIndicatorFollows();
     ShowNotice(mic_mute::Notice(mute, active.size(), done, unreadable));
+    if (read_again)
+        AudioShown();
 }
 
 void Controller::ShowNotice(const std::wstring& text)
@@ -2291,7 +2314,10 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         case kTimerAudioRetry:
             KillTimer(window, kTimerAudioRetry);
             if (audio) {
-                audio->Check();
+                if (audio->RereadWanted())
+                    audio->Check();
+                else if (audio->VolumesWaiting())
+                    audio->RetryVolumes();
                 AudioRetryFollows();
             }
             break;

@@ -268,12 +268,18 @@ void Save(const std::vector<Rule>& all)
         WriteText(kAudioValue, REG_MULTI_SZ, audio);
 }
 
+static HWND open_window = nullptr; // the window below, while it is open
+
 bool RenameScene(const std::wstring& from, const std::wstring& to)
 {
     std::vector<Rule> rules = Load();
     if (!RenameIn(rules, from, to))
         return false;
     Save(rules);
+    // The window has its own copy of the rules, with the old name, and would write that back
+    // (nothing is lost with it: each rule is stored as it is added)
+    if (open_window)
+        PostMessageW(open_window, WM_COMMAND, IDCANCEL, 0);
     return true;
 }
 
@@ -411,8 +417,11 @@ bool Scheduler::Apply(const Rule& rule, const std::wstring& name, lighting::Engi
         }
     }
     std::wstring scene = Existing(engine.ListPresets(), rule.scene);
-    if (scene.empty())
+    if (scene.empty()) {
+        if (!rule.scene.empty())
+            hdrlog::Write("Scenes: the scene for %ls doesn't exist any more", name.c_str());
         return applied;
+    }
     bool lit = engine.ApplyPreset(scene);
     hdrlog::Write(lit ? "Scenes: the scene for %ls applied" : "Scenes: the scene for %ls couldn't be applied", name.c_str());
     return lit || applied;
@@ -887,8 +896,6 @@ struct Window
         font = nullptr;
     }
 };
-
-HWND open_window = nullptr;
 
 INT_PTR CALLBACK WindowProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
 {

@@ -647,12 +647,12 @@ static void StartTests()
     const std::vector<std::wstring> order { L"headset", L"speakers" };
     auto all = [](const std::wstring&) { return true; };
     const std::wstring speakers = L"speakers", headset = L"headset", none;
-    Check(KeepAtStart(order, speakers, &speakers, all), "the device last picked stays at the start");
-    Check(!KeepAtStart(order, speakers, &headset, all), "another than the one picked: the order decides");
-    Check(!KeepAtStart(order, speakers, &none, all), "nothing was picked by hand: the order decides");
-    Check(KeepAtStart(order, speakers, nullptr, all), "after an update nothing is known: what is in use stays");
-    Check(!KeepAtStart(order, L"hdmi", nullptr, all), "a device never chosen doesn't");
-    Check(!KeepAtStart(order, speakers, &speakers, [](const std::wstring& id) { return id != L"speakers"; }),
+    Check(PickAtStart(order, speakers, &speakers, all) == speakers, "the device last picked stays at the start");
+    Check(PickAtStart(order, headset, &speakers, all) == speakers, "and it comes back when Windows moved on meanwhile");
+    Check(PickAtStart(order, speakers, &none, all).empty(), "nothing was picked by hand: the order decides");
+    Check(PickAtStart(order, speakers, nullptr, all) == speakers, "after an update nothing is known: what is in use stays");
+    Check(PickAtStart(order, L"hdmi", nullptr, all).empty(), "a device never chosen doesn't");
+    Check(PickAtStart(order, headset, &speakers, [](const std::wstring& id) { return id != L"speakers"; }).empty(),
           "nor one that can't be used");
 }
 

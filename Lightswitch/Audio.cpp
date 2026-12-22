@@ -928,6 +928,7 @@ struct Service::Impl
         ULONGLONG next_try = 0;
     };
     std::map<std::wstring, Returning> returning;
+    std::map<std::wstring, int> not_set_back; ///< the volume of each that didn't take its kept one in time
 
     /// Nova Lite's volume pipe; and the default output for media (eMultimedia), the one whose
     /// volume Nova Lite may own
@@ -1093,7 +1094,7 @@ struct Service::Impl
                                     || (off_ids.count(ov) && !last_off_ids.count(ov))))
                     ov.clear();
                 std::wstring& res = restoring[f][r];
-                if (!res.empty() && (!ActiveIn(next_list, res) || departed.count(res) || off_ids.count(res)))
+                if (!res.empty() && (!ActiveIn(next_list, res) || departed.count(res)))
                     res.clear();
             }
         }
@@ -1105,6 +1106,12 @@ struct Service::Impl
         bool windows_moved[2][2] = {};
         ReadDefaults(Flow::Output, next.outputs, departed, windows_moved[0]);
         ReadDefaults(Flow::Input, next.inputs, departed, windows_moved[1]);
+        // A headset switched off meanwhile: only after the read, which still has to know that a
+        // move to it was this program's own and not the user's choice
+        for (auto& flow : restoring)
+            for (auto& res : flow)
+                if (off_ids.count(res))
+                    res.clear();
         Sort(next.outputs);
         Sort(next.inputs);
         MarkReturning(next, departed);
@@ -1547,6 +1554,8 @@ struct Service::Impl
                 auto ret = returning.find(device.id);
                 if (ret == returning.end())
                     continue;
+                if (now >= ret->second.deadline && device.has_volume)
+                    not_set_back[device.id] = device.volume;
                 // (Windows can't set it: Nova Lite keeps its own)
                 if (device.nova_lite || device.state != State::Active || now >= ret->second.deadline) {
                     returning.erase(ret);
@@ -1583,6 +1592,12 @@ struct Service::Impl
                 int* kept = KeptVolume(device.id);
                 if (kept && *kept == device.volume)
                     continue;
+                // (still at what it came back with, and refused the kept one: that is not the user's volume)
+                if (auto n = not_set_back.find(device.id); n != not_set_back.end()) {
+                    if (kept && n->second == device.volume)
+                        continue;
+                    not_set_back.erase(n);
+                }
                 volumes.erase(std::remove_if(volumes.begin(), volumes.end(), [&](const auto& v) { return v.first == device.id; }),
                               volumes.end());
                 volumes.insert(volumes.begin(), { device.id, device.volume });
@@ -1600,10 +1615,12 @@ struct Service::Impl
         settings::SetAudioVolumes(volumes);
     }
 
-    /// The roles that go to the first device there in their order, whatever has them now
+    /// The roles that go to the first device there in their order, whatever has them now, or to
+    /// the one named for them
     struct Forced
     {
         bool role[2][2] = {};
+        std::wstring to[2][2];
     };
 
     void RestoreChoicesForced(const Forced& forced)
@@ -1657,10 +1674,9 @@ struct Service::Impl
                 }
                 if (adopt)
                     continue;
-                if (choices::KeepAtStart(chosen[f][r], now, known ? &stored_picks[f][r] : nullptr, usable))
-                    manual_override[f][r] = now;
-                else
-                    forced.role[f][r] = true;
+                manual_override[f][r] = choices::PickAtStart(chosen[f][r], now, known ? &stored_picks[f][r] : nullptr, usable);
+                forced.to[f][r] = manual_override[f][r];
+                forced.role[f][r] = true;
             }
         }
         if (!adopt)
@@ -1683,7 +1699,7 @@ struct Service::Impl
                 bool force = forced.role[f][r];
                 choices::RestoreInput in { chosen[f][r], current[f][r], manual_override[f][r],
                                            windows_moved[f][r], force, usable, is_arrived };
-                std::wstring want = choices::DecideRestore(in);
+                std::wstring want = forced.to[f][r].empty() ? choices::DecideRestore(in) : forced.to[f][r];
                 if (want.empty() || want == current[f][r]) {
                     if (current[f][r] == restoring[f][r])
                         restoring[f][r].clear();
@@ -1740,7 +1756,8 @@ struct Service::Impl
                 for (int r = 0; r < 2; ++r) {
                     if (manual_override[f][r] == id)
                         manual_override[f][r].clear();
-                    if (restoring[f][r] == id)
+                    // (a move not read back yet stays known as this program's own)
+                    if (restoring[f][r] == id && current[f][r] == id)
                         restoring[f][r].clear();
                 }
         }
@@ -2419,6 +2436,32 @@ void Service::Remember(bool on, bool adopt)
     impl->start_pending = !impl->snapshot.available;
     if (!impl->start_pending)
         impl->StartChoices(adopt);
+}
+
+bool Service::VolumesWaiting() const
+{
+    return impl->remember && !impl->returning.empty();
+}
+
+void Service::RetryVolumes()
+{
+    bool unread = false;
+    for (const auto& [id, waiting] : impl->returning) {
+        auto link = impl->links.find(id);
+        unread |= link == impl->links.end() || !link->second.volume;
+    }
+    if (unread) {
+        impl->Refresh();
+        return;
+    }
+    impl->ReadLevels();
+    impl->NoteVolumes();
+    impl->SaveVolumes();
+}
+
+void Service::ReadMutes()
+{
+    impl->ReadLevels();
 }
 
 bool Service::RereadWanted() const

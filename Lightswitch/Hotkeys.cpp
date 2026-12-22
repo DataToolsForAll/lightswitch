@@ -463,6 +463,12 @@ const char* LogName(Action action)
     return i >= 0 && i < kCount ? kActions[i].log : "?";
 }
 
+void SceneRenamed(const std::wstring& from, const std::wstring& to)
+{
+    if (_wcsicmp(last_scene.c_str(), from.c_str()) == 0)
+        last_scene = to;
+}
+
 bool StepScene(lighting::Engine& engine, int direction)
 {
     std::vector<std::wstring> names = engine.ListPresets();

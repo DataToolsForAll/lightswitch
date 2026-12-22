@@ -129,15 +129,16 @@ inline std::wstring DecideRestore(const RestoreInput& in)
 }
 
 /**
- * At the start of the program: whether the device in use stays, though one ahead of it in the
- * order is there too. It does when it is the one last picked by hand (`picked`; null when an
- * earlier version stored none): starting again is no reason to undo that. Otherwise Windows
- * may have moved the role while the program wasn't there to see it, and the order decides.
+ * At the start of the program: the device the role is to be on though one ahead of it in the order
+ * is there too, or empty when the order decides. It is the one last picked by hand (`picked`),
+ * wherever Windows has moved the role meanwhile: starting again is no reason to undo a pick.
+ * An earlier version stored none (`picked` null): then the one in use stays.
  */
-inline bool KeepAtStart(const std::vector<std::wstring>& list, const std::wstring& current, const std::wstring* picked,
-                        const std::function<bool(const std::wstring&)>& usable)
+inline std::wstring PickAtStart(const std::vector<std::wstring>& list, const std::wstring& current, const std::wstring* picked,
+                                const std::function<bool(const std::wstring&)>& usable)
 {
-    return RankOf(list, current) < list.size() && usable(current) && (!picked || *picked == current);
+    const std::wstring& pick = picked ? *picked : current;
+    return RankOf(list, pick) < list.size() && usable(pick) ? pick : std::wstring();
 }
 
 /// What Nova Lite says of its headset's power switch
