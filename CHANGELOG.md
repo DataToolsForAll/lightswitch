@@ -7,6 +7,9 @@
 - **Screen readers.** Narrator, NVDA and other screen readers now read every control of the
   flyout, with its name and state, and can use it. Before, they found only an empty window.
 
+- **Ctrl+Tab** goes to the next tab of the flyout, and **Shift+F10** opens the menu of a saved
+  color or an audio device, for keyboards without a menu key.
+
 ### Changed
 
 - **The guide of the first start** is shorter, says where the icon is, and opens the flyout.

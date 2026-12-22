@@ -26,6 +26,7 @@ add_executable(Lightswitch
                Access.hpp
                Access.cpp
                Flyout.hpp
+               FlyoutKeys.hpp
                Flyout.cpp
                FlyoutUI.hpp
                FlyoutPage.hpp

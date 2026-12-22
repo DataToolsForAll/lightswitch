@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Lightswitch contributors
 
 #include "Flyout.hpp"
+#include "FlyoutKeys.hpp"
 
 #include "Access.hpp"
 #include "AudioPanel.hpp"
@@ -3609,6 +3610,21 @@ struct Flyout::Impl : reader::Host
                 callbacks.return_focus();
             return true;
         case VK_TAB:
+            if (GetKeyState(VK_CONTROL) < 0) {
+                auto tabs = Tabs();
+                int next = flyout_keys::NextTab(TabPlace(tab), int(tabs.size()), GetKeyState(VK_SHIFT) < 0);
+                if (next >= 0 && tabs[next] != tab) {
+                    SetTab(tabs[next]);
+                    // (the keyboard on the new tab, as a click there leaves it)
+                    auto order = FocusOrder();
+                    for (size_t i = 0; i < order.size(); i++)
+                        if (order[i].target == Target::Tab && order[i].index == next)
+                            focus = int(i);
+                }
+                show_focus = true;
+                Invalidate();
+                return true;
+            }
             show_focus = true;
             if (count > 0) {
                 bool back = GetKeyState(VK_SHIFT) < 0;
@@ -4240,6 +4256,12 @@ LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
     case WM_KEYDOWN:
         if (impl->OnKeyDown(wParam, (lParam & (1 << 30)) != 0))
             return 0;
+        break;
+    case WM_SYSKEYDOWN: // (F10 arrives as one)
+        if (flyout_keys::IsMenuKey(wParam, GetKeyState(VK_SHIFT) < 0)) {
+            impl->OnKeyDown(VK_APPS, (lParam & (1 << 30)) != 0);
+            return 0;
+        }
         break;
     case WM_ACCESS:
         if (impl->access_window)

@@ -365,7 +365,8 @@ troubleshooting**, and **Quit Lightswitch**.
   (on a display's slider they change it). **Space** or **Enter** presses the one with the frame.
 - On a slider, the left and right arrows change it by 1 and **Page up** and **Page down** by 10. **Home** and
   **End** go to its ends.
-- The **menu key** opens the menu of a saved color or an audio device. **Delete** empties a saved
+- **Ctrl+Tab** and **Ctrl+Shift+Tab** go to the next and previous tab.
+- The **menu key** or **Shift+F10** opens the menu of a saved color or an audio device. **Delete** empties a saved
   color.
 - **Esc** closes the flyout.
 - Screen readers such as Narrator and NVDA read the flyout's controls and can use them. Until

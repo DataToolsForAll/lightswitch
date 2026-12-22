@@ -13,6 +13,7 @@
 #include "AudioChoices.hpp"
 #include "Brightness.hpp"
 #include "FirstRun.hpp"
+#include "FlyoutKeys.hpp"
 #include "Access.hpp"
 
 #include <oleauto.h>
@@ -1265,6 +1266,15 @@ static void AccessProviderTests()
     DestroyWindow(hwnd);
 }
 
+/// Keys of the flyout
+static void FlyoutKeyTests()
+{
+    using namespace flyout_keys;
+    Check(IsMenuKey(VK_APPS, false) && IsMenuKey(VK_F10, true) && !IsMenuKey(VK_F10, false) && !IsMenuKey(VK_F4, true), "the menu key and Shift+F10");
+    Check(NextTab(0, 4, false) == 1 && NextTab(3, 4, false) == 0 && NextTab(0, 4, true) == 3, "Ctrl+Tab, around at the ends");
+    Check(NextTab(0, 1, false) == 0 && NextTab(-1, 3, false) == 0 && NextTab(0, 0, false) == -1, "one tab, a tab that is gone, none");
+}
+
 /// The hour that comes twice when summer time ends
 static void ClockBackTests()
 {
@@ -1350,6 +1360,7 @@ int main()
     GuideTests();
     AccessTests();
     AccessProviderTests();
+    FlyoutKeyTests();
     ClockBackTests();
     DdcTests();
     BrightnessKeyTests();
