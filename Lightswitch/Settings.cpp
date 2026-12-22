@@ -165,7 +165,7 @@ std::string GetLanguage()
     std::string code;
     for (const wchar_t* c = text; *c; c++)
         code += *c < 0x80 ? char(*c) : '?';
-    return lang_file::ValidCode(code) ? code : std::string();
+    return lang_file::ValidCode(code) ? lang_file::UsualCode(code) : std::string();
 }
 
 void SetLanguage(const std::string& code)

@@ -27,6 +27,7 @@
  */
 #include "Lang.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -79,6 +80,33 @@ inline bool ValidCode(std::string_view code)
         }
     }
     return part >= 2 && code.size() <= 15;
+}
+
+inline bool SameCode(std::string_view a, std::string_view b)
+{
+    auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [&](char x, char y) { return lower(x) == lower(y); });
+}
+
+/// A code as the program writes it, however a file has it: "PT-br" is "pt-BR", "zh-hans" "zh-Hans"
+/// (plural forms, fonts and the program's own languages go by it)
+inline std::string UsualCode(std::string_view code)
+{
+    std::string out(code);
+    size_t part = 0;
+    for (size_t from = 0; from < out.size(); part++) {
+        size_t end = std::min(out.find('-', from), out.size());
+        for (size_t i = from; i < end; i++) {
+            char& c = out[i];
+            bool big = part && (end - from == 2 || (end - from == 4 && i == from)); // (a country; a script)
+            if (big && c >= 'a' && c <= 'z')
+                c = char(c - 32);
+            else if (!big && c >= 'A' && c <= 'Z')
+                c = char(c + 32);
+        }
+        from = end + 1;
+    }
+    return out;
 }
 
 /// UTF-8 to UTF-16; what isn't UTF-8 becomes U+FFFD
@@ -279,11 +307,11 @@ inline File Parse(std::string_view bytes)
         while (!rest.empty() && rest.front() == ' ')
             rest.remove_prefix(1);
         if (file.code.empty()) {
-            if (what != "language" || !ValidCode(rest) || rest == "en") {
+            if (what != "language" || !ValidCode(rest) || SameCode(rest, "en")) {
                 problem(number, "the first line has to be \"language:\" and the language's code");
                 return file; // (not a language file: the rest would only give more of the same)
             }
-            file.code = rest;
+            file.code = UsualCode(rest);
             continue;
         }
         if (what == "name" && file.name.empty()) {
@@ -295,9 +323,9 @@ inline File Parse(std::string_view bytes)
         }
         std::wstring text;
         if (!Unescape(Wide(rest), text)) {
+            // (nor does the next translation belong to an English text before this one)
             problem(number, "a \\ that isn't \\n, \\t, \\s or \\\\");
-            if (what != "en")
-                english_line = 0;
+            english_line = 0;
             continue;
         }
         if (what == "en") {
@@ -323,7 +351,7 @@ inline File Parse(std::string_view bytes)
                 file.texts++;
                 file.english.push_back(english);
             }
-        } else if (what == file.code) {
+        } else if (SameCode(what, file.code)) {
             if (!english_line) {
                 problem(number, "a translation without its \"en:\" line before it");
                 continue;
@@ -354,12 +382,6 @@ struct Known
     std::string code;
     bool automatic = true; ///< complete enough to be taken without having been chosen
 };
-
-inline bool SameCode(std::string_view a, std::string_view b)
-{
-    auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
-    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [&](char x, char y) { return lower(x) == lower(y); });
-}
 
 /**
  * The language for someone whose Windows shows `wanted` ("de-AT", "en-US"...), first choice first:

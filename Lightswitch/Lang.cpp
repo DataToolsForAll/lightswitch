@@ -275,7 +275,8 @@ std::string Automatic()
 void Use(const std::string& code)
 {
     ui_text::SetTranslator(TranslateView);
-    static std::vector<std::unique_ptr<Loaded>> kept; // (never emptied, see Loaded)
+    // Never emptied, see Loaded; nor destroyed when the program ends, as a thread may still ask then
+    static auto& kept = *new std::vector<std::unique_ptr<Loaded>>;
     static const Table* plain[64] = {};               // the program's own languages, loaded once
     static size_t plains = 0;
     if (code.empty() || code == "en") {

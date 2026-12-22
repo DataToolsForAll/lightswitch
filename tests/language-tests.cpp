@@ -101,6 +101,17 @@ void Reading()
         lines += std::to_string(p.line) + " ";
     Check(lines == "3 6 8 9 10 12 13 ", "the problems' lines: " + lines);
 
+    // A line with a mistake in it takes its translation with it: that one isn't the text's before
+    file = lang_file::Parse("language: de\nen: A\nen: \\q\nde: B\n");
+    Check(file.pairs.empty() && file.problems.size() == 2, "a translation goes with the line above it or with none");
+    // A code in other letters is still that language: its plurals, its fonts, the program's own texts
+    file = lang_file::Parse("language: PT-br\nen: A\nPT-br: B\nen: C\npt-BR: D\n");
+    Check(file.problems.empty() && file.code == "pt-BR" && file.pairs.size() == 2, "a code in other letters");
+    Check(lang_file::UsualCode("ZH-hANT") == "zh-Hant" && lang_file::UsualCode("DE") == "de" && lang_file::UsualCode("zh-hans-hk") == "zh-Hans-HK"
+              && lang_file::UsualCode("fil") == "fil",
+          "a code as the program writes it");
+    Check(lang_file::Parse("language: EN\nen: A\n").code.empty(), "English has no file, in capitals neither");
+
     Check(lang_file::Parse("").problems.size() == 1 && lang_file::Parse("en: A\nde: B\n").pairs.empty(), "no language line: not a language file");
     Check(lang_file::Parse("language: ..\\x\n").code.empty() && lang_file::Parse("language: en\n").code.empty(), "a language's code");
     Check(lang_file::Parse("language: de\nen: A").problems.size() == 1, "an English text at the end");
