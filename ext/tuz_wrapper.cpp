@@ -4,6 +4,7 @@
 // MIT License — wraps tinyuz (https://github.com/sisong/tinyuz)
 //
 // From lian-li-linux, https://github.com/sgtaziz/lian-li-linux (vendor/tuz_wrapper.cpp).
+// Changed by Lightswitch's contributors in 2026: checks on sizes and pointers, and exceptions caught.
 //
 // SPDX-License-Identifier: MIT
 //

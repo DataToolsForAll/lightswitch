@@ -13,7 +13,7 @@ hardware it supports.
 |---|---|---|
 | [openrgb-wireless-strimer-plugin](https://github.com/dejaeghered/openrgb-wireless-strimer-plugin) by dejaeghered | The Lian Li SL V3 wireless receiver code (device list, RF framing and pacing, RGB upload, clock sync), adapted. That project credits lian-li-linux, SlackEight's lian-li-wireless and the SignalRGB HydroShift II plugin for the protocol. | GPL-2.0-or-later, used under GPL-3.0-or-later |
 | [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB) | The Alienware AW3423DWF login (key table and key derivation, by Ferréol Dubois Coli) and the AW3225QF packets (after Adam Honse's controller). | GPL-2.0-or-later, used under GPL-3.0-or-later |
-| [lian-li-linux](https://github.com/sgtaziz/lian-li-linux) by sgtaziz | `ext/tuz_wrapper.cpp` (unchanged). | MIT |
+| [lian-li-linux](https://github.com/sgtaziz/lian-li-linux) by sgtaziz | `ext/tuz_wrapper.cpp` (changed since 0.11.0: more checks on sizes and errors). | MIT |
 | [libusb](https://libusb.info) ([source](https://github.com/libusb/libusb)) | USB access for the Lian Li devices, shipped as `libusb-1.0.dll`. | LGPL-2.1-or-later |
 | [tinyuz](https://github.com/sisong/tinyuz) by housisong | Compression of the lighting animations uploaded to Lian Li wireless devices. | MIT |
 | [HDiffPatch](https://github.com/sisong/HDiffPatch) by housisong | Only its copy of libdivsufsort (by Yuta Mori), which tinyuz's compressor needs. | MIT |
