@@ -19,8 +19,8 @@ namespace {
 /// several, and a session's state can lag behind them
 constexpr UINT kLookAgainMs = 500;
 constexpr unsigned kLooks = 6;
-/// Where Windows tells only of this session's changes: whether somebody else has signed in, or has
-/// left, while this session isn't the one in use
+/// While this session isn't the one in use: whether somebody else has signed in meanwhile, should
+/// Windows have told of it before the session's state said so, or not have told at all
 constexpr UINT kSlowLookMs = 15000;
 
 /**
@@ -158,7 +158,7 @@ void Watch::Look()
         looks--;
     if (looks > 0)
         SetTimer(wiring.window, wiring.timer, kLookAgainMs, nullptr);
-    else if (!all_told && !InUse())
+    else if ((core.Drives() || !all_told) && !InUse())
         SetTimer(wiring.window, wiring.timer, kSlowLookMs, nullptr);
     else
         KillTimer(wiring.window, wiring.timer);

@@ -52,6 +52,13 @@ Rights Of(HANDLE token)
     PSID level = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(label.data())->Label.Sid;
     r.integrity = *GetSidSubAuthority(level, DWORD(*GetSidSubAuthorityCount(level) - 1));
 
+    std::vector<BYTE> user = Information(token, TokenUser);
+    if (user.empty())
+        return r;
+    PSID account = reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid;
+    for (WELL_KNOWN_SID_TYPE own : { WinLocalSystemSid, WinLocalServiceSid, WinNetworkServiceSid })
+        r.system |= IsWellKnownSid(account, own) != FALSE;
+
     BYTE administrators[SECURITY_MAX_SID_SIZE];
     size = sizeof(administrators);
     std::vector<BYTE> groups = Information(token, TokenGroups);

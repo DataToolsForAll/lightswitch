@@ -210,6 +210,8 @@ private:
     bool setup_split = false;  ///< ... and its Split dialog with it
     // Nobody is looking: the session is locked, the PC is going to sleep, the displays are off
     bool session_locked = false, suspending = false, displays_off = false;
+    bool lock_asked = false;  ///< `session_locked` is what Windows answered, not what it told of
+    bool unlock_owed = false; ///< unlocked while the other copy still had the devices: the scenes wait for it
     // ... or no display is on: the monitors switched off with their own buttons, or Windows
     // drives none but virtual ones (the brightness service judges it, see brightness::Presence)
     bool monitors_off = false;
@@ -321,6 +323,10 @@ private:
     /// Somebody else uses the PC now, or this copy's user is back (see SessionWatch.hpp)
     void LetGo();
     void TakeBack();
+    /// Asks whether the session is locked, as its start and its user's return aren't told
+    void AskLocked();
+    /// The session was locked or unlocked
+    void LockChanged(bool locked);
     /// This copy's user is the one who uses the PC: only then is anything set or switched
     bool Drives() const { return !sessions || sessions->Drives(); }
 
@@ -349,8 +355,7 @@ Controller::Controller(HWND window_)
 
     sessions = std::make_unique<sessions::Watch>(sessions::Watch::Wiring {
         window, kTimerSessions, [this] { LetGo(); }, [this] { TakeBack(); } });
-    session_locked = sessions::Watch::Locked();
-    hdr_for_programs.SessionLocked(session_locked);
+    AskLocked();
 
     monitor_list = brightness::MonitorList();
     brightness = std::make_unique<brightness::Service>(window, kMsgBrightness, true);
@@ -587,8 +592,7 @@ void Controller::LetGo()
 /// As a start of the program: what changed meanwhile is put right
 void Controller::TakeBack()
 {
-    session_locked = sessions::Watch::Locked();
-    hdr_for_programs.SessionLocked(session_locked);
+    AskLocked();
     if (lighting) {
         lighting->SetAway(settings::GetAutoDark() && session_locked); // (before a thread runs)
         lighting->TakeBack();
@@ -604,6 +608,27 @@ void Controller::TakeBack()
     }
     RedetectSoon(1000);
     SceneTimeCheck();
+    if (std::exchange(unlock_owed, false) && !session_locked && lighting
+        && scenes_by_time.Happened(scene_times::Trigger::Unlocked, {}, *lighting, audio.get()))
+        SceneApplied();
+}
+
+void Controller::AskLocked()
+{
+    session_locked = lock_asked = sessions::Watch::Locked();
+    hdr_for_programs.SessionLocked(session_locked);
+}
+
+void Controller::LockChanged(bool locked)
+{
+    lock_asked = false;
+    session_locked = locked;
+    hdr_for_programs.SessionLocked(locked);
+    AwayChanged();
+    unlock_owed = !locked && !Drives();
+    if (lighting && Drives()
+        && scenes_by_time.Happened(locked ? scene_times::Trigger::Locked : scene_times::Trigger::Unlocked, {}, *lighting, audio.get()))
+        SceneApplied();
 }
 
 //---------------------------------------------------------------------------------------------
@@ -2400,15 +2425,8 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
 
     case WM_WTSSESSION_CHANGE:
         // (every session's changes come here; only this one's lock and unlock count below)
-        if (sessions && sessions->OnMessage(wparam, lparam)) {
-            session_locked = wparam == WTS_SESSION_LOCK;
-            hdr_for_programs.SessionLocked(session_locked);
-            AwayChanged();
-            if (lighting && Drives()
-                && scenes_by_time.Happened(session_locked ? scene_times::Trigger::Locked : scene_times::Trigger::Unlocked, {},
-                                           *lighting, audio.get()))
-                SceneApplied();
-        }
+        if (sessions && sessions->OnMessage(wparam, lparam))
+            LockChanged(wparam == WTS_SESSION_LOCK);
         return 0;
 
     case WM_QUERYENDSESSION:
@@ -2451,6 +2469,10 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             if (hdr_moved)
                 HdrChanged();
             HdrWishDue(); // (after a screen saver, whose end nothing tells)
+            // An answer from the moment of signing in may have been early, and the unlock it waits
+            // for is then never told: the lights must not stay dark for it
+            if (wparam == kTimerHdrPoll && lock_asked && !sessions::Watch::Locked())
+                LockChanged(false);
             // The regular read also brings the tooltip's brightness figures up to date
             if (wparam == kTimerHdrPoll && (!flyout || !flyout->IsVisible()))
                 RefreshTooltip();

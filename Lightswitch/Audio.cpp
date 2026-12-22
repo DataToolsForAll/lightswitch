@@ -938,7 +938,7 @@ struct Service::Impl
     /// that waits for Nova Lite is no use to anybody else); and the default output for media
     /// (eMultimedia), the one whose volume Nova Lite may own
     std::unique_ptr<nova::Client> nova;
-    bool steelseries = false; ///< the last listing had such an output
+    bool steelseries = false; ///< a listing had such an output
     std::wstring media_output;
 
     Impl(HWND window, UINT message)

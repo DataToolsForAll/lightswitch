@@ -31,6 +31,9 @@ int LimitedStartTests()
     const Rights group_left { true, true, true, SECURITY_MANDATORY_MEDIUM_RID };
     const Rights level_left { true, true, false, SECURITY_MANDATORY_HIGH_RID };
     const Rights unknown {};
+    // A task or service of SYSTEM's: as it starts, and with everything that can be taken out taken out
+    const Rights system_full { true, true, true, SECURITY_MANDATORY_SYSTEM_RID, true };
+    const Rights system_left { true, true, false, SECURITY_MANDATORY_MEDIUM_RID, true };
 
     Check(!HasAdministratorRights(plain) && !HasAdministratorRights(taken_out), "no administrator rights");
     Check(HasAdministratorRights(full) && HasAdministratorRights(group_left) && HasAdministratorRights(level_left)
@@ -48,9 +51,15 @@ int LimitedStartTests()
     Check(Decide(full, false, false, false) == Way::Limited, "UAC off: the rights are taken out");
     Check(Decide(full, false, false, true) == Way::Limited, "... for a self-test too");
 
+    Check(HasAdministratorRights(system_full) && HasAdministratorRights(system_left), "Windows' own accounts keep their rights");
+    for (const Rights& r : { system_full, system_left })
+        for (bool diagnostic : { false, true })
+            Check(Decide(r, false, false, diagnostic) == Way::Refuse, "SYSTEM with no ordinary desktop: not started as SYSTEM");
+    Check(Decide(system_full, false, true, false) == Way::ThroughShell, "SYSTEM on a person's desktop: started as that person");
+
     // No way of starting again ever leads to a third process: whatever comes out of the second,
     // it runs or it stops
-    for (const Rights& came_out : { plain, full, taken_out, group_left, level_left, unknown })
+    for (const Rights& came_out : { plain, full, taken_out, group_left, level_left, unknown, system_full, system_left })
         for (bool shell_plain : { false, true })
             for (bool diagnostic : { false, true }) {
                 Way way = Decide(came_out, true, shell_plain, diagnostic);
@@ -59,7 +68,7 @@ int LimitedStartTests()
 
     // Windows' own answers
     Rights own = OwnRights();
-    Check(own.known, "this process's rights can be read");
+    Check(own.known && !own.system, "this process's rights can be read");
     DWORD error = 0;
     HANDLE token = MakeLimitedToken(error);
     Check(token != nullptr, "a token without the rights can be made");

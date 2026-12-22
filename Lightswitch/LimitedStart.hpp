@@ -25,16 +25,18 @@ struct Rights
     bool elevated = false;      ///< TokenElevation
     bool administrator = false; ///< the Administrators group is enabled in it (not: deny only)
     uint32_t integrity = 0;     ///< SECURITY_MANDATORY_MEDIUM_RID for an ordinary program
+    bool system = false;        ///< one of Windows' own accounts (SYSTEM and the service accounts), not a person's
 };
 
 /// Administrator rights in any form. A token with its administrators group taken out and medium
 /// integrity has none, whatever TokenElevation says of where it came from; one that can't be
-/// read counts as having them.
+/// read counts as having them, and so does one of Windows' own accounts, whose rights come from
+/// the account itself and stay whatever is taken out.
 constexpr bool HasAdministratorRights(const Rights& r)
 {
     if (!r.known)
         return true;
-    return r.administrator || r.integrity > SECURITY_MANDATORY_MEDIUM_PLUS_RID;
+    return r.system || r.administrator || r.integrity > SECURITY_MANDATORY_MEDIUM_PLUS_RID;
 }
 
 enum class Way
@@ -56,7 +58,7 @@ constexpr Way Decide(const Rights& own, bool limited, bool shell_plain, bool dia
     if (limited)
         return Way::Refuse; // (never a second try: that could go on for ever)
     if (!shell_plain)
-        return Way::Limited;
+        return own.system ? Way::Refuse : Way::Limited; // (nothing would come of taking rights out)
     return diagnostic ? Way::Refuse : Way::ThroughShell;
 }
 

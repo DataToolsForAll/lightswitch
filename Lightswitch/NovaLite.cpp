@@ -17,7 +17,8 @@ namespace nova
 namespace
 {
 
-/// How long to wait before trying the pipe again while it is there but not to be had
+/// How long to wait before trying the pipe again while it is another account's, or Windows doesn't
+/// tell of pipes
 constexpr DWORD kRetryMs = 2500;
 /// ... and while it is missing: Windows tells when it comes, so this is only in case
 constexpr DWORD kMissingMs = 5 * 60 * 1000;

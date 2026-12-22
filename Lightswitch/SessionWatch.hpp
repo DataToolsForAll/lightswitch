@@ -33,7 +33,8 @@ public:
     Watch& operator=(const Watch&) = delete;
 
     bool Drives() const { return core.Drives(); }
-    /// This session is locked now (asked once at the start: Windows only tells of changes)
+    /// This session is locked now (asked at the start and as its user returns: Windows only tells
+    /// of changes)
     static bool Locked();
 
     /// WM_WTSSESSION_CHANGE. True when it is a lock or unlock of this copy's own session (the
