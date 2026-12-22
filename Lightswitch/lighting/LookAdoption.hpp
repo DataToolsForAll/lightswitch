@@ -3,6 +3,7 @@
 #ifndef LIGHTING_LOOKADOPTION_HPP_
 #define LIGHTING_LOOKADOPTION_HPP_
 
+#include "BrightnessKeys.hpp"
 #include "Lighting.hpp"
 
 #include <algorithm>
@@ -22,6 +23,11 @@ enum class AdoptResult
 inline AdoptResult AdoptGroupLevel(const Look& global, std::optional<Look>& group, bool& adopted, int percent)
 {
     percent = std::clamp(percent, 0, 100);
+    /* The lowest levels share a brightness on the device (10% and 11% are both 3 of 255): turned
+     * back to where the level is, it is that level, and the group shows the main look again */
+    const int here = group && !adopted ? group->brightness : global.brightness;
+    if (brightness_keys::Raw(percent) == brightness_keys::Raw(here))
+        percent = here;
     if (group && !adopted) {
         if (group->brightness == percent)
             return AdoptResult::Unchanged;
@@ -93,6 +99,15 @@ inline bool DropIfMatchesGlobal(const Look& global, std::optional<Look>& group, 
 inline bool AlertShows(const std::optional<Group>& alert, Group group, const Look& look)
 {
     return alert && (*alert == group || *alert == Group::Count) && look.effect != Effect::Off && look.brightness > 0;
+}
+
+/// Whether a level turned on a device itself is taken for its look. Not while its lights are out
+/// (`dark`: all of them are off, or nobody is looking; `held`: it is switched off and kept dark): it
+/// is at 0 then whatever its look says, and a key up would save a level counted from there. Nor
+/// while an alert or the Identify flash (`flashing`) shows on it, at full whatever its level.
+inline bool TakesDeviceLevel(bool dark, bool held, bool flashing)
+{
+    return !dark && !held && !flashing;
 }
 
 /// The groups a Razer device can be in: the only ones whose look the program ever made by itself

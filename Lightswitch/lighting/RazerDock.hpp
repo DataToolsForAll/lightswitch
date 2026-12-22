@@ -96,7 +96,8 @@ public:
      */
     void SetColors(const std::string& id, const std::vector<uint32_t>& colors, int level = -1);
     /// Levels turned on the devices themselves (their brightness keys) since the last call:
-    /// device id (DeviceInfo::id) and the level, 0-100. Lightswitch's level follows them.
+    /// device id (DeviceInfo::id) and the level, 0-100 (0: turned dark, and it stays so).
+    /// Lightswitch's level follows them; what Synapse sets is not among them.
     std::vector<std::pair<std::string, int>> TakeLevelChanges();
     /// Called (on a device's thread, no lock held) when there is a level for TakeLevelChanges
     void SetLevelNotify(std::function<void()> notify);

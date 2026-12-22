@@ -4160,11 +4160,10 @@ struct Engine::Impl
             std::lock_guard lock(mutex);
             auto z = zone_look.find(zk);
             own = z != zone_look.end();
-            /* While an alert or the Identify flash shows, the device is at full whatever its level:
-             * a key pressed then turns that down, not the level kept for its own colors */
             const uint64_t now = GetTickCount64();
             const Look& look = own ? z->second : GroupLookLocked(g);
-            if (adoption::AlertShows(alert_group, g, look) || IdentifyingLocked("razer|" + id, now) || IdentifyingLocked(zk, now))
+            const bool flashing = adoption::AlertShows(alert_group, g, look) || IdentifyingLocked("razer|" + id, now) || IdentifyingLocked(zk, now);
+            if (!adoption::TakesDeviceLevel(!master || away, !OnLocked("razer|" + id, zk), flashing))
                 return;
             if (own) {
                 if (z->second.brightness == percent)
