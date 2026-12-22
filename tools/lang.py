@@ -428,6 +428,9 @@ def check(strict):
         for key, (translation, line, _) in file.entries.items():
             if key not in texts:
                 problems.warning(path, line, f'no longer in the source: "{escape(key)}"')
+                # (the build checks every line of the file, and would stop at this one)
+                if translation and (why := broken(file.code, key, translation)):
+                    problems.error(path, line, why)
         check_keys(path, menus, lambda k: file.entries.get(k, ("",))[0] or shown(k), problems, lambda k: file.entries.get(k, ("", 1))[1])
         print(f"{file.code:8} {done * 100 // max(len(texts), 1):3}%  {missing} missing")
     print("no errors" if not problems.errors else f"{problems.errors} errors")
