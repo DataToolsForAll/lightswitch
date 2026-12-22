@@ -268,6 +268,19 @@ Restored GiveBack(Lpc& bus, const SuperIo& chip, const Note& note, uint64_t boot
     return all ? Restored::Yes : Restored::No;
 }
 
+/* With the bus. A program that holds it for longer than `patience` hangs, and the fans come first: then
+ * without, every value read back. Such a program may go on in the middle of what it did, so it is looked at
+ * once more after that. */
+static bool GiveBackPatiently(Lpc& bus, const SuperIo& chip, const Note& note, uint64_t boot, uint32_t patience)
+{
+    for (int pass = 0;; pass++) {
+        Hold held(bus, patience);
+        const bool back = GiveBack(bus, chip, note, boot) == Restored::Yes;
+        if (held || pass == 1)
+            return back;
+    }
+}
+
 bool UndoLeft(Lpc& bus, const SuperIo& chip, const Note& note, Seen& seen, int rounds)
 {
     bool any = false;
@@ -299,12 +312,8 @@ bool Recover(Lpc& bus, const SuperIo& chip, NoteStore& store, uint32_t patience)
         return true;
     const uint64_t boot = store.Boot();
     if (note.AnyOurs()) {
-        {
-            // A program that holds the bus this long hangs: the fans come first, and every value is read back
-            Hold held(bus, patience);
-            if (GiveBack(bus, chip, note, boot) != Restored::Yes)
-                return false;
-        }
+        if (!GiveBackPatiently(bus, chip, note, boot, patience))
+            return false;
         if (note.boot == boot) {
             Given(store, note, true);
             return true;
@@ -390,11 +399,8 @@ bool Driver::End(Reason why)
     if (!mine)
         return true;
     // From memory, whatever became of the stored one
-    {
-        Hold held(bus, timing.patience);
-        if (GiveBack(bus, chip, note, note.boot) != Restored::Yes)
-            return false;
-    }
+    if (!GiveBackPatiently(bus, chip, note, note.boot, timing.patience))
+        return false;
     Given(store, note, false);
     note = Note();
     mine = 0;

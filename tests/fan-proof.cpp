@@ -12,7 +12,7 @@
  * one's names in its own file first, and refuses to run if they are there). It needs no rights, opens no window
  * and writes nothing but its report to the console.
  *
- *   lightswitch-fan-proof [kills] [boards at once]
+ *   lightswitch-fan-proof [kills] [boards at once] [minutes at most]
  *
  * Everything runs 25 times as fast as in the helper (a round is 80 ms rather than 2 s), except
  * what doesn't scale: starting a process, waking up, and the 30 ms given here to the service manager. */
@@ -83,8 +83,9 @@ Timing Fast()
     t.settle = 60; // (in the helper 10 s; nothing hangs on it but how many kills fit in a minute)
     t.crash_rest = 30;
     t.rest = 200;
-    // (a PC with every core busy may hold a process up for longer than a 25th of eight seconds)
-    t.worker_hangs = t.guard_hangs = 640;
+    // (a PC with every core busy may hold a healthy process up for longer than a 25th of these)
+    t.worker_hangs = t.guard_hangs = 1500;
+    t.patience = 400;
     t.guard_crashes = ~0u; // it is killed far more often than would be let pass
     t.crashes = ~0u;
     return t;
@@ -432,9 +433,13 @@ public:
     {
         while (manage) {
             if (!restart) {
+                idle = true;
                 Sleep(2);
                 continue;
             }
+            idle = false;
+            if (!restart) // (changed in between)
+                continue;
             HANDLE new_job = CreateJobObjectW(nullptr, nullptr);
             Process p;
             if (!Launch(L"guard " + names.base, new_job, p)) {
@@ -459,6 +464,20 @@ public:
             CloseHandle(new_job);
             Sleep(30);
         }
+    }
+
+    /// No guard runs, none is about to, and none will be started. `how` ends the one there is
+    template <class F> void Off(F&& how)
+    {
+        restart = false;
+        how();
+        for (int i = 0; i < 30000 && !idle; i++)
+            Sleep(1);
+    }
+    void SwitchOff()
+    {
+        Off([&] { SetEvent(stop); });
+        ResetEvent(stop);
     }
 
     bool WaitOurs(DWORD ms)
@@ -669,7 +688,8 @@ public:
             Freeze(g, true);
             Freeze(w, true);
         } else {
-            KillBoth();
+            for (; !idle; Sleep(1))
+                KillBoth(); // (one that was being started meanwhile too)
         }
         const bool was_ours = world->ours;
         Process reader;
@@ -767,22 +787,15 @@ public:
             KillBoth();
         Sleep(DWORD(Dice(300)));
         const bool off_first = Dice(2);
-        auto off = [&] {
-            restart = false;
-            SetEvent(stop);
-            for (int i = 0; i < 15000 && GuardPid(); i++)
-                Sleep(1);
-            ResetEvent(stop);
-        };
         if (off_first)
-            off();
+            SwitchOff();
         SetEvent(rival_stop);
         WaitForSingleObject(rival.handle, 5000);
         rival.Close();
         const int64_t since = Clock();
         const bool was_ours = world->ours;
         if (!off_first)
-            off();
+            SwitchOff();
         Judge(tally, since, was_ours);
         // It stays that way
         Sleep(700);
@@ -799,14 +812,10 @@ public:
         if (!WaitOurs(15000))
             return;
         Sleep(DWORD(Dice(100)));
-        restart = false;
         const int64_t since = Clock();
         const bool was_ours = world->ours;
-        SetEvent(stop);
-        for (int i = 0; i < 10000 && GuardPid(); i++)
-            Sleep(1);
+        SwitchOff();
         Judge(tally, since, was_ours, 1);
-        ResetEvent(stop);
         restart = true;
     }
 
@@ -817,7 +826,7 @@ public:
     HANDLE stop, sleep, rest, doom, reader_stop, rival_stop, held, state, bus_mutex, hand;
     HANDLE job = nullptr;
     Process guard;
-    std::atomic<bool> manage { true }, restart { true };
+    std::atomic<bool> manage { true }, restart { true }, idle { false };
     std::mt19937 random;
     std::thread manager;
 };
@@ -873,6 +882,7 @@ int wmain(int argc, wchar_t** argv)
     }
     const long kills = argc > 1 ? wcstol(argv[1], nullptr, 10) : 400;
     const int benches = argc > 2 ? int(wcstol(argv[2], nullptr, 10)) : 12;
+    const uint64_t minutes = argc > 3 ? wcstoul(argv[3], nullptr, 10) : 60;
     // Everything this starts ends with it, whatever happens
     HANDLE all = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit {};
@@ -910,8 +920,12 @@ int wmain(int argc, wchar_t** argv)
                 else if (++misses >= 3 || at > 400)
                     repair_done = true;
             }
-            for (long i; (i = left--) > 0;) {
+            for (long i; GetTickCount64() - begun < minutes * 60000 && (i = left--) > 0;) {
                 bench.RandomKill(worker, guards, both, in_a_row);
+                if (i % 500 == 0) {
+                    std::printf("  (%ld to go after %llu s)\n", i, (GetTickCount64() - begun) / 1000);
+                    std::fflush(stdout);
+                }
                 switch (i % 40) {
                 case 1: bench.Hang(hang_worker, 0); break;
                 case 4: bench.Hang(hang_guard, 1); break;

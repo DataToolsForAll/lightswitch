@@ -194,7 +194,7 @@ public:
         swprintf(stamp, 40, L"%04u-%02u-%02u %02u:%02u:%02u.%03u  ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
         lines.push_back(stamp + text);
         std::wstring all;
-        for (size_t i = lines.size() > 60 ? lines.size() - 60 : 0; i < lines.size(); i++)
+        for (size_t i = lines.size() > 40 ? lines.size() - 40 : 0; i < lines.size(); i++)
             all += lines[i] + L'\0';
         all += L'\0';
         k.Set(fansettings::history, REG_MULTI_SZ, all.data(), all.size() * sizeof(wchar_t));
@@ -428,14 +428,11 @@ std::unique_ptr<Host> RealHost(const std::wstring& program) { return std::make_u
 
 Outcome Unlock(const Printer& print)
 {
-    if (!Key(fansettings::key, read_write, true).SetNumber(fansettings::unlocked, 1))
-        return Outcome::NotSaved;
-    print(L"Fan control is unlocked. Nothing was changed: the board still runs its fans.");
     const auto host = RealHost({});
     const auto bus = host->OpenBus();
     sensors::SuperIo chip;
     if (!bus || !FindChip(*host, *bus, chip)) {
-        print(L"No chip whose fans can be set answered here (an ITE chip, through PawnIO and OpenRGB's LpcIO.bin).");
+        print(L"No chip whose fans can be set answered here (an ITE chip, through PawnIO and OpenRGB's LpcIO.bin). Fan control stays locked.");
         return Outcome::NothingToTake;
     }
     std::vector<Offer> offers;
@@ -453,12 +450,21 @@ Outcome Unlock(const Printer& print)
     swprintf(line, 160, L"Chip ITE IT%04X, CPU %d C. The fans it knows on this mainboard:", unsigned(chip.id), degrees);
     print(line);
     int yes = 0;
+    bool board_known = false;
     for (const Offer& o : offers) {
         yes += o.why == Offer::Why::Yes;
+        board_known |= o.why != Offer::Why::BoardUnknown;
         swprintf(line, 160, L"  fan %u (%ls), %d RPM: %ls", o.index + 1u, o.cpu ? L"CPU" : o.why == Offer::Why::Pump ? L"pump" : L"case",
                  o.rpm == memsensors::no_rpm ? 0 : int(o.rpm), WhyText(o.why));
         print(line);
     }
+    if (!board_known) {
+        print(L"Which fan is on which header isn't known for this mainboard. Fan control stays locked.");
+        return Outcome::NothingToTake;
+    }
+    if (!Key(fansettings::key, read_write, true).SetNumber(fansettings::unlocked, 1))
+        return Outcome::NotSaved;
+    print(L"Fan control is unlocked. Nothing was changed: the board still runs its fans.");
     if (!yes) {
         print(L"None can be taken now. Close other fan programs (FanControl and the like), wait a few seconds and run this again.");
         return Outcome::NothingToTake;
