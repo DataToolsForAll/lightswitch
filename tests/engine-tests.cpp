@@ -46,6 +46,24 @@ void WhereKeyColorsAre()
     Check(!HasKeyColors(d, z), "one lamp");
 }
 
+void BackFromAScene()
+{
+    using namespace ready_scenes;
+    const keycolors::ByZone old { { "k|led", { 0xFF0000 } } }, painted { { "k|led", { 0x00FF00 } } };
+    Looks before, colors, with_keys;
+    before.keys = colors.keys = old;
+    before.main.color = 0x123456;
+    with_keys.keys = { { "k|led", { 0x0000FF } } };
+    Undo u = Taken(std::nullopt, before, {}, L"Ocean", colors, false);
+    Check(Back(u, old) == before, "back to the look before");
+    Looks back = Back(u, painted);
+    Check(back.keys == painted && back.main == before.main, "keys painted after a scene that left them alone stay");
+    u = Taken(std::nullopt, before, {}, L"Mine", with_keys, false);
+    Check(Back(u, painted) == before, "a scene that changed them: the ones before it");
+    u = Taken(u, with_keys, {}, L"Ocean", with_keys, false);
+    Check(Back(u, with_keys.keys) == before, "also with a ready scene after that one");
+}
+
 void LooksFromEarlierVersions()
 {
     using adoption::FollowsMain;
@@ -66,6 +84,7 @@ void LooksFromEarlierVersions()
 int EngineTests()
 {
     WhereKeyColorsAre();
+    BackFromAScene();
     LooksFromEarlierVersions();
     return failed;
 }

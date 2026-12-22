@@ -6328,11 +6328,12 @@ bool Engine::UndoPreset()
             return false;
         ready_scenes::Undo back = *std::exchange(m.undo, std::nullopt);
         // (a header may have been split, or made whole, since)
+        ready_scenes::Looks to = ready_scenes::Back(back, m.key_colors);
         std::map<std::string, bool> named;
-        for (const auto& [k, l] : back.before.zones)
+        for (const auto& [k, l] : to.zones)
             named[k] = true;
-        scene_keys::Fit(SplitNowLocked(m), named, back.before.zones);
-        ready_scenes::SetLooks(m, back.before, back.adopted);
+        scene_keys::Fit(SplitNowLocked(m), named, to.zones);
+        ready_scenes::SetLooks(m, to, back.adopted);
         if (back.turned_on && m.master) {
             // Dark again, as by hand (see SetMaster)
             m.master = false;
