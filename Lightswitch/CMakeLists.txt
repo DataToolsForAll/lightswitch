@@ -106,7 +106,25 @@ add_executable(Lightswitch
                lighting/OpenRGBClient.hpp
                lighting/OpenRGBClient.cpp
                lighting/RazerChroma.hpp
-               lighting/RazerChroma.cpp)
+               lighting/RazerChroma.cpp
+               lighting/net/Discovery.hpp
+               lighting/net/Discovery.cpp
+               lighting/net/Drivers.hpp
+               lighting/net/Drivers.cpp
+               lighting/net/Http.hpp
+               lighting/net/Http.cpp
+               lighting/net/Json.hpp
+               lighting/net/Json.cpp
+               lighting/net/Protocols.hpp
+               lighting/net/Protocols.cpp
+               lighting/net/Secret.hpp
+               lighting/net/Secret.cpp
+               lighting/net/SmartLights.hpp
+               lighting/net/SmartLights.cpp
+               lighting/net/SmartStore.hpp
+               lighting/net/SmartStore.cpp
+               lighting/net/Udp.hpp
+               lighting/net/Udp.cpp)
 # The resource compiler's output depends on the icon files too (a new icon alone rebuilds it)
 set_source_files_properties(Resources.rc PROPERTIES OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/icons/app.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-on-dark.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-on-light.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-off-dark.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-off-light.ico")
@@ -114,7 +132,8 @@ target_compile_definitions(Lightswitch PRIVATE UNICODE _UNICODE)
 target_include_directories(Lightswitch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 lightswitch_version_info(Lightswitch "Lightswitch: HDR, brightness and lighting from the notification area" "Lightswitch.exe")
 target_link_libraries(Lightswitch PRIVATE common comctl32 comdlg32 iphlpapi pdh d2d1 d3d11 dxgi dwrite dwmapi dxva2 shcore wbemuuid
-                      ole32 oleaut32 propsys shlwapi windowscodecs ws2_32 bcrypt hid setupapi cfgmgr32 version wtsapi32 uxtheme libusb tinyuz pathtrust)
+                      ole32 oleaut32 propsys shlwapi windowscodecs ws2_32 bcrypt hid setupapi cfgmgr32 version wtsapi32 uxtheme libusb tinyuz pathtrust
+                      winhttp crypt32)
 set_target_properties(Lightswitch PROPERTIES
                       WIN32_EXECUTABLE ON
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
@@ -126,7 +145,10 @@ if(MINGW)
     # libusb-1.0.dll is loaded only by the Lian Li driver, from the program's folder (LianLi.cpp):
     # the program starts without it
     target_link_options(Lightswitch PRIVATE -Wl,--delayload=libusb-1.0.dll)
+    # Only for somebody who uses smart lights (loaded from System32 first: LoadParts, lighting/net/Http.cpp)
+    target_link_options(Lightswitch PRIVATE -Wl,--delayload=winhttp.dll -Wl,--delayload=crypt32.dll)
 elseif(MSVC)
-    target_link_options(Lightswitch PRIVATE /DEPENDENTLOADFLAG:0x800 /DELAYLOAD:libusb-1.0.dll)
+    target_link_options(Lightswitch PRIVATE /DEPENDENTLOADFLAG:0x800 /DELAYLOAD:libusb-1.0.dll
+                        /DELAYLOAD:winhttp.dll /DELAYLOAD:crypt32.dll)
     target_link_libraries(Lightswitch PRIVATE delayimp)
 endif()

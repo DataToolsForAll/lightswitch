@@ -52,6 +52,8 @@
 
 static int failures = 0;
 
+int SmartTests(); // smart-tests.cpp
+
 static void Check(bool ok, const char* what, const std::string& detail = {})
 {
     if (!ok) {
@@ -1806,6 +1808,7 @@ int main()
     VendorTests();
     SdrNoticeTests();
     ScreenPortTests();
+    failures += SmartTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }
