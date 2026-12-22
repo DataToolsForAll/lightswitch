@@ -20,6 +20,7 @@
 #include "MicMute.hpp"
 #include "Modal.hpp"
 #include "Presets.hpp"
+#include "Remote.hpp"
 #include "ResourceIds.h"
 #include "SceneTimes.hpp"
 #include "SelfTest.hpp"
@@ -2105,6 +2106,15 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         // or dialog that is open has returned, and with the same time limit
         Quit();
         return 0;
+
+    case WM_COPYDATA:
+        // lsw asks for a scene, the lights or their brightness (it is let in by Windows only from
+        // this program's integrity level or above, and checked: see RemoteControl.h)
+        return remote::Carry(reinterpret_cast<HWND>(wparam), reinterpret_cast<const COPYDATASTRUCT*>(lparam), lighting.get(), [this] {
+            // (posted: this message comes in the middle of whatever is waiting, a menu or a call to
+            // Windows, and lsw waits for the answer)
+            PostMessageW(window, kMsgLighting, 0, 0);
+        });
 
     case WM_HOTKEY:
         if (std::optional<hotkeys::Action> action = hotkeys::FromId(wparam))

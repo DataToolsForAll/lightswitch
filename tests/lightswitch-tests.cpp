@@ -52,6 +52,7 @@
 
 int ReadyScenesTests();  // ready-scenes-tests.cpp
 int AvailabilityTests(); // availability-tests.cpp
+int RemoteTests();       // remote-tests.cpp
 
 static int failures = 0;
 
@@ -1806,6 +1807,7 @@ int main()
     SceneTests();
     failures += ReadyScenesTests();
     failures += AvailabilityTests();
+    failures += RemoteTests();
     ProcessTests();
     SensorTests();
     VendorTests();

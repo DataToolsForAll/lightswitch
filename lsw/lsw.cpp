@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lightswitch contributors
 //
-// lsw: HDR from a command prompt, a script or a shortcut.
+// lsw: HDR and the lighting from a command prompt, a script or a shortcut.
 //
 //   lsw hdr on | off | toggle
 //   lsw hdr status [-m short | long | exitcode]
+//   lsw scene list | <name>
+//   lsw lights on | off | toggle | status
+//   lsw brightness <0-100>
 //
+// The last three are for the lighting and ask the running Lightswitch (Lights.cpp).
 // "hdr" may be left out (lsw on, lsw status -m long). The exit codes are part of the contract
 // scripts rely on; they are listed in the help text below.
 
 #include "DisplayHdr.h"
+#include "Lights.h"
 #include "WinBuild.h"
 #include "WinSdk.h"
 
@@ -35,7 +40,7 @@ constexpr int kStatusOff = 1;
 constexpr int kStatusUnavailable = 2;
 
 constexpr char kHelp[] =
-    "lsw " VERSION_STR " - switch HDR on Windows from the command line (part of Lightswitch)\n"
+    "lsw " VERSION_STR " - switch HDR and the lighting from the command line (part of Lightswitch)\n"
     "\n"
     "  lsw hdr on               turn HDR on, on every display that can show it\n"
     "  lsw hdr off              turn HDR off everywhere\n"
@@ -45,6 +50,14 @@ constexpr char kHelp[] =
     "      -m long              that, then a line for each display\n"
     "      -m exitcode          no output; exit 0 when on, 1 when off, 2 when unsupported\n"
     "\n"
+    "  lsw scene list           print the lighting scenes, saved and ready-made\n"
+    "  lsw scene NAME           apply one, for example: lsw scene \"Warm white\"\n"
+    "  lsw lights on            turn the lighting on (or off, or toggle)\n"
+    "  lsw lights status        print whether it is on, and its brightness\n"
+    "  lsw brightness 0-100     set the lighting's brightness\n"
+    "\n"
+    "Scenes, lights and brightness need Lightswitch to be running, signed in as the same user.\n"
+    "\n"
     "The word \"hdr\" is optional (lsw on, lsw status -m long). Case does not matter, a mode\n"
     "may be shortened (-m l), and the option may be written --mode, -m=VALUE, /m or /mode:VALUE.\n"
     "\n"
@@ -53,6 +66,9 @@ constexpr char kHelp[] =
     "            -1 no display could be switched\n"
     "  toggle    0 the state changed, 1 it did not or could not be read afterwards,\n"
     "            -1 no display has HDR or none switched\n"
+    "  scene, lights, brightness\n"
+    "            0 done, 1 done but no lighting device is switched on, 4 Lightswitch isn't\n"
+    "            running or doesn't answer, 5 there is no scene of that name\n"
     "  any       3 the command line was not understood, -2 Windows is older than 10 version 1803\n";
 
 /// Console output in UTF-8 (display names can be in any script), with the user's code page
@@ -275,6 +291,10 @@ int wmain(int argc, wchar_t** argv)
         return kTooOld;
     }
 
+    // The lighting's commands
+    if (lights::Parsed parsed = lights::Parse(std::vector<std::wstring>(argv + std::min(argc, 1), argv + argc)); parsed.ours)
+        return parsed.request ? lights::Run(*parsed.request) : Refuse(parsed.why);
+
     // Skip the optional "hdr" in front of the command
     int at = 1;
     if (at < argc && Folded(argv[at]) == L"hdr")
@@ -307,5 +327,5 @@ int wmain(int argc, wchar_t** argv)
         return FlipAll();
     if (command == L"status")
         return Report(mode);
-    return Refuse("\"" + ToUtf8(argv[at]) + "\" is not a command (on, off, toggle or status)");
+    return Refuse("\"" + ToUtf8(argv[at]) + "\" is not a command (on, off, toggle, status, scene, lights or brightness)");
 }

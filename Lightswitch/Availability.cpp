@@ -66,7 +66,7 @@ bool Memory::Note(Feature feature, bool is_here)
         DWORD value = seen;
         RegSetKeyValueW(settings::UserHive(), Key(L"Brightness").c_str(), kValue, REG_DWORD, &value, sizeof(value));
         hdrlog::Write("This PC: %s seen for the first time; its controls are shown from now on",
-                      feature == Hdr ? "an HDR display" : feature == Lights ? "lighting" : "a Universal Screen");
+                      feature == Hdr ? "an HDR display" : feature == Lights ? "lighting" : feature == Razer ? "a Razer device" : "a Universal Screen");
     }
     return Of(feature) != before;
 }

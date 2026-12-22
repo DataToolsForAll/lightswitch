@@ -9,6 +9,7 @@ add_library(common STATIC
             UiText.h
             UiText.cpp
             AppIds.h
+            RemoteControl.h
             ScreenPortMemory.h)
 target_compile_definitions(common PRIVATE UNICODE _UNICODE)
 target_include_directories(common PUBLIC .)

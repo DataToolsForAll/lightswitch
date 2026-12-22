@@ -48,6 +48,8 @@ add_executable(Lightswitch
                Menus.cpp
                Presets.hpp
                Presets.cpp
+               Remote.hpp
+               Remote.cpp
                SceneTimes.hpp
                SceneTimes.cpp
                ScreenBackground.hpp

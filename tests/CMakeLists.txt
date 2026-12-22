@@ -6,6 +6,7 @@ add_executable(lightswitch-tests
                lightswitch-tests.cpp
                availability-tests.cpp
                ready-scenes-tests.cpp
+               remote-tests.cpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp

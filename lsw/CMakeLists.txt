@@ -1,9 +1,11 @@
 add_executable(lsw
                lsw.cpp
+               Lights.cpp
+               Lights.h
                lsw.rc
                lsw.manifest)
 target_compile_definitions(lsw PRIVATE UNICODE _UNICODE)
-lightswitch_version_info(lsw "Lightswitch command line: switch HDR" "lsw.exe")
+lightswitch_version_info(lsw "Lightswitch command line: HDR and lighting" "lsw.exe")
 target_link_libraries(lsw PRIVATE common)
 set_target_properties(lsw PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 if(MINGW)
