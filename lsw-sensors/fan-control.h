@@ -212,6 +212,8 @@ private:
     /// `counts`: something was amiss, which is only tried so many times
     void Rest(uint64_t now, Reason why, bool counts);
     bool Set(Note::Fan& fan, int percent);
+    /// Reason::None: this fan of ours is still run by hand
+    Reason WhoRuns(const Note::Fan& fan);
 
     sensors::Lpc& bus;
     const sensors::SuperIo& chip;

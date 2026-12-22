@@ -46,6 +46,7 @@ struct World : NoteStore
     bool save_fails = false;
     bool busy = false;
     long until_death = -1; ///< calls left until the process dies, -1: it lives
+    long until_reset = -1; ///< calls left until the firmware sets the chip up anew: a sleep, in the middle of a round
     long calls = 0;
 
     /// The kind of chip every new world gets (sim-chip.hpp); all tests run with both
@@ -56,6 +57,8 @@ struct World : NoteStore
         calls++;
         if (until_death >= 0 && until_death-- == 0)
             throw Killed();
+        if (until_reset >= 0 && until_reset-- == 0)
+            sim::PowerOn(chip);
     }
     bool Save(const Note& note) override
     {
@@ -360,6 +363,43 @@ void AmissTests()
     }
 }
 
+/// The PC sleeps in the middle of a round that sets the fans faster, and the firmware sets the chip up anew
+void SleepTests()
+{
+    int points = 0, blind = 0;
+    bool back = true, goes_on = true, again = true;
+    for (bool takes : { false, true })
+        for (long at = 0;; at++) {
+            World w;
+            Process p(w);
+            uint64_t now = 1000000;
+            p.Rounds(5, now);
+            w.chip.takes_always = takes;
+            w.chip.celsius = 72;
+            const long before = w.calls;
+            w.until_reset = at;
+            p.driver->Round(now += 2000);
+            if (w.until_reset >= 0)
+                break; // the round has no more calls
+            points += w.calls > before;
+            blind += w.chip.wrong != 0;
+            p.driver->Round(now += 2000);
+            back &= sim::IsOriginal(w.chip) && w.Settled();
+            goes_on &= p.driver->state == Driver::State::Resting && p.driver->reason == Reason::BoardTookBack;
+            w.chip.takes_always = 0;
+            w.chip.celsius = 45;
+            p.Rounds(40, now);
+            again &= p.driver->state == Driver::State::Driving;
+        }
+    Check(points > 100, "sleeps at any call of a round");
+    Check(back, "the fans are the board's after each, its curve as it was");
+    Check(goes_on && again, "and are taken again later");
+    // (between its last look and the write that follows there is always a moment)
+    Check(blind <= 4 * 3, "a fan the board runs is all but never written to");
+    if (blind > 4 * 3)
+        std::printf("        at %d of %d calls\n", blind, points);
+}
+
 void RivalTests()
 {
     uint64_t now = 1000000;
@@ -536,6 +576,7 @@ int FanTests()
         World::duty_is_start = kind;
         DriveTests();
         AmissTests();
+        SleepTests();
         RivalTests();
         BootTests();
         DeathTests();

@@ -37,6 +37,7 @@ struct Chip
     uint32_t wrong_reg;
     uint32_t gone;              ///< the driver to it has vanished: every call fails
     uint32_t stuck_temperature, no_temperature, standing;
+    uint32_t takes_always;      ///< a duty written while the board runs the fan is kept, which spoils its curve: the worst a chip could do
 };
 
 inline constexpr unsigned base = 0xA40;
@@ -250,7 +251,7 @@ private:
                     Wrong(reg);
                 else if (value < 76 && value != chip.original[reg])
                     Wrong(reg); // slower than the floor
-                if (Automatic(chip, i))
+                if (Automatic(chip, i) && !chip.takes_always)
                     Wrong(reg); // nobody knows what that does
                 else
                     chip.reg[reg] = value;

@@ -746,6 +746,7 @@ public:
         const DWORD g = GuardPid(), w = DWORD(world->worker_pid);
         const int64_t since = Clock();
         const bool was_ours = world->ours;
+        HANDLE worker = OpenProcess(SYNCHRONIZE, FALSE, w);
         if (announced) {
             SetEvent(sleep);
             const bool in_time = WaitForSingleObject(rest, 1500) == WAIT_OBJECT_0;
@@ -757,14 +758,27 @@ public:
             WaitForSingleObject(state, INFINITE);
             sim::PowerOn(world->chip);
             world->ours = 0;
+            /* A worker frozen between its last look at a fan and the write that follows does write to one the
+             * board now runs: nothing can prevent that. So this chip keeps such a value, which spoils the
+             * board's curve, and that has to be mended. */
+            world->chip.takes_always = !announced;
             ReleaseMutex(state);
         }
         Sleep(400); // (ten seconds of sleep)
         Freeze(g, false);
         Freeze(w, false);
         ResetEvent(sleep);
-        if (!announced)
-            Judge(tally, Clock(), !reset && was_ours);
+        if (!announced) {
+            // Judged once the round it was frozen in is over, not before
+            const int64_t awake = Clock();
+            for (const uint64_t until = GetTickCount64() + 3000; world->driving && GetTickCount64() < until; Sleep(1))
+                if (WaitForSingleObject(worker, 0) != WAIT_TIMEOUT)
+                    break;
+            Judge(tally, awake, !reset && was_ours);
+            world->chip.takes_always = 0;
+        }
+        if (worker)
+            CloseHandle(worker);
         WaitOurs(15000);
     }
 
@@ -935,6 +949,8 @@ int wmain(int argc, wchar_t** argv)
                 case 16: bench.DriverGone(gone); break;
                 case 19: bench.SleepWake(slept, true, i % 80 < 40); break;
                 case 22: bench.SleepWake(slept_suddenly, false, i % 80 < 40); break;
+                case 31:
+                case 37: bench.SleepWake(slept_suddenly, false, true); break; // (in the middle of a round is rare)
                 case 25: bench.Rival(rival); break;
                 case 28: bench.Stop(stopped); break;
                 }

@@ -448,6 +448,14 @@ bool Driver::Set(Note::Fan& fan, int to)
     return SetDuty(bus, chip, fan.index, DutyOf(to)) && In(bus, chip, ite_duty[fan.index], now) && now == DutyOf(to);
 }
 
+Reason Driver::WhoRuns(const Note::Fan& fan)
+{
+    uint8_t control = 0;
+    if (!In(bus, chip, IteControl(*chip.ite, fan.index), control))
+        return Reason::ChipRefused;
+    return control == OursOf(*chip.ite, fan.control) ? Reason::None : control & automatic ? Reason::BoardTookBack : Reason::OtherProgram;
+}
+
 Driver::State Driver::Round(uint64_t now)
 {
     const bool jumped = last_round && now - last_round >= timing.jump;
@@ -622,8 +630,12 @@ void Driver::Drive(uint64_t now)
                     const int want = glide[i].Next(profile, degrees);
                     if (want == percent[i])
                         continue;
+                    // Looked at again right before and after: the PC may have slept since this round began, and the
+                    // firmware set the chip up anew. That is no fault of the chip's.
+                    if ((amiss = WhoRuns(note.fan[i])) != Reason::None)
+                        break;
                     percent[i] = want;
-                    if (!Set(note.fan[i], want))
+                    if (!Set(note.fan[i], want) && (amiss = WhoRuns(note.fan[i])) == Reason::None)
                         amiss = Reason::ChipRefused;
                 }
                 if (amiss == Reason::None)
