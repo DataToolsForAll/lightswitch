@@ -50,6 +50,8 @@
 #include <set>
 #include <string>
 
+int MusicTests(); // music-tests.cpp
+
 static int failures = 0;
 
 static void Check(bool ok, const char* what, const std::string& detail = {})
@@ -1806,6 +1808,7 @@ int main()
     VendorTests();
     SdrNoticeTests();
     ScreenPortTests();
+    failures += MusicTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }

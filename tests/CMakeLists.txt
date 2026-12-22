@@ -4,6 +4,7 @@
 # Run: out\lightswitch-tests.exe (exit code = number of failures)
 add_executable(lightswitch-tests
                lightswitch-tests.cpp
+               music-tests.cpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
@@ -15,6 +16,9 @@ add_executable(lightswitch-tests
                ../Lightswitch/TrayTip.hpp
                ../Lightswitch/lighting/Log.cpp
                ../Lightswitch/lighting/LookAdoption.hpp
+               ../Lightswitch/lighting/MusicMath.hpp
+               ../Lightswitch/lighting/MusicSampler.cpp
+               ../Lightswitch/lighting/MusicSampler.hpp
                ../Lightswitch/lighting/ScreenColors.cpp
                ../Lightswitch/lighting/VendorPrograms.cpp
                ../Lightswitch/lighting/VendorPrograms.hpp
