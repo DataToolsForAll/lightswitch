@@ -3591,6 +3591,7 @@ struct Engine::Impl
     {
         Status st;
         st.heat_celsius = heat_celsius;
+        st.screen_colors_failed = screen_sampler.Running() && screen_sampler.Failed() && !screen_sampler.Latest();
         st.openrgb_connected = orgb_connected;
         st.openrgb_installed = !FindOpenRGB().empty();
         st.openrgb_service = OpenRGBServiceExists();

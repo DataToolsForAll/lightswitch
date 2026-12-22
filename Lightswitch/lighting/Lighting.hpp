@@ -199,6 +199,7 @@ struct Status
     bool openrgb_unresponsive = false;  ///< Connected but not answering (hung)
     bool openrgb_restarting = false;    ///< A restart was asked for and is under way (openrgb_status says how far)
     int heat_celsius = heat_not_read;   ///< What the Heat effect follows (-1: there is no temperature; heat_not_read: not read now)
+    bool screen_colors_failed = false;  ///< The Screen effect is on, and Windows gives no picture of the main display
     bool screen_can_reconnect = false;  ///< The Universal Screen's hub is known: ReconnectScreen has something to restart
     /// ... and that restart was asked for a moment ago: until the ring or LCD is back, half a
     /// minute at most

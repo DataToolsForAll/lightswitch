@@ -262,7 +262,8 @@ void LightingPanel::ApplyLook(Scope scope, Group group, const std::string& key, 
     Look before = LookOf(scope, group, key);
     bool relayout = HasSpeed(before.effect) != HasSpeed(look.effect)
         || lighting::UsesTwoColors(before.effect) != lighting::UsesTwoColors(look.effect)
-        || (before.effect == Effect::Heat) != (look.effect == Effect::Heat);
+        || (before.effect == Effect::Heat) != (look.effect == Effect::Heat)
+        || (status.screen_colors_failed && (before.effect == Effect::Screen) != (look.effect == Effect::Screen));
     switch (scope) {
     case Scope::Group:
         relayout |= !group_looks[int(group)].has_value();
@@ -444,6 +445,18 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
             : heat_source == lighting::HeatSource::Cpu
                 ? std::wstring(L"No CPU temperature available. It needs the sensor helper, MSI Afterburner or LibreHardwareMonitor.")
                 : std::wstring(L"No GPU temperature available.");
+        float h = NoticeHeight(text, right - left);
+        Element note { Kind::Notice, D2D1::RectF(left, y + 2.f, right, y + 2.f + h), scope, group, key };
+        note.text = text;
+        note.secondary = true;
+        elements.push_back(note);
+        y += h + 8.f;
+    }
+
+    // Screen with no picture to follow: said, since the lights show one plain color then
+    if (look.effect == Effect::Screen && status.screen_colors_failed) {
+        const std::wstring text = L"Windows gives no picture of the main display now, so the lights show this look's color. It is tried again every "
+                                  L"two seconds.";
         float h = NoticeHeight(text, right - left);
         Element note { Kind::Notice, D2D1::RectF(left, y + 2.f, right, y + 2.f + h), scope, group, key };
         note.text = text;

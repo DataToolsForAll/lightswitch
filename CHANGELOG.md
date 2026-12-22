@@ -19,6 +19,7 @@
 - **The microphone mute hotkey** also mutes a microphone that connects while muted, such as a
   headset switched on during a call. Pressed again, it leaves a microphone muted that you had
   muted yourself, unless it is the default one.
+- The **Screen** effect says so when Windows gives no picture of the display to follow.
 - **HDR for programs** switches HDR off again even if Lightswitch or the PC was restarted while
   the program ran.
 - **The guide of the first start** is shorter, says where the icon is, and opens the flyout.
