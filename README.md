@@ -1,11 +1,12 @@
 # Lightswitch
 
 Lightswitch puts an HDR switch, a brightness slider for every display, a Night light switch,
-audio controls and your PC's RGB lighting behind one tray icon. It can also show a live stats
-page on a small USB display.
+audio controls and your PC's RGB lighting behind one tray icon. It can also light the smart lights
+in your room and show a live stats page on a small USB display.
 
-It is free and open source, with no account, no ads and no internet connection of its own.
-Version 0.11 is a beta, tested on one PC. [Download it](#download-and-install).
+It is free and open source, with no account, no ads and no tracking. It connects to the internet
+only when you ask it to look for a new version ([details](#what-it-connects-to)).
+Version 0.12 is a beta, tested on one PC. [Download it](#download-and-install).
 
 <p>
   <a href="docs/images/display-page-dark.png"><img src="docs/images/display-page-dark.png" height="220" align="top" alt="The Display page: each monitor with its brightness slider, and the HDR, Night light and Lighting switches"></a>
@@ -23,15 +24,27 @@ The Lighting page and Lighting setup show the developer's own PC.
   or one for all.
 - **Night light switch** for the Night light built into Windows.
 - **Audio in the tray.** Volume, mute, default devices (remembered when they reconnect), per-app device routing, enhancements, spatial sound and each app's volume. In the flyout or in an icon of its own.
-- **RGB lighting in one place.** Every device, grouped by type, with its own switch and color. Seven effects, among them **Screen** (follows the display) and **Heat** (follows the GPU or CPU temperature).
-- **Scenes.** Save a lighting and audio set-up and bring it back from the menu, at a set time, or on events (a program starting or closing, lock/unlock, or an audio device connecting).
+- **RGB lighting in one place.** Every device, grouped by type, with its own switch and color. Nine
+  effects, among them **Screen** (follows the display) and **Heat** (follows the GPU or CPU
+  temperature).
+- **Music effects.** **Beat** and **Spectrum** follow whatever plays on the PC, from any app.
+- **Key colors.** Give single keys, or single LEDs, a color of their own.
+- **Smart lights.** WLED, Philips Hue, Nanoleaf and Govee lights on your home network, without a
+  cloud service. Tried with simulated lights only so far.
+- **Scenes.** Nine ready-made ones, and your own. They come on from the menu, at a set time, or on
+  events (a program starting or closing, lock and unlock, or an audio device connecting).
 - **Lights out.** The lights go dark when the PC is locked or asleep or the displays go off, and
   come back when you return. Signing out and shutting down leave them dark too.
 - **Hotkeys** for lighting, HDR, scenes and microphone mute, in every program.
 - **Small USB display.** Show a picture, a GIF or a live stats page.
 - **Export and import** all your settings as one text file.
 - **Hands devices back.** Quit, and each device goes back to its own software.
-- **`lsw` command** to switch HDR from scripts: `lsw hdr on`, `off`, `toggle` or `status`.
+- **`lsw` command** for scripts: `lsw hdr on`, `lsw scene "Warm white"`, `lsw lights off`,
+  `lsw brightness 40`.
+- **Screen readers** such as Narrator and NVDA can read and use the flyout.
+- **15 languages:** English, Deutsch, Français, Español, Português (Brasil), Italiano, Nederlands,
+  Polski, Türkçe, Українська, Русский, 日本語, 한국어, 简体中文 and 繁體中文. The translations were not made
+  by native speakers. [Corrections are welcome](CONTRIBUTING.md#translations).
 
 <p>
   <a href="docs/images/audio-page-dark.png"><img src="docs/images/audio-page-top-dark.png" height="260" align="top" alt="The Audio page: the output volume, Enhancements, Spatial sound and the output devices, with the default one marked"></a>
@@ -39,7 +52,7 @@ The Lighting page and Lighting setup show the developer's own PC.
   <a href="docs/images/lighting-own-icon-dark.png"><img src="docs/images/lighting-own-icon-dark.png" height="260" align="top" alt="The Lighting page opened from a tray icon of its own, with Back into Lightswitch at the foot"></a>
 </p>
 
-The Audio page with its volume mixer, and Audio or Lighting in a tray icon of their own. The mouse wheel over an icon sets the volume, the lighting or the displays' brightness. New in 0.11: remembered audio devices, per-app routing, microphone levels and mute hotkey, Nova Lite headset controls, **Screen** colors, CPU **Heat**, event-driven scenes, and direct Razer brightness.
+The Audio page with its volume mixer, and Audio or Lighting in a tray icon of their own. The mouse wheel over an icon sets the volume, the lighting or the displays' brightness.
 
 <img src="docs/images/stats-page.jpg" width="700" alt="The stats page on a small USB display, with sample readings: clock, CPU, graphics card, memory and network">
 
@@ -64,9 +77,9 @@ publisher, not that anything bad was found.
 To check a file, compare `Get-FileHash .\Lightswitch-<version>-Setup.exe` (in PowerShell) with
 `SHA256SUMS.txt` on the release page, or [build it yourself](docs/BUILDING.md).
 
-Lightswitch does not check for updates by itself. **Look for a new version** in its menu, under
-**Help and troubleshooting**, opens the release page in your browser, or choose **Watch** >
-**Custom** > **Releases** at the top of this page to hear of one. [How to update](docs/GUIDE.md#install-and-update).
+To update, choose **Look for a new version** in the menu, under **Help and troubleshooting**. It
+shows what is new and can install it. Lightswitch does not look by itself unless you tick **Tell me
+about new versions**. [How to update](docs/GUIDE.md#install-and-update).
 
 ## First start
 
@@ -83,7 +96,8 @@ The [guide](docs/GUIDE.md) explains every page and setting.
 HDR works with any display that can do HDR; brightness with laptop screens and monitors with
 DDC/CI turned on. Lighting works through Windows Dynamic Lighting, through
 [OpenRGB](https://openrgb.org), and through Lightswitch's own drivers for some Razer, Lian Li and
-Alienware devices. That covers most brands: check yours in [docs/DEVICES.md](docs/DEVICES.md).
+Alienware devices and for WLED, Philips Hue, Nanoleaf and Govee lights. That covers most brands:
+check yours in [docs/DEVICES.md](docs/DEVICES.md).
 
 **Tested during development:**
 
@@ -95,6 +109,10 @@ Alienware devices. That covers most brands: check yours in [docs/DEVICES.md](doc
   Screen (its LED ring and its LCD)
 - **Through OpenRGB:** a Gigabyte X870E Aorus Pro Ice motherboard, G.SKILL DDR5 memory and a
   Gigabyte GeForce RTX 5080 graphics card
+
+**Tried with simulated devices only:** the smart lights, several Lian Li receivers or Universal
+Screens on one PC, and the sensor helper on mainboards with a Nuvoton chip, on Intel PCs' memory and
+on DDR4. If you have one of these, a report that it works is as welcome as one that it doesn't.
 
 OpenRGB is a separate project and is not included; the Lighting page offers to install it when
 it is needed. Lightswitch is not affiliated with or endorsed by OpenRGB. If Lightswitch is useful
@@ -110,11 +128,23 @@ to you, please consider supporting OpenRGB, whose developers do the device work.
    `selftest.txt`, then attach it to a [device report](../../issues/new/choose).
    [More on the self-test](docs/GUIDE.md#sending-a-self-test-report).
 
+## What it connects to
+
+- **By itself: nothing outside your PC.** It talks to OpenRGB on this PC, if you use it.
+- **GitHub**, when you choose **Look for a new version** or **Update now**. Tick **Tell me about new
+  versions** and it also asks once a week. That is off at first.
+- **Your smart lights**, on your home network only, after you press **Find smart lights** or enter
+  an address. Then it talks to the lights you added, while they are switched on in Lightswitch.
+
+It sends nothing about you or your PC, and there are no usage statistics or crash reports.
+Pages open in your browser, and OpenRGB is downloaded by Windows' winget, only when you click for
+it. The full list is in [HOW-IT-USES-RIGHTS.md](docs/HOW-IT-USES-RIGHTS.md#what-it-connects-to).
+
 ## Administrator rights
 
 Lightswitch itself never runs with administrator rights. These ask for them:
 
-- the installer and the uninstaller;
+- the installer (also when **Update now** starts it) and the uninstaller;
 - **Memory temperatures and CPU fan**, an optional sensor helper (installed copy only), when you
   switch it on or off;
 - **Reconnect** for the USB display, **Restart OpenRGB** for an OpenRGB service, and
@@ -150,7 +180,7 @@ are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 ## Code signing policy
 
 Releases are not signed yet; Data Tools for All intends to apply to SignPath Foundation for free
-code signing of open-source projects once this first public release is out. Releases are built
+code signing of open-source projects. Releases are built
 only by this repository's GitHub Actions workflow, from the public source, on GitHub-hosted
 runners. Data Tools for All is the author, reviewer and approver. This program will not
 transfer any information to other networked systems unless specifically requested by the user or
