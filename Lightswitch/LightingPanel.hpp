@@ -155,6 +155,7 @@ private:
         StartOpenRGB,
         InstallOpenRGB,
         DynamicLightingSettings,
+        SwitchOnAll,   ///< every device that can be driven (offered while none is on)
         ClosePrograms, ///< "Close them" (asks the user first)
     };
 

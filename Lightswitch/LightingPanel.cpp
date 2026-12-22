@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Lightswitch contributors
 
 #include "LightingPanel.hpp"
+#include "lighting/SwitchOn.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -708,7 +709,7 @@ float LightingPanel::Layout(float new_width)
             lamp_devices++;
     }
     if (status.devices.empty())
-        AddNotice(y, L"No lighting devices found yet. They appear here as they are found.", false, Action::Rescan, L"Rescan");
+        AddNotice(y, L"No lighting devices found so far; any that turn up appear here. Display and Audio work without them.", false, Action::Rescan, L"Rescan");
     if (status.openrgb_hint)
         AddNotice(y,
                   L"OpenRGB isn't installed. It may be able to control the lighting on hardware found here: "
@@ -768,8 +769,15 @@ float LightingPanel::Layout(float new_width)
                   L"Windows Dynamic Lighting controls " + std::to_wstring(lamp_devices) + (lamp_devices == 1 ? L" device" : L" devices")
                       + L", so Lightswitch leaves " + (lamp_devices == 1 ? L"it" : L"them") + L" alone.",
                   false, Action::DynamicLightingSettings, L"Open Dynamic Lighting settings");
-    if (!status.devices.empty() && !any_on)
-        AddNotice(y, L"Switch on a device to control it. Until then, each device keeps its own lighting.", false);
+    if (!status.devices.empty() && !any_on) {
+        // All at once, where there are several and no other program is in the way
+        size_t n = lighting::WhatSwitchesOn(status.devices).devices;
+        bool all = n > 1 && status.conflicts.empty();
+        AddNotice(y,
+                  all ? L"Each device keeps its own lighting until you switch it on: all at once here, or one by one below."
+                      : L"Switch on a device to control it. Until then, each device keeps its own lighting.",
+                  false, all ? Action::SwitchOnAll : Action::None, L"Switch on all " + std::to_wstring(n));
+    }
     else if (any_on && !status.master)
         AddNotice(y, L"Lighting is off, so switched-on devices are dark. Quitting Lightswitch hands them back to their own software.", false);
 
@@ -1574,6 +1582,10 @@ void LightingPanel::Activate(const Element& e)
             engine.StartOpenRGB();
         else if (e.action == Action::Rescan)
             engine.RescanDevices();
+        else if (e.action == Action::SwitchOnAll) {
+            for (lighting::Group g : lighting::WhatSwitchesOn(status.devices).groups)
+                engine.SetGroupOn(g, true);
+        }
         else if (e.action == Action::InstallOpenRGB && callbacks.install_openrgb)
             callbacks.install_openrgb();
         else if (e.action == Action::DynamicLightingSettings)

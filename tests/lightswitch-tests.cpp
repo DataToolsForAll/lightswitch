@@ -14,6 +14,7 @@
 #include "Brightness.hpp"
 #include "FirstRun.hpp"
 #include "FlyoutKeys.hpp"
+#include "lighting/SwitchOn.hpp"
 #include "Access.hpp"
 
 #include <oleauto.h>
@@ -1281,6 +1282,30 @@ static void AccessProviderTests()
     DestroyWindow(hwnd);
 }
 
+/// "Switch on all" on the Lighting page
+static void SwitchOnAllTests()
+{
+    using namespace lighting;
+    auto device = [](bool supported, Group group, std::vector<Group> zones) {
+        DeviceView d;
+        d.supported = supported;
+        d.group = group;
+        for (Group g : zones) {
+            ZoneView z;
+            z.group = g;
+            d.zones.push_back(z);
+        }
+        return d;
+    };
+    AllOn none = WhatSwitchesOn({});
+    Check(!none.devices && none.groups.empty(), "no device, nothing to switch on");
+    AllOn all = WhatSwitchesOn({ device(true, Group::Motherboard, { Group::Motherboard, Group::FansStrips }), device(true, Group::Memory, { Group::Memory }),
+                                 device(false, Group::Monitor, { Group::Monitor }), device(true, Group::Keyboard, {}) });
+    Check(all.devices == 3, "a device that can't be driven isn't counted");
+    Check(all.groups == std::set<Group> { Group::Motherboard, Group::FansStrips, Group::Memory, Group::Keyboard },
+          "the group of every zone, and of a device with no zone yet");
+}
+
 /// Keys of the flyout
 static void FlyoutKeyTests()
 {
@@ -1375,6 +1400,7 @@ int main()
     GuideTests();
     AccessTests();
     AccessProviderTests();
+    SwitchOnAllTests();
     FlyoutKeyTests();
     ClockBackTests();
     DdcTests();

@@ -64,7 +64,8 @@ it is off.
 
 **Nothing is controlled until you switch it on.** On first start the master Lighting switch and
 every device switch are off, and each device keeps its own lighting. Switch on the devices you
-want Lightswitch to drive. A short guide is shown once, with buttons that open the flyout or the
+want Lightswitch to drive, or press **Switch on all** at the top of the Lighting page (not shown
+while another lighting program that may hold them runs). A short guide is shown once, with buttons that open the flyout or the
 list of lights; it offers to start Lightswitch when you sign in, and that box is not ticked.
 
 <img src="images/lighting-first-start-dark.png" width="300" alt="The Lighting page on first start, with sample devices: devices grouped by type, every switch off">
