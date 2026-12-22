@@ -117,6 +117,7 @@ add_executable(Lightswitch
                lighting/net/Http.cpp
                lighting/net/Json.hpp
                lighting/net/Json.cpp
+               lighting/net/PcGone.hpp
                lighting/net/Protocols.hpp
                lighting/net/Protocols.cpp
                lighting/net/Secret.hpp

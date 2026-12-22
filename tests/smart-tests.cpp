@@ -8,6 +8,7 @@
 #include "lighting/net/Drivers.hpp"
 #include "lighting/net/Http.hpp"
 #include "lighting/net/Json.hpp"
+#include "lighting/net/PcGone.hpp"
 #include "lighting/net/Protocols.hpp"
 #include "lighting/net/SmartLights.hpp"
 #include "lighting/net/SmartStore.hpp"
@@ -26,6 +27,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -458,6 +460,7 @@ struct WledSim
     int frames = 0, posts = 0;
     std::string last_frame;
     Reply::How how = Reply::How::Normal;
+    std::atomic<int> asked { 0 }, slow { 0 }; ///< slow: ms before each answer
     std::unique_ptr<Ear> ear;
     std::unique_ptr<Server> http;
 
@@ -477,6 +480,8 @@ struct WledSim
             }
         };
         http->answer = [this](const Asked& q) {
+            asked++;
+            Sleep(DWORD(slow));
             std::lock_guard lock(mutex);
             Reply r;
             r.how = how;
@@ -561,6 +566,11 @@ struct MemoryStore final : Store
         std::lock_guard lock(mutex);
         kept.erase(key);
     }
+    std::string Text(const std::string& key)
+    {
+        std::lock_guard lock(mutex);
+        return kept[key];
+    }
     size_t KeptCount()
     {
         std::lock_guard lock(mutex);
@@ -599,6 +609,7 @@ Options Test(std::shared_ptr<Finder> finder = nullptr)
     o.hue_tls = false;
     o.second = kSecond;
     o.answer_ms = 600;
+    o.keep_again = 0;
     o.finder = std::move(finder);
     // (ports nobody listens on, until a test puts its light there)
     static const uint16_t nobody = FreePort();
@@ -823,6 +834,8 @@ struct HueSim
     std::vector<std::pair<uint64_t, std::string>> puts;
     std::set<std::string> gone;
     std::atomic<int> refused { 0 };
+    std::atomic<bool> strict { false }; ///< refuses a command that comes too soon after the last (429)
+    uint64_t last_put = 0;
     Server http;
     static std::string Lamp(const std::string& lamp, const std::string& name, const std::string& rest)
     {
@@ -850,6 +863,9 @@ struct HueSim
                 if (!lamp.empty() && (!states.count(lamp) || gone.count(lamp)))
                     return Reply { 404, "{\"errors\":[{\"description\":\"Not Found\"}],\"data\":[]}" };
                 if (q.method == "PUT") {
+                    uint64_t since = GetTickCount64() - std::exchange(last_put, GetTickCount64());
+                    if (strict && since < 30)
+                        return Reply { 429, "" };
                     puts.emplace_back(GetTickCount64(), lamp + " " + q.body);
                     r.body = "{\"data\":[],\"errors\":[]}";
                 } else {
@@ -998,7 +1014,7 @@ struct NanoleafSim
     int frames = 0;
     Ear ear;
     Server http;
-    NanoleafSim()
+    explicit NanoleafSim(uint32_t ip = kHere, uint16_t http_port = 0, uint16_t udp_port = 0) : ear(ip, udp_port), http(ip, http_port)
     {
         ear.got = [this](const std::string& d) {
             std::lock_guard lock(mutex);
@@ -1231,6 +1247,102 @@ void QuietTests()
         Check(whole_log.find(word) == std::string::npos, "the log keeps to itself", word);
 }
 
+/// What goes wrong at the edges: when the program ends, and when an address now belongs to another light
+void EdgeTests()
+{
+    // Quitting with every lamp of a bridge lit: each is given back, at a pace the bridge takes
+    {
+        HueSim sim;
+        for (int i = 4; i < 10; i++) {
+            std::string id = "aaaaaaaa-0000-0000-0000-00000000000" + std::to_string(i);
+            sim.states[id] = HueSim::Lamp(id, "Lamp", "");
+        }
+        auto store = std::make_shared<MemoryStore>();
+        Options o = Test();
+        o.hue_port = sim.http.port;
+        store->secrets["net|hue|" + sim.id] = { sim.key, "" };
+        std::vector<std::string> keys;
+        for (const auto& [id, state] : sim.states) {
+            Stored l;
+            l.kind = Kind::Hue;
+            l.bridge = sim.id;
+            l.id = id;
+            l.ip = kHere;
+            store->Save(l);
+            keys.push_back(l.Key());
+        }
+        auto m = Manager::Make(store, o);
+        for (const auto& k : keys)
+            m->SetColors(k, { 0xFF0000 });
+        Check(Until([&] { return std::all_of(keys.begin(), keys.end(), [&](const auto& k) { return Of(*m, k) == Condition::Lit; }); }, 8000), "Hue: nine lamps lit");
+        // A color that doesn't change is still Lightswitch's a day later: what is kept stays recent
+        std::string kept = store->Text(keys[0]);
+        Check(Until([&] { return store->Text(keys[0]) != kept; }), "Hue: what is kept is noted anew while the color stays the same");
+        sim.strict = true;
+        uint64_t from = GetTickCount64();
+        m->Stop();
+        bool ended = m->Wait(1500);
+        Check(ended && store->KeptCount() == 0, "Hue: nine lamps given back on quitting", std::to_string(store->KeptCount()) + " left after " + std::to_string(GetTickCount64() - from) + " ms");
+    }
+    // Given back while it is only just being asked how it is: not settled before that is over
+    {
+        WledSim wled;
+        auto store = std::make_shared<MemoryStore>();
+        Options o = Test();
+        o.wled_port = wled.http->port;
+        Stored l;
+        l.kind = Kind::Wled;
+        l.id = wled.mac;
+        l.ip = kHere;
+        store->Save(l);
+        wled.slow = 200;
+        auto m = Manager::Make(store, o);
+        m->SetColors(l.Key(), { 0xFF0000 });
+        Check(Until([&] { return wled.asked > 0; }), "WLED: asked");
+        m->HandBack(l.Key());
+        Check(!m->Settled(), "WLED: not settled while a question is on its way");
+        Check(Until([&] { return m->Settled(); }), "WLED: settled in the end");
+        Sleep(100);
+        Check(!wled.Get(&WledSim::live) && wled.Get(&WledSim::frames) == 0, "WLED: not lit after that");
+        m->Stop();
+        m->Wait(2000);
+    }
+    // Another controller got its address and refuses the token: the right one is looked for by its id
+    {
+        NanoleafSim other, mine(kElsewhere, other.http.port, other.ear.port);
+        other.token = "anothertoken1234";
+        auto finder = std::make_shared<ListFinder>();
+        finder->there = { { Kind::Nanoleaf, "aa:bb:cc:dd:ee:01", L"Shapes 12AB", kElsewhere, {} } };
+        auto store = std::make_shared<MemoryStore>();
+        Options o = Test(finder);
+        o.nanoleaf_port = other.http.port;
+        o.nanoleaf_udp = other.ear.port;
+        Stored l;
+        l.kind = Kind::Nanoleaf;
+        l.id = "s99999";
+        l.announced = "aa:bb:cc:dd:ee:01";
+        l.ip = kHere;
+        store->Save(l);
+        store->secrets[l.Owner()] = { mine.token, "" };
+        auto m = Manager::Make(store, o);
+        m->SetColors(l.Key(), { 0x330000 });
+        Check(Until([&] { return Of(*m, l.Key()) == Condition::Lit; }), "Nanoleaf: found again although another one has its address");
+        Check(other.Get(&NanoleafSim::frames) == 0, "Nanoleaf: the other one gets nothing");
+        m->Stop();
+        m->Wait(2000);
+    }
+    // The PC sleeps, wakes by itself at night, and only then somebody comes
+    PcGone pc;
+    Check(!pc.Now(false, true) && !pc.Now(false, false), "locked, displays off: not gone");
+    Check(pc.Now(true, true) && pc.Now(false, false) && pc.Now(false, false), "asleep, then awake with nobody there: still gone");
+    Check(!pc.Now(false, true) && !pc.Now(false, false), "somebody is back, and locks it again: not gone");
+    // Given back out of the dark: on again, whatever it showed
+    Before white;
+    white.white = 4000;
+    auto puts = nanoleaf::GiveBack(white);
+    Check(!puts.empty() && puts.back().body.find("\"on\":{\"value\":true}") != std::string::npos, "Nanoleaf: given back on");
+}
+
 void SecretTests()
 {
     Secret s { "Key_with-0123456789", "00ff" };
@@ -1325,6 +1437,7 @@ int SmartTests()
     HueTests();
     NanoleafTests();
     GoveeTests();
+    EdgeTests();
     QuietTests();
     return failures;
 }

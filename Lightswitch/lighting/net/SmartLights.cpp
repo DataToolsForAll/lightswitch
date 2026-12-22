@@ -202,6 +202,9 @@ public:
             return true;
         return std::all_of(lamps.begin(), lamps.end(), [](const auto& l) {
             const Lamp& lamp = l.second;
+            // (the thread may still be asking how it is, to light it: it hasn't heard yet)
+            if (lamp.mode != Mode::Lit && lamp.seen != lamp.change)
+                return false;
             return lamp.mode == Mode::Nothing ? !lamp.held : lamp.mode == Mode::Dark ? !lamp.held || lamp.dark : true;
         });
     }
@@ -224,6 +227,7 @@ private:
         uint64_t change = 0;
         bool gone = false;
         // As the thread left word:
+        uint64_t seen = 0; ///< the change it knows of
         Condition condition = Condition::Idle;
         bool held = false, dark = false;
     };
@@ -261,6 +265,16 @@ private:
     {
         HANDLE both[] = { stop, wake };
         WaitForMultipleObjects(news ? 2 : 1, both, FALSE, ms);
+    }
+
+    /// The pause between two commands. (At the end `stop` stays signaled, and the pace still counts:
+    /// a bridge refuses what comes faster, and a lamp would keep Lightswitch's color.)
+    void Pace(unsigned ms, bool end) const
+    {
+        if (end)
+            Sleep(std::min(ms, 50u));
+        else
+            Rest(ms, false);
     }
 
     void SetCondition(const std::string& key, Condition condition)
@@ -398,6 +412,8 @@ void Link::Run()
                     lamp.mode = session_ending && lamp.light.dark_with_pc && lamp.mode != Mode::Nothing ? Mode::Dark : Mode::Nothing;
             // (a forgotten one goes once it is given back, a Nanoleaf also once it has forgotten its key)
             DropGone([&](const auto& l) { return !holds.count(l.first) && !(l.second.light.kind == Kind::Nanoleaf && secret && !end); });
+            for (auto& [key, lamp] : lamps)
+                lamp.seen = lamp.change;
             want = lamps;
             for (const auto& [key, lamp] : want) {
                 auto hold = holds.find(key);
@@ -474,7 +490,9 @@ void Link::Run()
                 }
             }
             Condition c = driver ? driver->Connect() : Condition::NotPaired;
-            if (c == Condition::NotReachable && failures >= 2 && failures % 2 == 0 && !end && LookElsewhere(*driver, first)) {
+            // (refused: another light may have the address now, and this one is somewhere else)
+            bool astray = c == Condition::NotReachable ? failures >= 2 : driver && (c == Condition::NotPaired || c == Condition::WrongKey);
+            if (astray && failures % 2 == 0 && !end && LookElsewhere(*driver, first)) {
                 c = driver->Connect();
                 if (c == Condition::Lit)
                     Log(tag, "was found at another address");
@@ -533,7 +551,7 @@ void Link::Run()
                 holds.erase(it);
                 Mark(key, false, false, Condition::Idle);
             }
-            Rest(end ? std::min(driver->Gap(), 50u) : driver->Gap(), false);
+            Pace(driver->Gap(), end);
             break;
         }
         if (acted)
@@ -624,8 +642,6 @@ void Link::Run()
                 hold.dark = false;
                 Keep(turn, hold);
                 Mark(turn, true, false, Condition::Lit);
-            } else if (Now() - hold.kept_at > 6 * 3600) {
-                Keep(turn, hold); // (still true: see ChooseBefore)
             }
             Rest(driver->Gap(), false);
             continue;
@@ -641,9 +657,15 @@ void Link::Run()
                 trouble(c);
                 continue;
             }
-            for (const auto& [key, lamp] : want)
-                if (lamp.mode == Mode::Lit && holds.count(key) && !skip.count(key))
-                    SetCondition(key, c);
+            for (const auto& [key, lamp] : want) {
+                auto hold = holds.find(key);
+                if (lamp.mode != Mode::Lit || hold == holds.end() || skip.count(key))
+                    continue;
+                SetCondition(key, c);
+                // (still true, also for a color that hasn't changed for days: see ChooseBefore)
+                if (Now() - hold->second.kept_at > options.keep_again)
+                    Keep(key, hold->second);
+            }
             continue;
         }
         Rest(unsigned(std::min<uint64_t>(due - now, 3600000)), true);
@@ -1204,6 +1226,12 @@ void Manager::PairJob(Candidate c)
         options.log("Smart lights: " + Narrow(KindName(c.light.kind)) + " " + Tag(owner) + " is paired");
     {
         std::lock_guard lock(mutex);
+        // (the program ends: nobody would add anything, or drop the key later)
+        if (stopped) {
+            if (std::none_of(lights.begin(), lights.end(), [&](const Stored& l) { return l.Owner() == owner; }))
+                store->RemoveSecret(owner);
+            return;
+        }
         std::erase_if(candidates, [&](const Candidate& k) { return k.pair && k.light.Owner() == asked_for; });
         unused.push_back(owner);
         if (auto link = links.find(owner); link != links.end())

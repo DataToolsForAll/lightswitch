@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <map>
+#include <utility>
 
 namespace net {
 
@@ -213,7 +214,7 @@ public:
     bool Dark(const Stored& light) override
     {
         auto it = lamps.find(light.id);
-        if (it == lamps.end() || !Put(light, hue::Change(std::nullopt, {}, it->second.first, 400)).Ok())
+        if (it == lamps.end() || !PutPatiently(light, hue::Change(std::nullopt, {}, it->second.first, 400)))
             return false;
         it->second.second = hue::Shown {};
         return true;
@@ -223,9 +224,13 @@ public:
         auto it = lamps.find(light.id);
         if (it == lamps.end())
             return false;
-        for (const auto& put : hue::GiveBack(before, it->second.first))
-            if (!Put(light, put).Ok())
+        bool first = true;
+        for (const auto& put : hue::GiveBack(before, it->second.first)) {
+            if (!std::exchange(first, false))
+                Nap(50);
+            if (!PutPatiently(light, put))
                 return false;
+        }
         return true;
     }
     Condition Check() override
@@ -266,6 +271,23 @@ private:
         r.path += "/" + light.id;
         r.body = body;
         return Ask(r);
+    }
+    void Nap(unsigned ms) const
+    {
+        if (stop)
+            WaitForSingleObject(stop, ms);
+        else
+            Sleep(ms);
+    }
+    /// For what isn't sent again later: a bridge that says "too fast" is asked again
+    bool PutPatiently(const Stored& light, const std::string& body)
+    {
+        for (int tries = 0;; tries++) {
+            Response r = Put(light, body);
+            if (r.Ok() || Judge(r) != Outcome::Again || tries == 3)
+                return r.Ok();
+            Nap(100);
+        }
     }
     const Secret secret;
     std::map<std::string, std::pair<hue::Light, std::optional<hue::Shown>>> lamps;

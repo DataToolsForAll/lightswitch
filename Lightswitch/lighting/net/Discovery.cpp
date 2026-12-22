@@ -307,7 +307,8 @@ bool ScanGovee(uint32_t ip, const GoveePorts& ports, unsigned ms, HANDLE stop, c
         unsigned until = asked < 3 ? asked * std::max(1u, ms / 4) : ms;
         uint32_t from = 0;
         if (!udp.Receive(answer, from, until > past ? unsigned(until - past) : 1, stop)) {
-            if (stop && WaitForSingleObject(stop, 0) == WAIT_OBJECT_0)
+            // (a socket that fails, its network card gone, answers at once: no busy loop)
+            if (stop ? WaitForSingleObject(stop, 5) == WAIT_OBJECT_0 : (Sleep(5), false))
                 return true;
             continue;
         }

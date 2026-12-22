@@ -657,7 +657,8 @@ std::vector<uint8_t> Frame(const std::vector<uint16_t>& panels, const std::vecto
 std::vector<Put> GiveBack(const Before& b)
 {
     std::vector<Put> puts;
-    std::string level = "\"brightness\":{\"value\":" + std::to_string(int(std::lround(b.level))) + "}";
+    // (on, too: one that is dark with the PC doesn't come on by its color or brightness for certain)
+    std::string level = std::string(b.on ? "\"on\":{\"value\":true}," : "") + "\"brightness\":{\"value\":" + std::to_string(int(std::lround(b.level))) + "}";
     if (!b.effect.empty())
         puts.push_back({ "/effects", "{\"select\":" + Quote(b.effect) + "}" });
     else if (b.white)

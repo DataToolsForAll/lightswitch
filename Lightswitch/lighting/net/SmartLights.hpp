@@ -96,6 +96,7 @@ struct Options
     GoveePorts govee;
     unsigned second = 1000; ///< how many milliseconds a second of waiting is
     unsigned answer_ms = 3000;
+    int keep_again = 6 * 3600; ///< after so many seconds what is kept of a lit light is noted anew (ChooseBefore)
     std::shared_ptr<Finder> finder;
     std::function<void(const std::string&)> log;
 };
