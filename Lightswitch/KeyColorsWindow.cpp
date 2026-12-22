@@ -42,6 +42,18 @@ struct Window final : public Owner
     ID2D1SolidColorBrush* brush = nullptr;
     std::unique_ptr<View> view;
     std::unique_ptr<reader::Window> access;
+    /// A menu or question of this window has its loop on the stack, and returns into it: until then
+    /// the window can't close, nor ask a second time
+    int loops = 0;
+    struct Loop
+    {
+        Window& w;
+        modal::Scope scope;
+        explicit Loop(Window& window) : w(window) { w.loops++; }
+        ~Loop() { w.loops--; }
+        Loop(const Loop&) = delete;
+        Loop& operator=(const Loop&) = delete;
+    };
 
     Window(lighting::Engine& e, std::string key, const KeyZone& zone)
         : engine(e), zone_key(std::move(key)), whole_key(zone.key), keyboard(zone.keyboard), view(std::make_unique<View>(zone, this))
@@ -113,17 +125,17 @@ struct Window final : public Owner
     }
     void Close(bool ask) override
     {
-        if (!ask || MayClose())
+        if (!loops && (!ask || MayClose()))
             DestroyWindow(hwnd);
     }
 
-    int Menu(HMENU menu, const D2D1_RECT_F& at) const
+    int Menu(HMENU menu, const D2D1_RECT_F& at)
     {
         POINT p = { LONG(std::lround(at.left * Scale())), LONG(std::lround((at.bottom + 2.f) * Scale())) };
         ClientToScreen(hwnd, &p);
         int chosen;
         {
-            modal::Scope loop;
+            Loop loop(*this);
             chosen = int(TrackPopupMenuEx(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN | TPM_TOPALIGN, p.x, p.y,
                                           hwnd, nullptr));
         }
@@ -134,11 +146,13 @@ struct Window final : public Owner
     /// Asks about changes; false: the window stays
     bool MayClose()
     {
+        if (loops)
+            return false;
         if (!view->Changed())
             return true;
         int answer;
         {
-            modal::Scope loop;
+            Loop loop(*this);
             answer = MessageBoxW(hwnd, T(L"Save your changes?"), Title(keyboard), MB_YESNOCANCEL | MB_ICONQUESTION);
         }
         if (answer == IDYES)
@@ -442,14 +456,14 @@ std::string ReadOut(const Preview& preview)
 
 } // namespace
 
-void Show(lighting::Engine& engine, const std::string& zone_key)
+void Show(lighting::Engine& engine, std::string zone_key)
 {
     if (instance) {
         HWND open = instance->hwnd;
         if (instance->zone_key == zone_key || !instance->MayClose()) {
             if (IsIconic(open))
                 ShowWindow(open, SW_RESTORE);
-            SetForegroundWindow(open);
+            SetForegroundWindow(GetLastActivePopup(open)); // (its question, while it asks one)
             return;
         }
         DestroyWindow(open);
@@ -504,7 +518,7 @@ void Refresh()
 
 void Close()
 {
-    if (instance)
+    if (instance && !instance->loops) // (never with one of its loops on the stack: see Controller::Stop)
         DestroyWindow(instance->hwnd);
 }
 

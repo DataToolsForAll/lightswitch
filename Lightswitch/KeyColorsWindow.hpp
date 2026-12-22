@@ -13,7 +13,7 @@ namespace key_colors_window {
 
 /// Opens it for a zone or a part of one; the one that is open is brought forward, or gives way
 /// (asking first when it has changes)
-void Show(lighting::Engine& engine, const std::string& zone_key);
+void Show(lighting::Engine& engine, std::string zone_key);
 
 /// The lighting's state may have changed: the device came or went, a scene was applied
 void Refresh();
