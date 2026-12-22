@@ -23,6 +23,7 @@
 #include <uiautomationcoreapi.h>
 
 #include "HdrProgramsCore.hpp"
+#include "Lang.hpp"
 #include "Hotkeys.hpp"
 #include "MicMute.hpp"
 #include "NovaLiteProtocol.hpp"
@@ -69,6 +70,12 @@ static void Absent(const scrub::Context& c, const std::string& in, const std::st
 {
     std::string got = scrub::Line(in, c);
     Check(got.find(must_not_contain) == std::string::npos, in.c_str(), "still has \"" + must_not_contain + "\": " + got);
+}
+
+static void LangTests()
+{
+    Check(lang::Fill(L"%1 of %2 on", { L"3", L"16" }) == L"3 of 16 on", "Fill puts the parts in");
+    Check(lang::Fill(L"%2: %1 (%%) %3 %", { L"%2", L"b" }) == L"b: %2 (%) %3 %", "Fill: order, percent signs, a part that looks like a place");
 }
 
 static void ScrubTests()
@@ -1767,6 +1774,7 @@ static void WindowSizeTests()
 
 int main()
 {
+    LangTests();
     ScrubTests();
     AudioChoiceTests();
     StartTests();

@@ -54,6 +54,7 @@ add_executable(Lightswitch
                Scrub.cpp
                Settings.hpp
                Modal.hpp
+               Lang.hpp
                Settings.cpp
                SettingsFile.hpp
                SettingsFile.cpp
