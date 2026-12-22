@@ -12,6 +12,7 @@
 
 #include "AudioChoices.hpp"
 #include "Brightness.hpp"
+#include "FirstRun.hpp"
 #include "HdrProgramsCore.hpp"
 #include "Hotkeys.hpp"
 #include "MicMute.hpp"
@@ -1054,6 +1055,15 @@ static void ArrivalTests()
     Check(look({ L"speakers", L"headset" }) == List { L"headset" }, "without Nova Lite, its station plugged in again counts");
 }
 
+/// The guide of the first start: short, and naming what a new user has to find
+static void GuideTests()
+{
+    const std::wstring text = first_run::GuideText();
+    for (const wchar_t* word : { L"^", L"Display", L"Lighting", L"Audio", L"HDR", L"Right-click", L"Middle-click", L"scenes", L"hotkeys" })
+        Check(text.find(word) != std::wstring::npos, "the guide names what there is to find");
+    Check(text.size() < 800, "the guide stays short");
+}
+
 /// The hour that comes twice when summer time ends
 static void ClockBackTests()
 {
@@ -1136,6 +1146,7 @@ int main()
     HotkeyTests();
     HdrProgramTests();
     ArrivalTests();
+    GuideTests();
     ClockBackTests();
     DdcTests();
     BrightnessKeyTests();

@@ -1688,14 +1688,15 @@ void Controller::Command(UINT id)
         hide_flyout();
         bool first_time = !settings::GetGuideShown();
         settings::SetGuideShown();
-        modal::Scope guide_loop;
-        first_run::Show(
-            window, first_time, lighting.get(),
-            [this] {
-                if (lighting)
-                    lighting_setup::Show(*lighting);
-            },
-            HasScreen());
+        first_run::Choice chosen;
+        {
+            modal::Scope guide_loop;
+            chosen = first_run::Show(window, first_time);
+        }
+        if (chosen == first_run::Choice::OpenFlyout)
+            OpenFlyout();
+        else if (chosen == first_run::Choice::ChooseLights && lighting)
+            lighting_setup::Show(*lighting);
         break;
     }
     case CMD_HOTKEYS:

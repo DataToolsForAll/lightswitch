@@ -6,24 +6,38 @@
 
 #include "WinSdk.h"
 
-#include <functional>
-
-namespace lighting {
-class Engine;
-}
+#include <string>
 
 /// The short guide shown on the first start, and from the menu afterwards
 namespace first_run {
 
+/// What the user chose at its foot
+enum class Choice
+{
+    Nothing,
+    OpenFlyout,
+    ChooseLights, ///< Lighting setup, where the devices found are listed
+};
+
+/// What it says: where the icon is, what a click does, and that nothing happens to the lights
+/// until they are switched on. Kept to what a first look needs: the rest is in the guide online.
+inline std::wstring GuideText()
+{
+    return L"Lightswitch is the small sun next to the clock. If you don't see it, it is behind the ^ arrow: drag it "
+           L"onto the taskbar to keep it in sight.\n\n"
+           L"•  Click it for the tabs: Display (HDR and brightness), Lighting and Audio.\n"
+           L"•  Right-click it for scenes, hotkeys and the other settings.\n"
+           L"•  Middle-click it to switch HDR.\n\n"
+           L"Your lights stay as they are. Lightswitch only controls the ones you switch on, on the Lighting tab, and "
+           L"gives them back to their own software when you quit.\n\n"
+           L"No account and no tracking, and it never runs with administrator rights.";
+}
+
 /**
  * Shows the guide (modal). `first_time` words it as a welcome. The autostart box is ticked only
- * when autostart is already on, and applied as the user leaves it. While lighting control is
- * off, a button turns it on (`engine` may be null: then there's no such button);
- * `open_setup` is called when the user chooses to open Lighting setup.
+ * when autostart is already on, and applied as the user leaves it.
  */
-/// `has_screen`: this PC has a Universal Screen (unused: the guide says what the memory
-/// temperatures are for on every PC).
-void Show(HWND owner, bool first_time, lighting::Engine* engine, std::function<void()> open_setup, bool has_screen);
+Choice Show(HWND owner, bool first_time);
 
 } // namespace first_run
 
