@@ -50,6 +50,7 @@ const std::vector<Program>& Table()
         { L"ASRock Polychrome RGB", TLater(L"ASRock motherboard lighting"), TLater(L"Quit Polychrome RGB, then press Rescan."), {}, {},
           L"polychrome", { L"asrock" }, true, false, false, nullptr, Home::None, nullptr },
         { L"Razer Synapse", TLater(L"Razer keyboards, mice, mats and headsets"),
+          // lang: in quotes: the start of the option's text in Lighting setup
           TLater(L"Synapse also controls these devices. In Lighting setup, turn off “Drive Razer devices directly”, or quit Synapse."),
           { L"Razer Synapse 3.exe", L"Razer Synapse Service.exe", L"RazerAppEngine.exe", L"RzSynapse.exe", L"Razer Central.exe" },
           { { L"Razer Synapse Service", L"Razer Synapse Service", nullptr } }, nullptr, { L"razer" }, false, false, false, nullptr,

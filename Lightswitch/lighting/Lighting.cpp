@@ -4287,7 +4287,7 @@ struct Engine::Impl
         st.screen_status = panel ? panel->Status() : L"";
         st.screen_known = screen_known;
         if (lcd_dropped_said)
-            // lang: how the small USB screen is, beside its name; max 28
+            // lang: how the small USB screen is, beside its name; max 32
             st.screen_status = screen_port_reset == 1 ? T(L"Not on USB: resetting its port") : T(L"Not on USB: try Reconnect");
         st.screen_port_reset = screen_port_reset;
         uint64_t tick = GetTickCount64();
@@ -4393,6 +4393,7 @@ struct Engine::Impl
                 }
             }
             if (synapse && !razer_via_openrgb)
+                // lang: in quotes: the start of the option's text there
                 c.advice = T(L"The Razer devices have been locked for over 10 seconds. Restart Synapse, or turn on "
                              L"“Drive Razer devices directly” in Lighting setup.");
             if (c.relevant && !quiet) {
