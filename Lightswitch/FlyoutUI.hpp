@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include <d2d1.h>
 #include <dwrite.h>
@@ -61,6 +62,13 @@ inline bool UiContains(const D2D1_RECT_F& r, float x, float y)
     return x >= r.left && x < r.right && y >= r.top && y < r.bottom;
 }
 
+/// A text that was drawn shortened, for want of room (see UiContext::Text)
+struct UiCutText
+{
+    D2D1_RECT_F rect; ///< where, in the flyout
+    std::wstring text;
+};
+
 /// Everything needed to draw one frame
 struct UiContext
 {
@@ -76,18 +84,60 @@ struct UiContext
     IDWriteTextFormat* fmt_small = nullptr;    ///< 12px, centered
     const UiColors* c = nullptr;
     float scale = 1.f;
+    std::vector<UiCutText>* cut = nullptr; ///< gets the frame's shortened texts: a tooltip says them whole
 
     void Color(const D2D1_COLOR_F& color) const { brush->SetColor(&color); }
 
+    /// One line of text. Where the room is too narrow for it (a long name, another language) it
+    /// ends in an ellipsis, and goes into `cut`.
     void Text(const std::wstring& text, IDWriteTextFormat* fmt, const D2D1_RECT_F& rect, const D2D1_COLOR_F& color) const
     {
         if (!fmt || text.empty())
             return;
         Color(color);
+        // Measured only where it might not fit: hardly a letter is wider than the font is high
+        const float width = rect.right - rect.left;
+        if (dwrite && float(text.size()) * fmt->GetFontSize() > width && fmt->GetWordWrapping() == DWRITE_WORD_WRAPPING_NO_WRAP
+            && TextLine(text, fmt, rect, width))
+            return;
         rt->DrawText(text.c_str(), static_cast<UINT32>(text.size()), fmt, &rect, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP,
                      DWRITE_MEASURING_MODE_NATURAL);
     }
 
+private:
+    /// Draws a text that is too wide for `rect` with an ellipsis; false: it isn't, and isn't drawn
+    bool TextLine(const std::wstring& text, IDWriteTextFormat* fmt, const D2D1_RECT_F& rect, float width) const
+    {
+        // (too narrow for the ellipsis itself: as before, cut off)
+        if (width < fmt->GetFontSize())
+            return false;
+        IDWriteTextLayout* layout = nullptr;
+        if (FAILED(dwrite->CreateTextLayout(text.c_str(), static_cast<UINT32>(text.size()), fmt, width, rect.bottom - rect.top, &layout)))
+            return false;
+        // (the width of the whole line, whether or not the format shortens it by itself)
+        DWRITE_TRIMMING none = { DWRITE_TRIMMING_GRANULARITY_NONE, 0, 0 };
+        layout->SetTrimming(&none, nullptr);
+        DWRITE_TEXT_METRICS m = {};
+        bool over = SUCCEEDED(layout->GetMetrics(&m)) && m.width > width + 0.75f;
+        if (over) {
+            IDWriteInlineObject* sign = nullptr;
+            dwrite->CreateEllipsisTrimmingSign(fmt, &sign);
+            DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
+            layout->SetTrimming(&trimming, sign);
+            if (sign)
+                sign->Release();
+            rt->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), layout, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            if (cut && cut->size() < 200) {
+                D2D1_MATRIX_3X2_F at;
+                rt->GetTransform(&at);
+                cut->push_back({ D2D1::RectF(rect.left + at._31, rect.top + at._32, rect.right + at._31, rect.bottom + at._32), text });
+            }
+        }
+        layout->Release();
+        return over;
+    }
+
+public:
     float Measure(const std::wstring& text, IDWriteTextFormat* fmt, float max_width = 1000.f) const
     {
         if (!fmt || text.empty() || !dwrite)

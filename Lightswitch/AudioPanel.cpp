@@ -3,6 +3,7 @@
 
 #include "AudioPanel.hpp"
 
+#include "LangUse.hpp"
 #include "Modal.hpp"
 #include "NovaLiteProtocol.hpp"
 #include "Settings.hpp"
@@ -369,7 +370,7 @@ struct AudioPanel::Impl
         IDWriteTextFormat* fmt = nullptr;
         if (!dwrite
             || FAILED(dwrite->CreateTextFormat(family, nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
-                                               DWRITE_FONT_STRETCH_NORMAL, size, L"", &fmt)))
+                                               DWRITE_FONT_STRETCH_NORMAL, size, lang::Locale(), &fmt)))
             return nullptr;
         fmt->SetTextAlignment(align);
         fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
