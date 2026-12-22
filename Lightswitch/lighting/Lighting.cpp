@@ -4524,7 +4524,7 @@ struct Engine::Impl
                         next_wireless_screen = now + 1000;
                     }
                 }
-                wireless_follows = idle_pace::WirelessFollows(wireless_screen, wireless_music, s.sound && s.sound->moving);
+                wireless_follows = idle_pace::WirelessFollows(s.dark, wireless_screen, wireless_music, s.sound && s.sound->moving);
                 if (!wireless_screen) {
                     wireless_screen_sent = false;
                     last_wireless_screen_gen = 0;

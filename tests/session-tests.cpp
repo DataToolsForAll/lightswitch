@@ -160,13 +160,14 @@ static void IdlePaceTests()
     for (bool screen : { false, true }) {
         unsigned longest = 0;
         for (uint64_t now = 1000; now < 600000;) {
-            unsigned rest = Rest(false, WirelessFollows(screen, !screen, true), now, 1000);
+            unsigned rest = Rest(false, WirelessFollows(false, screen, !screen, true), now, 1000);
             longest = std::max(longest, rest);
             now += rest;
         }
         Check(longest == kBriskMs, "wireless devices follow the music and the display every second, however long it goes on");
     }
-    Check(!WirelessFollows(false, true, false) && !WirelessFollows(false, false, true), "... and nothing is woken while it is silent");
+    Check(!WirelessFollows(false, false, true, false) && !WirelessFollows(false, false, false, true), "... and nothing is woken while it is silent");
+    Check(!WirelessFollows(true, true, true, true), "... nor all night for lights that are out");
     Check(kCalmMs * 2 <= 10000, "a still color is still resent every ten seconds");
     Check(RestUntil(5000, 4000) == kBriskMs && RestUntil(5000, 5010) == kBriskMs, "a try that is due");
     Check(RestUntil(5000, 9000) == 4000 && RestUntil(5000, 65000) == 60000, "asleep until the next try");
