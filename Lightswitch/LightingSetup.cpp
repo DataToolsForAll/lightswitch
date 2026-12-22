@@ -617,6 +617,9 @@ struct Window
             text = L"The parts add up to " + std::to_wstring(n) + L" LEDs, but the zone has " + total
                 + L". LEDs past the end are cut off.";
         SetWindowTextW(GetDlgItem(hwnd, ID_SUM), text.c_str());
+        // (a text of more lines than the last one, in a longer language)
+        if (sum_h && SumHeight() != sum_h)
+            Layout();
     }
 
     void Create()
@@ -670,15 +673,43 @@ struct Window
         FillList(parts.empty() ? -1 : 0);
     }
 
+    int sum_h = 0; ///< the sum's height as last laid out
+    int SumHeight() const
+    {
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        return window_parts::HeightFor(hwnd, ID_SUM, rc.right - 2 * Scale(12), Scale(34));
+    }
+
+    /// The client width its widest row needs (the last row of buttons, the even split's, the part's)
+    int LeastClientWidth() const
+    {
+        auto wide = [&](int id, int least) { return window_parts::WidthFor(hwnd, id, Scale(least)); };
+        int buttons = wide(ID_WHOLE, 110) + 3 * (Scale(8) + std::max({ wide(ID_IDENTIFY, 84), wide(ID_APPLY, 84), wide(ID_DONE, 84) }));
+        int even = wide(ID_EVEN_LABEL, 52) + Scale(2) + Scale(56) + wide(ID_EVEN_LABEL2, 64) + Scale(6) + wide(ID_EVEN_APPLY, 100);
+        int part = wide(ID_NAME_LABEL, 42) + wide(ID_LEDS_LABEL, 38) + wide(ID_GROUP_LABEL, 44) + 3 * Scale(2) + Scale(60) + Scale(48)
+            + Scale(132) + 2 * Scale(8);
+        return 2 * Scale(12) + std::max({ buttons, even, part });
+    }
+
     void Layout()
     {
         RECT rc;
         GetClientRect(hwnd, &rc);
+        // The window grows where the texts of the language in use need it
+        if (int narrow = LeastClientWidth() - int(rc.right); narrow > 0) {
+            LONG before = rc.right;
+            window_parts::Grow(hwnd, narrow, 0);
+            GetClientRect(hwnd, &rc);
+            if (rc.right != before)
+                return; // (done at the new size, from its WM_SIZE)
+        }
         int w = rc.right, h = rc.bottom, m = Scale(12), gap = Scale(8);
         // Labels, fields and every button one height, their text on one line
         int fh = field.height ? field.height : Scale(26), drop = field.drop;
         auto wide = [&](int id, int least) { return window_parts::WidthFor(hwnd, id, least); };
         int intro_h = window_parts::HeightFor(hwnd, ID_INTRO, w - 2 * m, Scale(68));
+        sum_h = SumHeight();
         MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, intro_h, TRUE);
         int y = m + intro_h + Scale(6);
         int x = m, even_w = wide(ID_EVEN_LABEL, Scale(52));
@@ -692,7 +723,7 @@ struct Window
         MoveWindow(GetDlgItem(hwnd, ID_EVEN_APPLY), x, y, wide(ID_EVEN_APPLY, Scale(100)), fh, TRUE);
         y += fh + gap;
         // Under the list: the part's row, Add and Remove, the sum, the last row and the margin
-        int bottom = fh * 3 + Scale(34) + gap * 4 + m;
+        int bottom = fh * 3 + sum_h + gap * 4 + m;
         int list_h = std::max(Scale(80), h - y - bottom);
         MoveWindow(list, m, y, w - 2 * m, list_h, TRUE);
         y += list_h + gap;
@@ -718,8 +749,8 @@ struct Window
         MoveWindow(GetDlgItem(hwnd, ID_ADD), m, y, add_w, fh, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_REMOVE), m + add_w + gap, y, add_w, fh, TRUE);
         y += fh + gap;
-        MoveWindow(GetDlgItem(hwnd, ID_SUM), m, y, w - 2 * m, Scale(34), TRUE);
-        y += Scale(34) + gap;
+        MoveWindow(GetDlgItem(hwnd, ID_SUM), m, y, w - 2 * m, sum_h, TRUE);
+        y += sum_h + gap;
         int bw = wide(ID_IDENTIFY, wide(ID_APPLY, wide(ID_DONE, Scale(84))));
         MoveWindow(GetDlgItem(hwnd, ID_WHOLE), m, y, wide(ID_WHOLE, Scale(110)), fh, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_DONE), w - m - bw, y, bw, fh, TRUE);
@@ -986,13 +1017,26 @@ struct Window
         return w;
     }
 
-    /// As MinClientWidth, or more where the bottom row's texts, in the language in use, need it
+    /// The first button of the zone row has room for either of its two texts
+    int SwitchWidth() const
+    {
+        return std::max(window_parts::ButtonWidth(hwnd, font, L"Switch on", Scale(100), dpi),
+                        window_parts::ButtonWidth(hwnd, font, L"Switch off", Scale(100), dpi));
+    }
+
+    /// As MinClientWidth, or more where a row's texts, in the language in use, need it
     int LeastClientWidth() const
     {
+        auto wide = [&](int id, int least) { return window_parts::WidthFor(hwnd, id, Scale(least)); };
+        // (as LayoutChildren places them)
+        int zone = 2 * Scale(kMargin) + SwitchWidth() + wide(ID_IDENTIFY, 80) + wide(ID_OWN_COLOUR, 150) + leds_label_w + Scale(64)
+            + wide(ID_APPLY_LEDS, 50) + wide(ID_SPLIT, 80) + 4 * Scale(kGap) + 2 + 2 * Scale(kGroupGap);
+        int option = 2 * Scale(kMargin) + (show_razer ? razer_box_w : 0) + (show_razer && show_close ? Scale(kGroupGap) : 0)
+            + (show_close ? wide(ID_CLOSE_PROGRAMS, kCloseProgramsW) : 0);
         int w = 2 * Scale(kMargin) + Scale(kGroupGap) + window_parts::WidthFor(hwnd, ID_CLOSE, Scale(kCloseW));
         for (size_t i = 0; i < std::size(kRepairW); i++)
             w += RepairWidth(i) + (i ? Scale(kGap) : 0);
-        return w;
+        return std::max({ w, zone, option });
     }
     int RepairWidth(size_t i) const { return window_parts::WidthFor(hwnd, kRepair[i], Scale(kRepairW[i])); }
     int IntroHeight(int width) const { return window_parts::HeightFor(hwnd, ID_INTRO, width - 2 * Scale(kMargin), Scale(52)); }
@@ -1316,10 +1360,7 @@ struct Window
         int narrow = std::max(0, LeastClientWidth() - int(rc.right));
         if (int missing = std::max(0, NeededClientHeight(rc.right + narrow) - int(rc.bottom));
             (missing > 0 || narrow > 0) && !IsZoomed(hwnd) && !IsIconic(hwnd)) {
-            RECT frame;
-            GetWindowRect(hwnd, &frame);
-            SetWindowPos(hwnd, nullptr, 0, 0, frame.right - frame.left + narrow, frame.bottom - frame.top + missing,
-                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            window_parts::Grow(hwnd, narrow, missing);
             GetClientRect(hwnd, &rc);
             if (NeededClientHeight(rc.right) <= rc.bottom && LeastClientWidth() <= rc.right)
                 return; // (done at the new size, from its WM_SIZE)
@@ -1348,10 +1389,7 @@ struct Window
             MoveWindow(child, x, y, width, height, TRUE);
             x += width + after;
         };
-        // (the first has room for either of its two texts)
-        int switch_w = std::max(window_parts::ButtonWidth(hwnd, font, L"Switch on", Scale(100), dpi),
-                                window_parts::ButtonWidth(hwnd, font, L"Switch off", Scale(100), dpi));
-        place(GetDlgItem(hwnd, ID_SWITCH), switch_w, gap);
+        place(GetDlgItem(hwnd, ID_SWITCH), SwitchWidth(), gap);
         place(GetDlgItem(hwnd, ID_IDENTIFY), wide(ID_IDENTIFY, Scale(80)), gap);
         place(GetDlgItem(hwnd, ID_OWN_COLOUR), wide(ID_OWN_COLOUR, Scale(150)), group_gap);
         // (a button is drawn a pixel inside its rectangle, an edit to its edge: one pixel more

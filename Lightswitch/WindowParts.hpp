@@ -36,6 +36,28 @@ inline RECT FitInto(const RECT& work, int x, int y, int width, int height)
     return { x, y, x + width, y + height };
 }
 
+/// Where a window goes that gets `wider`: as far left as it takes to stay in `work`, and no wider than that
+inline RECT Widened(const RECT& work, const RECT& frame, int wider)
+{
+    RECT at = frame;
+    if (wider <= 0)
+        return at;
+    LONG now = frame.right - frame.left, width = std::max(now, std::min(now + LONG(wider), work.right - work.left));
+    if (frame.left + width > work.right)
+        at.left = std::min(frame.left, std::max(work.left, work.right - width));
+    at.right = at.left + width;
+    return at;
+}
+
+/// Makes a window larger, for texts that need the room (see Widened)
+inline void Grow(HWND hwnd, int wider, int taller)
+{
+    RECT frame;
+    GetWindowRect(hwnd, &frame);
+    RECT at = Widened(WorkArea(hwnd), frame, wider);
+    SetWindowPos(hwnd, nullptr, at.left, at.top, at.right - at.left, at.bottom - at.top + taller, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 /// The smallest size a window may be dragged to: `least`, but never more than its monitor has room for
 inline POINT LeastSize(HWND hwnd, POINT least)
 {
