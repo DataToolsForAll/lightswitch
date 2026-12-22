@@ -3695,7 +3695,7 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
                 AppendMenuW(menu, MF_STRING, 1, L"&Identify (flash for 10 seconds)");
             if (actions & 8)
                 AppendMenuW(menu, MF_STRING | (actions & 32 ? MF_CHECKED : 0u), 4,
-                            actions & 16 ? T(L"&Key colors…") : T(L"&Colors of single LEDs…"));
+                            actions & 16 ? T(L"&Key colors…") : T(L"LED &colors…"));
             if (actions & 2)
                 AppendMenuW(menu, MF_STRING, 2, L"&Number of LEDs…");
             if (actions & 4)

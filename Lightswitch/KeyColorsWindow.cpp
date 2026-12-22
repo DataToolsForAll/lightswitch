@@ -296,6 +296,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         if (wParam == VK_F10 && view.KeyDown(wParam, ctrl, shift))
             return 0;
         break;
+    case WM_SYSCHAR: // (nor does what is pressed with Alt look for a menu, and beep)
+        if (view.Pressing())
+            return 0;
+        break;
     case WM_KEYUP:
     case WM_SYSKEYUP:
         // Print Screen is only ever let go of; and while keys are selected, Alt opens no menu

@@ -362,6 +362,8 @@ private:
                                  : T(L"This device isn’t connected now. Save keeps its colors for when it is back.");
         if (pressing)
             return T(L"Press the keys you want to select. This ends when you click, or a few seconds after the last key.");
+        if (!zone.shown && zone.keyboard && !editor.GetLayout().keys)
+            return T(L"This keyboard isn’t lit now. Which LED is under which key may only show once it is switched on.");
         if (!zone.shown)
             return zone.keyboard
                 ? T(L"This keyboard isn’t lit now, so its colors show once it is. Select keys, then choose a color.")

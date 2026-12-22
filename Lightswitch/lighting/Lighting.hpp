@@ -143,6 +143,7 @@ struct ZoneView
     unsigned whole_leds = 0, first = 0;
     unsigned rows = 1;          ///< the LEDs lie in this many equal rows (Razer, Lian Li)
     bool key_colors = false;    ///< some of its LEDs have a color of their own (Engine::SetKeyColors)
+    bool placed = false;        ///< a LampArray that has said where its lamps are (once it is switched on)
     bool operator==(const ZoneView&) const = default;
 };
 

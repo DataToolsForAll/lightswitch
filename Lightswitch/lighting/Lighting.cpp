@@ -3226,6 +3226,7 @@ struct Engine::Impl
             z.group = d.group;
             z.leds = l.lamps;
             z.layout = L"lamps, left to right";
+            z.placed = l.layout != nullptr;
             d.zones.push_back(z);
             Resolve(d);
             if (dl_on) {
