@@ -3478,6 +3478,7 @@ struct Engine::Impl
             z.name = T(L"Light");
             z.group = d.group;
             z.leds = l.leds * l.rows;
+            z.rows = l.rows;
             z.layout = l.kind == net::Kind::Nanoleaf ? L"panels, left to right"
                 : l.rows > 1                         ? L"matrix " + std::to_wstring(l.rows) + L" x " + std::to_wstring(l.leds)
                 : l.leds > 1                         ? L"linear"
@@ -3723,10 +3724,12 @@ struct Engine::Impl
                 driven_now.insert(zk + "#ident");
             // (slow enough for a lamp that fades)
             bool flash = static_cast<int>(t * (l.kind == net::Kind::Wled ? 4 : 1)) % 2 != 0;
-            unsigned places = std::clamp(l.leds, 1u, 1000u);
+            unsigned places = std::clamp(l.leds, 1u, most_smart_places);
             std::vector<uint32_t> colors(places);
+            auto keys = l.rows > 1 || l.leds > places ? Snapshot::KeyPaint() : shown.Keys(zk, zk, Group::Smart); // (as HasKeyColors)
             for (unsigned i = 0; i < places; i++)
-                colors[i] = ident ? (flash ? 0xFFFFFFu : 0x101010u) : shown.Color(zk, Group::Smart, i, places, t, false, l.kind != net::Kind::Wled);
+                colors[i] = ident ? (flash ? 0xFFFFFFu : 0x101010u)
+                                  : keys(i, shown.Color(zk, Group::Smart, i, places, t, false, l.kind != net::Kind::Wled));
             smart->SetColors(dk, std::move(colors));
         }
         smart_rested = s.gone;

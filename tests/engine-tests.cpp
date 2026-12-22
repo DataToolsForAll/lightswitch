@@ -23,6 +23,29 @@ void Check(bool ok, const char* what)
     }
 }
 
+void WhereKeyColorsAre()
+{
+    DeviceView d;
+    ZoneView z;
+    z.leds = 60;
+    d.backend = Backend::OpenRGB;
+    Check(HasKeyColors(d, z), "a strip");
+    d.backend = Backend::RazerSdk;
+    Check(!HasKeyColors(d, z), "Synapse colors its devices as a whole");
+    d.backend = Backend::Network;
+    Check(HasKeyColors(d, z), "a smart strip");
+    z.rows = 4;
+    Check(!HasKeyColors(d, z), "a smart matrix shows one row in all of them");
+    d.backend = Backend::Razer;
+    Check(HasKeyColors(d, z), "a keyboard's rows are its own");
+    d.backend = Backend::Network;
+    z.rows = 1;
+    z.leds = most_smart_places + 1;
+    Check(!HasKeyColors(d, z), "a smart strip that is sent fewer colors than it has LEDs");
+    z.leds = 1;
+    Check(!HasKeyColors(d, z), "one lamp");
+}
+
 void LooksFromEarlierVersions()
 {
     using adoption::FollowsMain;
@@ -42,6 +65,7 @@ void LooksFromEarlierVersions()
 
 int EngineTests()
 {
+    WhereKeyColorsAre();
     LooksFromEarlierVersions();
     return failed;
 }
