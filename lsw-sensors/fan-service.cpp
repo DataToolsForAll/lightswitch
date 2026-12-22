@@ -337,7 +337,7 @@ Outcome StartNow(const std::wstring& program)
     if (!service)
         return Outcome::ServiceFailed;
     std::wstring text = L"Runs the fans you gave Lightswitch by the CPU's temperature, and gives them back to the mainboard when it stops. "
-                        L"Made by Lightswitch's Fans setting; choosing \"Board decides\" there removes it.";
+                        L"Made by Lightswitch's Case and CPU fans setting; choosing \"Board decides\" there removes it.";
     SERVICE_DESCRIPTIONW description = { text.data() };
     ChangeServiceConfig2W(service, SERVICE_CONFIG_DESCRIPTION, &description);
     // Started again at once whenever it ends without having said so
@@ -437,14 +437,20 @@ Outcome Unlock(const Printer& print)
     }
     std::vector<Offer> offers;
     int degrees = -1;
+    bool read = false;
     {
         sensors::Hold held(*bus, 1000);
         sensors::Readings now;
         if (held && chip.Read(*bus, now)) {
+            read = true;
             offers = Offers(*bus, chip, now);
             if (now.cpu_temp < now.temps)
                 degrees = now.temp[now.cpu_temp];
         }
+    }
+    if (!read) {
+        print(L"The chip didn't answer this time, or another program holds the bus. Run this again. Fan control stays locked.");
+        return Outcome::NothingToTake;
     }
     wchar_t line[160];
     swprintf(line, 160, L"Chip ITE IT%04X, CPU %d C. The fans it knows on this mainboard:", unsigned(chip.id), degrees);
@@ -464,14 +470,14 @@ Outcome Unlock(const Printer& print)
     }
     if (!Key(fansettings::key, read_write, true).SetNumber(fansettings::unlocked, 1))
         return Outcome::NotSaved;
-    print(L"Fan control is unlocked. Nothing was changed: the board still runs its fans.");
+    print(L"Fan control is unlocked. No fan was changed.");
     if (!yes) {
         print(L"None can be taken now. Close other fan programs (FanControl and the like), wait a few seconds and run this again.");
         return Outcome::NothingToTake;
     }
     if (!SensorsOn())
         print(L"Switch on \"Memory temperatures and CPU fan\" in Lightswitch's menu before you go on.");
-    print(L"Next: lsw-sensors fans-quieter or fans-cooler (also in Lightswitch's menu, under Fans).");
+    print(L"Next: lsw-sensors fans-quieter or fans-cooler (also in Lightswitch's menu, under Case and CPU fans).");
     print(L"Back to the board: fans-board. See what it does: fans-status. Off for good: fans-lock.");
     return Outcome::Done;
 }
