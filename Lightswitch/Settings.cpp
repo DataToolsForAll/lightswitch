@@ -168,16 +168,16 @@ static const wchar_t* AudioChoicesName(int flow, int role)
 }
 
 /// A REG_MULTI_SZ value's texts (at most `most`); empty when there is none
-static std::vector<std::wstring> ReadList(const wchar_t* name, size_t most)
+static std::vector<std::wstring> ReadList(const wchar_t* name, size_t most, const wchar_t* in = kSettingsKey)
 {
     DWORD bytes = 0;
-    if (RegGetValueW(UserHive(), kSettingsKey, name, RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &bytes) != ERROR_SUCCESS
+    if (RegGetValueW(UserHive(), in, name, RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &bytes) != ERROR_SUCCESS
         || bytes > 64 * 1024)
         return {};
     // (two terminators more than asked for: a value written without its own still ends)
     std::vector<wchar_t> text(bytes / sizeof(wchar_t) + 2, L'\0');
     bytes = DWORD((text.size() - 2) * sizeof(wchar_t));
-    if (RegGetValueW(UserHive(), kSettingsKey, name, RRF_RT_REG_MULTI_SZ, nullptr, text.data(), &bytes) != ERROR_SUCCESS)
+    if (RegGetValueW(UserHive(), in, name, RRF_RT_REG_MULTI_SZ, nullptr, text.data(), &bytes) != ERROR_SUCCESS)
         return {};
     std::vector<std::wstring> texts;
     for (const wchar_t* at = text.data(); *at && texts.size() < most; at += wcslen(at) + 1)
@@ -185,7 +185,7 @@ static std::vector<std::wstring> ReadList(const wchar_t* name, size_t most)
     return texts;
 }
 
-static void WriteList(const wchar_t* name, const std::vector<std::wstring>& texts)
+static void WriteList(const wchar_t* name, const std::vector<std::wstring>& texts, const wchar_t* in = kSettingsKey)
 {
     std::wstring data;
     for (const auto& t : texts)
@@ -193,7 +193,7 @@ static void WriteList(const wchar_t* name, const std::vector<std::wstring>& text
             data += t + L'\0';
     data += L'\0';
     HKEY key = nullptr;
-    if (RegCreateKeyExW(UserHive(), kSettingsKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
+    if (RegCreateKeyExW(UserHive(), in, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
         return;
     RegSetValueExW(key, name, 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(data.c_str()), DWORD(data.size() * sizeof(wchar_t)));
     RegCloseKey(key);
@@ -308,6 +308,19 @@ void SetHdrOwed(bool owed)
     }
     DWORD value = 1;
     RegSetKeyValueW(UserHive(), kNotesKey.c_str(), L"HdrOwed", REG_DWORD, &value, sizeof(value));
+}
+
+std::vector<std::wstring> GetMicsMuted()
+{
+    return ReadList(L"MicsMuted", 64, kNotesKey.c_str());
+}
+
+void SetMicsMuted(const std::vector<std::wstring>& ids)
+{
+    if (ids.empty())
+        RegDeleteKeyValueW(UserHive(), kNotesKey.c_str(), L"MicsMuted");
+    else
+        WriteList(L"MicsMuted", ids, kNotesKey.c_str());
 }
 
 std::wstring ExePath()

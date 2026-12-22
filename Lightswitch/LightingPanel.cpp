@@ -776,7 +776,7 @@ float LightingPanel::Layout(float new_width)
         AddNotice(y,
                   all ? L"Each device keeps its own lighting until you switch it on: all at once here, or one by one below."
                       : L"Switch on a device to control it. Until then, each device keeps its own lighting.",
-                  false, all ? Action::SwitchOnAll : Action::None, L"Switch on all " + std::to_wstring(n));
+                  false, all ? Action::SwitchOnAll : Action::None, L"Switch on all");
     }
     else if (any_on && !status.master)
         AddNotice(y, L"Lighting is off, so switched-on devices are dark. Quitting Lightswitch hands them back to their own software.", false);

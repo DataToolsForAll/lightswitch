@@ -81,6 +81,7 @@ enum : UINT_PTR
     kTimerIconWheel,    ///< while the wheel is watched over an icon: whether the pointer is still on it
     kTimerNotice,       ///< a short notice by an icon (the microphone muted by the hotkey) goes
     kTimerAudioRetry,    ///< Windows Audio didn't answer: asked again
+    kTimerMics,          ///< a microphone that connected is still to be muted: tried again
     kTimerScenePrograms, ///< while scenes wait for programs: a look at what runs
 };
 
@@ -112,6 +113,7 @@ constexpr int kWheelLightingStep = 10;
 /// How often the audio icon checks the audio service while its flyout is closed (kTimerAudioCheck)
 constexpr UINT kAudioCheckMs = 5000;
 /// ... and how soon Windows Audio is asked again when it didn't answer (kTimerAudioRetry)
+constexpr UINT kMicsRetryMs = 500;
 constexpr UINT kAudioRetryMs = 2500;
 /// ... and a device that is back, when it hasn't taken its kept volume
 constexpr UINT kVolumeRetryMs = 400;
@@ -274,6 +276,14 @@ private:
     void ToggleMicMute();
     /// Whether the default microphone is muted, and the one for calls with it
     bool MicMuted() const;
+    std::vector<mic_mute::Mic> Mics() const;
+    /// `waited`: a moment has passed since a microphone could not be muted
+    void MicsFollow(bool waited = false);
+    void KeepMicsMuted();
+    mic_mute::Held mic_held;             ///< what the mute hotkey has muted
+    std::set<std::wstring> mics_stored;  ///< mic_held.own as stored
+    bool mics_waiting = false;           ///< kTimerMics is running
+    bool mics_to_say = false;            ///< the notice is due once no microphone is waited for
     /// The lights and the audio icon's badge as the default microphone's mute is now
     void MicIndicatorFollows();
     /// Says `text` for a moment by the icon that shows audio
@@ -332,6 +342,9 @@ Controller::Controller(HWND window_)
     lighting = std::make_unique<lighting::Engine>(window, kMsgLighting, true, settings::GetAutoDark() && monitors_off);
     AwayChanged(); // (with Lighting off, the monitors are not asked)
     audio = std::make_unique<audio::Service>(window, kMsgAudio);
+    for (const std::wstring& id : settings::GetMicsMuted())
+        mics_stored.insert(id);
+    mic_held.own = mics_stored;
     // (what changed while the program wasn't running is put right now)
     audio->Remember(settings::GetAudioRemember(), false);
     AudioRetryFollows();
@@ -1114,6 +1127,7 @@ void Controller::AudioShown()
 /// when it changed)
 void Controller::AudioIconFollows()
 {
+    MicsFollow();
     MicIndicatorFollows();
     if (!audio_tray)
         return;
@@ -1188,6 +1202,74 @@ bool Controller::MicMuted() const
     return mic_mute::ShownMuted(input ? &input_muted : nullptr, calls ? &calls_muted : nullptr);
 }
 
+/// The microphones in use, as the mute hotkey sees them
+std::vector<mic_mute::Mic> Controller::Mics() const
+{
+    std::vector<mic_mute::Mic> mics;
+    if (!audio)
+        return mics;
+    const audio::Device* input = audio->Default(audio::Flow::Input, audio::Role::Audio);
+    const audio::Device* calls = audio->Default(audio::Flow::Input, audio::Role::Communications);
+    for (const audio::Device& d : audio->Get().inputs)
+        if (d.state == audio::State::Active)
+            mics.push_back({ d.id, d.has_volume && d.muted, (input && input->id == d.id) || (calls && calls->id == d.id), d.has_volume });
+    return mics;
+}
+
+/// A microphone that connects while the hotkey's mute holds is muted too, and that is said once
+/// it is known for every one of them
+void Controller::MicsFollow(bool waited)
+{
+    if (!audio || !audio->Get().available)
+        return;
+    mic_mute::Held::Answer answer = mic_held.Look(Mics(), waited, audio->TakeLeft());
+    if (!answer.mute.empty()) {
+        for (const std::wstring& id : answer.mute)
+            audio->SetMute(id, true);
+        // (what counts is what Windows says after: one may take the call and stay on)
+        audio->ReadMutes();
+        size_t muted = 0;
+        for (const mic_mute::Mic& m : Mics())
+            if (std::find(answer.mute.begin(), answer.mute.end(), m.id) != answer.mute.end()) {
+                bool ok = m.readable && m.muted;
+                mic_held.Tried(m.id, ok);
+                muted += ok ? 1 : 0;
+            }
+        if (muted)
+            hdrlog::Write("Audio: %zu microphones muted that connected while muted with the hotkey", muted);
+        mics_to_say |= muted > 0;
+    }
+    if (answer.given_up)
+        hdrlog::Write("Audio: %zu microphones could not be muted with the others", answer.given_up);
+    mics_to_say |= answer.given_up > 0;
+    // (one that just connected may refuse, or not say, for a moment. A timer that runs is left
+    // running: other changes meanwhile don't put it off.)
+    const bool wait = !mic_held.pending.empty();
+    if (wait && !mics_waiting)
+        SetTimer(window, kTimerMics, kMicsRetryMs, nullptr);
+    else if (!wait && mics_waiting)
+        KillTimer(window, kTimerMics);
+    mics_waiting = wait;
+    KeepMicsMuted();
+    if (!wait && std::exchange(mics_to_say, false) && mic_held.active) {
+        size_t readable = 0, muted = 0, unreadable = 0;
+        for (const mic_mute::Mic& m : Mics()) {
+            (m.readable ? readable : unreadable)++;
+            muted += m.readable && m.muted ? 1 : 0;
+        }
+        ShowNotice(mic_mute::Notice(true, readable, muted, unreadable));
+    }
+}
+
+/// What the hotkey has muted is stored: it switches those on again after a restart too
+void Controller::KeepMicsMuted()
+{
+    if (mic_held.own == mics_stored)
+        return;
+    mics_stored = mic_held.own;
+    settings::SetMicsMuted({ mics_stored.begin(), mics_stored.end() });
+}
+
 void Controller::MicIndicatorFollows()
 {
     bool muted = MicMuted();
@@ -1215,11 +1297,9 @@ void Controller::ToggleMicMute()
         return;
     std::vector<std::wstring> active;
     size_t unreadable = 0, done = 0;
-    bool all_muted = true;
     auto look = [&] {
         active.clear();
         unreadable = 0;
-        all_muted = true;
         for (const audio::Device& d : audio->Get().inputs) {
             if (d.state != audio::State::Active)
                 continue;
@@ -1228,7 +1308,6 @@ void Controller::ToggleMicMute()
                 continue;
             }
             active.push_back(d.id);
-            all_muted &= d.muted;
         }
     };
     bool read_again = false;
@@ -1242,20 +1321,36 @@ void Controller::ToggleMicMute()
     look();
     if (active.empty() || unreadable)
         again();
-    const bool mute = active.empty() || !all_muted;
+    const bool mute = mic_held.Mutes(Mics());
+    std::vector<mic_mute::Mic> before = Mics();
+    std::set<std::wstring> took;
     auto set = [&] {
-        done = 0;
+        if (!mute)
+            active = mic_held.ToUnmute(Mics());
         for (const std::wstring& id : active)
-            done += audio->SetMute(id, mute) ? 1 : 0;
+            if (audio->SetMute(id, mute))
+                took.insert(id);
+        // (a microphone may take the call and stay as it was: what counts is what Windows says after)
+        audio->ReadMutes();
+        for (const mic_mute::Mic& m : Mics())
+            if (!m.readable || m.muted != mute)
+                took.erase(m.id);
+        done = size_t(std::count_if(active.begin(), active.end(), [&](const auto& id) { return took.count(id) != 0; }));
     };
     set();
     /* After Windows Audio has restarted (a driver update does that) every call fails until the
      * devices are read again: once more then, the same way */
     if (done < active.size() && !read_again) {
         again();
+        for (const mic_mute::Mic& m : Mics())
+            if (std::none_of(before.begin(), before.end(), [&](const auto& b) { return b.id == m.id; }))
+                before.push_back(m); // (found only now)
         set();
     }
     hdrlog::Write("Hotkeys: microphone mute, %zu of %zu inputs now %s", done, active.size() + unreadable, mute ? "muted" : "on");
+    mic_held.Pressed(mute, before, took);
+    mics_to_say = false;
+    KeepMicsMuted();
     // (Windows reports the change as well; the lights and the badge follow at once)
     MicIndicatorFollows();
     ShowNotice(mic_mute::Notice(mute, active.size(), done, unreadable));
@@ -2315,6 +2410,15 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
                 WheelTipFollows(); // (a value read back since, such as a display's brightness)
             break;
         }
+        case kTimerMics:
+            KillTimer(window, kTimerMics);
+            mics_waiting = false;
+            if (audio) {
+                audio->Refresh();
+                MicsFollow(true);
+                AudioShown();
+            }
+            break;
         case kTimerAudioRetry:
             KillTimer(window, kTimerAudioRetry);
             if (audio) {
@@ -2323,6 +2427,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
                 else if (audio->VolumesWaiting())
                     audio->RetryVolumes();
                 AudioRetryFollows();
+                AudioIconFollows(); // (what can be read only now: a microphone that connected muted, say)
             }
             break;
         case kTimerAudioCheck:

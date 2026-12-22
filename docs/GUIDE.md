@@ -396,8 +396,9 @@ In the order of the settings menu. **Lighting setup…** is described under
   are looked for every two seconds, and only while a rule waits for one.
 - **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next
   scene, previous scene, lighting brighter, lighting dimmer (in steps of 10), microphone mute.
-  None is set at first. Microphone mute mutes every microphone, or unmutes them all when all
-  are muted; while muted, the audio icon has a red dot and the lights picked under **Light up
+  None is set at first. Microphone mute mutes every microphone, and one that connects
+  while they are muted too. Pressed again, it switches those on that it muted, and always the
+  default one; if it muted none, all of them. While muted, the audio icon has a red dot and the lights picked under **Light up
   when microphone is muted** in the Settings menu (the keyboard at first) turn red. A shortcut needs Ctrl or Alt; F13 to F24 also work alone. A shortcut that another
   program uses already is refused. They work in every program while Lightswitch runs.
 - **Start when signing in** is off at first (the guide shown on first start offers it too).

@@ -437,6 +437,7 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
 | `AutoDark` | 1 or 0: **Lighting off when locked or asleep** on or off, written when you change it (on when the value is missing) |
 | `BacklightInHdr` | 1 or 0: **Monitor backlight while HDR is on** on or off, written when you change it (off when the value is missing) |
 | `HotkeyLightingOnOff`, `HotkeyHdrOnOff`, `HotkeyNextScene`, `HotkeyPreviousScene`, `HotkeyBrighter`, `HotkeyDimmer`, `HotkeyMicMute` | The shortcut you set for each (key and Ctrl, Alt, Shift); removed when you clear it |
+| `Brightness\MicsMuted` | The microphones the mute hotkey has muted and nobody has switched on since, so that it switches them on again after a restart too. Not in the settings file |
 | `Brightness\HdrOwed` | 1 while **HDR for programs** has switched HDR on and not off again yet, so that it is still done after a restart; removed then. Not in the settings file |
 | `HdrPrograms` | The **HDR for programs** list: file names only, no paths; removed when the list is empty |
 | `SceneTimes` | The **Scenes by time** list, one time and scene name each (`07:00 Day`; only the time for a time with only audio devices); removed when the list is empty |

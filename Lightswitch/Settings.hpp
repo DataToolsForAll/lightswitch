@@ -76,6 +76,11 @@ void SetGuideShown();
 bool GetHdrOwed();
 void SetHdrOwed(bool owed);
 
+/// The microphones the mute hotkey has muted and nobody has switched on since (device ids), kept so
+/// that it switches them on again after a restart too. Not in the settings file.
+std::vector<std::wstring> GetMicsMuted();
+void SetMicsMuted(const std::vector<std::wstring>& ids);
+
 /// Running with administrator rights (this program then refuses to run)
 bool IsElevated();
 

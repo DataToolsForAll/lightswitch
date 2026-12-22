@@ -1282,6 +1282,383 @@ static void AccessProviderTests()
     DestroyWindow(hwnd);
 }
 
+/// What the microphone mute hotkey holds muted, on made-up microphones
+static void MicHeldTests()
+{
+    using namespace mic_mute;
+    using Set = std::set<std::wstring>;
+    struct Room
+    {
+        Held held;
+        std::map<std::wstring, Mic> mics;
+        Set refuses, ignores; ///< the call fails; it is taken, and the microphone stays as it was
+        Set left;
+        size_t given_up = 0;
+        std::vector<Mic> List() const
+        {
+            std::vector<Mic> list;
+            for (const auto& [id, m] : mics) {
+                list.push_back(m);
+                list.back().muted &= m.readable;
+            }
+            return list;
+        }
+        void Add(const wchar_t* id, bool muted = false, bool is_default = false) { mics[id] = { id, muted, is_default }; }
+        bool On(const wchar_t* id) const { return !mics.at(id).muted; }
+        void Set1(const std::wstring& id, bool mute)
+        {
+            Mic& m = mics.at(id);
+            if (m.readable && !refuses.count(id) && !ignores.count(id))
+                m.muted = mute;
+        }
+        /// As Controller::MicsFollow
+        void Look(bool waited = false)
+        {
+            auto answer = held.Look(List(), waited, std::exchange(left, {}));
+            given_up += answer.given_up;
+            for (const auto& id : answer.mute)
+                Set1(id, true);
+            for (const auto& id : answer.mute)
+                held.Tried(id, mics.at(id).readable && mics.at(id).muted);
+        }
+        /// As Controller::ToggleMicMute
+        void Press()
+        {
+            std::vector<std::wstring> ids;
+            for (const auto& [id, m] : mics)
+                if (m.readable)
+                    ids.push_back(id);
+            auto before = List();
+            const bool mute = held.Mutes(before);
+            if (!mute)
+                ids = held.ToUnmute(before);
+            Set took;
+            for (const auto& id : ids) {
+                Set1(id, mute);
+                if (mics.at(id).muted == mute)
+                    took.insert(id);
+            }
+            held.Pressed(mute, before, took);
+            Look();
+        }
+        /// Lightswitch starts again: only what it muted is kept
+        void Restart()
+        {
+            Set own = held.own;
+            held = {};
+            held.own = own;
+            Look();
+        }
+    };
+    auto room = [] {
+        Room r;
+        r.Add(L"desk", false, true);
+        r.Add(L"line");
+        r.Look();
+        return r;
+    };
+    {
+        Room r = room();
+        r.Add(L"cam", true);
+        r.Look();
+        r.Press();
+        Check(!r.On(L"desk") && !r.On(L"line"), "all muted");
+        r.Add(L"headset");
+        r.Look();
+        Check(!r.On(L"headset"), "a headset that connects is muted too");
+        r.Press();
+        Check(r.On(L"desk") && r.On(L"line") && r.On(L"headset") && !r.On(L"cam"), "on again, but not the camera muted by hand");
+        r.Add(L"usb");
+        r.Look();
+        Check(r.On(L"usb"), "what connects then stays on");
+    }
+    {
+        Room r = room();
+        r.Press();
+        r.mics[L"desk"].muted = false; // (in Windows)
+        r.Look();
+        Check(!r.held.active, "one switched on elsewhere: it holds no more");
+        r.Press();
+        Check(!r.On(L"desk") && !r.On(L"line"), "muted again");
+        r.Press();
+        Check(r.On(L"desk") && r.On(L"line"), "and both come on: the hotkey never forgets what it muted");
+    }
+    {
+        Room r = room();
+        r.Add(L"headset");
+        r.Look();
+        r.Press();
+        r.mics.erase(L"headset");
+        r.Look();
+        r.Press();
+        r.Add(L"headset", true);
+        r.Look();
+        r.Press();
+        r.Press();
+        Check(r.On(L"headset"), "one that was away at the unmute comes on at the next");
+    }
+    {
+        Room r = room();
+        r.Add(L"cam", true);
+        r.Look();
+        r.Press();
+        r.refuses = { L"desk", L"line", L"cam" };
+        r.Press();
+        r.refuses.clear();
+        Check(r.held.active && !r.On(L"desk"), "Windows refused the unmute: it still holds");
+        r.Add(L"headset");
+        r.Look();
+        Check(!r.On(L"headset"), "for a headset too");
+        r.Press();
+        Check(r.On(L"desk") && !r.On(L"cam"), "the next press leaves the camera muted");
+    }
+    {
+        Room r = room();
+        r.Press();
+        r.Add(L"headset");
+        r.refuses = { L"headset" };
+        r.Look();
+        r.Look();
+        Check(r.On(L"headset") && r.held.active, "one that refuses at first");
+        r.Add(L"usb");
+        r.refuses.clear();
+        r.Look();
+        Check(!r.On(L"headset") && !r.On(L"usb") && !r.given_up, "is tried again, and the next one is muted");
+        r.Add(L"stubborn");
+        r.refuses = { L"stubborn" };
+        for (int i = 0; i < 50; i++)
+            r.Look();
+        Check(!r.given_up && r.held.pending.size() == 1, "other changes meanwhile use up none of its time");
+        for (int i = 0; i < 20; i++)
+            r.Look(true);
+        Check(r.given_up == 1 && r.held.pending.empty() && r.held.active, "one that never takes it is said once, and the rest stay muted");
+    }
+    {
+        Room r;
+        r.Add(L"cam", true, true);
+        r.Add(L"desk");
+        r.Look();
+        r.Press();
+        r.mics[L"cam"].muted = false;
+        r.Look();
+        r.Add(L"headset");
+        r.Look();
+        Check(r.On(L"headset"), "one muted by hand switched on ends it as well: somebody speaks");
+    }
+    {
+        Room r = room();
+        r.Press();
+        r.Add(L"headset");
+        r.mics[L"headset"].readable = false;
+        r.Look();
+        Check(!r.held.pending.empty(), "one that can't be read yet is waited for");
+        r.mics[L"headset"].readable = true;
+        r.Look();
+        Check(!r.On(L"headset"), "and muted once it can");
+    }
+    {
+        Room r = room();
+        r.Press();
+        r.Add(L"headset");
+        r.ignores = { L"headset" };
+        r.Look();
+        Check(r.held.pending.size() == 1 && !r.held.own.count(L"headset"), "one that takes the call and stays on isn't taken for muted");
+        r.Look();
+        Check(r.held.active, "nor for one switched on by hand");
+        r.mics[L"headset"].muted = true; // (late)
+        r.ignores.clear();
+        r.Look();
+        r.Press();
+        Check(r.On(L"headset"), "muted a moment later, it is the hotkey's all the same");
+    }
+    {
+        Room r = room();
+        r.Press();
+        r.mics[L"desk"].muted = false;
+        r.left = { L"desk" };
+        r.Look();
+        Check(r.held.active && !r.On(L"desk"), "gone and back between two looks: connected anew, so muted");
+    }
+    {
+        Room r = room();
+        r.Add(L"headset");
+        r.Look();
+        r.Press();
+        r.mics.erase(L"headset");
+        r.Look();
+        r.Press();
+        r.Add(L"headset");
+        r.Look();
+        r.mics[L"headset"].muted = true; // (by hand)
+        r.Look();
+        r.Press();
+        r.Press();
+        Check(!r.On(L"headset") && r.On(L"desk"), "back switched on, then muted by hand: left muted");
+    }
+    {
+        Room r;
+        r.Add(L"desk", false, true);
+        r.Add(L"cam", true);
+        r.Look();
+        r.Press();
+        r.mics[L"desk"].readable = false;
+        r.Press();
+        Check(!r.On(L"cam"), "its own can't be read: one muted by hand isn't switched on instead");
+        Check(Notice(false, 0, 0, 1) == L"Couldn't unmute the microphone", "and that is said");
+    }
+    {
+        Room r = room();
+        r.refuses = { L"line" };
+        r.Press();
+        Check(!r.On(L"desk") && r.On(L"line") && r.held.pending.size() == 1, "one that refuses the hotkey itself");
+        r.refuses.clear();
+        r.Look(true);
+        Check(!r.On(L"line"), "is tried again too");
+        r.Press();
+        Check(r.On(L"line"), "and comes on with the others");
+    }
+    {
+        Room r = room();
+        r.Press();
+        r.Restart();
+        r.mics[L"desk"].muted = false;
+        r.Look();
+        r.Press();
+        r.Press();
+        Check(r.On(L"desk") && r.On(L"line"), "started again meanwhile: it still knows what it muted");
+    }
+    for (bool at_press : { false, true }) {
+        Room r = room();
+        auto cam = [&] {
+            r.Add(L"cam", true); // (by hand)
+            r.mics[L"cam"].readable = false;
+            r.Look();
+        };
+        if (at_press)
+            cam();
+        r.Press();
+        if (!at_press)
+            cam();
+        r.mics[L"cam"].readable = true;
+        r.Look(true);
+        r.Press();
+        Check(!r.On(L"cam") && r.On(L"desk"), "muted by hand, and readable only a moment later: not the hotkey's");
+    }
+    {
+        Room r = room();
+        r.Add(L"virtual");
+        r.ignores = { L"virtual" };
+        r.Look();
+        r.Press();
+        for (int i = 0; i < 10; i++)
+            r.Look(true);
+        Check(r.given_up == 1 && !r.On(L"desk"), "one that can't be muted");
+        r.Press();
+        Check(r.On(L"desk") && r.On(L"line") && !r.held.active, "doesn't keep the others from coming on again");
+        r.Press();
+        Check(!r.On(L"desk"), "nor from being muted");
+    }
+    /* Any order of events. While it holds: every microphone that is on is being tried, or was given
+     * up and said; and only a press, a microphone switched on by hand or a restart ends it. Always:
+     * a muted one was muted by hand, or else the hotkey knows it as its own. */
+    unsigned seed = 7;
+    auto roll = [&seed](unsigned n) { return (seed = seed * 1103515245u + 12345u) / 65536u % n; };
+    int bad = 0;
+    for (int run = 0; run < 20000 && !bad; run++) {
+        Room r = room();
+        Set by_hand, told;
+        const wchar_t* names[] = { L"desk", L"line", L"cam", L"headset" };
+        auto flip = [](Set& set, const wchar_t* id) {
+            if (!set.erase(id))
+                set.insert(id);
+        };
+        for (int step = 0; step < 40; step++) {
+            const wchar_t* id = names[roll(4)];
+            auto at = r.mics.find(id);
+            bool there = at != r.mics.end(), held_before = r.held.active, may_end = false;
+            size_t given_up = r.given_up;
+            Set tried;
+            for (const auto& [name, waits] : r.held.pending)
+                tried.insert(name);
+            switch (roll(10)) {
+            case 0:
+                if (there) {
+                    r.mics.erase(at);
+                    r.left.insert(id);
+                } else {
+                    r.Add(id, roll(2) && (by_hand.count(id) || r.held.own.count(id)), id == names[0]);
+                    r.mics[id].readable = roll(4) != 0;
+                    if (r.On(id))
+                        by_hand.erase(id);
+                }
+                r.Look();
+                break;
+            case 1: // gone and back at once, with its mute or without
+                if (there) {
+                    at->second.muted &= roll(2) != 0;
+                    r.left.insert(id);
+                    if (r.On(id))
+                        by_hand.erase(id);
+                }
+                r.Look();
+                break;
+            case 2:
+            case 3:
+                if (there && at->second.readable) {
+                    at->second.muted = !at->second.muted;
+                    if (at->second.muted && !tried.count(id))
+                        by_hand.insert(id);
+                    may_end = !at->second.muted;
+                }
+                r.Look();
+                break;
+            case 4: flip(r.refuses, id); break;
+            case 5: flip(r.ignores, id); break;
+            case 6:
+                if (there)
+                    at->second.readable = !at->second.readable;
+                r.Look();
+                break;
+            case 7: r.Look(true); break;
+            case 8:
+                if (roll(4) == 0) {
+                    r.Restart();
+                    may_end = true;
+                }
+                break;
+            default:
+                r.Press();
+                may_end = true;
+                told.clear();
+                break;
+            }
+            if (r.given_up != given_up)
+                for (const auto& name : tried)
+                    if (!r.held.pending.count(name))
+                        told.insert(name);
+            if (held_before && !r.held.active && !may_end)
+                bad = 1;
+            for (const auto& [name, m] : r.mics) {
+                if (!m.readable)
+                    continue;
+                if (!m.muted)
+                    by_hand.erase(name);
+                if (r.held.active && !m.muted && !r.held.pending.count(name) && !told.count(name))
+                    bad = 2;
+                if (m.muted && !r.held.own.count(name) && !by_hand.count(name))
+                    bad = 3;
+                if (m.muted && r.held.own.count(name) && by_hand.count(name))
+                    bad = 4;
+            }
+            if (bad) {
+                printf("order of events: run %d, step %d, problem %d\n", run, step, bad);
+                break;
+            }
+        }
+    }
+    Check(!bad, "any order of events");
+}
+
 /// "Switch on all" on the Lighting page
 static void SwitchOnAllTests()
 {
@@ -1400,6 +1777,7 @@ int main()
     GuideTests();
     AccessTests();
     AccessProviderTests();
+    MicHeldTests();
     SwitchOnAllTests();
     FlyoutKeyTests();
     ClockBackTests();

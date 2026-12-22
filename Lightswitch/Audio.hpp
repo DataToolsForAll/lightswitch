@@ -9,6 +9,7 @@
 #include "NovaLiteProtocol.hpp"
 
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -183,6 +184,8 @@ public:
     void RetryVolumes();
     /// Every active device's volume and mute as they are now
     void ReadMutes();
+    /// The devices that went since this was last asked, those that are back already too
+    std::set<std::wstring> TakeLeft();
 
     /**
      * Windows measures a microphone only while something records from it. While on, the service

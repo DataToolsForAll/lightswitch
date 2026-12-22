@@ -1035,6 +1035,8 @@ struct Service::Impl
         }
     }
 
+    std::set<std::wstring> left; ///< for TakeLeft
+
     // ---- Reading
 
     void Refresh()
@@ -1042,6 +1044,7 @@ struct Service::Impl
         // This is the read asked for; a failure from here on asks again
         reread_wanted = false;
         std::set<std::wstring> departed = signal->TakeDeparted();
+        left.insert(departed.begin(), departed.end());
         Snapshot next;
         std::map<std::wstring, DeviceLink> next_links;
         if (!Connect() || !ReadDevices(Flow::Output, next.outputs, next_links)) {
@@ -2469,6 +2472,11 @@ void Service::RetryVolumes()
 void Service::ReadMutes()
 {
     impl->ReadLevels();
+}
+
+std::set<std::wstring> Service::TakeLeft()
+{
+    return std::exchange(impl->left, {});
 }
 
 bool Service::RereadWanted() const
