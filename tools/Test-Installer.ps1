@@ -240,7 +240,7 @@ function New-Room {
     foreach ($d in $system, $programFiles, "$room\Program Files (x86)", "$room\Start menu", "$room\Desktop", $behavior, "$room\temp") {
         New-Item -ItemType Directory -Force -Path $d | Out-Null
     }
-    foreach ($tool in 'icacls', 'schtasks', 'explorer', 'msgbox') {
+    foreach ($tool in 'icacls', 'schtasks', 'sc', 'explorer', 'msgbox') {
         Copy-Item -LiteralPath (Join-Path $build "stage-$new\Lightswitch.exe") -Destination (Join-Path $system "$tool.exe")
     }
     New-Item -Path "$branchPath\HKCU\$runKey" -Force | Out-Null

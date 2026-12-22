@@ -10,7 +10,7 @@
 //   lsw-sensors.exe   install, uninstall: a "task" (the file task.txt), the setting in the
 //                     registry, and a running copy of itself, as the real helper has them
 //   lsw.exe           runs for a minute when asked for the HDR status
-//   icacls, schtasks, explorer, msgbox (.exe, in the folder that stands for System32)
+//   icacls, schtasks, sc, explorer, msgbox (.exe, in the folder that stands for System32)
 //
 // Every start is one line in log.txt. Files in the folder "behavior" make it act up:
 //   program-stays           Lightswitch.exe ignores Quit
@@ -210,6 +210,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command_line, int)
     }
     if (name == L"icacls.exe")
         return NumberIn(L"icacls-code", 0);
+    if (name == L"sc.exe")
+        return 1060; // there is no such service
     if (name == L"schtasks.exe") {
         std::wstring task = g_root + L"\\task.txt";
         if (args.find(L"/Delete") != std::wstring::npos && !Exists(Behavior(L"task-stays")))
