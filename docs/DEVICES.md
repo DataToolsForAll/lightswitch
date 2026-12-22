@@ -4,9 +4,10 @@ This page explains which hardware Lightswitch can control, how each route works,
 programs get in the way, and how to read a self-test report. The short version is in the
 [README](../README.md#what-it-works-with).
 
-The 0.9 versions are betas. Only the devices listed in the README under "Tested during development"
-have been used with it. Everything else on this page is expected to work because it goes through
-the same code, but has not been tried.
+All versions so far are betas. Only the devices listed in the README under "Tested during
+development" have been used with it. Smart lights, several Lian Li receivers or Universal Screens on
+one PC, and the devices marked Untested were tried against simulated ones only. Everything else on
+this page is expected to work because it goes through the same code, but has not been tried.
 
 ## Coverage by brand
 
@@ -37,6 +38,10 @@ buy. OpenRGB's list changes with each release; check your own device in
 | Lian Li (hubs, Strimer L-Connect) | 28 | OpenRGB; the Strimer Wireless and the Universal Screen through Lightswitch's own driver only |
 | Graphics cards from Palit, Sapphire, Zotac, PNY, Gainward, Colorful | 19 to 39 each | OpenRGB |
 | Alienware and Dell | 6 | Monitors through Lightswitch's own driver (AW3225QF, AW3423DWF; AW2725QF with a key file, see below); OpenRGB also has the AW3423DWF and AW3225QF |
+| WLED | not counted | Lightswitch's own driver, over the home network: per LED; a matrix per column |
+| Philips Hue | not counted | Lightswitch's own driver, over the home network through the Hue Bridge: one color a lamp, gradient lights by points |
+| Nanoleaf (panels with extControl v2: Light Panels with current firmware, Canvas, Shapes, Elements, Lines) | not counted | Lightswitch's own driver, over the home network: per panel, left to right |
+| Govee with LAN Control | not counted | Lightswitch's own driver, over the home network: one color for the whole light |
 | Memory (most DDR4 and DDR5 RGB kits) | 172 generic controller entries | OpenRGB, through its memory-bus driver |
 | ASRock | 5 | OpenRGB; thin coverage |
 
@@ -50,8 +55,8 @@ By kind of device, OpenRGB's list has 667 graphics card entries, 525 keyboards,
   lets you pick one of their modes, with the color, brightness and speed where the mode has
   them.
 - **ASRock** boards are thinly covered.
-- **Smart lights** (Nanoleaf, Govee, WLED, Philips Hue) are not in the list and are not
-  supported. OpenRGB can reach some network lights with manual setup; this has not been tried.
+- **Smart lights** other than WLED, Philips Hue, Nanoleaf and Govee are not supported. OpenRGB can
+  reach some network lights with manual setup; this has not been tried.
 - **New devices** appear only after OpenRGB adds them.
 - **Memory and motherboard lighting** needs OpenRGB's low-level driver, which needs
   administrator rights on OpenRGB's side. See OpenRGB's own documentation for how to set that
@@ -69,7 +74,8 @@ is the same switch as "Use HDR" in Settings > System > Display.
 
 Brightness has a slider per display:
 
-- Built-in screens (laptops) use the same control as the Windows brightness slider.
+- Built-in screens (laptops) use the same control as the Windows brightness slider. A display with
+  few brightness steps moves by one of its own steps at each notch of the wheel.
 - External monitors use DDC/CI, the standard way to set a monitor's own backlight over the
   video cable. DDC/CI must be turned on in the monitor's own menu. Where Windows' DDC/CI route
   fails on an NVIDIA card, Lightswitch tries NVIDIA's own I2C route instead.
@@ -101,7 +107,8 @@ Brightness has a slider per display:
 Windows 11 can drive lighting devices that follow Microsoft's standard (HID LampArray),
 whatever the brand. Lightswitch lists every such device. To list it, it only reads the device's
 description. It asks for the lamp positions, and sends colors, only after you switch the
-device on.
+device on. The lamp positions include which key each lamp belongs to, if a keyboard says so; **Key
+colors** uses that.
 
 If Dynamic Lighting is switched on in Windows (Settings > Personalization > Dynamic Lighting),
 Windows drives these devices in the background. Lightswitch then leaves them to Windows, says so
@@ -155,7 +162,8 @@ were checked against OpenRGB 0.9 to 1.1.
 Each OpenRGB device is placed in a group by the type OpenRGB reports: motherboard, memory,
 graphics card, cooler, LED strip, keyboard, mouse, mouse mat, headset, case, monitor. Addressable
 headers on a motherboard go under "Fans and strips". Anything else goes under "Other". Nothing is
-dropped. LED counts and layouts are taken from OpenRGB.
+dropped. LED counts and layouts are taken from OpenRGB, and so are the matrix and the LED names, to
+show a keyboard's keys in **Key colors**. Nothing is written for that.
 
 **Splitting a header.** A header that chains several fans or strips is one zone to its
 controller. Choose **Split into parts…** from its **…** button on the Lighting page, or select
@@ -203,8 +211,12 @@ better.
   answer, and Windows would wait five seconds for it, holding up every other command to the dock
   meanwhile, Synapse's too. Lightswitch cancels such a read after a quarter of a second, reads
   the dock's answers less often, and does not read its brightness (it always reads 0). Brightness
-  is set without saving it to the device. When a device is switched off, Lightswitch stops
-  sending and Synapse takes over again. The exception: Lightswitch keeps a Chroma SDK session
+  is set without saving it to the device, and a device that can report its own brightness has that
+  back when Lightswitch quits or Razer is switched to Synapse's Chroma SDK. A wireless mouse asleep
+  at that moment gets it at the end of the next run; a quit waits at most 1.5 seconds for the dock.
+  While Synapse runs, a keyboard that goes dark with nobody at the PC is taken to be switched off by
+  Synapse: it is set to Lightswitch's level a few seconds after somebody is back. When a device is
+  switched off, Lightswitch stops sending and Synapse takes over again. The exception: Lightswitch keeps a Chroma SDK session
   open in Synapse so that Synapse stands back, and while a dock, a stand, another accessory, a
   Razer LampArray device or a Razer device Lightswitch has not yet identified is driven, or when
   Synapse takes that session's effect for none of the kinds of device driven, the session covers
@@ -213,8 +225,10 @@ better.
   colors. Lightswitch never closes Synapse: it also keeps the buttons' assignments, DPI and
   macros, and the Chroma SDK route needs its services.
 - **Lian Li SL V3 wireless receiver** and the Strimer Wireless cables and other wireless devices
-  paired to it (one receiver pair per PC). The **Lian Li Universal Screen** 8.8 inch: its LED
-  ring and its LCD, over USB. L-Connect's window must not be open. Its two background services
+  paired to it (up to four receivers per PC, tried with simulated ones only; each drives only what
+  is paired to it). A receiver that hears only a neighbor's cables, and none of its own, takes them
+  for its own. The **Lian Li Universal Screen** 8.8 inch (up to two, the second tried with a
+  simulated one only): its LED ring and its LCD, over USB. L-Connect's window must not be open. Its two background services
   (L-Connect Service and L-Connect Service Watcher) run with the window closed too; in a test the
   receiver opened with them running. When Lightswitch names them, **Close them** stops them
   until Windows restarts. The LCD can drop off USB while the ring stays: it then goes on showing
@@ -227,7 +241,14 @@ better.
   restart: Windows then lists an "Unknown USB Device (Device Descriptor Request Failed)" where
   it was, neither the LCD nor the ring is on USB, and the screen is not listed. Reconnect
   cannot reach it then. With the screen switched on, the log says once what Windows shows
-  where the screen was ("the Universal Screen is switched on but not on USB: ...").
+  where the screen was ("the Universal Screen is switched on but not on USB: ..."). With two
+  screens, Reconnect restarts the hub of the one with a part missing.
+- **Untested: Lian Li wireless fans, coolers and case lighting** paired to an SL V3 receiver (UNI
+  FAN SL V3, TL, TL V3, SL-INF, SL-INF V3, SL V4, CL, CL V2 and P28 V2 Wireless; HydroShift II LCD-C
+  and LCD-S Wireless; Lancool 217 and V150), and the **Vision 9.2** screen (`1CBE:A092`). They were
+  made from public documentation. Colors only: no fan or pump speed is ever sent. Fans of an unknown
+  type, or of different types on one chain, are not listed. Fans set in L-Connect to follow the
+  mainboard's lighting are sent nothing. They stay off until you switch them on.
 - **Alienware monitors**, by known product only: the AW3225QF and the AW3423DWF. The AW2725QF
   needs a key that Alienware Command Center ships. Lightswitch does not include it. It reads
   `AW2725QF_ODMKey.bin` from an installed Alienware Command Center, or from
@@ -241,7 +262,32 @@ better.
   that comes back on after a lighting change from the PC. The log says when a monitor leaves USB
   and when it is back.
 
-**Off means dark.**
+### Smart lights on the home network
+
+WLED, Philips Hue, Nanoleaf and Govee lights. All four were tried on simulated lights only. How to
+add one is in the [guide](GUIDE.md#smart-lights).
+
+- WLED, Hue and Nanoleaf are found with mDNS through Windows' own DNS service (`_wled._tcp`,
+  `_hue._tcp`, `_nanoleafapi._tcp`), Govee with its multicast question to 239.255.255.250, port
+  4001. Neither leaves the home network. Only private and link-local IPv4 addresses are accepted
+  (10.x, 172.16 to 172.31, 192.168.x and 169.254.x), wherever an address comes from.
+- **WLED:** state by HTTP (port 80), colors by UDP "DNRGB" (port 21324) with a time limit of 5
+  seconds: when Lightswitch stops, even by a crash, WLED goes back to its own effect by itself. The
+  brightness limit set in WLED may still apply on top.
+- **Philips Hue:** its local interface (CLIP v2) by HTTPS (port 443), about ten commands a second for
+  the whole bridge, each with a fade. The fast entertainment stream is not used. The bridge's
+  certificate is self-signed, so its public key is remembered when pairing. If another key answers
+  later, nothing is sent to it.
+- **Nanoleaf:** HTTP (port 16021), and extControl v2 by UDP (port 60222).
+- **Govee:** UDP 4003, with answers on UDP 4002. That port is open only while an answer is awaited.
+  At most four changes a second, one color for the whole light. Govee's local control neither tells
+  nor takes scenes, so one that was running can't be started again.
+- How each light was is stored before it is changed. It is given back when you switch it or Lighting
+  off, when the PC sleeps or shuts down and when Lightswitch quits. A light that doesn't answer is
+  tried again less and less often, at most five minutes apart; **Rescan** tries at once.
+
+**Off means dark.** (Smart lights are given back instead, unless **Dark with the PC** is ticked for
+them.)
 
 - The master Lighting switch turns everything that is switched on dark, and keeps it dark
   (also after a restart) until you switch it on again. Nothing is handed back: Lightswitch goes
@@ -255,7 +301,7 @@ better.
 - When the session is locked, the displays switch off or the PC goes to sleep, everything that
   is switched on goes dark, as with the master switch, and comes back when you unlock, the
   displays come on or the PC wakes. The master switch and the stored settings are not
-  changed. "Lighting off when locked or asleep" in the Settings menu switches this off.
+  changed. "Lighting off when locked or asleep" in the settings menu switches this off.
 - The same happens when no display is on any more, seen on two looks at least 3 seconds apart
   (so about 3 seconds after Windows notices the change, up to about 8 seconds for a monitor
   Windows keeps listing that only stops answering). A
@@ -269,11 +315,10 @@ better.
   outset, without waiting for the looks. The lights come back as soon as a monitor answers again
   or a new display appears. A monitor never seen answering DDC/CI cannot be told apart from one
   that is on, so while one of those is connected the lights stay on. A monitor that answered
-  DDC/CI before and no longer does (DDC/CI switched off in its menu, or a KVM switch, dock or
-  adapter that does not pass it on) is taken to be switched off, so the lights can go out once
-  for about two minutes while you use the PC. After two minutes with keyboard or mouse input
-  and no answer, the monitor is no longer counted and the lights come back. It is counted again
-  once it answers DDC/CI.
+  DDC/CI before and stops answering while you use the keyboard or mouse (DDC/CI switched off in its
+  menu, or a KVM switch, dock or adapter that does not pass it on) counts as on: after a few touches
+  over several seconds it is no longer taken to be switched off, and the lights stay on or come back.
+  It is counted again once it answers DDC/CI.
 - Signing out or shutting down: the lights go dark when Windows tells Lightswitch to close,
   before the other programs, and are left dark instead of being handed back to their own
   software. They stay so for as long as each device and its software keep them (OpenRGB's
@@ -336,7 +381,9 @@ your session, and a service that Windows starts from that folder. Then:
 | NZXT CAM | NZXT coolers, fans, hubs and cases | No: it also runs fan and pump curves | Quit NZXT CAM, then Rescan |
 | Lian Li L-Connect | Lian Li fans, Strimers and the Universal Screen | Yes, as it keeps the wireless receiver and the screen to itself: its windows (`L-Connect 3.exe` and its editors) and its two services, L-Connect Service Watcher first, then L-Connect Service. L-Connect's fan and pump curves stop with it: until it runs again, the fans don't follow them | **Close them** |
 | Alienware Command Center | Alienware monitor and PC lighting | No: it also keeps thermal and power profiles, and its key file is what the AW2725QF needs | Turn its lighting (AlienFX) off for those devices, or quit it, then Rescan |
-| SignalRGB | Any device it supports | Yes: `SignalRgb.exe` and `SignalRgbLauncher.exe` | **Close them** |
+| SignalRGB | Any device it supports | Yes: `SignalRgb.exe`, `SignalRgbLauncher.exe` and, while one of them runs, its background service (`SignalRgbService.exe`) | **Close them** |
+
+**Close them** was tried with stand-ins, not with the real L-Connect or SignalRGB.
 
 When only a program's background services run, the advice for one that is not closed is to
 open the program and turn its control of those devices off, then Rescan.
@@ -395,10 +442,13 @@ The report has these parts, top to bottom:
    (installed version only), whether Memory temperatures and CPU fan are on, what its last
    memory reading said, and its mainboard reading: the sensor chip id and port, each fan header's
    speed and control value (percent), which one is the CPU fan and which the pump header, each
-   temperature input and which is the CPU's, or why there is none. The mainboard is read on
+   temperature input and which is the CPU's, or why there is none. It also says whether fan
+   control is locked, and if not, what it does and its last events. The mainboard is read on
    boards with an ITE Super I/O chip (IT8613E, IT8620E, IT8625E, IT8628E, IT8631E, IT8638E,
-   IT8686E, IT8688E, IT8689E, IT8696E, IT8721F, IT8728F, IT8771E, IT8772E), with PawnIO and
-   OpenRGB's `LpcIO.bin` installed (the IT8771E without control values). The CPU input is known
+   IT8686E, IT8688E, IT8689E, IT8696E, IT8721F, IT8728F, IT8771E, IT8772E) or a Nuvoton one
+   (NCT6776, NCT6779, NCT6791 to NCT6793, NCT6795 to NCT6799, NCT6683, NCT6686, NCT6687; tried
+   with simulated chips only), with PawnIO and OpenRGB's `LpcIO.bin` installed (the IT8771E
+   without control values). On ITE boards the CPU input is known
    for the 138 board names in LibreHardwareMonitor's table of those chips (128 Gigabyte boards
    up to Z790, B650, X870 and X870E, and a few ASUS, Biostar, ECS and Shuttle ones) and the pump
    header for the 69 of them that have one; other ITE boards get the fan speeds and percentages
@@ -409,13 +459,13 @@ The report has these parts, top to bottom:
 
 Every line of the report, the log's lines included, goes through one filter before it is
 written. It replaces: user names, the account name, the PC name and the domain (of any length,
-wherever they stand as a word); paths in your user folders, in their long and short (`JOHNSM~1`)
+wherever they stand as a word); home network addresses and `.local` names; paths in your user folders, in their long and short (`JOHNSM~1`)
 forms, and any other `\Users\<name>`; account SIDs (`S-1-5-...`); network (MAC) addresses;
 serial numbers; USB instance ids (`USB\VID_1532&PID_0083\<id>`: only the vendor and product id
 stay) and USB port locations; HID and other device paths (only `VID_xxxx&PID_xxxx` stays); and
 display device paths (only the monitor's model code stays, such as `<display DELA1CE>`). The
 `id` of each device is a short code made from its serial number, which can't be turned back
-into it. Display names and monitor models stay in, because they are needed. Read the file
+into it. Smart lights are listed by kind, never by name. Display names and monitor models stay in, because they are needed. Read the file
 before you share it.
 
 The preview pictures (`selftest-*.png`) are drawn off screen: they show Lightswitch's flyout
