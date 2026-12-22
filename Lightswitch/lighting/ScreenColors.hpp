@@ -6,11 +6,15 @@
  * (on the graphics card, shrunk there by its mipmaps, so only a few hundred pixels come back to
  * the processor) about 30 times a second, and keeps a coarse grid of its colors, eased from
  * one picture to the next so the lights glide rather than flicker. An HDR desktop comes as
- * linear light and is brought back to what SDR white is on that display. Nothing is kept or
- * sent anywhere: the grid is the only thing that leaves the thread. */
+ * linear light and is brought back to what SDR white is on that display. Where the display is
+ * driven by another graphics card than this program is given (some laptops with two), Windows
+ * refuses that; then the picture is taken the slow way, through GDI, a few times a second.
+ * Nothing is kept or sent anywhere: the grid is the only thing that leaves the thread. */
 
 #ifndef LIGHTING_SCREENCOLORS_HPP_
 #define LIGHTING_SCREENCOLORS_HPP_
+
+#include "WinSdk.h"
 
 #include <atomic>
 #include <cstdint>
@@ -52,6 +56,9 @@ enum class Turn
 };
 /// The cells as they are seen on a turned display; `columns` and `rows` become those of the result
 void Upright(Turn turn, std::vector<Linear>& cells, unsigned& columns, unsigned& rows);
+/// The picture in `area` of a device context, `columns` across, as linear light: how the desktop is
+/// taken where it can't be duplicated. False when Windows refuses (the lock screen).
+bool ShrinkFrom(HDC from, const RECT& area, unsigned columns, std::vector<Linear>& cells, unsigned& across, unsigned& down);
 /// sRGB 0-255 to linear light, and back
 float ToLinear(uint8_t v);
 uint8_t ToSrgb(float linear);

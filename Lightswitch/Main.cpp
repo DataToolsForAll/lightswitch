@@ -13,6 +13,7 @@
 
 #include "App.hpp"
 #include "AppIds.h"
+#include "LimitedStart.hpp"
 #include "ResourceIds.h"
 #include "SelfTest.hpp"
 #include "Settings.hpp"
@@ -117,7 +118,8 @@ bool ProcessIsElevated(DWORD pid)
  * program that has them). It starts itself again through the desktop shell, which runs as the
  * plain user, and leaves; only a plain start or a start at sign-in is passed on, nothing else
  * of the command line. When the shell has administrator rights too (User Account Control
- * switched off), or for a diagnostic mode, it says so and leaves.
+ * switched off, the built-in Administrator), it starts itself with the rights taken out (see
+ * LimitedStart.hpp). Where neither works it says so and leaves.
  */
 int HandOverFromElevated(const CommandLine& args, bool diagnostic_mode)
 {
@@ -127,9 +129,21 @@ int HandOverFromElevated(const CommandLine& args, bool diagnostic_mode)
         GetWindowThreadProcessId(shell, &shell_pid);
     bool shell_is_plain = shell_pid != 0 && !ProcessIsElevated(shell_pid);
     std::wstring folder = exe.substr(0, exe.find_last_of(L'\\'));
-    if (!diagnostic_mode && shell_is_plain
-        && shell_run::RestartThroughDesktop(exe, args.Has(L"--autostart") ? L"--autostart" : L"", folder))
-        return 0;
+    std::wstring plain_args = args.Has(L"--autostart") ? L"--autostart" : L"";
+    switch (limited_start::Decide(limited_start::OwnRights(), args.Has(limited_start::kSwitch), shell_is_plain, diagnostic_mode)) {
+    case limited_start::Way::ThroughShell:
+        if (shell_run::RestartThroughDesktop(exe, plain_args, folder))
+            return 0;
+        break;
+    case limited_start::Way::Limited:
+        // (the switch goes first: what follows a diagnostic mode's own is read to the end)
+        if (limited_start::Start(exe, std::wstring(limited_start::kSwitch) + L" " + (diagnostic_mode ? args.Text() : plain_args), folder))
+            return 0;
+        break;
+    case limited_start::Way::Run:
+    case limited_start::Way::Refuse:
+        break;
+    }
     std::wstring text = std::wstring(app_ids::product)
         + L" doesn't run with administrator rights. Start it normally, not with \"Run as administrator\"";
     text += shell_is_plain ? L"." : L". User Account Control is off on this account, so every program gets administrator rights.";
@@ -367,7 +381,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int)
     }
 
     // The one feature that needs administrator rights lives in lsw-sensors.exe; this never has them
-    if (settings::IsElevated()) {
+    if (limited_start::HasAdministratorRights(limited_start::OwnRights())) {
         bool diagnostic = args.Has(L"--selftest") || args.Has(L"--selftest-full") || args.Mentions(L"--render-flyout")
             || args.Mentions(L"--render-stats");
         return HandOverFromElevated(args, diagnostic);

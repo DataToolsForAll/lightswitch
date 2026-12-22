@@ -7,8 +7,12 @@
 #include "Log.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
+#include <optional>
+#include <utility>
 
 #include <d3d11.h>
 #include <dxgi1_6.h>
@@ -162,7 +166,12 @@ class Capture
 public:
     bool Open()
     {
+        // (while the slow way works, the quick one is tried again now and then: a laptop's display
+        // can change over to the other card)
+        slow = false;
         Close();
+        if (GetTickCount64() < slow_again_at)
+            return false; // (the slow way was refused a moment ago)
         ComPtr<IDXGIAdapter1> adapter;
         ComPtr<IDXGIOutput> output;
         if (!FindMainOutput(adapter, output))
@@ -187,9 +196,21 @@ public:
             if (SUCCEEDED(output.As(&output1)))
                 hr = output1->DuplicateOutput(device.Get(), &dup);
         }
+        if (hr == DXGI_ERROR_UNSUPPORTED || hr == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE) {
+            /* The display is on the other graphics card, or as many programs copy it as Windows
+             * lets. That doesn't pass by itself. */
+            Close();
+            slow = true;
+            slow_since = GetTickCount64();
+            if (!std::exchange(said_slow, true))
+                hdrlog::Write("Lighting: the Screen effect can't duplicate the main display (0x%08lX); its picture is taken "
+                              "through GDI, %u times a second", static_cast<unsigned long>(hr), unsigned(1000 / kSlowMs));
+            said_failed = false;
+            return true;
+        }
         if (FAILED(hr))
             return CantCopy(hr);
-        said_failed = false;
+        said_failed = said_slow = false;
         DXGI_OUTDUPL_DESC dd = {};
         dup->GetDesc(&dd);
         turn = dd.Rotation == DXGI_MODE_ROTATION_ROTATE90 ? Turn::Quarter
@@ -227,13 +248,15 @@ public:
         mip_level = 0;
     }
 
-    bool IsOpen() const { return dup != nullptr; }
+    bool IsOpen() const { return dup != nullptr || slow; }
 
     enum class Got { Picture, Same, Lost };
 
     /// The next picture, as linear light, `columns` x `rows`
     Got Next(std::vector<Linear>& cells, unsigned& columns, unsigned& rows)
     {
+        if (slow)
+            return NextSlow(cells, columns, rows);
         DXGI_OUTDUPL_FRAME_INFO info;
         ComPtr<IDXGIResource> resource;
         HRESULT hr = dup->AcquireNextFrame(50, &info, &resource);
@@ -250,6 +273,31 @@ public:
     }
 
 private:
+    /// The slow way: how often, and how often the quick one is tried again
+    static constexpr unsigned kSlowMs = 200;
+    static constexpr uint64_t kTryQuickMs = 60000;
+
+    Got NextSlow(std::vector<Linear>& cells, unsigned& columns, unsigned& rows)
+    {
+        uint64_t now = GetTickCount64();
+        if (now - slow_since >= kTryQuickMs)
+            return Open() ? Got::Same : Got::Lost;
+        if (now - slow_at < kSlowMs)
+            return Got::Same;
+        slow_at = now;
+        // The main display is the one at the desktop's origin
+        const RECT area = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) };
+        HDC desktop = GetDC(nullptr);
+        bool ok = desktop && ShrinkFrom(desktop, area, 64, cells, columns, rows);
+        if (desktop)
+            ReleaseDC(nullptr, desktop);
+        if (ok)
+            return Got::Picture;
+        slow = false; // (refused, at the lock screen say)
+        slow_again_at = now + 2000;
+        return Got::Lost;
+    }
+
     bool Shrink(ID3D11Texture2D* frame, std::vector<Linear>& cells, unsigned& columns, unsigned& rows)
     {
         D3D11_TEXTURE2D_DESC fd;
@@ -338,6 +386,9 @@ private:
     uint64_t white_at = 0;
     Turn turn = Turn::None;
     bool said_failed = false;
+    bool slow = false, said_slow = false; ///< taken through GDI
+    uint64_t slow_since = 0, slow_at = 0; ///< since when, and the last picture's time
+    uint64_t slow_again_at = 0;           ///< refused that way too: not before then
 };
 
 } // namespace
@@ -357,6 +408,54 @@ void Upright(Turn turn, std::vector<Linear>& cells, unsigned& columns, unsigned&
             out[size_t(y) * columns + x] = cells[size_t(from_y) * w + from_x];
         }
     cells = std::move(out);
+}
+
+bool ShrinkFrom(HDC from, const RECT& area, unsigned columns, std::vector<Linear>& cells, unsigned& across, unsigned& down)
+{
+    const int w = area.right - area.left, h = area.bottom - area.top;
+    if (w <= 0 || h <= 0 || !columns)
+        return false;
+    across = std::min(columns, unsigned(w));
+    down = std::max(1u, unsigned(MulDiv(h, int(across), w)));
+    /* Only every so many of the display's lines are read (a color average doesn't need them all),
+     * scaled by GDI in two steps: to a few samples per cell without averaging, then averaged here */
+    constexpr unsigned kSamples = 4;
+    const int sw = int(across * kSamples), sh = int(down * kSamples);
+    HDC mem = CreateCompatibleDC(from);
+    if (!mem)
+        return false;
+    BITMAPINFO info {};
+    info.bmiHeader = { sizeof(BITMAPINFOHEADER), sw, -sh, 1, 32, BI_RGB, 0, 0, 0, 0, 0 };
+    void* bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(mem, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    bool ok = false;
+    if (bitmap) {
+        HGDIOBJ old = SelectObject(mem, bitmap);
+        SetStretchBltMode(mem, COLORONCOLOR);
+        ok = StretchBlt(mem, 0, 0, sw, sh, from, area.left, area.top, w, h, SRCCOPY) != FALSE;
+        GdiFlush();
+        if (ok) {
+            static const std::array<float, 256> linear = [] {
+                std::array<float, 256> t;
+                for (int i = 0; i < 256; i++)
+                    t[size_t(i)] = ToLinear(uint8_t(i));
+                return t;
+            }();
+            const uint8_t* p = static_cast<const uint8_t*>(bits); // B, G, R, unused
+            cells.assign(size_t(across) * down, {});
+            for (int y = 0; y < sh; y++)
+                for (int x = 0; x < sw; x++, p += 4) {
+                    Linear& c = cells[size_t(unsigned(y) / kSamples) * across + unsigned(x) / kSamples];
+                    c.r += linear[p[2]] / (kSamples * kSamples);
+                    c.g += linear[p[1]] / (kSamples * kSamples);
+                    c.b += linear[p[0]] / (kSamples * kSamples);
+                }
+        }
+        SelectObject(mem, old);
+        DeleteObject(bitmap);
+    }
+    DeleteDC(mem);
+    return ok;
 }
 
 uint32_t Grid::At(float x) const

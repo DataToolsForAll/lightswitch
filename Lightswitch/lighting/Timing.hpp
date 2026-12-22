@@ -13,7 +13,8 @@
 
 namespace timing {
 
-/// Ask Windows for a 1 ms timer and measure what a short wait really costs. Once, at start.
+/// Measure what a short wait really costs, with a 1 ms timer asked of Windows where it is coarse
+/// without one. Once, at start.
 void Init();
 
 /// Wait `ms` milliseconds, to well under a millisecond: a timer wait for the part the timer
@@ -23,9 +24,12 @@ void Pause(unsigned ms);
 /// What a 1 ms timer wait takes on this PC, in microseconds (0 before Init)
 unsigned GranularityUs();
 
-/// Keep the 1 ms timer and the opt-out from power throttling Init() asked for (lighting on,
-/// somebody looking or an Identify flash), or give both back (lighting off, nobody looking, quitting). Nothing before
-/// Init() or when already so; any thread.
+/// Whether a 1 ms wait is that short without Hold: then only the frames of a moving effect are
+/// worth holding the timer for
+bool FineWaits();
+
+/// Take the 1 ms timer and the opt-out from power throttling (a moving effect; without FineWaits
+/// any lit light), or give both back. Nothing before Init() or when already so; any thread.
 void Hold(bool on);
 
 } // namespace timing

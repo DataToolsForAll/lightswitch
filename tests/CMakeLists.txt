@@ -4,11 +4,18 @@
 # Run: out\lightswitch-tests.exe (exit code = number of failures)
 add_executable(lightswitch-tests
                lightswitch-tests.cpp
+               limited-start-tests.cpp
+               pipe-watch-tests.cpp
+               session-tests.cpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
+               ../Lightswitch/LimitedStart.cpp
+               ../Lightswitch/LimitedStart.hpp
                ../Lightswitch/MicMute.hpp
+               ../Lightswitch/NovaLite.cpp
                ../Lightswitch/NovaLiteProtocol.hpp
+               ../Lightswitch/PipeWatch.hpp
                ../Lightswitch/Scrub.cpp
                ../Lightswitch/Scrub.hpp
                ../Lightswitch/SdrNotice.hpp

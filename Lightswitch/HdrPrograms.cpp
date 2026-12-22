@@ -42,14 +42,20 @@ bool Listed(const std::vector<std::wstring>& names, const wchar_t* file)
     return std::any_of(names.begin(), names.end(), [file](const std::wstring& n) { return _wcsicmp(n.c_str(), file) == 0; });
 }
 
-/// A screen saver shows (Windows refuses to switch HDR then, as on the lock screen)
-bool ScreenSaverRuns()
-{
-    BOOL runs = FALSE;
-    return SystemParametersInfoW(SPI_GETSCREENSAVERRUNNING, 0, &runs, 0) && runs;
-}
-
 } // namespace
+
+bool DesktopShows()
+{
+    BOOL saver = FALSE;
+    if (SystemParametersInfoW(SPI_GETSCREENSAVERRUNNING, 0, &saver, 0) && saver)
+        return false;
+    // (the lock screen's desktop and an administrator prompt's are not opened to a user's program)
+    HDESK desk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    if (!desk)
+        return GetLastError() != ERROR_ACCESS_DENIED;
+    CloseDesktop(desk);
+    return true;
+}
 
 //---------------------------------------------------------------------------------------------
 // The list
@@ -150,7 +156,7 @@ std::optional<bool> Watcher::OnTimer(hdrctl::State hdr, bool switching)
             seen = file;
             return false;
         });
-    Core::Answer answer = core.Look(seen, hdr, !locked && !ScreenSaverRuns());
+    Core::Answer answer = core.Look(seen, hdr, !locked && DesktopShows());
     switch (answer.why) {
     case Core::Why::None:
         break;
@@ -173,13 +179,13 @@ std::optional<bool> Watcher::OnTimer(hdrctl::State hdr, bool switching)
 
 void Watcher::SwitchFinished(bool moved, bool refused)
 {
-    core.Finished(moved, refused, !locked && !ScreenSaverRuns());
+    core.Finished(moved, refused, !locked && DesktopShows());
     UpdateTimer();
 }
 
 void Watcher::UserSwitched()
 {
-    core.off_owed = false;
+    core.off_owed = core.on_owed = false;
     if (std::exchange(core.switched_on, false))
         hdrlog::Write("HDR for programs: HDR was switched by hand while %ls ran; it is left as it is", core.running.c_str());
     UpdateTimer();

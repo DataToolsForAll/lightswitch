@@ -270,9 +270,20 @@ public:
     /// `away`: nobody is looking from the start (see SetAway), so nothing lights up before the
     /// first SetAway(false)
     Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs = true, bool away = false);
+    /// `start` false: as after LetGo, until TakeBack
+    Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs, bool away, bool start);
     ~Engine();
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
+
+    /**
+     * Somebody else uses the PC now (another session, see SessionWatch.hpp): every device is
+     * handed back to its own software, an OpenRGB this started is stopped, every thread ends.
+     * Settings can still be read and changed; nothing is driven until TakeBack, which starts
+     * afresh, as a start of the program does. Waits for the threads, as the destructor.
+     */
+    void LetGo();
+    void TakeBack();
 
     // ---- Looks
     Look GetLook() const;
@@ -412,6 +423,8 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> impl;
+
+    void End();
 };
 
 } // namespace lighting

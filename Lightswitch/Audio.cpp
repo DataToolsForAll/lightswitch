@@ -64,6 +64,9 @@ constexpr PROPERTYKEY kDeviceFriendlyName = { kDeviceKeys, 14 };
 /// driver with no hardware (Steam's streaming devices, virtual cables)
 constexpr PROPERTYKEY kDeviceEnumerator = { kDeviceKeys, 24 };
 constexpr PROPERTYKEY kInterfaceFriendlyName = { kInterfaceKeys, 2 };
+/// The device behind the endpoint, "{1}.USB\VID_1038&PID_12E0&MI_00\..." (not documented, but the
+/// same since Windows Vista)
+constexpr PROPERTYKEY kDevicePath = { { 0xb3f8fa53, 0x0004, 0x438e, { 0x90, 0x03, 0x51, 0xa4, 0x6e, 0x13, 0x9b, 0xfc } }, 2 };
 constexpr PROPERTYKEY kFormFactor = { kEndpointKeys, 0 };
 constexpr PROPERTYKEY kDisableSysFx = { kEndpointKeys, 5 };
 constexpr PROPERTYKEY kSpatialState = { kSpatialStateKeys, 2 };
@@ -931,15 +934,24 @@ struct Service::Impl
     std::map<std::wstring, Returning> returning;
     std::map<std::wstring, int> not_set_back; ///< the volume of each that didn't take its kept one in time
 
-    /// Nova Lite's volume pipe; and the default output for media (eMultimedia), the one whose
-    /// volume Nova Lite may own
+    /// Nova Lite's volume pipe, from the first time an output of SteelSeries' is seen (a thread
+    /// that waits for Nova Lite is no use to anybody else); and the default output for media
+    /// (eMultimedia), the one whose volume Nova Lite may own
     std::unique_ptr<nova::Client> nova;
+    bool steelseries = false; ///< a listing had such an output
     std::wstring media_output;
 
     Impl(HWND window, UINT message)
     {
         signal->window = window;
         signal->message = message;
+    }
+
+    /// Listens to Nova Lite once there is a headset it may run
+    void MeetNovaLite()
+    {
+        if (nova || !steelseries)
+            return;
         // (volume steps raise kLevels; connection, active endpoint and headset updates also raise kHeadset)
         nova = std::make_unique<nova::Client>(
             [s = signal](bool headset) { s->Raise(headset ? (kLevels | kHeadset) : kLevels); });
@@ -1070,6 +1082,7 @@ struct Service::Impl
         next.available = true;
         ReadDevices(Flow::Input, next.inputs, next_links);
         // (the outputs' volumes were read before this, so Nova Lite's goes on them now)
+        MeetNovaLite();
         media_output = DefaultId(Flow::Output, eMultimedia);
         for (auto& device : next.outputs)
             if (auto link = next_links.find(device.id); device.state == State::Active && link != next_links.end())
@@ -1200,6 +1213,8 @@ struct Service::Impl
         // ("BTHENUM", "BTHHFENUM" hands-free, "BTHLEDevice" LE Audio)
         std::wstring bus = props ? ReadString(props.Get(), kDeviceEnumerator) : std::wstring();
         device.bluetooth = _wcsnicmp(bus.c_str(), L"BTH", 3) == 0;
+        if (device.flow == Flow::Output && props && _wcsicmp(bus.c_str(), L"USB") == 0)
+            steelseries |= nova::SteelSeries(ReadString(props.Get(), kDevicePath));
 
         if (device.state == State::Active) {
             link.device = endpoint;

@@ -5,6 +5,7 @@ add_executable(Lightswitch
                HdrWatch.hpp
                HdrWatch.cpp
                HdrPrograms.hpp
+               HdrWish.hpp
                HdrProgramsCore.hpp
                Processes.hpp
                HdrPrograms.cpp
@@ -22,6 +23,7 @@ add_executable(Lightswitch
                Lightswitch.manifest
                Brightness.hpp
                Brightness.cpp
+               SilentMonitors.hpp
                SdrNotice.hpp
                Access.hpp
                Access.cpp
@@ -34,6 +36,7 @@ add_executable(Lightswitch
                AudioChoices.hpp
                NovaLite.hpp
                NovaLite.cpp
+               PipeWatch.hpp
                NovaLiteProtocol.hpp
                Audio.cpp
                AudioPanel.hpp
@@ -53,6 +56,11 @@ add_executable(Lightswitch
                Scrub.hpp
                Scrub.cpp
                Settings.hpp
+               LimitedStart.hpp
+               LimitedStart.cpp
+               SessionCore.hpp
+               SessionWatch.hpp
+               SessionWatch.cpp
                Modal.hpp
                Lang.hpp
                Settings.cpp
@@ -70,6 +78,7 @@ add_executable(Lightswitch
                lighting/GpuCounters.hpp
                lighting/SceneKeys.hpp
                lighting/SwitchOn.hpp
+               lighting/IdlePace.hpp
                lighting/Lighting.cpp
                lighting/Environment.hpp
                lighting/Environment.cpp

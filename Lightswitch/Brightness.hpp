@@ -55,7 +55,23 @@ struct Control
     /// backlight while HDR is on, SDR content while it is off). The flyout leaves it out, and
     /// it is not written to.
     bool applies = true;
+    /// How many steps it has from 0 to 100% (a monitor's own maximum, a laptop's list of levels)
+    unsigned steps = 100;
 };
+
+/**
+ * Where a small change by key or wheel takes a control with `steps` steps: `delta` percent on, or,
+ * where its steps are larger than that, one step on. (Else the monitor would round the change
+ * away, read back as before, and the key would seem to do nothing.)
+ */
+inline int StepTo(int from, int delta, unsigned steps)
+{
+    const double step = 100.0 / std::max(steps, 1u);
+    if (delta == 0 || std::abs(delta) >= step)
+        return std::clamp(from + delta, 0, 100);
+    long at = std::lround(from / step) + (delta > 0 ? 1 : -1);
+    return std::clamp(int(std::lround(at * step)), 0, 100);
+}
 
 /// State of a single display
 /// A monitor's own brightness value (VCP 0x10) as a percentage of its `maximum`

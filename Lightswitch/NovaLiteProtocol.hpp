@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <cwctype>
 #include <map>
 #include <optional>
 #include <string>
@@ -44,6 +45,15 @@ struct Headset
     std::optional<bool> mic_muted;
     bool operator==(const Headset&) const = default;
 };
+
+/// Whether an endpoint's device path is a SteelSeries USB device's ("{1}.USB\VID_1038&PID_..."),
+/// the only kind Nova Lite runs. A path that couldn't be read may be one.
+inline bool SteelSeries(std::wstring path)
+{
+    for (wchar_t& c : path)
+        c = wchar_t(std::towupper(c));
+    return path.empty() || path.find(L"VID_1038") != std::wstring::npos;
+}
 
 /// One value of a flat JSON object
 struct Value

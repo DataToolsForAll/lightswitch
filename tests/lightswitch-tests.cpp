@@ -50,6 +50,10 @@
 #include <set>
 #include <string>
 
+int LimitedStartTests(); // limited-start-tests.cpp
+int PipeWatchTests(); // pipe-watch-tests.cpp
+int SessionTests();   // session-tests.cpp
+
 static int failures = 0;
 
 static void Check(bool ok, const char* what, const std::string& detail = {})
@@ -574,6 +578,37 @@ static void ScreenColorTests()
     Check(seen(Turn::Quarter, { 4, 1, 5, 2, 6, 3 }, 2), "turned a quarter");
     Check(seen(Turn::Half, { 6, 5, 4, 3, 2, 1 }, 3), "upside down");
     Check(seen(Turn::ThreeQuarters, { 3, 6, 2, 5, 1, 4 }, 2), "turned three quarters");
+
+    // The slow way (a laptop's display on its other graphics card), from a picture in memory: red on
+    // the left, blue on the right, with a grey bar across the bottom quarter
+    HDC mem = CreateCompatibleDC(nullptr);
+    BITMAPINFO info {};
+    info.bmiHeader = { sizeof(BITMAPINFOHEADER), 1920, -1200, 1, 32, BI_RGB, 0, 0, 0, 0, 0 };
+    void* bits = nullptr;
+    HBITMAP bitmap = CreateDIBSection(mem, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ old = SelectObject(mem, bitmap);
+    auto fill = [&](RECT r, COLORREF c) {
+        HBRUSH b = CreateSolidBrush(c);
+        FillRect(mem, &r, b);
+        DeleteObject(b);
+    };
+    fill({ 0, 0, 960, 1200 }, RGB(255, 0, 0));
+    fill({ 960, 0, 1920, 1200 }, RGB(0, 0, 255));
+    fill({ 0, 900, 1920, 1200 }, RGB(90, 90, 90));
+    cells.clear();
+    unsigned across = 0, down = 0;
+    Check(ShrinkFrom(mem, { 0, 0, 1920, 1200 }, 64, cells, across, down) && across == 64 && down == 40 && cells.size() == 64 * 40,
+          "a picture taken through GDI, 64 cells across");
+    if (cells.size() == 64 * 40) {
+        Check(cells[0].r > 0.99f && cells[0].b < 0.01f && cells[63].b > 0.99f && cells[63].r < 0.01f, "its left and right");
+        Check(std::abs(cells[39 * 64].r - ToLinear(90)) < 0.01f && cells[29 * 64].r > 0.99f, "its bottom");
+        Grid slow = Summarize(across, down, cells);
+        Check((slow.At(0.1f) >> 16) > 200 && (slow.At(0.1f) & 0xFF) < 60 && (slow.At(0.9f) & 0xFF) > 200, "and the colors the lights get");
+    }
+    Check(!ShrinkFrom(mem, { 0, 0, 0, 0 }, 64, cells, across, down), "no display: refused");
+    SelectObject(mem, old);
+    DeleteObject(bitmap);
+    DeleteDC(mem);
 }
 
 /// The default audio devices chosen, as they come and go (AudioChoices.hpp)
@@ -1724,6 +1759,31 @@ static void DdcTests()
     Check(!DdcTaken(80, 10, 7, 10), "nor the step beside it");
     Check(DdcTaken(50, 100, 51, 100), "one that rounds does");
     Check(DdcToPercent(5, 0) == 0, "a monitor that says its maximum is 0");
+
+    // A notch or a key press moves every monitor, whatever its steps and however often it is read back
+    bool moves = true, ends = true;
+    for (unsigned long most = 1; most <= 255; most++)
+        for (int delta : { 1, 2, 5, 10 }) {
+            unsigned long raw = 0;
+            for (int i = 0; i < 300 && raw < most; i++) {
+                unsigned long next = DdcFromPercent(StepTo(DdcToPercent(raw, most), delta, unsigned(most)), most);
+                // (more steps than percent: a percent is always at least one of them)
+                moves &= next > raw;
+                raw = next;
+            }
+            ends &= raw == most;
+            for (int i = 0; i < 300 && raw > 0; i++) {
+                unsigned long next = DdcFromPercent(StepTo(DdcToPercent(raw, most), -delta, unsigned(most)), most);
+                moves &= next < raw;
+                raw = next;
+            }
+            ends &= raw == 0;
+        }
+    Check(moves, "each notch or key press changes the brightness, on a monitor with any number of steps");
+    Check(ends, "... all the way up and down");
+    Check(StepTo(50, 5, 100) == 55 && StepTo(50, -1, 100) == 49 && StepTo(98, 5, 100) == 100, "with a hundred steps: by percent");
+    Check(StepTo(60, -5, 10) == 50 && StepTo(60, 5, 10) == 70 && StepTo(0, -1, 3) == 0 && StepTo(100, 1, 3) == 100, "with ten: one of them");
+    Check(StepTo(50, 1, 0) == 100, "a monitor that says it has none");
 }
 
 /// A changed brightness on a device: its keys, or the program that sets it up
@@ -1806,6 +1866,9 @@ int main()
     VendorTests();
     SdrNoticeTests();
     ScreenPortTests();
+    failures += LimitedStartTests();
+    failures += PipeWatchTests();
+    failures += SessionTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }

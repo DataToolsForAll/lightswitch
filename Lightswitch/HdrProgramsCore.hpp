@@ -34,6 +34,7 @@ struct Core
     std::wstring last;        ///< the program an answer is about
     bool switched_on = false; ///< HDR was switched on here, for `running`
     bool off_owed = false;    ///< the switch back off is still to be done
+    bool on_owed = false;     ///< HDR is still to be switched on for `running`: the desktop didn't show
     bool own_switch = false;  ///< a switch asked for here is under way
     bool undoing = false;     ///< that switch is the one back off
     bool retrying = false;    ///< ... tried once more
@@ -42,8 +43,8 @@ struct Core
     /// HDR is on because of a program, and is to be switched off again some time
     bool Owes() const { return switched_on || off_owed; }
 
-    /// `seen`: a listed program that runs now, or empty. `usable`: the PC is unlocked and no screen
-    /// saver shows (Windows refuses to switch HDR then).
+    /// `seen`: a listed program that runs now, or empty. `usable`: the desktop shows, rather than the
+    /// lock screen, a screen saver or an administrator prompt (Windows refuses to switch HDR then).
     Answer Look(const std::wstring& seen, hdrctl::State hdr, bool usable)
     {
         using hdrctl::State;
@@ -52,10 +53,15 @@ struct Core
             // started once one is back
             if (running.empty() && hdr == State::Unavailable)
                 return {};
-            bool appeared = running.empty();
+            bool due = running.empty() || on_owed;
             running = seen;
             // HDR that is on already is not this one's business
-            if (!appeared || hdr != State::Off)
+            if (!due || hdr != State::Off) {
+                on_owed = on_owed && hdr != State::On;
+                return {};
+            }
+            on_owed = !usable;
+            if (on_owed)
                 return {};
             last = running;
             off_owed = refused_off = false;
@@ -75,6 +81,7 @@ struct Core
         }
         last = std::move(running);
         running.clear();
+        on_owed = false;
         if (!std::exchange(switched_on, false))
             return {};
         if (hdr == State::On) {
@@ -96,9 +103,12 @@ struct Core
         // The switch back off refused: tried again later, once more if the PC was in use already
         if (undo && (!moved || refused) && (!retry || !usable))
             off_owed = refused_off = true;
-        // Nothing was switched on, so there is nothing to undo
-        if (!undo && !moved)
+        // Nothing was switched on, so there is nothing to undo; refused because the desktop has
+        // gone meanwhile (locked, a screen saver), it is tried again once it is back
+        if (!undo && !moved) {
             switched_on = false;
+            on_owed = refused && !usable && !running.empty();
+        }
     }
 };
 

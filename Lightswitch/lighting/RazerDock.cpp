@@ -10,6 +10,7 @@
 
 #include "WinSdk.h"
 #include "Environment.hpp"
+#include "IdlePace.hpp"
 #include "Log.hpp"
 #include "Timing.hpp"
 #include "../Settings.hpp"
@@ -2970,7 +2971,8 @@ struct Devices::Impl
             if (!quit && watch_wanted.exchange(relays) != relays)
                 if (DWORD tid = watch_tid)
                     PostThreadMessageW(tid, WM_APP, 0, 0);
-            cond.wait_for(lock, std::chrono::seconds(1), [&] { return quit || (enabled && rescan) || enabled != on; });
+            cond.wait_for(lock, std::chrono::milliseconds(on ? 1000 : idle_pace::kDriverIdleMs),
+                          [&] { return quit || (enabled && rescan) || enabled != on; });
         }
         lock.unlock();
         LetGo();

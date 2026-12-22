@@ -81,9 +81,6 @@ void SetHdrOwed(bool owed);
 std::vector<std::wstring> GetMicsMuted();
 void SetMicsMuted(const std::vector<std::wstring>& ids);
 
-/// Running with administrator rights (this program then refuses to run)
-bool IsElevated();
-
 /// This executable's full path
 std::wstring ExePath();
 

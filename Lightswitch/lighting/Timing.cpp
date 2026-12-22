@@ -15,7 +15,10 @@
 
 namespace timing {
 
+/// A 1 ms wait that takes no longer than this is fine-grained (the high-resolution timer)
+constexpr unsigned kFineUs = 1600;
 static std::atomic<unsigned> granularity_us { 0 };
+static std::atomic<bool> fine_waits { false };
 static LARGE_INTEGER qpc_frequency;
 
 static double NowUs()
@@ -90,16 +93,9 @@ static void SetHeld(bool on)
     }
 }
 
-void Init()
+/// What a 1 ms wait costs here: the median of a few
+static unsigned MeasuredUs()
 {
-    QueryPerformanceFrequency(&qpc_frequency);
-    {
-        std::lock_guard lock(hold_mutex);
-        hold_ready = true;
-        SetHeld(true);
-    }
-
-    // What a 1 ms wait costs here: the median of a few
     double samples[9];
     for (double& s : samples) {
         double t0 = NowUs();
@@ -107,9 +103,29 @@ void Init()
         s = NowUs() - t0;
     }
     std::sort(std::begin(samples), std::end(samples));
-    granularity_us = static_cast<unsigned>(std::clamp(samples[4], 500.0, 50000.0));
+    return static_cast<unsigned>(std::clamp(samples[4], 500.0, 50000.0));
+}
+
+void Init()
+{
+    QueryPerformanceFrequency(&qpc_frequency);
+    unsigned us = MeasuredUs();
+    fine_waits = us <= kFineUs;
+    {
+        std::lock_guard lock(hold_mutex);
+        hold_ready = true;
+        SetHeld(true);
+    }
+    if (!fine_waits)
+        us = MeasuredUs();
+    granularity_us = us;
     hdrlog::Write("Timing: a 1 ms wait takes %.1f ms on this PC%s", granularity_us / 1000.0,
                   granularity_us > 2500 ? "; short pauses are spun out instead, so device updates aren't held up by it" : "");
+}
+
+bool FineWaits()
+{
+    return fine_waits;
 }
 
 unsigned GranularityUs()
@@ -123,7 +139,7 @@ void Hold(bool on)
     if (!hold_ready || held == on)
         return;
     SetHeld(on);
-    hdrlog::Write("Timing: the 1 ms timer is %s", on ? "held again (lighting on, and somebody looking or an Identify flash)" : "given back (lighting off, nobody looking, or quitting)");
+    hdrlog::Write("Timing: the 1 ms timer is %s", on ? "held (lights that move)" : "given back (nothing moves)");
 }
 
 void Pause(unsigned ms)
@@ -142,7 +158,7 @@ void Pause(unsigned ms)
     /* Where a timer wait is fine-grained (a 1 ms wait takes at most 1.6 ms: the high-resolution
      * timer), wait on it: a pause is a minimum gap, and a little over it costs nothing, while
      * spinning out the rest kept a core busy for as long as a Razer effect animated */
-    if (g <= ms * 1600) {
+    if (g <= ms * kFineUs) {
         TimerWaitUs(ms * 1000.0);
         return;
     }
