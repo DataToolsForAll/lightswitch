@@ -73,6 +73,7 @@ static void Absent(const scrub::Context& c, const std::string& in, const std::st
 }
 
 int KeyColorTests(); // key-colors-tests.cpp
+int KeyColorViewTests(); // key-colors-view-tests.cpp
 
 static void LangTests()
 {
@@ -1778,6 +1779,7 @@ int main()
 {
     LangTests();
     failures += KeyColorTests();
+    failures += KeyColorViewTests();
     ScrubTests();
     AudioChoiceTests();
     StartTests();

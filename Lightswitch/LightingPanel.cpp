@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Lightswitch contributors
 
 #include "LightingPanel.hpp"
+#include "Lang.hpp"
 #include "lighting/SwitchOn.hpp"
 
 #include <algorithm>
@@ -407,7 +408,8 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
 /// LEDs (an addressable header), bit 2 split into parts (a chain of LEDs, or a part of one)
 static unsigned ZoneActions(const DeviceView& d, const ZoneView& z)
 {
-    return (d.can_identify && z.driven ? 1u : 0u) | (z.resizable ? 2u : 0u) | (z.splittable || !z.whole.empty() ? 4u : 0u);
+    unsigned keys = lighting::HasKeyColors(d, z) ? 8u | (lighting::HasKeys(d, z) ? 16u : 0u) | (z.key_colors ? 32u : 0u) : 0u;
+    return (d.can_identify && z.driven ? 1u : 0u) | (z.resizable ? 2u : 0u) | (z.splittable || !z.whole.empty() ? 4u : 0u) | keys;
 }
 
 void LightingPanel::AddGroup(float& y, Group g)
@@ -1188,6 +1190,8 @@ std::wstring LightingPanel::TipAt(float x, float y) const
     case Kind::Saturation:
         return L"Saturation, from white to full color";
     case Kind::More:
+        if (e.index & 8)
+            return e.index & 16 ? T(L"Identify, color single keys and more") : T(L"Identify, color single LEDs and more");
         return L"Identify, set the LED count, or split into parts";
     case Kind::Effect:
         switch (lighting::effect_order[e.index]) {
@@ -1353,6 +1357,8 @@ void LightingPanel::ZoneMenu(const Element& more)
         engine.Identify(e.key);
     else if ((choice == 2 || choice == 3) && callbacks.zone_setup)
         callbacks.zone_setup(e.key, choice == 3);
+    else if (choice == 4 && callbacks.key_colors)
+        callbacks.key_colors(e.key);
     Changed(false);
 }
 

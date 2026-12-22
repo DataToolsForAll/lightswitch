@@ -524,6 +524,18 @@ Layout Part(const Layout& whole, unsigned first, unsigned count)
     return l;
 }
 
+float CellSize(const Layout& layout, float width, float height)
+{
+    constexpr float smallest = 14.f, readable = 26.f, largest = 46.f;
+    if (layout.width <= 0 || layout.height <= 0)
+        return largest;
+    float size = std::min(largest, width / layout.width);
+    // Too high: smaller, but not so small that a label no longer fits; then it scrolls
+    if (size * layout.height > height)
+        size = std::min(size, std::max(readable, height / layout.height));
+    return std::max(size, smallest);
+}
+
 int Next(const Layout& layout, int from, int dx, int dy)
 {
     const auto& cells = layout.cells;

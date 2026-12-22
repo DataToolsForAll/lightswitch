@@ -89,6 +89,12 @@ Layout FromLamps(bool keyboard, const std::vector<Lamp>& lamps);
 /// Only LEDs `first` to `first` + `count` - 1 (one part of a split zone), moved to the corner
 Layout Part(const Layout& whole, unsigned first, unsigned count);
 
+/**
+ * How large a plain key is drawn (in the units of `width` and `height`, the room there is): as large
+ * as fits up to `largest`, and at least large enough to click, so a big layout is scrolled instead.
+ */
+float CellSize(const Layout& layout, float width, float height);
+
 /// The cell an arrow key goes to from `from`; the same one at the edge. dx, dy: -1, 0 or 1.
 int Next(const Layout& layout, int from, int dx, int dy);
 

@@ -21,6 +21,7 @@
 #include "Scrub.hpp"
 #include "Settings.hpp"
 #include "Flyout.hpp"
+#include "KeyColorsWindow.hpp"
 #include "Presets.hpp"
 #include "ResourceIds.h"
 #include "Tray.hpp"
@@ -603,6 +604,7 @@ int RenderFlyoutPreviews(const std::wstring& dir)
         flyout.OnLightingChanged();
         ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-openrgb-restart-dark.png").c_str(), 144, true);
     }
+    ok &= key_colors_window::RenderPreviews(dir, read_out);
     if (FILE* f = _wfopen((dir + L"\\screen-reader.txt").c_str(), L"wb")) {
         fputs(read_out.c_str(), f);
         fclose(f);

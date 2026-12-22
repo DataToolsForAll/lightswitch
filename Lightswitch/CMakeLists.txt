@@ -28,7 +28,14 @@ add_executable(Lightswitch
                Flyout.hpp
                FlyoutKeys.hpp
                Flyout.cpp
+               ColorTools.hpp
+               KeyColorsView.hpp
+               KeyColorsWindow.hpp
+               KeyColorsWindow.cpp
+               KeyNames.hpp
+               KeyNames.cpp
                FlyoutUI.hpp
+               UiTheme.hpp
                FlyoutPage.hpp
                Audio.hpp
                AudioChoices.hpp

@@ -4508,7 +4508,7 @@ std::optional<KeyZone> Engine::GetKeyZone(const std::string& zone_key) const
         out.key = zone.whole.empty() ? zone.key : zone.whole;
         out.device = device->name;
         out.name = zone.name;
-        out.keyboard = zone.group == Group::Keyboard || device->kind == L"Keyboard" || device->kind == L"Keypad";
+        out.keyboard = HasKeys(*device, zone);
         out.shown = impl->master && !impl->away && impl->OnLocked(device->key, zone.key)
             && impl->ZoneLookLocked(zone.key, zone.group).brightness > 0;
         if (auto c = impl->key_colors.find(out.key); c != impl->key_colors.end())

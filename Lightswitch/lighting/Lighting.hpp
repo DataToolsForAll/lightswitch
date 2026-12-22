@@ -186,6 +186,12 @@ inline bool HasKeyColors(const DeviceView& d, const ZoneView& z)
     return d.supported && d.direct && d.backend != Backend::RazerSdk && !z.backlight && z.leds > 1;
 }
 
+/// Whether its LEDs are called keys
+inline bool HasKeys(const DeviceView& d, const ZoneView& z)
+{
+    return z.group == Group::Keyboard || d.kind == L"Keyboard" || d.kind == L"Keypad";
+}
+
 /// What the "Key colors" window works on
 struct KeyZone
 {

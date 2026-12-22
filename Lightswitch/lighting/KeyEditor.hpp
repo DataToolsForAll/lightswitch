@@ -29,6 +29,31 @@ public:
     }
 
     const keylayout::Layout& GetLayout() const { return layout; }
+    /// Another layout for the same LEDs: a device that has only now told where they are. The steps
+    /// and what is selected stay.
+    void SetLayout(keylayout::Layout l)
+    {
+        std::vector<bool> leds;
+        for (size_t i = 0; i < selected.size(); i++) {
+            size_t led = size_t(layout.cells[i].led);
+            if (led >= leds.size())
+                leds.resize(led + 1);
+            leds[led] = selected[i];
+        }
+        layout = std::move(l);
+        selected.assign(layout.cells.size(), false);
+        for (size_t i = 0; i < selected.size(); i++)
+            selected[i] = size_t(layout.cells[i].led) < leds.size() && leds[size_t(layout.cells[i].led)];
+        Settle();
+    }
+    /// Other stored colors (a scene was applied): the steps start again from them
+    void Restart(keycolors::Colors c)
+    {
+        keycolors::Trim(c);
+        steps.assign(1, std::move(c));
+        at = 0;
+        Settle();
+    }
     const keycolors::Colors& Colors() const { return steps[at]; }
     size_t Count() const { return layout.cells.size(); }
     uint32_t ColorOf(size_t cell) const { return keycolors::At(Colors(), size_t(layout.cells[cell].led)); }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lightswitch contributors
 
+#include "KeyColorsWindow.hpp"
+#include "Lang.hpp"
 #include "Modal.hpp"
 #include "LightingSetup.hpp"
 
@@ -44,6 +46,7 @@ enum
     ID_LABEL_LEDS,
     ID_RAZER_OPENRGB,
     ID_SPLIT,
+    ID_KEY_COLORS,
     ID_CLOSE_PROGRAMS,
 };
 
@@ -930,6 +933,7 @@ struct Row
     unsigned leds = 0, leds_min = 0, leds_max = 0;
     // What "Split…" works on: the zone itself, or the whole zone this row is a part of
     bool can_split = false;
+    bool key_colors = false, keys = false; ///< single LEDs can be given colors; they are keys
     std::string split_key;
     std::wstring split_name;
     unsigned split_leds = 0;
@@ -1039,6 +1043,8 @@ struct Window
                 r.leds_max = z.leds_max;
                 r.own_look = z.look.has_value();
                 r.can_split = z.splittable || !z.whole.empty();
+                r.key_colors = lighting::HasKeyColors(d, z);
+                r.keys = lighting::HasKeys(d, z);
                 r.split_key = z.whole.empty() ? z.key : z.whole;
                 r.split_name = z.whole.empty() ? z.name : z.whole_name;
                 r.split_leds = z.whole.empty() ? z.leds : z.whole_leds;
@@ -1179,6 +1185,9 @@ struct Window
         EnableWindow(spin, resizable);
         EnableWindow(GetDlgItem(hwnd, ID_APPLY_LEDS), resizable);
         EnableWindow(GetDlgItem(hwnd, ID_SPLIT), r && r->can_split);
+        HWND keys = GetDlgItem(hwnd, ID_KEY_COLORS);
+        EnableWindow(keys, r && r->key_colors);
+        SetWindowTextW(keys, r && r->key_colors && !r->keys ? T(L"LED colors…") : T(L"Key colors…"));
         if (resizable) {
             SendMessageW(spin, UDM_SETRANGE32, r->leds_min, r->leds_max ? r->leds_max : 1000);
             SendMessageW(spin, UDM_SETPOS32, 0, r->leds);
@@ -1273,6 +1282,7 @@ struct Window
         SendMessageW(spin, UDM_SETBUDDY, reinterpret_cast<WPARAM>(leds), 0);
         Child(WC_BUTTONW, L"Set", BS_PUSHBUTTON | WS_TABSTOP, ID_APPLY_LEDS);
         Child(WC_BUTTONW, L"Split…", BS_PUSHBUTTON | WS_TABSTOP, ID_SPLIT);
+        Child(WC_BUTTONW, T(L"Key colors…"), BS_PUSHBUTTON | WS_TABSTOP, ID_KEY_COLORS);
         status = Child(L"STATIC", L"", SS_NOPREFIX, ID_STATUS);
         Child(WC_BUTTONW, L"Start OpenRGB", BS_PUSHBUTTON | WS_TABSTOP, ID_START_OPENRGB);
         HWND razer_box = Child(WC_BUTTONW, L"Drive Razer devices directly (not through Synapse’s Chroma SDK)",
@@ -1335,7 +1345,8 @@ struct Window
         x += Scale(64) + gap + 1;
         SendMessageW(spin, UDM_SETBUDDY, reinterpret_cast<WPARAM>(leds), 0);
         place(GetDlgItem(hwnd, ID_APPLY_LEDS), Scale(50), group_gap);
-        place(GetDlgItem(hwnd, ID_SPLIT), Scale(80), 0);
+        place(GetDlgItem(hwnd, ID_SPLIT), Scale(80), gap);
+        place(GetDlgItem(hwnd, ID_KEY_COLORS), Scale(100), 0);
         y += fh + gap;
         MoveWindow(status, m, y, w - 2 * m, status_h, TRUE);
         y += status_h + gap;
@@ -1391,6 +1402,10 @@ struct Window
         case ID_SPLIT:
             if (r && r->can_split)
                 split_dialog::Show(hwnd, *engine, r->split_key, r->split_name, r->split_leds, r->group);
+            break;
+        case ID_KEY_COLORS:
+            if (r && r->key_colors)
+                key_colors_window::Show(*engine, r->zone);
             break;
         case ID_RAZER_OPENRGB:
             engine->SetRazerViaOpenRGB(Button_GetCheck(GetDlgItem(hwnd, ID_RAZER_OPENRGB)) == BST_CHECKED);

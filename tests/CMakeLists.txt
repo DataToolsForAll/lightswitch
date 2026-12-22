@@ -5,9 +5,13 @@
 add_executable(lightswitch-tests
                lightswitch-tests.cpp
                key-colors-tests.cpp
+               key-colors-view-tests.cpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
+               ../Lightswitch/KeyColorsView.hpp
+               ../Lightswitch/KeyNames.cpp
+               ../Lightswitch/KeyNames.hpp
                ../Lightswitch/MicMute.hpp
                ../Lightswitch/NovaLiteProtocol.hpp
                ../Lightswitch/Scrub.cpp
@@ -29,5 +33,5 @@ add_executable(lightswitch-tests
                ../common/ScreenPortMemory.h)
 target_compile_definitions(lightswitch-tests PRIVATE UNICODE _UNICODE)
 target_include_directories(lightswitch-tests PRIVATE ../Lightswitch ../common)
-target_link_libraries(lightswitch-tests PRIVATE d3d11 dxgi ole32 oleaut32 shell32 ws2_32)
+target_link_libraries(lightswitch-tests PRIVATE d2d1 d3d11 dwrite dxgi ole32 oleaut32 shell32 ws2_32)
 set_target_properties(lightswitch-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")

@@ -10,6 +10,7 @@
 #include "UiTheme.hpp"
 #include "LightingPanel.hpp"
 #include "LightingSetup.hpp"
+#include "Lang.hpp"
 #include "Modal.hpp"
 #include "NightLight.hpp"
 
@@ -3692,6 +3693,9 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
                 return 0;
             if (actions & 1)
                 AppendMenuW(menu, MF_STRING, 1, L"&Identify (flash for 10 seconds)");
+            if (actions & 8)
+                AppendMenuW(menu, MF_STRING | (actions & 32 ? MF_CHECKED : 0u), 4,
+                            actions & 16 ? T(L"&Key colors…") : T(L"&Colors of single LEDs…"));
             if (actions & 2)
                 AppendMenuW(menu, MF_STRING, 2, L"&Number of LEDs…");
             if (actions & 4)
@@ -3708,6 +3712,10 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
         panel_callbacks.zone_setup = [this](const std::string& zone_key, bool split) {
             if (impl->callbacks.zone_setup)
                 impl->callbacks.zone_setup(zone_key, split);
+        };
+        panel_callbacks.key_colors = [this](const std::string& zone_key) {
+            if (impl->callbacks.key_colors)
+                impl->callbacks.key_colors(zone_key);
         };
         panel_callbacks.install_openrgb = [this]() {
             Hide();
