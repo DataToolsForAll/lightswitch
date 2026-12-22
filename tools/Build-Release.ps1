@@ -188,8 +188,8 @@ New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 # Installer
 $setup = Join-Path $OutDir "$product-$name-Setup.exe"
 $defines = @("/DVERSION=$productVersion", "/DVERSION4=$fileVersion", "/DSTAGE=$stage", "/DSRC=$repo", "/DOUTFILE=$setup")
-# Its first page says that the files are not signed, unless they are
-if ((Get-AuthenticodeSignature -LiteralPath (Join-Path $stage $exe)).Status -ne 'NotSigned') { $defines += '/DSIGNED=1' }
+# Its first page says that the files are not signed, unless they are, with a signature Windows trusts
+if ((Get-AuthenticodeSignature -LiteralPath (Join-Path $stage $exe)).Status -eq 'Valid') { $defines += '/DSIGNED=1' }
 Invoke-Tool makensis (@('/V2') + $defines + (Join-Path $repo "installer\$product.nsi"))
 
 # Portable zip: the program, the command-line tool, libusb and the documents. Not the memory
