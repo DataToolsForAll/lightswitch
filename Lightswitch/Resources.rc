@@ -67,38 +67,38 @@ BEGIN
     TXT_TIP_NO_HDR              "No HDR display"
     TXT_TIP_BRIGHTNESS_UNKNOWN  "Brightness"
     TXT_HDR_SWITCH_FAILED       "Windows did not switch HDR."
-    TXT_TIP_SDR_NITS            "SDR %d nits"
-    TXT_TIP_BACKLIGHT           "backlight %d%%"
+    TXT_TIP_SDR_NITS            "SDR %d nits" // lang: the brightness of ordinary (not HDR) content; %d is a number, nits its unit
+    TXT_TIP_BACKLIGHT           "backlight %d%%" // lang: after a display's name; the monitor's own brightness; %% is a percent sign
 
     TXT_BRIGHTNESS              "Brightness"
     TXT_ALL_DISPLAYS            "All displays"
-    TXT_MONITOR_BACKLIGHT       "Monitor backlight"
+    TXT_MONITOR_BACKLIGHT       "Monitor backlight" // lang: max 24
     TXT_SDR_NITS                "%d nits"
-    TXT_FIXED                   "Not adjustable"
+    TXT_FIXED                   "Not adjustable" // lang: in place of a display's slider: why its brightness can't be set; so are the next ones
     TXT_FIXED_HDR_ON            "Not adjustable while HDR is on"
-    TXT_DDC_OFF                 "Not adjustable: turn on DDC/CI in the monitor's menu"
+    TXT_DDC_OFF                 "Not adjustable: turn on DDC/CI in the monitor's menu" // lang: DDC/CI is what the setting is called in monitors' own menus
     TXT_DDC_OFF_ALL             "Not adjustable: turn on DDC/CI in the monitors' menus"
     TXT_DUPLICATED              "Not adjustable while displays are duplicated"
     TXT_VIRTUAL                 "Not adjustable: a virtual display"
     TXT_VIRTUAL_ALL             "Not adjustable: virtual displays"
     TXT_DETECTING               "Detecting displays…"
     TXT_NO_DISPLAYS             "No adjustable displays found"
-    TXT_HDR_LABEL               "HDR"
-    TXT_STATE_ON                "On"
+    TXT_HDR_LABEL               "HDR" // lang: above a switch in the bottom bar; max 16
+    TXT_STATE_ON                "On" // lang: after "HDR: "
     TXT_STATE_OFF               "Off"
     TXT_STATE_UNAVAILABLE       "Not supported"
     TXT_STATE_SWITCHING         "Switching…"
-    TXT_SDR_CONTENT             "SDR content"
-    TXT_TAG_HDR_ON              "HDR On"
-    TXT_TAG_HDR_OFF             "HDR Off"
-    TXT_TAG_NO_HDR              "No HDR"
-    TXT_PRIMARY                 "Primary"
-    TXT_SECONDARY               "Secondary"
-    TXT_MIXED                   "mixed"
-    TXT_LINK_DISPLAYS           "Link displays"
-    TXT_REDETECT                "Redetect"
-    TXT_NIGHT_LIGHT             "Night light"
-    TXT_LIGHTING                "Lighting"
+    TXT_SDR_CONTENT             "SDR content" // lang: as Windows calls it: the brightness of what isn't HDR; max 24
+    TXT_TAG_HDR_ON              "HDR On" // lang: a display's state, in a small tag; max 12
+    TXT_TAG_HDR_OFF             "HDR Off" // lang: max 12
+    TXT_TAG_NO_HDR              "No HDR" // lang: max 12
+    TXT_PRIMARY                 "Primary" // lang: the main display, as Windows calls it; max 12
+    TXT_SECONDARY               "Secondary" // lang: any other display; max 14
+    TXT_MIXED                   "mixed" // lang: on some on, on others off; max 12
+    TXT_LINK_DISPLAYS           "Link displays" // lang: beside a switch: one slider for all displays; max 24
+    TXT_REDETECT                "Redetect" // lang: a button beside it: looks for displays again; max 16
+    TXT_NIGHT_LIGHT             "Night light" // lang: above a switch, as Windows calls it; max 16
+    TXT_LIGHTING                "Lighting" // lang: above a switch: all lights; max 16
 END
 
 #include "version.rc"

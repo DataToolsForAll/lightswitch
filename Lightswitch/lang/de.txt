@@ -1,0 +1,377 @@
+# Lightswitch in Deutsch. How to translate: CONTRIBUTING.md, "Translations".
+# Under each English text (en:) comes its translation; an empty one shows the English.
+# %1, %2... are values and stay as they are, in any order; %% is a percent sign.
+# \n is a line break, \s a space at an end; & is before the letter that is the access key.
+# "one|many": this language has 2 forms, with | between.
+# Lines with # are written anew by tools/lang.py, but for those with "# note:".
+language: de
+name: Deutsch
+
+# ---- Flyout.cpp ----
+
+en: Pop out audio to its own tray icon
+de: Audio in ein eigenes Symbol im Infobereich auslagern
+
+en: Pop out lighting to its own tray icon
+de: Beleuchtung in ein eigenes Symbol im Infobereich auslagern
+
+en: Settings and help
+de: Einstellungen und Hilfe
+
+en: HDR: %1
+de: HDR: %1
+
+en: Turn HDR on or off. You can also middle-click the tray icon.
+de: HDR ein- oder ausschalten. Das geht auch mit einem Mittelklick auf das Symbol im Infobereich.
+
+en: Turn Windows Night light on or off for warmer colors
+de: Den Nachtmodus von Windows für wärmere Farben ein- oder ausschalten
+
+en: Turn all lighting on or off
+de: Die gesamte Beleuchtung ein- oder ausschalten
+
+en: Windows display settings
+de: Windows-Anzeigeeinstellungen
+
+en: Linked because there are too many displays to list separately
+de: Gekoppelt, weil es zu viele Bildschirme sind, um sie einzeln aufzuführen
+
+en: There is only one display
+de: Es gibt nur einen Bildschirm
+
+en: Use one set of sliders for all displays
+de: Gemeinsame Regler für alle Bildschirme verwenden
+
+en: Look for displays again
+de: Erneut nach Bildschirmen suchen
+
+# a tab; max 14
+# above a switch: all lights; max 16
+en: Lighting
+de: Beleuchtung
+
+# a tab: the small Universal Screen with stats or a picture; max 14
+en: Screen
+de: Screen
+
+# a tab; max 14
+en: Audio
+de: Audio
+
+# a tab: the monitors' brightness; max 14
+en: Display
+de: Anzeige
+
+en: Lightswitch audio
+de: Lightswitch Audio
+
+en: Lightswitch lighting
+de: Lightswitch Beleuchtung
+
+en: Give audio its own tray icon
+de: Audio ein eigenes Symbol im Infobereich geben
+
+en: Give lighting its own tray icon
+de: Der Beleuchtung ein eigenes Symbol im Infobereich geben
+
+# a brightness, as a screen reader says it
+en: unknown
+de: unbekannt
+
+en: Redetect displays
+de: Bildschirme neu suchen
+
+en: HDR, switching
+de: HDR, wird umgeschaltet
+
+en: All lighting
+de: Gesamte Beleuchtung
+
+# ---- Hotkeys.cpp ----
+
+en: Lighting on / off
+de: Beleuchtung ein / aus
+
+en: HDR on / off
+de: HDR ein / aus
+
+en: Next scene
+de: Nächste Szene
+
+en: Previous scene
+de: Vorherige Szene
+
+en: Lighting brighter
+de: Beleuchtung heller
+
+en: Lighting dimmer
+de: Beleuchtung dunkler
+
+en: Microphone mute on / off
+de: Mikrofon stumm ein / aus
+
+# the key, as it is on the keyboards of the language
+en: Ctrl +\s
+de: Strg +\s
+
+# the key
+en: Alt +\s
+de: Alt +\s
+
+# the key
+en: Shift +\s
+de: Umschalt +\s
+
+# a key without a name; %1 is its number
+en: key %1
+de: Taste %1
+
+en: %1: %2
+de: %1: %2
+
+en: Click a box and press the keys. Include Ctrl or Alt, or use F13 to F24 on their own. The shortcuts work in any program while Lightswitch is running.
+de: Klicken Sie in ein Feld und drücken Sie die Tasten. Strg oder Alt muss dabei sein; nur F13 bis F24 gehen auch allein. Die Tastenkürzel funktionieren in jedem Programm, solange Lightswitch läuft.
+
+en: Clear
+de: Löschen
+
+en: Close
+de: Schließen
+
+en: Add Ctrl or Alt so the key still works for typing.
+de: Nehmen Sie Strg oder Alt dazu, damit die Taste weiter zum Schreiben funktioniert.
+
+# %1 is what another hotkey does
+en: Already used for %1.
+de: Wird schon für „%1“ verwendet.
+
+# %1 is a shortcut, like Ctrl + L
+en: Another program already uses %1.
+de: Ein anderes Programm verwendet %1 bereits.
+
+# %1 is a shortcut
+en: Windows refused %1.
+de: Windows hat %1 abgelehnt.
+
+en: Lightswitch — Hotkeys
+de: Lightswitch – Tastenkürzel
+
+# ---- Lang.cpp ----
+
+en: &Automatic (%1)
+de: &Automatisch (%1)
+
+en: %1 (from your file)
+de: %1 (aus Ihrer Datei)
+
+en: %1 (%2 translated)
+de: %1 (zu %2 übersetzt)
+
+en: Lang&uage
+de: Sp&rache
+
+# ---- Lang.hpp ----
+
+# between the items of a list
+en: ,\s
+de: ,\s
+
+# a percentage
+en: %1%%
+de: %1 %%
+
+# ---- Resources.rc ----
+
+en: Use &HDR
+de: &HDR verwenden
+
+en: L&ighting…
+de: Be&leuchtung…
+
+en: &Audio…
+de: &Audio…
+
+en: &Settings
+de: &Einstellungen
+
+en: &Lighting setup…
+de: Beleuchtung einric&hten…
+
+en: HDR for &programs…
+de: HDR für &Programme…
+
+en: Scenes by t&ime and event…
+de: Szenen nach &Zeit und Ereignis…
+
+en: Hot&keys…
+de: &Tastenkürzel…
+
+en: &Start when signing in
+de: Beim &Anmelden starten
+
+en: Lighting off &when locked or asleep
+de: Beleuchtung aus bei &Sperre oder Standby
+
+en: Audio in its own &notification icon
+de: Audio mit &eigenem Infobereichssymbol
+
+en: Remember &audio devices
+de: Audio&geräte merken
+
+en: Lighting in its own notification i&con
+de: Be&leuchtung mit eigenem Infobereichssymbol
+
+en: Monitor &backlight while HDR is on
+de: M&onitorhelligkeit auch bei HDR
+
+en: Memory &temperatures and CPU fan
+de: Speichertemperaturen und &CPU-Lüfter
+
+en: &Export settings…
+de: Einstellungen e&xportieren…
+
+en: Imp&ort settings…
+de: Einstellungen &importieren…
+
+en: Help and &troubleshooting
+de: Hilfe und &Problembehandlung
+
+en: Quick &guide…
+de: &Kurzanleitung…
+
+en: &Full guide (opens your browser)
+de: &Vollständige Anleitung (öffnet den Browser)
+
+en: Look for a new &version (opens your browser)
+de: &Nach neuer Version suchen (öffnet den Browser)
+
+en: &Run the self-test
+de: Selbsttest aus&führen
+
+en: Open &diagnostics log
+de: &Diagnoseprotokoll öffnen
+
+en: &Quit Lightswitch
+de: Lightswitch &beenden
+
+en: Lightswitch needs Windows 10 version 1803 or later.
+de: Lightswitch benötigt Windows 10, Version 1803 oder höher.
+
+en: HDR on
+de: HDR ein
+
+en: HDR off
+de: HDR aus
+
+en: No HDR display
+de: Kein HDR-Bildschirm
+
+en: Brightness
+de: Helligkeit
+
+en: Windows did not switch HDR.
+de: Windows hat HDR nicht umgeschaltet.
+
+# the brightness of ordinary (not HDR) content; %d is a number, nits its unit
+en: SDR %d nits
+de: SDR %d Nits
+
+# after a display's name; the monitor's own brightness; %% is a percent sign
+en: backlight %d%%
+de: Hintergrundbeleuchtung %d %%
+
+en: All displays
+de: Alle Bildschirme
+
+# max 24
+en: Monitor backlight
+de: Monitorhelligkeit
+
+en: %d nits
+de: %d Nits
+
+# in place of a display's slider: why its brightness can't be set; so are the next ones
+en: Not adjustable
+de: Nicht regelbar
+
+en: Not adjustable while HDR is on
+de: Nicht regelbar, solange HDR an ist
+
+# DDC/CI is what the setting is called in monitors' own menus
+en: Not adjustable: turn on DDC/CI in the monitor's menu
+de: Nicht regelbar: DDC/CI im Menü des Monitors einschalten
+
+en: Not adjustable: turn on DDC/CI in the monitors' menus
+de: Nicht regelbar: DDC/CI in den Menüs der Monitore einschalten
+
+en: Not adjustable while displays are duplicated
+de: Nicht regelbar, solange die Anzeige dupliziert ist
+
+en: Not adjustable: a virtual display
+de: Nicht regelbar: ein virtueller Bildschirm
+
+en: Not adjustable: virtual displays
+de: Nicht regelbar: virtuelle Bildschirme
+
+en: Detecting displays…
+de: Bildschirme werden gesucht…
+
+en: No adjustable displays found
+de: Keine regelbaren Bildschirme gefunden
+
+# above a switch in the bottom bar; max 16
+en: HDR
+de: HDR
+
+# after "HDR: "
+en: On
+de: Ein
+
+en: Off
+de: Aus
+
+en: Not supported
+de: Nicht unterstützt
+
+en: Switching…
+de: Wird umgeschaltet…
+
+# as Windows calls it: the brightness of what isn't HDR; max 24
+en: SDR content
+de: SDR-Inhalte
+
+# a display's state, in a small tag; max 12
+en: HDR On
+de: HDR ein
+
+# max 12
+en: HDR Off
+de: HDR aus
+
+# max 12
+en: No HDR
+de: Kein HDR
+
+# the main display, as Windows calls it; max 12
+en: Primary
+de: Primär
+
+# any other display; max 14
+en: Secondary
+de: Sekundär
+
+# on some on, on others off; max 12
+en: mixed
+de: gemischt
+
+# beside a switch: one slider for all displays; max 24
+en: Link displays
+de: Bildschirme koppeln
+
+# a button beside it: looks for displays again; max 16
+en: Redetect
+de: Neu suchen
+
+# above a switch, as Windows calls it; max 16
+en: Night light
+de: Nachtmodus

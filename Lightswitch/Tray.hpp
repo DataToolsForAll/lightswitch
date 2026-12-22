@@ -90,6 +90,8 @@ public:
 
     /// The first popup of the MENU_TRAY resource, for the caller to fill in before Track
     HMENU Menu() const { return menu; }
+    /// Makes that menu again, in the language in use (never while Track has it open)
+    void ReloadMenu();
 
     enum class Anchor
     {

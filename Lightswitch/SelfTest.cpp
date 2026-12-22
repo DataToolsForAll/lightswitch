@@ -21,6 +21,7 @@
 #include "Scrub.hpp"
 #include "Settings.hpp"
 #include "Flyout.hpp"
+#include "LangUse.hpp"
 #include "Presets.hpp"
 #include "ResourceIds.h"
 #include "Tray.hpp"
@@ -490,6 +491,7 @@ int RenderFlyoutPreviews(const std::wstring& dir)
         HMENU resource = LoadMenuW(g_module, MAKEINTRESOURCEW(MENU_TRAY));
         HMENU tray = resource ? GetSubMenu(resource, 0) : nullptr;
         if (tray) {
+            lang::TranslateMenu(tray);
             HMENU gear = tray_menu::BuildSettings(tray);
             tray_menu::FillSettings(gear, false);
             tray_menu::AddStatsPage(gear);

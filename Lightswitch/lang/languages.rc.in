@@ -1,0 +1,3 @@
+// The languages, packed by lang-pack (see Lightswitch/Lang.cpp)
+#define RC_LANGUAGES 60
+RC_LANGUAGES RCDATA "@LANGUAGES_FILE@"

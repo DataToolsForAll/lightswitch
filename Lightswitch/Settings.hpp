@@ -23,6 +23,10 @@
  */
 namespace settings {
 
+/// The language's code ("de", "en"); empty: Windows' display language (see LangUse.hpp)
+std::string GetLanguage();
+void SetLanguage(const std::string& code);
+
 bool GetLinkDisplays();
 void SetLinkDisplays(bool link);
 

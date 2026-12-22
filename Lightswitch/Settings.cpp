@@ -5,6 +5,7 @@
 #include "WinSdk.h"
 
 #include "AppIds.h"
+#include "LangFile.hpp"
 #include "MemorySensors.h"
 #include "MicMute.hpp"
 #include "PathTrust.h"
@@ -153,6 +154,31 @@ int GetMicMuteLight()
     DWORD v = ReadDword(L"MicMuteLight", 0xFFFFFFFF), key = ReadDword(L"HotkeyMicMute", 0);
     unsigned stored = v;
     return mic_mute::LightChoice(v == 0xFFFFFFFF ? nullptr : &stored, key != 0, keyboard, mic_light_everything);
+}
+
+std::string GetLanguage()
+{
+    wchar_t text[16] = {};
+    DWORD size = sizeof(text);
+    if (RegGetValueW(UserHive(), kSettingsKey, L"Language", RRF_RT_REG_SZ, nullptr, text, &size) != ERROR_SUCCESS)
+        return {};
+    std::string code;
+    for (const wchar_t* c = text; *c; c++)
+        code += *c < 0x80 ? char(*c) : '?';
+    return lang_file::ValidCode(code) ? code : std::string();
+}
+
+void SetLanguage(const std::string& code)
+{
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(UserHive(), kSettingsKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS)
+        return;
+    std::wstring text(code.begin(), code.end());
+    if (text.empty())
+        RegDeleteValueW(key, L"Language");
+    else
+        RegSetValueExW(key, L"Language", 0, REG_SZ, reinterpret_cast<const BYTE*>(text.c_str()), DWORD((text.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(key);
 }
 
 void SetMicMuteLight(int value)

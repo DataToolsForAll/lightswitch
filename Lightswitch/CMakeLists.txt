@@ -55,6 +55,10 @@ add_executable(Lightswitch
                Settings.hpp
                Modal.hpp
                Lang.hpp
+               LangFile.hpp
+               LangUse.hpp
+               Lang.cpp
+               "${CMAKE_CURRENT_BINARY_DIR}/languages.rc"
                Settings.cpp
                SettingsFile.hpp
                SettingsFile.cpp
@@ -110,6 +114,40 @@ add_executable(Lightswitch
 # The resource compiler's output depends on the icon files too (a new icon alone rebuilds it)
 set_source_files_properties(Resources.rc PROPERTIES OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/icons/app.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-on-dark.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-on-light.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-off-dark.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-off-light.ico")
+
+# The languages: lang-pack (a small program made and run here, not shipped) checks lang/*.txt and
+# packs them into one resource. A mistake in one of them stops the build with its line.
+file(GLOB LANGUAGE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/lang/*.txt")
+set(LANGUAGES_BIN "${CMAKE_CURRENT_BINARY_DIR}/languages.bin")
+set(LANG_PACK_SOURCES "${PROJECT_SOURCE_DIR}/tools/lang-pack.cpp" LangFile.hpp Lang.hpp)
+if(CMAKE_HOST_WIN32)
+    add_executable(lang-pack ${LANG_PACK_SOURCES})
+    target_include_directories(lang-pack PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(lang-pack PRIVATE cabinet)
+    if(MINGW)
+        target_link_options(lang-pack PRIVATE -municode)
+    endif()
+    set(LANG_PACK "$<TARGET_FILE:lang-pack>") # (by its path: the toolchain file makes this a cross build to CMake)
+    set(LANG_PACK_NEEDS lang-pack)
+else()
+    # Built on another system, for Windows: that system's own compiler makes lang-pack, which then
+    # leaves the texts as they are (only Windows has the compression; the program reads either)
+    find_program(HOST_CXX NAMES c++ g++ clang++ REQUIRED)
+    set(LANG_PACK "${CMAKE_CURRENT_BINARY_DIR}/lang-pack")
+    add_custom_command(OUTPUT "${LANG_PACK}"
+                       COMMAND "${HOST_CXX}" -std=c++20 -O1 -I "${CMAKE_CURRENT_SOURCE_DIR}" -o "${LANG_PACK}"
+                               "${PROJECT_SOURCE_DIR}/tools/lang-pack.cpp"
+                       DEPENDS ${LANG_PACK_SOURCES} VERBATIM)
+    set(LANG_PACK_NEEDS "${LANG_PACK}")
+endif()
+add_custom_command(OUTPUT "${LANGUAGES_BIN}"
+                   COMMAND "${LANG_PACK}" "${LANGUAGES_BIN}" ${LANGUAGE_FILES}
+                   DEPENDS ${LANG_PACK_NEEDS} ${LANGUAGE_FILES}
+                   COMMENT "Packing the languages" VERBATIM)
+set(LANGUAGES_FILE "${LANGUAGES_BIN}")
+configure_file(lang/languages.rc.in languages.rc @ONLY)
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/languages.rc" PROPERTIES OBJECT_DEPENDS "${LANGUAGES_BIN}")
+
 target_compile_definitions(Lightswitch PRIVATE UNICODE _UNICODE)
 target_include_directories(Lightswitch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 lightswitch_version_info(Lightswitch "Lightswitch: HDR, brightness and lighting from the notification area" "Lightswitch.exe")

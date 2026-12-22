@@ -20,6 +20,7 @@
 #include "ShellRun.hpp"
 #include "UiText.h"
 #include "WinBuild.h"
+#include "LangUse.hpp"
 #include "LightingSetup.hpp"
 #include "lighting/Log.hpp"
 #include "lighting/ScreenPanel.hpp"
@@ -362,6 +363,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int)
     CommandLine args(command_line);
 
     if (!winbuild::AtLeast(winbuild::Minimum)) {
+        lang::Init();
         MessageBoxW(nullptr, ui_text::Get(TXT_WINDOWS_TOO_OLD).c_str(), ui_text::Get(TXT_PRODUCT).c_str(), MB_OK | MB_ICONERROR);
         return 1;
     }
@@ -370,6 +372,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int)
     if (settings::IsElevated()) {
         bool diagnostic = args.Has(L"--selftest") || args.Has(L"--selftest-full") || args.Mentions(L"--render-flyout")
             || args.Mentions(L"--render-stats");
+        lang::Init();
         return HandOverFromElevated(args, diagnostic);
     }
 
@@ -384,6 +387,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int)
     bool at_sign_in = args.Has(L"--autostart");
     hdrlog::Write("%ls " VERSION_STR " launched, command line \"%ls\"", app_ids::product, LoggedCommandLine(args).c_str());
     LogWhoStartedUs();
+    // (not for the diagnostic modes: a report is read by whoever helps)
+    lang::Init();
 
     /* A restart after "Import settings…": the old copy is quitting, and it is let finish first.
      * Until its process has ended it may still store its own state (it hands the lights back as
@@ -409,6 +414,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int)
             settings_file::ImportNotDone();
         else
             settings_file::ImportAtStart(settings_import->file);
+        lang::Init(); // (the file may have brought another)
     }
 
     // Before any device thread starts: they pace their USB traffic with millisecond pauses

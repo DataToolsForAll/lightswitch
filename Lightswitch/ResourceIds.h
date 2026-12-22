@@ -55,6 +55,9 @@
 /* Which lights show a muted microphone in red: CMD_MIC_LIGHT_BASE + settings::GetMicMuteLight() */
 #define CMD_MIC_LIGHT_BASE            0x4060
 #define CMD_MIC_LIGHT_LAST            0x406E
+/* The Language submenu (LangUse.hpp): Automatic, English, then the others by name */
+#define CMD_LANGUAGE_FIRST            0x4100
+#define CMD_LANGUAGE_LAST             0x413F
 
 // Strings, by where they are shown
 #define TXT_PRODUCT                   300

@@ -1772,9 +1772,12 @@ static void WindowSizeTests()
     Check(r.left == 100 && r.top == 80 && r.right == 600 && r.bottom == 640, "one that fits stays where it is asked for");
 }
 
+int LanguageTests();
+
 int main()
 {
     LangTests();
+    failures += LanguageTests();
     ScrubTests();
     AudioChoiceTests();
     StartTests();

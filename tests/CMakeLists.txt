@@ -4,6 +4,7 @@
 # Run: out\lightswitch-tests.exe (exit code = number of failures)
 add_executable(lightswitch-tests
                lightswitch-tests.cpp
+               language-tests.cpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
@@ -22,5 +23,8 @@ add_executable(lightswitch-tests
                ../common/ScreenPortMemory.h)
 target_compile_definitions(lightswitch-tests PRIVATE UNICODE _UNICODE)
 target_include_directories(lightswitch-tests PRIVATE ../Lightswitch ../common)
+# The language files are checked where they are
+set_source_files_properties(language-tests.cpp PROPERTIES COMPILE_DEFINITIONS
+                            "LANGUAGES_FOLDER=L\"${PROJECT_SOURCE_DIR}/Lightswitch/lang\"")
 target_link_libraries(lightswitch-tests PRIVATE d3d11 dxgi ole32 oleaut32 shell32)
 set_target_properties(lightswitch-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")

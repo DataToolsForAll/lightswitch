@@ -3,6 +3,7 @@
 
 #include "Tray.hpp"
 
+#include "LangUse.hpp"
 #include "ResourceIds.h"
 #include "Settings.hpp"
 #include "Theme.hpp"
@@ -53,8 +54,7 @@ Tray::Tray(const Wiring& wiring_, UINT number_, GlyphMaker glyph_maker)
 {
     // Explorer broadcasts this registered message when it (and so the taskbar) starts again
     taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
-    menu_resource = LoadMenuW(g_module, MAKEINTRESOURCEW(MENU_TRAY));
-    menu = menu_resource ? GetSubMenu(menu_resource, 0) : nullptr;
+    ReloadMenu();
     light_glyph = theme::TaskbarNeedsLightIcons();
     theme::MatchMenusToTaskbar(light_glyph);
 }
@@ -66,6 +66,16 @@ Tray::~Tray()
         DestroyIcon(glyph);
     if (menu_resource)
         DestroyMenu(menu_resource);
+}
+
+void Tray::ReloadMenu()
+{
+    if (menu_resource)
+        DestroyMenu(menu_resource);
+    menu_resource = LoadMenuW(g_module, MAKEINTRESOURCEW(MENU_TRAY));
+    menu = menu_resource ? GetSubMenu(menu_resource, 0) : nullptr;
+    if (menu)
+        lang::TranslateMenu(menu);
 }
 
 NOTIFYICONDATAW Tray::Base() const
@@ -476,6 +486,8 @@ void FillSettings(HMENU menu, bool helper_busy)
         item.dwTypeData = text.data();
         SetMenuItemInfoW(menu, id, FALSE, &item);
     };
+
+    lang_menu::Add(target);
 
     // Memory temperatures and the CPU fan come from the helper installed beside this program;
     // where there is none, or it can't be trusted, the item is greyed and says why
