@@ -482,6 +482,41 @@ void FlashTests()
     }
 }
 
+/// The default format changes in the middle of music made to flash, again and again
+void OtherRateTests()
+{
+    const Signal hits = [](double t) { return std::fmod(t, 0.1) < 0.05 ? Sine(70, 0.9f)(t) : 0.f; };
+    for (int every : { 7, 13, 25, 40 }) { // (in fiftieths of a second)
+        Analyzer a(48000);
+        std::vector<FlashCount> seen(reaction_count * 2);
+        float jump = 0.f;
+        unsigned rate = 48000;
+        double at = 0;
+        for (int change = 0; change < 40; change++) {
+            Play(a, rate, at, every * 0.02, hits, [&](double t) {
+                for (size_t r = 0; r < reaction_count; r++) {
+                    seen[r * 2].See(t, a.Now().at[r].beat);
+                    seen[r * 2 + 1].See(t, a.Now().at[r].loud);
+                }
+            });
+            at += every * 0.02;
+            rate = rate == 48000 ? 44100 : 48000;
+            Analyzer next(rate);
+            next.GoOnFrom(a);
+            for (size_t r = 0; r < reaction_count; r++)
+                jump = std::max(jump, std::fabs(next.Now().at[r].beat - a.Now().at[r].beat));
+            a = std::move(next);
+        }
+        int worst = 0;
+        for (const auto& s : seen)
+            worst = std::max(worst, s.Worst());
+        Check(worst <= 3 && jump == 0.f, "another sample rate starts no new count of flashes", std::to_string(every) + ": " + std::to_string(worst));
+        for (int i = 0; i < 150; i++)
+            a.Rest(0.1f);
+        Check(!a.Now().moving && a.Now().at[9].beat == glow, "and the lights still come to rest");
+    }
+}
+
 void SlowTests()
 {
     // Slow devices: at most four new colors a second, and none while nothing changes
@@ -553,6 +588,10 @@ struct FakePc
     // What the PC is like
     bool has_output = true, in_use = false, broken = false, app_open = false;
     bool sound = false; ///< ... and the app's stream has something in it
+    bool reads_fail = false;  ///< every stream opens and then gives nothing but errors
+    int breaks_after = -1;    ///< every stream breaks after so many reads, and Windows says so
+    int refusals = 0;         ///< so many times more it is refused
+    int read_since = 0;
     Format format { 48000, 2, Sample::Float32 };
     // What happens
     bool device_event = false, players_event = false, quit = false;
@@ -591,7 +630,12 @@ public:
             return Opened::None;
         if (pc->in_use)
             return Opened::Refused;
+        if (pc->refusals > 0) {
+            pc->refusals--;
+            return Opened::None;
+        }
         pc->broken = false;
+        pc->read_since = 0;
         pc->open = pc->listening = true;
         pc->last = std::chrono::steady_clock::now();
         format = pc->format;
@@ -640,7 +684,9 @@ public:
         const auto now = std::chrono::steady_clock::now();
         const double passed = std::min(0.3, std::chrono::duration<double>(now - pc->last).count());
         pc->last = now;
-        if (!pc->open || pc->broken)
+        if (pc->breaks_after >= 0 && ++pc->read_since > pc->breaks_after)
+            pc->broken = pc->device_event = true;
+        if (!pc->open || pc->broken || pc->reads_fail)
             return false;
         if (pc->app_open && pc->listening)
             for (unsigned n = unsigned(passed * pc->format.rate); n > 0; n--, pc->phase++) {
@@ -728,8 +774,12 @@ void ListeningTests()
     pc->Do([&] { pc->app_open = pc->players_event = true; });
     Check(Until([&] { return pc->Get(&FakePc::goes) == 1 && pc->Get(&FakePc::reads) > 0; }, 2000), "an app's stream wakes it");
     waits = pc->Get(&FakePc::waits);
+    const auto silent = std::chrono::steady_clock::now();
     std::this_thread::sleep_for(std::chrono::milliseconds(1000));
-    Check(pc->Get(&FakePc::waits) - waits <= 26 && !moving(), "an app that plays silence costs little", std::to_string(pc->Get(&FakePc::waits) - waits));
+    const int waited = pc->Get(&FakePc::waits) - waits;
+    // (two for each tenth of a second that has really passed: a busy PC sleeps longer)
+    const double passed = std::chrono::duration<double>(std::chrono::steady_clock::now() - silent).count();
+    Check(waited <= 24 * passed + 4 && !moving(), "an app that plays silence costs little", std::to_string(waited));
     pc->Do([&] { pc->sound = true; });
     Check(Until(moving, 1000) && changes == 1, "sound moves the lights, and the engine is told once");
 
@@ -764,6 +814,42 @@ void ListeningTests()
     Check(Until([&] { return sampler->Failed(); }, 2000), "no output device");
     pc->Do([&] { pc->has_output = pc->device_event = true; });
     Check(Until([&] { return !sampler->Failed() && moving(); }, 1000), "one that is plugged in is followed at once");
+
+    // One that takes its time: Windows says it is there, and it opens a moment later
+    int tried = pc->Get(&FakePc::opens);
+    pc->Do([&] {
+        pc->has_output = false;
+        pc->broken = pc->device_event = true;
+    });
+    Check(Until([&] { return pc->Get(&FakePc::opens) >= tried + 7; }, 8000) && sampler->Failed(), "tried for some seconds");
+    pc->Do([&] {
+        pc->has_output = pc->device_event = true;
+        pc->refusals = 1;
+    });
+    Check(Until([&] { return !sampler->Failed() && moving(); }, 3000), "a device that takes a moment to be ready is not left for a minute");
+    pc->Do([&] { pc->device_event = true; });
+    Check(Until([&] { return !sampler->Failed() && moving(); }, 3000), "following again");
+
+    // A device that opens and then only fails: tried now and then, said, and not written down each time
+    for (int breaks : { -1, 2 }) {
+        pc->Do([&] {
+            pc->reads_fail = breaks < 0;
+            pc->breaks_after = breaks;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        tried = pc->Get(&FakePc::opens);
+        size_t lines = pc->Get(&FakePc::log).size();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+        const std::string how = breaks < 0 ? "at once" : "after a moment";
+        Check(pc->Get(&FakePc::opens) - tried <= 6, "a device that only fails is not opened over and over", how + ": " + std::to_string(pc->Get(&FakePc::opens) - tried));
+        Check(pc->Get(&FakePc::log).size() - lines <= 1, "... nor is the log filled with it", how + ": " + std::to_string(pc->Get(&FakePc::log).size() - lines));
+        Check(sampler->Failed(), "... and that there is nothing to follow is said", how);
+        pc->Do([&] {
+            pc->reads_fail = false;
+            pc->breaks_after = -1;
+        });
+        Check(Until([&] { return !sampler->Failed() && moving(); }, 4000), "it is followed once it works", how);
+    }
 
     // Off in the middle of it: at once, and quiet afterwards
     auto start = std::chrono::steady_clock::now();
@@ -815,6 +901,7 @@ int MusicTests()
     GainTests();
     SilenceTests();
     FlashTests();
+    OtherRateTests();
     SlowTests();
     ListeningTests();
     CostTest();

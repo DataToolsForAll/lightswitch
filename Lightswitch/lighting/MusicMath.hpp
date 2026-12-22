@@ -353,6 +353,19 @@ public:
             Step();
     }
 
+    /// The sound goes on with another sample rate: the lights go on from where they are, and what has
+    /// flashed within the last second still counts
+    void GoOnFrom(const Analyzer& was)
+    {
+        reactions = was.reactions;
+        for (int r = 0; r < reaction_count; r++)
+            reactions[size_t(r)].Set(float(r) / float(reaction_count - 1), dt);
+        shown = was.shown;
+        tone = was.tone;
+        now = was.now;
+        slow_at = was.slow_at;
+    }
+
     unsigned Rate() const { return sound_rate; }
     const Levels& Now() const { return shown; }
     float StepSeconds() const { return dt; }

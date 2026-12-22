@@ -524,12 +524,24 @@ void Sampler::Loop(State& state)
     uint64_t next_try = 0, failing_since = 0, last_sound = 0, last_step = GetTickCount64();
     uint64_t next_look = 0;       // when to see whether any app plays, while the lights rest
     unsigned tries = 0;
+    /* A device can open well and then only fail. The first time it is opened again at once; from
+     * the second time in a row on it is given a pause, and counts as working only after a second */
+    uint64_t opened_at = 0;
+    unsigned soon_lost = 0;
 
     auto moving = [&] { return analyzer && analyzer->Now().moving; };
     auto lose = [&](uint64_t now) {
         source.Close();
         open = held = false;
-        next_try = now;
+        soon_lost = now - opened_at < 1000 ? soon_lost + 1 : 0;
+        next_try = soon_lost < 2 ? now : now + 500;
+        if (soon_lost >= 2 && !failing_since)
+            failing_since = now;
+    };
+    auto works = [&] {
+        failing_since = 0;
+        if (state.failed.exchange(false))
+            state.Changed();
     };
     while (!state.quit) {
         uint64_t now = GetTickCount64();
@@ -539,22 +551,28 @@ void Sampler::Loop(State& state)
                 opened = Source::Opened::Refused;
             now = GetTickCount64();
             if (opened == Source::Opened::Yes) {
-                if (!failing_since || state.failed)
+                if (soon_lost < 2 && (!failing_since || state.failed))
                     source.Log("following the sound that is played (" + std::to_string(format.rate) + " Hz, " + std::to_string(format.channels)
                                + " channels)");
                 open = true;
                 held = false;
                 tries = 0;
-                failing_since = 0;
+                opened_at = now;
                 last_sound = now;
                 next_look = now + 500;
-                // (another rate: its own analyzer. Else the lights go on from where they are.)
-                if (!analyzer || analyzer->Rate() != format.rate)
+                // (another rate: its own analyzer. The lights go on from where they are either way.)
+                if (!analyzer) {
                     analyzer.emplace(format.rate);
-                if (state.failed.exchange(false))
-                    state.Changed();
+                } else if (analyzer->Rate() != format.rate) {
+                    Analyzer next(format.rate);
+                    next.GoOnFrom(*analyzer);
+                    analyzer = std::move(next);
+                }
+                if (soon_lost < 2)
+                    works();
             } else {
                 source.Close();
+                soon_lost = 0;
                 if (!failing_since)
                     failing_since = now;
                 tries++;
@@ -583,15 +601,19 @@ void Sampler::Loop(State& state)
              * app plays nothing but silence */
             woke = source.Wait(moving() ? 18 : 90, false);
             if (woke == Woke::Time)
-                woke = source.Wait(moving() ? 40 : unsigned(std::clamp<int64_t>(int64_t(next_look - GetTickCount64()), 0, 60000)), true);
+                woke = source.Wait(moving() ? 40 : unsigned(std::clamp<int64_t>(int64_t(next_look - GetTickCount64()), 0, soon_lost ? 1000 : 60000)),
+                                   true);
         }
         if (woke == Woke::Quit || state.quit)
             break;
         now = GetTickCount64();
         if (woke == Woke::Device) {
-            if (!open)
-                next_try = now;
-            else if (!source.Good())
+            if (!open) {
+                // (it may need a moment more to be ready: tried in quick steps again)
+                tries = 0;
+                if (soon_lost < 2)
+                    next_try = now;
+            } else if (!source.Good())
                 lose(now);
         } else if (open && woke == Woke::Time && (held || !moving()) && !source.Good()) {
             lose(now);
@@ -644,6 +666,10 @@ void Sampler::Loop(State& state)
                         lose(now);
                 }
             }
+        }
+        if (open && soon_lost && (held || now - opened_at >= 1000)) {
+            soon_lost = 0;
+            works();
         }
     }
     source.Close();
