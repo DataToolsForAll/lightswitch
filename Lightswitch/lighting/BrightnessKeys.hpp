@@ -62,6 +62,13 @@ inline int KeyReach(int64_t ms)
     return ms <= 350 ? 30 : int(std::min<int64_t>(30 + (ms - 350) * 13 / 100, 99));
 }
 
+/// ... and in the middle of a run of steps: twice as far as a held key was measured to go. What
+/// goes further is Synapse's level landing right after a key press.
+inline int RunReach(int64_t ms)
+{
+    return int(std::min<int64_t>(30 + std::max<int64_t>(ms, 0) * 13 / 40, 255));
+}
+
 /// What to do after a reading
 struct Action
 {
@@ -100,6 +107,7 @@ public:
     static constexpr int64_t again_ms = 5000;   ///< a change that was undone and comes again so soon is somebody pressing again
     static constexpr int64_t run_ms = 1500;     ///< steps closer together than this are one run
     static constexpr int64_t gone_ms = 5000;    ///< unread so long, the device was off or out of reach
+    static constexpr int64_t left_ms = 900;     ///< ... or so long, when Windows refused a call (one refused call is nothing)
     static constexpr int64_t lost_ms = 15000;   ///< ... and is being set up for so long once it is back
     static constexpr int64_t coarse_ms = 5000;  ///< readings further apart show no steps
     static constexpr int64_t retry_ms = 30000;  ///< a level the device didn't take is tried again after this
@@ -129,7 +137,7 @@ public:
 
         // Unread for a while, or gone from its port: what it reads now is what it starts with
         const bool gap = unread_since >= 0;
-        if (gap && (left || now.ms - unread_since >= gone_ms)) {
+        if (gap && now.ms - unread_since >= (left ? left_ms : gone_ms)) {
             Forget();
             lost_until = now.ms + lost_ms;
         }
@@ -148,6 +156,11 @@ public:
                 last = raw; // (the write landed)
             late = -1;
         }
+        /* Its lights are on again (a slider, an unlock) and it isn't yet: a key pressed while they
+         * were out, or in that moment, counted from 0. (Not the level turned on it coming back.) */
+        if (std::exchange(given, false) && level_before == 0 && now.level > 0 && (echo < 0 || Raw(now.level) != Raw(echo)))
+            last = -1;
+        level_before = now.level;
         if (now.level < 0 || last < 0) {
             if (last != raw)
                 dark = Dark::No;
@@ -161,7 +174,8 @@ public:
         last = raw;
         late = -1;
         changed_at = now.ms;
-        const bool in_run = !coarse && run_at >= 0 && now.ms - run_at <= run_ms && dir == run_dir;
+        const bool in_reach = !coarse && std::abs(raw - from) <= RunReach(dt);
+        const bool in_run = in_reach && run_at >= 0 && now.ms - run_at <= run_ms && dir == run_dir;
         const bool step = !coarse && std::abs(raw - from) <= KeyReach(dt);
         if (pending < 0 && At(raw, now.level)) {
             // (where it is wanted: a write that landed late, or Synapse's own level is the same)
@@ -173,13 +187,14 @@ public:
         if (raw == 0) {
             if (settling) {
                 /* Synapse sets some devices to 0 while it sets them up, whatever level they had:
-                 * only a run of steps is the keys', or a step that comes again after it was undone */
-                key = reached && (in_run || (step && again));
+                 * only a run of steps is the keys', or a step that comes again after it was undone
+                 * (without Synapse: any that keys can have made) */
+                key = reached && (in_run || (step && again) || (in_reach && !gap && !synapse()));
             } else if (in_run) {
                 key = true;
             } else if (coarse) {
                 key = false; // (no steps to be seen: turned up again, as a device that lost its setting)
-            } else if (away || gap || synapse()) {
+            } else if (gap || synapse()) {
                 // Left dark until it is clear (see Settle)
                 dark = Dark::Doubtful;
                 dark_at = now.ms;
@@ -194,9 +209,9 @@ public:
             }
         } else {
             const bool theirs = raw == now.original || raw == other || (dark == Dark::Doubtful && raw == before);
-            const bool keys = in_run || (step && (!theirs || again));
+            const bool keys = in_run || (step && (!theirs || again || !synapse()));
             if (settling)
-                key = reached && keys;
+                key = reached && (keys || (in_reach && !gap && !synapse()));
             else if (gap)
                 key = keys;
             else if (dark == Dark::Doubtful && raw == before)
@@ -261,7 +276,9 @@ public:
     /// turned there before, and a dark one is lit again
     void LevelGiven()
     {
-        pending = -1;
+        given = true;
+        echo = std::exchange(pending, -1);
+        refused = -1; // (what is written now undoes nothing)
         dark = Dark::No;
         dark_set_at = dark_set_before = -1;
     }
@@ -351,6 +368,9 @@ private:
     int run_dir = 0;
     int pending = -1;              // a level turned on the device, not yet come back as the one wanted
     int64_t adopted_at = 0;
+    bool given = false;            // a level was given since the last reading
+    int echo = -1;                 // ... and what was pending then: that level may be this one coming back
+    int level_before = -1;         // the level wanted at the last reading
     int other = -1;                // the level another program last put on it
     int refused = -1;              // the last change not taken for a key press
     int64_t refused_at = 0;

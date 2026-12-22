@@ -5,6 +5,7 @@
  * a keyboard, its owner and Synapse, all of them invented here. No device, no clock. */
 
 #include "lighting/BrightnessKeys.hpp"
+#include "lighting/LookAdoption.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -180,6 +181,71 @@ void Readings()
         key.Quiet(300000, 28, false);
         Check(Is(key.At(250, 41), Action::Adopt, 40), "a key as somebody comes back");
     }
+    {
+        // Synapse's level lands right after a key press: no step of that run
+        Hand h(40);
+        h.now.settling = true;
+        Check(Is(h.At(250, 54), Action::Adopt, 46), "a key soon after an unlock");
+        h.now.level = 46;
+        h.At(100, 54);
+        Check(Is(h.At(100, 255), Action::Set, 54), "then Synapse's own level: undone, not taken for the key's next step");
+        Hand down(80); // 163
+        down.now.settling = true;
+        Check(Is(down.At(250, 150), Action::Adopt, 77), "a key down");
+        down.now.level = 77;
+        down.At(100, 150);
+        Check(down.At(100, 0).what == Action::Set, "then set to 0 by Synapse: lit again");
+        Hand held(100);
+        held.At(250, 242);
+        held.now.level = Percent(242);
+        Check(Is(held.At(250, 190), Action::Adopt, 86), "a key held is a run still");
+        held.now.level = 86;
+        Check(Is(held.At(100, 150), Action::Adopt, 77), "also read more often");
+    }
+    {
+        Hand h(20); // 10: one step from 0
+        h.synapse = false;
+        h.now.settling = true;
+        Check(Is(h.At(250, 0), Action::Adopt, 0), "without Synapse a step to 0 counts at once, also right after a start");
+        Hand refused(60);
+        refused.watch.Unread(refused.now.ms + 10, true);
+        Check(Is(refused.At(300, 79), Action::Adopt, 56), "one call refused by Windows loses no key");
+    }
+    {
+        Hand h(0);
+        h.watch.LevelGiven();
+        h.now.level = 60;
+        Check(Is(h.At(250, 13), Action::Set, 92), "a key as the lights come on again doesn't count from 0");
+        h.watch.Wrote(true, 92, 92, 60, h.now.ms);
+        Check(Is(h.At(250, 105), Action::Adopt, 64), "but the next one does");
+        Hand out(0);
+        out.At(250, 13); // (not taken: its lights are out)
+        out.watch.LevelGiven();
+        out.now.level = 20;
+        Check(Is(out.At(250, 26), Action::Set, 10), "nor do more of them, begun while they were out");
+        Hand undone(20);
+        undone.now.settling = true;
+        undone.At(250, 0);
+        undone.watch.Wrote(true, 10, 10, 20, undone.now.ms);
+        undone.watch.LevelGiven();
+        undone.now.level = 25;
+        undone.watch.Wrote(true, 16, 16, 25, undone.now.ms);
+        undone.At(250, 16);
+        Check(Is(undone.At(250, 0), Action::Set, 16), "undone before another level was given is no key pressed again");
+        Hand rest(43);
+        rest.synapse = false;
+        rest.Quiet(120000, Raw(43), false);
+        Check(Is(rest.At(250, 0, false), Action::Adopt, 0), "without Synapse quick presses to 0 count after a rest too");
+        Hand echo(20);
+        echo.synapse = false;
+        Check(Is(echo.At(250, 0), Action::Adopt, 0), "turned to 0");
+        echo.now.level = 0;
+        echo.watch.LevelGiven(); // (that level coming back)
+        Check(Is(echo.At(250, 13), Action::Adopt, 23), "and up again at once");
+        echo.now.level = 23;
+        echo.watch.LevelGiven();
+        Check(Is(echo.At(100, 26), Action::Adopt, 32), "and the next step");
+    }
     Check(IsSynapse(L"razerappengine.exe") && !IsSynapse(L"RzSDKService.exe") && !IsSynapse(L""), "Synapse's programs");
     Check(KeyReach(250) == 30 && KeyReach(1050) > 100 - 2 && KeyReach(100000) == 99, "how far keys get");
 }
@@ -205,7 +271,7 @@ struct World
     int64_t restore_at = -1;
     // Lightswitch
     Watch watch;
-    int level = 60, wanted = 60, shown = 60;
+    int level = 60, shown = 60;    ///< its look's level, and what the driver was given (0 while the lights are out)
     int64_t level_at = 0;
     int64_t settling_until = 0;
     int64_t next_read = 0;
@@ -220,8 +286,8 @@ struct World
 
     void Lightswitch()
     {
-        if (level != shown && t >= level_at) {
-            shown = level;
+        if (const int now_level = black ? 0 : level; now_level != shown && t >= level_at) {
+            shown = now_level;
             watch.LevelGiven();
         }
         if (t < next_read)
@@ -252,9 +318,11 @@ struct World
         Action a = watch.Read(raw, n, [this] { return synapse; });
         if (a.what == Action::Adopt) {
             // (taken as Lighting.cpp takes it, and back a frame later)
-            if (Raw(a.value) != Raw(level))
-                level = a.value;
-            shown = level; // (no LevelGiven: it is the level turned on the device)
+            if (lighting::adoption::TakesDeviceLevel(black, false, false)) {
+                if (Raw(a.value) != Raw(level))
+                    level = a.value;
+                shown = level; // (no LevelGiven: it is the level turned on the device)
+            }
         } else if (a.what == Action::Set) {
             const int how = Random(0, 999);
             bool ok = how >= trouble;
@@ -343,6 +411,7 @@ struct World
             for (; wait < 700; wait += 10)
                 Tick();
             story += "!";
+            Check(synapse || trouble, "without Synapse no press has to be made twice", Where());
             int steps = (std::abs(expect - raw) + 12) / 13;
             for (int i = 0; i < steps; i++) {
                 Key(dir);
@@ -402,7 +471,7 @@ void Days(bool with_synapse, uint32_t seeds)
         w.synapse = with_synapse;
         w.own = w.Random(0, 2) ? 255 : w.Random(5, 255);
         w.raw = w.stored = w.own;
-        w.level = w.wanted = w.shown = w.Random(1, 100);
+        w.level = w.shown = w.Random(1, 100);
         w.trouble = w.Random(0, 2) ? 0 : 20;
         w.off_after = with_synapse && w.Random(0, 3) ? w.Random(1, 10) * 60000LL : 0;
         w.settling_until = w.t + 180000;
@@ -470,6 +539,16 @@ void Days(bool with_synapse, uint32_t seeds)
                 w.black = true;
                 w.present = false;
                 w.Pass(w.Random(3, 400) * 1000LL);
+                if (w.Random(0, 1)) { // somebody tries its keys, dark as it is
+                    w.story += " dark+";
+                    for (int i = w.Random(1, 4); i > 0; i--) {
+                        w.Key(1);
+                        w.Pass(w.Random(80, 400));
+                    }
+                    // (one whose own level is 0 is turned up by them as soon as the lights are back)
+                    w.Pass(before == 0 || w.Random(0, 1) ? 12000 : 300);
+                }
+                Check(w.level == before, "its keys save nothing while the lights are out", w.Where());
                 w.off = w.locked = false;
                 w.restore_at = -1;
                 w.black = false;
@@ -486,6 +565,16 @@ void Days(bool with_synapse, uint32_t seeds)
                 }
                 w.AtLevel(before, "set up by Synapse after an unlock: at the level again");
                 w.Press(w.Random(0, 1) ? 1 : -1, w.Random(1, 3), "keys are followed right after an unlock");
+                /* Synapse's level landing within the same second as a press (a level so near that a
+                 * held key could have gone there can't be told from it) */
+                if (with_synapse && !w.trouble && w.t < w.settling_until - 30000 && w.raw + 13 <= 255 && std::abs(w.own - w.raw - 13) > 130) {
+                    w.Key(1);
+                    w.Pass(w.Random(300, 900));
+                    const int pressed = w.level;
+                    w.story += " +/Synapse";
+                    w.raw = w.own;
+                    w.AtLevel(pressed, "Synapse's level right after a press is not taken");
+                }
                 break;
             }
             case 9: { // turned dark by its keys, for the night
