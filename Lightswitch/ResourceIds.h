@@ -41,7 +41,7 @@
 #define CMD_OPEN_LOG                  0x4041
 #define CMD_SELFTEST                  0x4042
 #define CMD_WEB_GUIDE                 0x4043 /* the whole guide, in the browser */
-#define CMD_WEB_RELEASES              0x4044 /* the page with the newest version, in the browser */
+#define CMD_WEB_RELEASES              0x4044 /* "Look for a new version": asks GitHub, in a window of the program's own */
 #define CMD_SIGN_IN_START             0x4050
 #define CMD_MEMORY_TEMPS              0x4051
 #define CMD_HOTKEYS                   0x4052
@@ -54,6 +54,7 @@
 #define CMD_AUDIO_TRAY                0x4059 /* audio in a notification icon of its own, or back */
 #define CMD_LIGHTING_TRAY             0x405A /* lighting in a notification icon of its own, or back */
 #define CMD_AUDIO_REMEMBER            0x405B /* give chosen default audio devices their role back */
+#define CMD_TELL_VERSIONS             0x405C /* look for new versions once a week, and say so */
 /* Which lights show a muted microphone in red: CMD_MIC_LIGHT_BASE + settings::GetMicMuteLight() */
 #define CMD_MIC_LIGHT_BASE            0x4060
 #define CMD_MIC_LIGHT_LAST            0x406E

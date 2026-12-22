@@ -1,0 +1,1003 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+/* Tests of updating from inside the program (Lightswitch/Update*.cpp). The server is one of this
+ * file's own on 127.0.0.1; nothing here can reach GitHub (the rules used allow that one address
+ * only). Files are written to a folder of this run's own below %TEMP%, deleted at the end. */
+
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
+#include "Modal.hpp"
+#include "Update.hpp"
+
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+
+namespace {
+
+/* The tests of a program file in use start a second copy of this very program, which only sleeps
+ * for as long as it is told, and never gets to the tests. */
+struct SleepingCopy
+{
+    SleepingCopy()
+    {
+        const wchar_t* line = wcsstr(GetCommandLineW(), L"--lsw-update-test-sleep ");
+        if (!line)
+            return;
+        Sleep(DWORD(_wtoi(line + 24)));
+        ExitProcess(7);
+    }
+} sleeping_copy;
+
+int failed = 0;
+
+void Expect(bool ok, const char* what, long long detail = 0)
+{
+    if (ok)
+        return;
+    failed++;
+    std::printf("FAIL: update: %s (%lld)\n", what, detail);
+}
+
+using namespace update;
+
+//---------------------------------------------------------------------------------------------
+
+void VersionTests()
+{
+    // In rising order, each below all that follow
+    const char* order[] = { "0.9.2", "0.11.1", "0.11.1-3-gabc1234", "0.11.1-50-gabc1234", "0.12.0-beta.1", "0.12.0-beta.2",
+                            "0.12.0-beta.11", "0.12.0-rc.1", "0.12.0", "0.12.0-0-gabc1234-dirty", "0.12.0-7-g00ff00aa", "v0.12.1",
+                            "1.0.0-1", "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0", "1.2.0", "1.10.0" };
+    for (size_t i = 0; i < std::size(order); i++)
+        for (size_t j = 0; j < std::size(order); j++) {
+            auto a = Version::Parse(order[i]), b = Version::Parse(order[j]);
+            Expect(a && b, "a version reads", (long long)i);
+            if (a && b)
+                Expect(a->Compare(*b) == (i < j ? -1 : i > j ? 1 : 0), "versions in order", (long long)(i * 100 + j));
+        }
+    for (const char* wrong : { "", "v", "1", "1.2", "1.2.3.4", "1.2.x", "01.2.3", "1.2.3-", "1.2.3-a..b", "1.2.3 ", " 1.2.3", "1.2.3+x",
+                               "1234567.0.0", "-1.0.0", "1.2.3-b\xC3\xA9", "vv1.2.3", "V1.2.3", "1.2.3-a/b" })
+        Expect(!Version::Parse(wrong), wrong);
+    Expect(Version::Parse("0.12.0-3-gabcd")->SameRelease(*Version::Parse("v0.12.0")), "a build after a release is of it");
+    Expect(!Version::Parse("0.12.0-beta.1")->SameRelease(*Version::Parse("0.12.0")), "a beta is not the release");
+    Expect(Version::Parse("v1.0.0-beta.2")->Text() == "1.0.0-beta.2", "a version as text");
+
+    Version own = *Version::Parse("0.12.0");
+    Expect(WorthTelling(own, *Version::Parse("0.12.1"), "", ""), "a newer version is told");
+    Expect(!WorthTelling(own, own, "", "") && !WorthTelling(own, *Version::Parse("0.11.9"), "", ""), "the same or an older one is not");
+    Expect(!WorthTelling(own, *Version::Parse("0.12.1"), "0.12.1", ""), "nor a skipped one");
+    Expect(!WorthTelling(own, *Version::Parse("0.12.1"), "", "0.12.1"), "nor one told before");
+    Expect(WorthTelling(own, *Version::Parse("0.12.2"), "0.12.1", "0.12.1"), "but the next one is");
+    Expect(WorthTelling(own, *Version::Parse("0.12.1"), "nonsense", "?"), "a damaged note keeps nothing back");
+}
+
+const std::string kDigest(64, 'a');
+
+/// GitHub's answer, in the form it has (documented; checked by hand once), with made-up values
+std::string Answer(const std::string& base, const std::string& tag, uint64_t setup_size, const std::string& setup_digest,
+                   uint64_t zip_size, const std::string& zip_digest, uint64_t sums_size, const std::string& sums_digest)
+{
+    std::string v = tag.substr(1), at = base + "/DataToolsForAll/lightswitch/releases/download/" + tag + "/";
+    auto asset = [&](const std::string& name, uint64_t size, const std::string& digest) {
+        return "{\"url\":\"https://api.example/1\",\"id\":1,\"name\":\"" + name
+            + "\",\"label\":null,\"uploader\":{\"login\":\"x\",\"site_admin\":false},\"content_type\":\"application/zip\",\"state\":"
+              "\"uploaded\",\"size\":"
+            + std::to_string(size) + ",\"digest\":\"sha256:" + digest + "\",\"download_count\":3,\"browser_download_url\":\"" + at + name + "\"}";
+    };
+    return "{\"url\":\"https://api.example/9\",\"id\":9,\"author\":{\"login\":\"x\",\"id\":2},\"tag_name\":\"" + tag
+        + "\",\"target_commitish\":\"main\",\"name\":\"Lightswitch " + v
+        + " (beta)\",\"draft\":false,\"immutable\":false,\"prerelease\":false,\"created_at\":\"2027-01-01T00:00:00Z\",\"assets\":["
+        + asset("Lightswitch-" + v + "-portable.zip", zip_size, zip_digest) + "," + asset("Lightswitch-" + v + "-Setup.exe", setup_size, setup_digest)
+        + "," + asset("SHA256SUMS.txt", sums_size, sums_digest)
+        + "],\"tarball_url\":\"x\",\"body\":\"### New\\r\\n\\r\\n- **A thing** that\\r\\n  goes on, \\u00e9 \\ud83d\\ude00.\\r\\n\"}";
+}
+
+void AnswerTests()
+{
+    std::string good = Answer("https://github.com", "v0.12.1", 1800000, kDigest, 2200000, kDigest, 193, kDigest);
+    auto r = ParseRelease(good);
+    Expect(r && r->version.Text() == "0.12.1" && r->assets.size() == 3 && !r->draft && !r->beta, "an answer reads");
+    if (r) {
+        Expect(r->notes == L"New\r\n\r\n\x2022 A thing that goes on, \x00E9 \xD83D\xDE00.", "its notes as plain text", (long long)r->notes.size());
+        auto setup = PickFiles(*r, Copy::Installed), zip = PickFiles(*r, Copy::Portable);
+        Expect(setup && setup->package.name == "Lightswitch-0.12.1-Setup.exe" && setup->sums.name == "SHA256SUMS.txt", "the installer picked");
+        Expect(zip && zip->package.name == "Lightswitch-0.12.1-portable.zip", "the zip picked");
+        for (int wrong = 0; wrong < 8; wrong++) {
+            Release other = *r;
+            Asset& a = other.assets[1];
+            switch (wrong) {
+            case 0:
+                a.sha256.clear();
+                break;
+            case 1:
+                a.url = "https://github.com.example/DataToolsForAll/lightswitch/releases/download/v0.12.1/Lightswitch-0.12.1-Setup.exe";
+                break;
+            case 2:
+                a.url = "http://github.com/DataToolsForAll/lightswitch/releases/download/v0.12.1/Lightswitch-0.12.1-Setup.exe";
+                break;
+            case 3:
+                a.url = "https://github.com/DataToolsForAll/lightswitch/releases/download/v0.12.0/Lightswitch-0.12.1-Setup.exe";
+                break;
+            case 4:
+                a.size = max_package + 1;
+                break;
+            case 5:
+                other.assets.push_back(a);
+                break;
+            case 6:
+                other.assets.pop_back();
+                break;
+            default:
+                a.size = 0;
+                break;
+            }
+            Expect(!PickFiles(other, Copy::Installed), "a release with a wrong file is refused", wrong);
+        }
+    }
+    // Every cut of it, and damage in the middle, is refused without harm
+    for (size_t n = 0; n < good.size(); n++)
+        Expect(!ParseRelease(std::string_view(good).substr(0, n)), "a cut answer is refused", (long long)n);
+    for (size_t n = 0; n < good.size(); n += 3) {
+        std::string bad = good;
+        bad[n] = char(bad[n] ^ 0x15);
+        (void)ParseRelease(bad);
+    }
+    std::string deep(5000, '[');
+    for (const std::string& wrong : { std::string("[]"), std::string("null"), std::string("{}"), std::string("{\"tag_name\":\"v1.0.0\"}"), deep,
+                                      good + "x", std::string("{\"tag_name\":\"nightly\",\"draft\":false,\"prerelease\":false,\"assets\":[]}"),
+                                      std::string("{\"tag_name\":\"v1.0.0-3-gabcd\",\"draft\":false,\"prerelease\":false,\"assets\":[]}"),
+                                      std::string("{\"tag_name\":\"v1.0.0\",\"draft\":0,\"prerelease\":false,\"assets\":[]}"),
+                                      std::string("{\"tag_name\":\"v1.0.0\",\"draft\":false,\"prerelease\":false,\"assets\":[1]}") })
+        Expect(!ParseRelease(wrong), "not an answer about a release", (long long)wrong.size());
+    auto none = ParseRelease("{\"tag_name\":\"v1.0.0\",\"draft\":false,\"prerelease\":false,\"body\":null,\"assets\":[]}");
+    Expect(none && none->notes.empty() && !PickFiles(*none, Copy::Installed), "a release without files or notes");
+
+    Expect(PlainNotes("## A\n\ntext `code` and [a link](https://example.org) <b>x</b>\nmore\n\n\n* one\n  * two\n```\nraw\n```\n![p](q)")
+               == L"A\r\n\r\ntext code and a link x more\r\n\r\n\x2022 one\r\n    \x2022 two raw",
+           "Markdown as plain text");
+    Expect(PlainNotes("a\xE2\x80\xAE" "b\x07 2 * 3").find(L"ab 2 * 3") == 0, "no characters that turn the text");
+    Expect(PlainNotes(std::string(500000, 'x')).size() <= 30000 && PlainNotes("").empty() && PlainNotes("[a](b\n**").size() < 9, "odd notes");
+
+    std::string two = kDigest + "  a.zip\n" + std::string(64, 'B') + " *b.exe\r\n";
+    auto sums = ParseSums(two);
+    Expect(sums && sums->size() == 2 && (*sums)[1].first == "b.exe" && (*sums)[1].second == std::string(64, 'b'), "checksums read");
+    for (const std::string& wrong : { std::string(), std::string("\n"), kDigest + " a.zip", kDigest.substr(1) + "  a.zip\n", kDigest + "  ../a.zip\n",
+                                      two + kDigest + "  A.ZIP\n", std::string(64, 'g') + "  a\n", kDigest + "  \n", std::string("<html>\n") })
+        Expect(!ParseSums(wrong), "a damaged list of checksums is refused", (long long)wrong.size());
+}
+
+void AddressTests()
+{
+    auto allowed = [](const char* text) {
+        auto url = ParseUrl(text);
+        return url && AllowedUrl(*url);
+    };
+    for (const char* good : { "https://github.com/a", "https://api.github.com/x?y=1", "https://objects.githubusercontent.com/a?b=c%20d",
+                              "https://release-assets.githubusercontent.com/a", "https://GitHub.com:443/a" })
+        Expect(allowed(good), good);
+    for (const char* bad : { "http://github.com/a", "https://github.com:444/a", "https://github.com.evil.example/a", "https://evilgithub.com/",
+                             "https://githubusercontent.com/", "https://evilgithubusercontent.com/", "https://x@github.com/", "https://github.com@evil.example/",
+                             "https://evil.example/github.com", "https://gist.github.com/", "https://127.0.0.1/", "https://[::1]/", "ftp://github.com/",
+                             "https://github.com\\.evil.example/", "https://github.com /", "//github.com/", "", "https://", "https:///a", "https://github.com./",
+                             "https://github.com:99999/", "https://github.com:/", "file:///c:/x", "https://git\xC4\xB1hub.com/" })
+        Expect(!allowed(bad), bad);
+    auto url = ParseUrl("https://github.com?x#y");
+    Expect(url && url->path == "/?x", "a path is made whole");
+}
+
+void PlaceTests()
+{
+    Expect(ScoopApp(L"C:\\Users\\a\\scoop\\apps\\lightswitch\\current\\Lightswitch.exe", true) == L"lightswitch", "Scoop's folder");
+    Expect(ScoopApp(L"D:\\s\\apps\\lightswitch-beta\\0.12.0\\Lightswitch.exe", true) == L"lightswitch-beta", "another name and root");
+    Expect(ScoopApp(L"C:\\Users\\a\\scoop\\apps\\lightswitch\\current\\Lightswitch.exe", false).empty(), "not without Scoop's record");
+    Expect(ScoopApp(L"C:\\apps\\Lightswitch.exe", true).empty() && ScoopApp(L"C:\\apps\\a & b\\1\\Lightswitch.exe", true).empty()
+               && ScoopApp(L"Lightswitch.exe", true).empty(),
+           "other folders");
+    Expect(ScoopCommand(L"lightswitch", false) == L"scoop update lightswitch" && ScoopCommand(L"x", true) == L"scoop update x --global", "its command");
+
+    constexpr uint64_t now = 1800000000, day = 86400;
+    Expect(LookIn(now, 0, 0, 5) == 0 && LookIn(now, now + 5 * day, 0, 5) == 0, "never looked, or a clock that was wrong");
+    for (uint32_t luck : { 0u, 77777u, 0xFFFFFFFFu }) {
+        uint64_t in = LookIn(now, now, 0, luck);
+        Expect(in >= 7 * day && in < 8 * day, "a week, and up to a day more", (long long)in);
+        Expect(LookIn(now, now - 8 * day, 0, luck) == 0, "then it is time");
+        in = LookIn(now, now, 1, luck);
+        Expect(in >= 6 * 3600 && in < 12 * 3600, "a failed look: some hours later", (long long)in);
+        Expect(LookIn(now, now, 50, luck) <= 8 * day, "at most a week later");
+        Expect(FirstLookAfter(luck) >= 900 && FirstLookAfter(luck) < 1800, "not right after the start");
+    }
+}
+
+//---------------------------------------------------------------------------------------------
+// The server on 127.0.0.1
+
+class Server
+{
+public:
+    using Handler = std::function<void(SOCKET, const std::string& request)>;
+
+    Server()
+    {
+        WSADATA data;
+        WSAStartup(MAKEWORD(2, 2), &data);
+        listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        sockaddr_in at {};
+        at.sin_family = AF_INET;
+        at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        int size = sizeof(at);
+        bind(listener, reinterpret_cast<sockaddr*>(&at), sizeof(at));
+        getsockname(listener, reinterpret_cast<sockaddr*>(&at), &size);
+        port = ntohs(at.sin_port);
+        listen(listener, 16);
+        thread = std::thread([this] {
+            for (;;) {
+                SOCKET client = accept(listener, nullptr, nullptr);
+                if (client == INVALID_SOCKET)
+                    return;
+                Answer(client);
+                shutdown(client, SD_SEND);
+                char rest[256];
+                DWORD wait = 200;
+                setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&wait), sizeof(wait));
+                while (recv(client, rest, sizeof(rest), 0) > 0) {
+                }
+                closesocket(client);
+            }
+        });
+    }
+    ~Server()
+    {
+        closesocket(listener);
+        thread.join();
+        WSACleanup();
+    }
+
+    std::string Base() const { return "http://127.0.0.1:" + std::to_string(port); }
+    void On(const std::string& path, Handler handler)
+    {
+        std::lock_guard lock(mutex);
+        handlers[path] = std::move(handler);
+    }
+    /// 200 with this body
+    void Serve(const std::string& path, std::string body)
+    {
+        On(path, [body = std::move(body)](SOCKET s, const std::string&) {
+            Send(s, "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+        });
+    }
+    void Say(const std::string& path, std::string head)
+    {
+        On(path, [head = std::move(head)](SOCKET s, const std::string&) {
+            Send(s, "HTTP/1.1 " + head + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        });
+    }
+    static bool Send(SOCKET s, const std::string& data)
+    {
+        size_t sent = 0;
+        while (sent < data.size()) {
+            int n = send(s, data.data() + sent, int(std::min<size_t>(data.size() - sent, 65536)), 0);
+            if (n <= 0)
+                return false;
+            sent += size_t(n);
+        }
+        return true;
+    }
+    int Asked() const { return asked; }
+
+private:
+    SOCKET listener = INVALID_SOCKET;
+    std::thread thread;
+    std::mutex mutex;
+    std::map<std::string, Handler> handlers;
+    std::atomic<int> asked { 0 };
+
+public:
+    uint16_t port = 0;
+
+private:
+    void Answer(SOCKET client)
+    {
+        std::string request;
+        char part[2048];
+        while (request.find("\r\n\r\n") == std::string::npos) {
+            int n = recv(client, part, sizeof(part), 0);
+            if (n <= 0)
+                return;
+            request.append(part, size_t(n));
+        }
+        asked++;
+        std::string path = request.substr(request.find(' ') + 1);
+        path = path.substr(0, path.find(' '));
+        Handler handler;
+        {
+            std::lock_guard lock(mutex);
+            if (auto it = handlers.find(path); it != handlers.end())
+                handler = it->second;
+        }
+        if (handler)
+            handler(client, request);
+        else
+            Send(client, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    }
+};
+
+uint16_t test_port = 0;
+bool TestAddress(const Url& url) { return !url.https && url.host == "127.0.0.1" && url.port == test_port; }
+
+Rules TestRules()
+{
+    Rules rules;
+    rules.allowed = TestAddress;
+    rules.use_proxy = false;
+    rules.step_ms = 1500;
+    rules.answer_ms = 4000;
+    rules.download_ms = 8000;
+    return rules;
+}
+
+void NetTests(Server& server)
+{
+    std::atomic<bool> cancel { false };
+    std::string text;
+    Rules rules = TestRules();
+    auto get = [&](const std::string& path, uint64_t most = 100000, std::optional<uint64_t> exactly = std::nullopt) {
+        return GetText(server.Base() + path, rules, most, exactly, cancel, text).error;
+    };
+    std::string request;
+    server.On("/plain?x=%20y", [&](SOCKET s, const std::string& r) {
+        request = r;
+        Server::Send(s, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nSet-Cookie: a=b\r\nConnection: close\r\n\r\nhello");
+    });
+    Expect(get("/plain?x=%20y") == Error::None && text == "hello", "a plain answer");
+    get("/plain?x=%20y");
+    Expect(request.find("User-Agent: Lightswitch\r\n") != std::string::npos && request.find("Cookie") == std::string::npos
+               && request.find("Referer") == std::string::npos && request.find("Accept-Language") == std::string::npos,
+           "nothing about this PC is sent");
+
+    server.Say("/moved", "302 Found\r\nLocation: " + server.Base() + "/plain?x=%20y");
+    server.Say("/here", "307 Temporary Redirect\r\nLocation: /moved");
+    Expect(get("/here") == Error::None && text == "hello", "sent on, to a whole address and to a path");
+    server.Say("/loop", "302 Found\r\nLocation: /loop");
+    int before = server.Asked();
+    Expect(get("/loop") == Error::Address && server.Asked() - before == rules.hops + 1, "sent round in circles");
+    // Never connected to: "localhost" is this very server, under a name that is not allowed
+    server.Say("/away", "302 Found\r\nLocation: http://localhost:" + std::to_string(server.port) + "/plain?x=%20y");
+    before = server.Asked();
+    Expect(get("/away") == Error::Address && server.Asked() == before + 1, "sent to an address that isn't allowed");
+    server.Say("/file", "302 Found\r\nLocation: file:///c:/windows/win.ini");
+    server.Say("/nowhere", "302 Found");
+    server.Say("/other", "302 Found\r\nLocation: //127.0.0.1/x");
+    Expect(get("/file") == Error::Address && get("/nowhere") == Error::Address && get("/other") == Error::Address, "sent to no address at all");
+    Expect(GetText("https://github.com/", rules, 1, std::nullopt, cancel, text).error == Error::Address, "the test's rules keep GitHub out");
+
+    server.Say("/limit", "403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: " + std::to_string(time(nullptr) + 600));
+    Problem p = GetText(server.Base() + "/limit", rules, 1000, std::nullopt, cancel, text);
+    Expect(p.error == Error::RateLimited && p.detail > uint64_t(time(nullptr)) + 500, "too many questions, and when again", (long long)p.detail);
+    server.Say("/limit2", "429 Too Many Requests\r\nRetry-After: 99999999999");
+    p = GetText(server.Base() + "/limit2", rules, 1000, std::nullopt, cancel, text);
+    Expect(p.error == Error::RateLimited && p.detail == 0, "an unlikely time is not shown");
+    server.Say("/no", "403 Forbidden");
+    server.Say("/proxy", "407 Proxy Authentication Required\r\nProxy-Authenticate: NTLM");
+    server.Say("/broken", "500 Internal Server Error");
+    Expect(get("/no") == Error::Server && get("/missing") == Error::Server && get("/broken") == Error::Server, "other refusals");
+    Expect(get("/proxy") == Error::Proxy, "a proxy that wants a sign-in");
+
+    server.On("/cut", [](SOCKET s, const std::string&) { Server::Send(s, "HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\nonly this"); });
+    Expect(get("/cut") == Error::Truncated, "a cut answer");
+    server.Serve("/ten", "0123456789");
+    Expect(get("/ten", 100, 10) == Error::None && get("/ten", 100, 11) == Error::Truncated && get("/ten", 100, 9) == Error::TooBig
+               && get("/ten", 5) == Error::TooBig,
+           "sizes are kept to");
+    server.On("/endless", [](SOCKET s, const std::string&) {
+        Server::Send(s, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+        std::string part(65536, 'x');
+        while (Server::Send(s, part)) {
+        }
+    });
+    Expect(get("/endless", 1000000) == Error::TooBig && text.size() <= 1000000, "an endless answer", (long long)text.size());
+    server.On("/huge", [](SOCKET s, const std::string&) { Server::Send(s, "HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\nx"); });
+    Expect(get("/huge") == Error::TooBig, "an answer that says it is huge");
+    server.On("/garbage", [](SOCKET s, const std::string&) { Server::Send(s, "\x01\x02 no HTTP at all\r\n\r\n"); });
+    Expect(get("/garbage") != Error::None, "no HTTP");
+
+    // Silence, and a byte now and then that would keep every single wait short
+    rules.step_ms = 400;
+    server.On("/silent", [](SOCKET s, const std::string&) {
+        char c;
+        recv(s, &c, 1, 0);
+    });
+    ULONGLONG start = GetTickCount64();
+    Expect(get("/silent") == Error::TimedOut && GetTickCount64() - start < 9000, "a server that says nothing", (long long)(GetTickCount64() - start));
+    rules = TestRules();
+    rules.answer_ms = 700;
+    server.On("/drip", [](SOCKET s, const std::string&) {
+        Server::Send(s, "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n");
+        for (int i = 0; i < 200 && Server::Send(s, "x"); i++)
+            Sleep(50);
+    });
+    start = GetTickCount64();
+    Expect(get("/drip") == Error::TimedOut && GetTickCount64() - start < 6000, "one that drips", (long long)(GetTickCount64() - start));
+    rules = TestRules();
+    std::thread later([&] {
+        Sleep(300);
+        cancel = true;
+    });
+    start = GetTickCount64();
+    Expect(get("/drip") == Error::Cancelled && GetTickCount64() - start < 6000, "cancelled in the middle");
+    later.join();
+    cancel = false;
+
+    // A port nobody listens on
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    sockaddr_in at {};
+    at.sin_family = AF_INET;
+    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int size = sizeof(at);
+    bind(s, reinterpret_cast<sockaddr*>(&at), sizeof(at));
+    getsockname(s, reinterpret_cast<sockaddr*>(&at), &size);
+    uint16_t real = std::exchange(test_port, ntohs(at.sin_port));
+    Expect(GetText("http://127.0.0.1:" + std::to_string(test_port) + "/", rules, 100, std::nullopt, cancel, text).error == Error::Offline,
+           "no connection");
+    test_port = real;
+    closesocket(s);
+}
+
+//---------------------------------------------------------------------------------------------
+// The zip
+
+void Put16(std::string& s, uint32_t v)
+{
+    s += char(v & 255);
+    s += char((v >> 8) & 255);
+}
+void Put32(std::string& s, uint32_t v)
+{
+    Put16(s, v & 0xFFFF);
+    Put16(s, v >> 16);
+}
+
+struct Entry
+{
+    std::string name, data;
+    uint32_t flags = 0, method = 0;
+    std::string packed; ///< for method 8
+    std::string local_name; ///< when the two disagree
+    uint32_t crc_damage = 0, size_damage = 0, made_by = 20, attributes = 0;
+};
+
+std::string Zip(const std::vector<Entry>& entries)
+{
+    std::string out, directory;
+    for (const Entry& e : entries) {
+        const std::string& packed = e.method ? e.packed : e.data;
+        const std::string& local = e.local_name.empty() ? e.name : e.local_name;
+        uint32_t crc = Crc32(reinterpret_cast<const uint8_t*>(e.data.data()), e.data.size()) ^ e.crc_damage, at = uint32_t(out.size());
+        auto common = [&](std::string& s) {
+            Put16(s, 20);
+            Put16(s, e.flags);
+            Put16(s, e.method);
+            Put32(s, 0);
+            Put32(s, crc);
+            Put32(s, uint32_t(packed.size()));
+            Put32(s, uint32_t(e.data.size()) + e.size_damage);
+        };
+        Put32(out, 0x04034B50);
+        common(out);
+        Put16(out, uint32_t(local.size()));
+        Put16(out, 0);
+        out += local + packed;
+        Put32(directory, 0x02014B50);
+        Put16(directory, e.made_by);
+        common(directory);
+        Put16(directory, uint32_t(e.name.size()));
+        Put32(directory, 0); // extra, comment
+        Put32(directory, 0); // disk, inside attributes
+        Put32(directory, e.attributes);
+        Put32(directory, at);
+        directory += e.name;
+    }
+    uint32_t start = uint32_t(out.size());
+    out += directory;
+    Put32(out, 0x06054B50);
+    Put32(out, 0);
+    Put16(out, uint32_t(entries.size()));
+    Put16(out, uint32_t(entries.size()));
+    Put32(out, uint32_t(directory.size()));
+    Put32(out, start);
+    Put16(out, 0);
+    return out;
+}
+
+std::vector<uint8_t> Bytes(const std::string& s) { return { s.begin(), s.end() }; }
+
+std::string FromHex(std::string_view hex)
+{
+    std::string out;
+    for (size_t i = 0; i + 1 < hex.size(); i += 2)
+        out += char(strtoul(std::string(hex.substr(i, 2)).c_str(), nullptr, 16));
+    return out;
+}
+
+void ZipTests()
+{
+    // Made with zlib: a block with codes of its own, and one with the fixed ones
+    std::string text;
+    for (int i = 0; i < 40; i++)
+        text += "line " + std::to_string(i * i) + " of the sample text, the quick brown fox\n";
+    const std::string packed = FromHex(
+        "95944b0ec2300c44f79cc2076011a7ceef3850a5a222347c82e8f111dce06da351c6f6b3a7ad5b15277d9171a9f23addeeadcaa8fb38fe1f1eef75becaf9d93f"
+        "9b2c7d3fb49f5c99dc98bcc06222d3fbc0f413fcdf60fd118e27c3e9aba3743d7530a3c828e3422153ca3e50870c7b98bcd1c5a37746499b51870c7b081e4e29"
+        "24c82152d2913a24da43a253ca9443a1a44bc4a941d7551dbd08557a748aef5a3d8d0e9d703a190ec00032f60b");
+    const std::string fixed = FromHex("f3c94ccf28292ecf2c49ce50f0c1ce0600");
+    std::vector<uint8_t> out(text.size());
+    Expect(Inflate(reinterpret_cast<const uint8_t*>(packed.data()), packed.size(), out) && std::string(out.begin(), out.end()) == text, "inflate");
+    Expect(Crc32(out.data(), out.size()) == 0x7f03d103, "crc-32");
+    std::vector<uint8_t> small(35);
+    Expect(Inflate(reinterpret_cast<const uint8_t*>(fixed.data()), fixed.size(), small)
+               && std::string(small.begin(), small.end()) == "Lightswitch Lightswitch Lightswitch",
+           "inflate with the fixed codes");
+    for (size_t size : { text.size() - 1, text.size() + 1, size_t(0) }) {
+        std::vector<uint8_t> wrong(size);
+        Expect(!Inflate(reinterpret_cast<const uint8_t*>(packed.data()), packed.size(), wrong), "inflate to another size", (long long)size);
+    }
+    for (size_t n = 0; n < packed.size(); n++) {
+        std::string cut = packed.substr(0, n); // (a buffer of its own, for a memory checker)
+        Expect(!Inflate(reinterpret_cast<const uint8_t*>(cut.data()), cut.size(), out), "inflate a cut stream", (long long)n);
+    }
+    uint32_t dice = 12345;
+    for (int i = 0; i < 20000; i++) {
+        std::string bad = i % 2 ? packed : fixed;
+        for (int k = 0; k < 3; k++) {
+            dice = dice * 1664525 + 1013904223;
+            bad[(dice >> 8) % bad.size()] = char(dice >> 24);
+        }
+        (void)Inflate(reinterpret_cast<const uint8_t*>(bad.data()), bad.size(), out);
+    }
+
+    Entry plain { "Lightswitch.exe", "program" }, deflated { "README.txt", text, 0, 8, packed };
+    std::string good = Zip({ plain, deflated });
+    auto files = ReadZip(Bytes(good));
+    Expect(files.size() == 2 && files[0].name == "Lightswitch.exe" && std::string(files[1].data.begin(), files[1].data.end()) == text, "a zip reads");
+    Expect(ReadZip(Bytes(good + "x")).empty() && ReadZip({}).empty() && ReadZip(Bytes("PK")).empty(), "no zip");
+    for (size_t n = 0; n < good.size(); n += 7)
+        Expect(ReadZip(Bytes(good.substr(0, n))).empty(), "a cut zip", (long long)n);
+    for (int i = 0; i < 20000; i++) {
+        std::string bad = good;
+        for (int k = 0; k < 2; k++) {
+            dice = dice * 1664525 + 1013904223;
+            bad[bad.size() - 1 - (dice >> 8) % 180] = char(dice >> 24);
+        }
+        (void)ReadZip(Bytes(bad));
+    }
+    for (const char* name : { "../x.exe", "..\\x.exe", "a/b.txt", "a\\b.txt", "C:x", "/x", "", ".hidden", "x.", "x ", "nul", "COM1.txt", "aux.exe", "a:b", "a*b", "a\xC3\xA9" })
+        Expect(ReadZip(Bytes(Zip({ plain, { name, "x" } }))).empty(), name);
+    Expect(ReadZip(Bytes(Zip({ plain, { "LIGHTSWITCH.EXE", "x" } }))).empty(), "one name twice");
+    Entry e = plain;
+    e.flags = 1;
+    Expect(ReadZip(Bytes(Zip({ e }))).empty(), "an encrypted file");
+    e = plain;
+    e.crc_damage = 1;
+    Expect(ReadZip(Bytes(Zip({ e }))).empty(), "a wrong checksum");
+    e = plain;
+    e.local_name = "Lightswitch.dll";
+    Expect(ReadZip(Bytes(Zip({ e }))).empty(), "two names for one file");
+    e = deflated;
+    e.size_damage = 0x70000000;
+    Expect(ReadZip(Bytes(Zip({ e }))).empty(), "a size that can't be");
+    e = plain;
+    e.made_by = 0x314;
+    e.attributes = 0xA1FF0000;
+    Expect(ReadZip(Bytes(Zip({ e }))).empty(), "a link");
+    e = plain;
+    e.method = 12;
+    Expect(ReadZip(Bytes(Zip({ e }))).empty(), "another compression");
+}
+
+//---------------------------------------------------------------------------------------------
+// Files
+
+std::wstring temp;
+
+void Write(const std::wstring& path, const std::string& text)
+{
+    File f(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr));
+    DWORD n = 0;
+    Expect(f && WriteFile(f.Get(), text.data(), DWORD(text.size()), &n, nullptr), "a test file is written");
+}
+
+std::string Read(const std::wstring& path)
+{
+    File f(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+    char text[200] = {};
+    DWORD n = 0;
+    return f && ReadFile(f.Get(), text, sizeof(text), &n, nullptr) ? std::string(text, n) : std::string("(none)");
+}
+
+bool There(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+std::wstring Folder(const wchar_t* name)
+{
+    std::wstring folder = temp + L"\\" + name;
+    CreateDirectoryW(folder.c_str(), nullptr);
+    return folder;
+}
+
+std::wstring OwnExe()
+{
+    wchar_t path[1024] = {};
+    GetModuleFileNameW(nullptr, path, 1024);
+    return path;
+}
+
+void HoldTests()
+{
+    std::atomic<bool> cancel { false };
+    std::wstring base = Folder(L"base \x00E9"), folder;
+    Problem p = MakeDownloadFolder(base, folder);
+    Expect(!p && folder.size() > base.size() + 32, "a download folder", (long long)p.detail);
+    std::wstring path = folder + L"\\a.bin";
+    {
+        Writer w(path);
+        Expect(w.Add("abc", 3) && w.Finish(), "a download is written");
+        Writer again(path);
+        Expect(!again.Open(), "never over a file that is there");
+    }
+    Held held;
+    Expect(!Hold(path, held) && held.path.size() > 4 && held.path[1] == L':', "held");
+    Expect(Sha256(held, cancel) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "SHA-256 of a file");
+    Expect(Sha256("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "SHA-256 of nothing");
+    Expect(SizeOf(held) == 3 && ReadHeld(held).size() == 3, "its size");
+    // Nobody can swap it now
+    File writer(CreateFileW(held.path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+    Expect(!writer, "a held file can't be written");
+    Expect(!DeleteFileW(held.path.c_str()) && !MoveFileW(held.path.c_str(), (held.path + L"2").c_str()), "nor deleted or renamed");
+    Expect(!MoveFileW(folder.c_str(), (folder + L"2").c_str()) && !MoveFileW(base.c_str(), (base + L"2").c_str()), "nor a folder above it");
+    Expect(!RemoveDownloads(base) && There(path), "and it is not cleared away");
+    Held second;
+    Expect(!Hold(path, second), "it can be read meanwhile (as Windows does to start it)");
+    second = {};
+    held = {};
+    CreateHardLinkW((folder + L"\\b.bin").c_str(), path.c_str(), nullptr);
+    Expect(bool(Hold(path, held)), "a file with a second name is refused");
+    Expect(RemoveDownloads(base) && !There(base + L"\\Update") && RemoveDownloads(base), "cleared away");
+
+    // Two at once (one cancelled, but not ended yet): each clears away its own only
+    std::wstring first, next;
+    Expect(!MakeDownloadFolder(base, first) && !MakeDownloadFolder(base, next) && first != next, "two downloads");
+    Write(first + L"\\a", "a");
+    Write(next + L"\\a", "a");
+    Expect(!RemoveDownload(first) && !There(first) && There(next + L"\\a"), "one cleared away, the other left");
+    Expect(RemoveDownload(next) && !There(base + L"\\Update") && RemoveDownload(next) && RemoveDownload(L""), "then the other");
+
+    // A held program can be started: what the update does with the installer
+    std::wstring exe = folder.substr(0, folder.rfind(L'\\'));
+    exe = Folder(L"start") + L"\\sleeper.exe";
+    CopyFileW(OwnExe().c_str(), exe.c_str(), FALSE);
+    Expect(!Hold(exe, held), "a program held", GetLastError());
+    Problem started = StartNewCopy(held.path, L"--lsw-update-test-sleep 1200", 300);
+    Expect(!started, "started while held", (long long)started.detail);
+    Expect(StartNewCopy(held.path, L"--lsw-update-test-sleep 0", 3000).error == Error::NotStarted, "one that ends at once counts as not started");
+    Expect(ProductVersion(held.path).empty() && !SignedBy(held, L"Microsoft Windows"), "no version, no signature");
+    held = {};
+    Expect(StartNewCopy(exe + L"x", L"", 10).error == Error::NotStarted, "a program that isn't there");
+    Write(exe + L".txt", "no program");
+    Expect(StartNewCopy(exe + L".txt", L"", 10).error == Error::NotStarted, "a file that is no program");
+
+    // A file with Microsoft's signature in it, where this Windows has one: by them, and by nobody else
+    wchar_t system[MAX_PATH] = {};
+    GetSystemDirectoryW(system, MAX_PATH);
+    // (Windows' own files have several names, so a copy is held)
+    std::wstring copy = temp + L"\\signed.dll";
+    CopyFileW((std::wstring(system) + L"\\ntdll.dll").c_str(), copy.c_str(), FALSE);
+    if (!Hold(copy, held)) {
+        bool by_them = SignedBy(held, L"Microsoft Windows");
+        std::printf("update: a signature %s\n", by_them ? "was checked" : "was not found in ntdll.dll");
+        Expect(!SignedBy(held, L"SignPath Foundation") && !SignedBy(held, L""), "a signature by another publisher is refused");
+    }
+    held = {};
+}
+
+void SwapTests()
+{
+    std::vector<Unpacked> files = { { "Lightswitch.exe", { 'n', 'e', 'w' } }, { "lsw.exe", { 'n', '2' } }, { "extra.txt", { 'n', '3' } } };
+    std::wstring dir = Folder(L"portable");
+    auto old = [&] {
+        Write(dir + L"\\Lightswitch.exe", "old");
+        Write(dir + L"\\lsw.exe", "o2");
+        Write(dir + L"\\mine.txt", "mine");
+        DeleteFileW((dir + L"\\extra.txt").c_str());
+    };
+    auto is_old = [&] {
+        return Read(dir + L"\\Lightswitch.exe") == "old" && Read(dir + L"\\lsw.exe") == "o2" && !There(dir + L"\\extra.txt")
+            && Read(dir + L"\\mine.txt") == "mine";
+    };
+    auto is_new = [&] {
+        return Read(dir + L"\\Lightswitch.exe") == "new" && Read(dir + L"\\lsw.exe") == "n2" && Read(dir + L"\\extra.txt") == "n3"
+            && Read(dir + L"\\mine.txt") == "mine";
+    };
+    std::wstring both = dir + L"\\" + swap_folder;
+    old();
+    Expect(!CanReplaceIn(dir) && !There(dir + L"\\Lightswitch-update-test"), "a folder that can be changed");
+    {
+        Swap swap(dir);
+        Expect(!swap.Do(files, "Lightswitch.exe") && is_new() && Read(both + L"\\old\\Lightswitch.exe") == "old", "replaced, the old ones kept");
+        Expect(swap.Undo() && is_old() && !There(both), "and taken back");
+    }
+    {
+        Swap swap(dir);
+        Expect(!swap.Do(files, "Lightswitch.exe") && Recover(dir) && is_new() && !There(both), "replaced for good at the next start");
+    }
+    old();
+    {
+        Swap swap(dir);
+        Expect(swap.Do(files, "other.exe").error == Error::Archive && is_old(), "a zip without the program");
+        Problem p = swap.Do(files, "Lightswitch.exe", [](const std::wstring& path) {
+            return Read(path) == "new" ? Problem { Error::OtherVersion } : Problem {};
+        });
+        Expect(p.error == Error::OtherVersion && is_old() && !There(both), "a program that doesn't pass");
+        int asked = 0;
+        p = swap.Do(files, "Lightswitch.exe", [&](const std::wstring& path) {
+            asked++;
+            return Read(path) == "n2" ? Problem { Error::Signature } : Problem {};
+        });
+        Expect(p.error == Error::Signature && asked <= 2 && is_old() && !There(both), "nor may the program beside it", asked);
+        CreateDirectoryW(both.c_str(), nullptr);
+        Expect(LeftOver(dir) && Recover(dir) && !LeftOver(dir), "what is left over is seen");
+    }
+    // One of the files is held by another program, in each place of the order
+    for (const wchar_t* name : { L"\\lsw.exe", L"\\Lightswitch.exe" }) {
+        File busy(CreateFileW((dir + name).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr));
+        Swap swap(dir);
+        Problem p = swap.Do(files, "Lightswitch.exe");
+        Expect(p.error == Error::InUse && is_old() && !There(both), "a file in use: all as it was", (long long)p.detail);
+    }
+    // Cut off after each move (a power cut): the next start takes it back, or finds it done
+    for (int moves = 0; moves <= 5; moves++) {
+        old();
+        CreateDirectoryW(both.c_str(), nullptr);
+        std::wstring fresh = both + L"\\new\\", kept = both + L"\\old\\";
+        CreateDirectoryW(fresh.c_str(), nullptr);
+        CreateDirectoryW(kept.c_str(), nullptr);
+        Write(fresh + L"lsw.exe", "n2");
+        Write(fresh + L"Lightswitch.exe", "new");
+        const std::pair<std::wstring, std::wstring> steps[] = { { dir + L"\\lsw.exe", kept + L"lsw.exe" },
+                                                                { fresh + L"lsw.exe", dir + L"\\lsw.exe" },
+                                                                { dir + L"\\Lightswitch.exe", kept + L"Lightswitch.exe" },
+                                                                { fresh + L"Lightswitch.exe", dir + L"\\Lightswitch.exe" } };
+        for (int i = 0; i < std::min(moves, 4); i++)
+            MoveFileW(steps[i].first.c_str(), steps[i].second.c_str());
+        Expect(Recover(dir) && !There(both), "put right", moves);
+        if (moves < 4)
+            Expect(is_old(), "back to the old files", moves);
+        else
+            Expect(Read(dir + L"\\Lightswitch.exe") == "new" && Read(dir + L"\\lsw.exe") == "n2", "all new", moves);
+    }
+    // The program itself runs, as in earnest, and a second copy of it too
+    old();
+    std::wstring exe = dir + L"\\Lightswitch.exe";
+    CopyFileW(OwnExe().c_str(), exe.c_str(), FALSE);
+    PROCESS_INFORMATION running[2] = {};
+    for (PROCESS_INFORMATION& pi : running) {
+        STARTUPINFOW si = { sizeof(si) };
+        std::wstring command = L"\"" + exe + L"\" --lsw-update-test-sleep 20000";
+        Expect(CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi), "a copy runs");
+    }
+    {
+        Swap swap(dir);
+        Problem p = swap.Do(files, "Lightswitch.exe");
+        Expect(!p && is_new(), "a running program is replaced", (long long)p.detail);
+        Expect(swap.Undo() && Read(dir + L"\\lsw.exe") == "o2" && Read(exe).substr(0, 2) == "MZ", "and can come back");
+        Expect(!swap.Do(files, "Lightswitch.exe") && !Recover(dir) && There(both + L"\\old\\Lightswitch.exe") && is_new(),
+               "replaced again, its old file stays while it runs");
+    }
+    for (PROCESS_INFORMATION& pi : running) {
+        TerminateProcess(pi.hProcess, 0); // (this test's own)
+        WaitForSingleObject(pi.hProcess, 5000);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+    bool gone = false;
+    for (int i = 0; i < 30 && !gone; i++, Sleep(gone ? 0 : 100))
+        gone = Recover(dir);
+    Expect(gone && is_new() && !There(both), "cleared away once it has ended");
+    // A link where the swap folder should be is not followed
+    std::wstring target = Folder(L"target");
+    Write(target + L"\\keep.txt", "keep");
+    if (CreateSymbolicLinkW(both.c_str(), target.c_str(), SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        Swap swap(dir);
+        Expect(bool(swap.Do(files, "Lightswitch.exe")) && Read(target + L"\\keep.txt") == "keep", "a planted link");
+        RemoveDirectoryW(both.c_str());
+    }
+    // A folder this account may not change: Windows' own
+    wchar_t windows[MAX_PATH] = {};
+    GetSystemDirectoryW(windows, MAX_PATH);
+    Expect(CanReplaceIn(temp + L"\\none").error == Error::ReadOnly, "a folder that can't be changed");
+}
+
+//---------------------------------------------------------------------------------------------
+// From the question to the files in place
+
+void WholeTests(Server& server)
+{
+    std::atomic<bool> cancel { false };
+    std::wstring base = Folder(L"whole"), dir = Folder(L"whole portable");
+    Version own = *Version::Parse("0.12.0");
+    const std::string at = "/DataToolsForAll/lightswitch/releases/download/v0.12.1/";
+    std::string zip = Zip({ { "Lightswitch.exe", "new" }, { "lsw.exe", "n2" } }), setup = "not really an installer";
+    auto publish = [&](std::string sums, const std::string& zip_digest) {
+        server.Serve(at + "Lightswitch-0.12.1-portable.zip", zip);
+        server.Serve(at + "Lightswitch-0.12.1-Setup.exe", setup);
+        server.Serve(at + "SHA256SUMS.txt", sums);
+        server.Serve("/latest", Answer(server.Base(), "v0.12.1", setup.size(), Sha256(setup), zip.size(), zip_digest, sums.size(), Sha256(sums)));
+    };
+    const std::string sums = Sha256(zip) + "  Lightswitch-0.12.1-portable.zip\n" + Sha256(setup) + "  Lightswitch-0.12.1-Setup.exe\n";
+    Source source { server.Base() + "/latest", TestRules() };
+    Release release;
+    Progress progress;
+    auto download = [&](Copy copy) {
+        Held held;
+        Problem p = LookUp(source, cancel, release);
+        if (!p)
+            p = Download(source, release, own, copy, base, cancel, progress, held);
+        Expect(p ? !held.file && !There(base + L"\\Update") : bool(held.file), "a refused download leaves nothing", (long long)p.error);
+        return p.error;
+    };
+
+    publish(sums, Sha256(zip));
+    {
+        Held held;
+        Expect(!LookUp(source, cancel, release) && release.version.Text() == "0.12.1", "asked for the latest version");
+        Problem p = Download(source, release, own, Copy::Portable, base, cancel, progress, held);
+        Expect(!p && progress.done == zip.size() && progress.total == zip.size(), "downloaded and checked", (long long)p.error);
+        Write(dir + L"\\Lightswitch.exe", "old");
+        Swap swap(dir);
+        Expect(ReplaceFiles(held, release, dir + L"\\Lightswitch.exe", swap).error == Error::OtherVersion && Read(dir + L"\\Lightswitch.exe") == "old",
+               "a program without a version is refused");
+        Expect(!ReplaceFiles(held, release, dir + L"\\Lightswitch.exe", swap, false) && Read(dir + L"\\Lightswitch.exe") == "new" && Read(dir + L"\\lsw.exe") == "n2",
+               "and in place");
+        Expect(Recover(dir), "with nothing left over");
+        // Someone gave the program another name: the new one takes it, and none appears beside it
+        std::wstring other = Folder(L"whole renamed");
+        Write(other + L"\\Lights \x00E9.exe", "old");
+        Swap renamed(other);
+        Expect(!ReplaceFiles(held, release, other + L"\\Lights \x00E9.exe", renamed, false) && Read(other + L"\\Lights \x00E9.exe") == "new"
+                   && Read(other + L"\\lsw.exe") == "n2" && !There(other + L"\\Lightswitch.exe"),
+               "a renamed program keeps its name");
+        Expect(Recover(other) && ReplaceFiles(held, release, other + L"\\LSW.exe", renamed, false).error == Error::Archive, "but not another file's");
+        held = {};
+        Expect(RemoveDownloads(base), "and no download");
+    }
+    // The installer has to say itself which version it is
+    Expect(download(Copy::Installed) == Error::OtherVersion, "an installer of another version");
+    Expect(download(Copy::Scoop) == Error::NoFiles, "nothing for Scoop's copies");
+    // Never back, and not to the same one
+    for (const char* have : { "0.12.1", "0.12.1-4-gabcdef", "0.13.0" }) {
+        Held held;
+        Expect(Download(source, release, *Version::Parse(have), Copy::Portable, base, cancel, progress, held).error == Error::OtherVersion, "no way back");
+    }
+    // GitHub's digest and the release's list each have to agree
+    publish(sums, kDigest);
+    Expect(download(Copy::Portable) == Error::Checksum, "GitHub's digest is another");
+    publish(kDigest + "  Lightswitch-0.12.1-portable.zip\n", Sha256(zip));
+    Expect(download(Copy::Portable) == Error::Checksum, "the list's checksum is another");
+    publish(Sha256(setup) + "  Lightswitch-0.12.1-Setup.exe\n", Sha256(zip));
+    Expect(download(Copy::Portable) == Error::Checksum, "the list doesn't have the file");
+    publish("<html>please sign in</html>\n", Sha256(zip));
+    Expect(download(Copy::Portable) == Error::Malformed, "the list is no list");
+    publish(sums, Sha256(zip));
+    server.Serve(at + "SHA256SUMS.txt", std::string(sums.size(), 'a'));
+    Expect(download(Copy::Portable) == Error::Checksum, "the list is not the one GitHub has");
+    publish(sums, Sha256(zip));
+    std::string swapped = zip;
+    swapped[swapped.size() / 2] ^= 1;
+    server.Serve(at + "Lightswitch-0.12.1-portable.zip", swapped);
+    Expect(download(Copy::Portable) == Error::Checksum, "one bit is another");
+    server.Serve(at + "Lightswitch-0.12.1-portable.zip", zip + "x");
+    Expect(download(Copy::Portable) == Error::TooBig, "a longer file");
+    server.On(at + "Lightswitch-0.12.1-portable.zip", [&](SOCKET s, const std::string&) {
+        Server::Send(s, "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(zip.size()) + "\r\n\r\n" + zip.substr(0, 20));
+    });
+    Expect(download(Copy::Portable) == Error::Truncated, "a cut file");
+    server.Say(at + "Lightswitch-0.12.1-portable.zip", "302 Found\r\nLocation: https://github.com.example/x.zip");
+    Expect(download(Copy::Portable) == Error::Address, "a file kept elsewhere");
+    server.Say(at + "Lightswitch-0.12.1-portable.zip", "302 Found\r\nLocation: " + server.Base() + "/kept/a?sig=%2B");
+    server.Serve("/kept/a?sig=%2B", zip);
+    Expect(download(Copy::Portable) == Error::None, "a file kept where it is allowed");
+    RemoveDownloads(base);
+    server.Serve("/latest", "{\"message\":\"Not Found\"}");
+    Expect(download(Copy::Portable) == Error::Malformed, "an answer without a release");
+}
+
+/// A quit that Windows sends (not posts) has to end a window's loop also when nothing else goes on. The
+/// window here only takes messages: it can't be seen.
+void QuitTests()
+{
+    constexpr UINT quit = WM_APP + 1;
+    WNDCLASSW wc {};
+    wc.lpszClassName = L"LightswitchUpdateTest";
+    wc.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
+        if (m == quit) {
+            modal::RequestQuit();
+            return 0;
+        }
+        return DefWindowProcW(h, m, w, l);
+    };
+    RegisterClassW(&wc);
+    HWND window = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    Expect(window != nullptr, "a window for messages");
+    if (!window)
+        return;
+    modal::SetQuitTarget(window, WM_NULL, 0);
+    std::atomic<bool> ended { false };
+    std::thread other([&] {
+        Sleep(100);
+        SendMessageW(window, quit, 0, 0);
+        for (int i = 0; i < 300 && !ended; i++)
+            Sleep(10);
+        PostMessageW(window, WM_NULL, 0, 0); // (so that a failure ends too)
+    });
+    ULONGLONG start = GetTickCount64();
+    {
+        modal::Scope scope;
+        MSG msg;
+        while (!modal::QuitRequested() && GetMessageW(&msg, nullptr, 0, 0) > 0)
+            DispatchMessageW(&msg);
+    }
+    ended = true;
+    Expect(GetTickCount64() - start < 2500, "a quit that is sent wakes the loop", (long long)(GetTickCount64() - start));
+    other.join();
+    modal::SetQuitTarget(nullptr, 0, 0);
+    DestroyWindow(window);
+}
+
+void RemoveAll(const std::wstring& folder)
+{
+    WIN32_FIND_DATAW found {};
+    HANDLE find = FindFirstFileW((folder + L"\\*").c_str(), &found);
+    if (find != INVALID_HANDLE_VALUE) {
+        do {
+            if (!wcscmp(found.cFileName, L".") || !wcscmp(found.cFileName, L".."))
+                continue;
+            std::wstring path = folder + L"\\" + found.cFileName;
+            if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+                RemoveAll(path);
+            else
+                DeleteFileW(path.c_str());
+        } while (FindNextFileW(find, &found));
+        FindClose(find);
+    }
+    RemoveDirectoryW(folder.c_str());
+}
+
+} // namespace
+
+int UpdateTests()
+{
+    VersionTests();
+    AnswerTests();
+    AddressTests();
+    PlaceTests();
+    ZipTests();
+    wchar_t path[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, path);
+    temp = std::wstring(path) + L"lsw-update-test-" + std::to_wstring(GetCurrentProcessId());
+    CreateDirectoryW(temp.c_str(), nullptr);
+    {
+        Server server;
+        test_port = server.port;
+        NetTests(server);
+        WholeTests(server);
+    }
+    HoldTests();
+    SwapTests();
+    QuitTests();
+    for (int i = 0; i < 30 && There(temp); i++, Sleep(100))
+        RemoveAll(temp); // (Windows holds an ended program's file a moment)
+    Expect(!There(temp), "the test's folder is gone");
+    return failed;
+}

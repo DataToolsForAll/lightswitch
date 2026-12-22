@@ -67,6 +67,7 @@ int RazerLevelTests();
 int RazerDriverTests();
 
 int SmartTests(); // smart-tests.cpp
+int UpdateTests(); // update-tests.cpp
 
 static void Check(bool ok, const char* what, const std::string& detail = {})
 {
@@ -1936,6 +1937,7 @@ int main()
     failures += FanProcessTests();
     failures += MusicTests();
     failures += SmartTests();
+    failures += UpdateTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }

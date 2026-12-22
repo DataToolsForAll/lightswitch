@@ -35,6 +35,7 @@ BEGIN
             MENUITEM "Hot&keys…",                     CMD_HOTKEYS
             MENUITEM SEPARATOR
             MENUITEM "&Start when signing in",        CMD_SIGN_IN_START
+            MENUITEM "Tell me abo&ut new versions",   CMD_TELL_VERSIONS
             MENUITEM "Monitor &backlight while HDR is on", CMD_BACKLIGHT_IN_HDR
             POPUP "Li&ghting options"
             BEGIN
@@ -57,7 +58,7 @@ BEGIN
         BEGIN
             MENUITEM "Quick &guide…",                 CMD_GUIDE
             MENUITEM "&Full guide (opens your browser)", CMD_WEB_GUIDE
-            MENUITEM "Look for a new &version (opens your browser)", CMD_WEB_RELEASES
+            MENUITEM "Look for a new &version…", CMD_WEB_RELEASES
             MENUITEM "&Run the self-test",            CMD_SELFTEST
             MENUITEM "Open &diagnostics log",         CMD_OPEN_LOG
         END

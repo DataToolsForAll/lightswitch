@@ -4,7 +4,7 @@
 #ifndef FIRSTRUN_HPP_
 #define FIRSTRUN_HPP_
 
-#include "WinSdk.h"
+#include "InfoWindow.hpp"
 
 #include <string>
 
@@ -33,9 +33,12 @@ inline std::wstring GuideText()
            L"No account and no tracking, and it never runs with administrator rights.";
 }
 
+/// The guide's window (the pictures for review are drawn from this too)
+info_window::Page GuidePage(bool first_time, bool starts_at_sign_in, bool tells_of_versions);
+
 /**
- * Shows the guide (modal). `first_time` words it as a welcome. The autostart box is ticked only
- * when autostart is already on, and applied as the user leaves it.
+ * Shows the guide (modal). `first_time` words it as a welcome. Its two boxes, autostart and "Tell me
+ * about new versions", are ticked only when they are on already, and applied as the user leaves them.
  */
 Choice Show(HWND owner, bool first_time);
 

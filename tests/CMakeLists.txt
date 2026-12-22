@@ -19,6 +19,15 @@ add_executable(lightswitch-tests
                fan-tests.cpp
                sim-chip.hpp
                music-tests.cpp
+               update-tests.cpp
+               ../Lightswitch/Update.cpp
+               ../Lightswitch/Update.hpp
+               ../Lightswitch/UpdateCore.cpp
+               ../Lightswitch/UpdateCore.hpp
+               ../Lightswitch/UpdateFiles.cpp
+               ../Lightswitch/UpdateFiles.hpp
+               ../Lightswitch/UpdateNet.cpp
+               ../Lightswitch/UpdateNet.hpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
@@ -83,15 +92,11 @@ add_executable(lightswitch-tests
                ../common/MemorySensors.h
                ../common/ScreenPortMemory.h)
 target_compile_definitions(lightswitch-tests PRIVATE UNICODE _UNICODE)
-target_include_directories(lightswitch-tests PRIVATE ../Lightswitch ../common)
-target_link_libraries(lightswitch-tests PRIVATE d3d11 dxgi ole32 oleaut32 shell32 hid setupapi cfgmgr32 wtsapi32)
+target_link_libraries(lightswitch-tests PRIVATE advapi32 bcrypt cfgmgr32 crypt32 d2d1 d3d11 dwrite dxgi hid iphlpapi ole32 oleaut32 setupapi shell32 tinyuz user32 version windowscodecs winhttp wintrust ws2_32 wtsapi32)
 target_include_directories(lightswitch-tests PRIVATE ../Lightswitch ../common ../ext ../ext/libusb/libusb)
-target_link_libraries(lightswitch-tests PRIVATE advapi32 user32 d3d11 dxgi ole32 oleaut32 shell32 bcrypt cfgmgr32 setupapi wtsapi32 tinyuz windowscodecs)
 # (libusb-1.0.dll is loaded, as the Lian Li driver does before anything else, and never called:
 # usb-sim.cpp has the functions)
 add_dependencies(lightswitch-tests libusb)
-target_link_libraries(lightswitch-tests PRIVATE d2d1 d3d11 dwrite dxgi ole32 oleaut32 shell32 ws2_32)
-target_link_libraries(lightswitch-tests PRIVATE d3d11 dxgi ole32 oleaut32 shell32 ws2_32 iphlpapi bcrypt winhttp crypt32)
 set_target_properties(lightswitch-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
 # The proof that the mainboard always gets its fans back: the sensor helper's fan processes against a

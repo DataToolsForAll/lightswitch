@@ -5,7 +5,9 @@
 
 #include "Lang.hpp"
 #include "ResourceIds.h"
+#include "Lang.hpp"
 #include "Settings.hpp"
+#include "UpdateWatch.hpp"
 #include "Theme.hpp"
 
 #include <algorithm>
@@ -384,6 +386,7 @@ void FillSettings(HMENU menu, bool helper_busy, bool with_mic_light)
 {
     auto tick = [menu](UINT id, bool on) { CheckMenuItem(menu, id, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED)); };
     tick(CMD_SIGN_IN_START, settings::StartsAtSignIn());
+    tick(CMD_TELL_VERSIONS, settings::GetTellVersions());
     tick(CMD_BACKLIGHT_IN_HDR, settings::GetBacklightInHdr());
     tick(CMD_AUTO_DARK, settings::GetAutoDark());
     tick(CMD_AUDIO_TRAY, settings::GetAudioTray());
@@ -433,6 +436,10 @@ void FillSettings(HMENU menu, bool helper_busy, bool with_mic_light)
         item.dwTypeData = text.data();
         SetMenuItemInfoW(menu, id, FALSE, &item);
     };
+
+    // A newer version that was found stays in sight here, after its one notice has gone
+    std::wstring newer = update_watch::KnownVersion();
+    set_item(CMD_WEB_RELEASES, newer.empty() ? std::wstring(T(L"Look for a new &version…")) : lang::Fill(T(L"New &version: %1…"), { newer }), 0);
 
     // Memory temperatures and the CPU fan come from the helper installed beside this program;
     // where there is none, or it can't be trusted, the item is greyed and says why

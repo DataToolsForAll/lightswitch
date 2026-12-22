@@ -71,6 +71,24 @@ void SetLightingTray(bool on);
 bool GetGuideShown();
 void SetGuideShown();
 
+/// "Tell me about new versions" (off unless switched on: Lightswitch connects to nothing by itself)
+bool GetTellVersions();
+void SetTellVersions(bool on);
+/// The version "Skip this version" was pressed for ("0.12.1"); empty for none
+std::wstring GetSkippedVersion();
+void SetSkippedVersion(const std::wstring& version);
+/// What the look for new versions keeps on this PC. Not in the settings file.
+enum class VersionNote
+{
+    Found,   ///< the newest version seen that is newer than the one that saw it
+    Told,    ///< the last version a notice was shown for
+    Looked,  ///< when GitHub last answered (Unix time)
+    Running, ///< an update under way: "download 0.12.1", or "install 0.12.1" once they are being put in place
+};
+std::wstring GetVersionNote(VersionNote note);
+/// An empty text removes the note
+void SetVersionNote(VersionNote note, const std::wstring& text);
+
 /// "HDR for programs" switched HDR on and has yet to switch it off again: kept so that it is still
 /// done after Lightswitch, or the PC, was restarted meanwhile. Not in the settings file.
 bool GetHdrOwed();

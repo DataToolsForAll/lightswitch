@@ -35,6 +35,8 @@
 #include "Tray.hpp"
 #include "TrayTip.hpp"
 #include "UiText.h"
+#include "UpdateWatch.hpp"
+#include "UpdateWindow.hpp"
 #include "WinBuild.h"
 #include "lighting/Lighting.hpp"
 #include "lighting/Log.hpp"
@@ -73,6 +75,7 @@ enum : UINT
     kMsgLightingTrayIcon,      ///< the lighting notification icon's callback
     kMsgIconWheel,             ///< the wheel turned while the pointer is on an icon (wParam: its delta)
     kMsgFans,                  ///< the sensor helper's word for the fans returned
+    kMsgNewVersion,            ///< the weekly look for a new version has an answer
 };
 
 // Timers on the window
@@ -96,6 +99,7 @@ enum : UINT_PTR
     kTimerMics,          ///< a microphone that connected is still to be muted: tried again
     kTimerScenePrograms, ///< while scenes wait for programs: a look at what runs
     kTimerSessions,      ///< shortly after another session came or went: whose turn it is
+    kTimerNewVersion,    ///< the weekly look for a new version, while that is on
 };
 
 /// The notification icons: the program's own (the sun), audio's and lighting's
@@ -166,6 +170,8 @@ private:
     HdrWatch hdr;
     hdr_programs::Watcher hdr_for_programs;
     scene_times::Scheduler scenes_by_time;
+    update_watch::Watcher new_versions;
+    bool balloon_opens_update = false; ///< the notice shown last is about a new version
     audio::choices::Arrivals scene_devices; ///< the audio devices usable at the last look (scenes on a device connecting)
     std::unique_ptr<brightness::Service> brightness;
     std::unique_ptr<lighting::Engine> lighting;
@@ -253,6 +259,7 @@ private:
     std::wstring Tooltip() const;
     void RefreshTooltip();
     void Balloon(const std::wstring& text, DWORD kind = NIIF_INFO);
+    void TellOfVersion(const std::optional<update_watch::Notice>& notice);
     RECT AnchorAt(const Tray& icon, std::optional<POINT> click) const;
     Flyout::Callbacks FlyoutCallbacks();
     void OpenFlyout(std::optional<POINT> click = std::nullopt);
@@ -362,6 +369,7 @@ Controller::Controller(HWND window_)
     , hdr({ window_, kMsgHdrSwitched, kTimerHdrSettle, kTimerHdrPoll })
     , hdr_for_programs({ window_, kTimerHdrPrograms })
     , scenes_by_time({ window_, kTimerSceneTimes, kTimerScenePrograms })
+    , new_versions({ window_, kTimerNewVersion, kMsgNewVersion })
 {
     modal::SetQuitTarget(window, WM_COMMAND, CMD_QUIT);
     show_flyout_message = RegisterWindowMessageW(app_ids::show_flyout_message);
@@ -719,7 +727,7 @@ void Controller::HdrSwitchDone(WPARAM wparam, LPARAM lparam)
     // A switch that found every display there already changed nothing that is to be undone later
     hdr_for_programs.SwitchFinished(moved, refused);
     if (!switched && !later)
-        tray.Notify(ui_text::View(TXT_PRODUCT), ui_text::View(TXT_HDR_SWITCH_FAILED), NIIF_ERROR);
+        Balloon(ui_text::Get(TXT_HDR_SWITCH_FAILED), NIIF_ERROR);
     // The state read after the switch is the one the later checks compare with: the icon
     // follows it here, as they would see no change to show
     RefreshTooltip();
@@ -824,7 +832,17 @@ void Controller::DisplayLevelFollows()
 
 void Controller::Balloon(const std::wstring& text, DWORD kind)
 {
+    balloon_opens_update = false;
     tray.Notify(ui_text::View(TXT_PRODUCT), text, kind);
+}
+
+/// Quietly: no sound, not over a game or a presentation (Windows shows it afterwards)
+void Controller::TellOfVersion(const std::optional<update_watch::Notice>& notice)
+{
+    if (!notice)
+        return;
+    balloon_opens_update = notice->opens_window;
+    tray.Notify(notice->title, notice->text, (notice->warning ? NIIF_WARNING : NIIF_INFO) | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME, true);
 }
 
 /// Where a flyout opens: at its icon; when the shell can't say where that is, at the click (or
@@ -1911,22 +1929,34 @@ void Controller::Command(UINT id)
         hide_flyout();
         shell_run::OpenAsUser(hdrlog::Path());
         break;
-    // Only on this click, and only in the browser: this program itself doesn't go on the internet
-    case CMD_WEB_GUIDE:
+    // Only on this click, or once a week while "Tell me about new versions" is on, is GitHub asked
     case CMD_WEB_RELEASES:
         hide_flyout();
-        if (!shell_run::OpenAsUser(id == CMD_WEB_GUIDE ? app_ids::web_guide : app_ids::web_releases))
+        // (a portable copy that was updated has started its new self, which waits for this one)
+        if (update_window::Show([this] { new_versions.SettingChanged(); }))
+            Quit();
+        break;
+    case CMD_TELL_VERSIONS:
+        settings::SetTellVersions(!settings::GetTellVersions());
+        new_versions.SettingChanged();
+        break;
+    case CMD_WEB_GUIDE:
+        hide_flyout();
+        if (!shell_run::OpenAsUser(app_ids::web_guide))
             hdrlog::Write("Menu: the browser couldn't be opened");
         break;
     case CMD_GUIDE: {
         hide_flyout();
         bool first_time = !settings::GetGuideShown();
         settings::SetGuideShown();
+        bool told = settings::GetTellVersions();
         first_run::Choice chosen;
         {
             modal::Scope guide_loop;
             chosen = first_run::Show(window, first_time);
         }
+        if (settings::GetTellVersions() != told)
+            new_versions.SettingChanged();
         if (chosen == first_run::Choice::OpenFlyout)
             OpenFlyout();
         else if (chosen == first_run::Choice::ChooseLights && lighting)
@@ -2340,6 +2370,10 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         case WM_MOUSEMOVE:
             WatchWheel(Icon::Main);
             break;
+        case NIN_BALLOONUSERCLICK:
+            if (std::exchange(balloon_opens_update, false))
+                PostMessageW(window, WM_COMMAND, CMD_WEB_RELEASES, 0);
+            break;
         default:
             break;
         }
@@ -2440,6 +2474,10 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         MonitorsChecked();
         return 0;
     }
+
+    case kMsgNewVersion:
+        TellOfVersion(new_versions.OnMessage(lparam));
+        return 0;
 
     case kMsgHdrSwitched:
         HdrSwitchDone(wparam, lparam);
@@ -2597,6 +2635,9 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         case kTimerScenePrograms:
             if (lighting && Drives() && scenes_by_time.LookAtPrograms(*lighting, audio.get()))
                 SceneApplied();
+            break;
+        case kTimerNewVersion:
+            TellOfVersion(new_versions.OnTimer());
             break;
         case kTimerAudioMove:
             KillTimer(window, kTimerAudioMove);
