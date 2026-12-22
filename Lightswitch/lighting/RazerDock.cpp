@@ -450,6 +450,7 @@ struct Dev
     int wanted_level = -1;        // the level wanted for it, 0-100 (-1: none given); under mutex
     int fw_original = -1;         // its brightness when first read (0-255), put back when it is let go
     bool level_written = false;   // it took a brightness from here: its own goes back when it is let go
+    bool own_kept = false;        // its own is in the registry (see OwnBrightnessKey)
     brightness_keys::Watch watch; // its readings: its keys, Synapse or the device starting anew
     clock::time_point black_since {}; // only black is wanted for it since then ({}: colors are)
     int adopted = -1;             // a level turned on the device, for the lighting thread; under mutex
@@ -1901,7 +1902,7 @@ struct Unit
                     d.dark_said = false;
                     d.level_written = true;
                     StartFollowing(d, 0);
-                    KeepBrightness(d.info.pid, d.fw_original);
+                    KeepOwn(d);
                     FollowLevel(d, again.args[2], level);
                     timing::Pause(2);
                     return;
@@ -1942,6 +1943,16 @@ struct Unit
         timing::Pause(2);
     }
 
+    /// Its own brightness goes into the registry, for as long as Lightswitch's is on it. (One that
+    /// only says its stored brightness says its own at the next start too.)
+    static void KeepOwn(Dev& d)
+    {
+        if (d.own_kept || d.live_read != 1 || d.fw_original <= 0)
+            return;
+        KeepBrightness(d.info.pid, d.fw_original);
+        d.own_kept = true;
+    }
+
     /// The device's stored brightness, the one it starts with (-1: it doesn't say)
     int StoredBrightness(Dev& d)
     {
@@ -1956,7 +1967,10 @@ struct Unit
     void StartFollowing(Dev& d, int raw)
     {
         d.level_ok = true;
-        d.hand_back_tries = 0;
+        {
+            std::lock_guard g(mutex); // (Woke looks at it)
+            d.hand_back_tries = 0;
+        }
         if (d.fw_original < 0) {
             d.fw_original = raw;
             const int kept = KeptBrightness(d.info.pid);
@@ -1968,7 +1982,7 @@ struct Unit
                 d.fw_original = kept > 0 ? kept : stored > 0 ? stored : 0xFF;
             else if (kept > 0 && d.live_read == 1 && stored != raw) {
                 d.fw_original = kept;
-                d.level_written = true;
+                d.level_written = d.own_kept = true;
             } else if (kept > 0) {
                 KeepBrightness(d.info.pid, -1);
             }
@@ -2031,8 +2045,7 @@ struct Unit
         const int want = action.value;
         if (doubt && level > 0)
             hdrlog::Write("Razer direct: %ls brightness is back at Lightswitch's level (its keys didn't change it)", d.info.name.c_str());
-        if (!d.level_written && d.live_read == 1)
-            KeepBrightness(d.info.pid, d.fw_original); // (first: this run may not get to put it back)
+        KeepOwn(d); // (first: this run may not get to put it back)
         Report st = Make(d, 0x0F, 0x04, 0x03);
         st.args[0] = 0x00; // NOSTORE: the device's own setting is back at its next power-up
         st.args[1] = 0x00;
@@ -2124,7 +2137,10 @@ struct Unit
             HANDLE guard = shared.guard;
             bool held = shared.holding, locked = false;
             if (!held && guard) {
-                DWORD w = WaitForSingleObject(guard, 500);
+                /* At a quit the units give their devices back side by side, and one waiting for a mouse
+                 * asleep behind its dock holds the lock for up to hand_back_ms: the others outwait it
+                 * (this is their only try) */
+                DWORD w = WaitForSingleObject(guard, stopping && !d.relayed ? hand_back_ms + 500 : 500);
                 locked = w == WAIT_OBJECT_0 || w == WAIT_ABANDONED;
             }
             if (held || locked || !guard) {
@@ -2153,14 +2169,15 @@ struct Unit
         if (!ok) {
             // Half a minute, a minute, two... half an hour; given up after a dozen
             d.level_written = true;
+            KeepOwn(d);
             d.hand_back_at = clock::now() + std::chrono::seconds(std::min(30 << std::min(d.hand_back_tries, 6), 1800));
             d.hand_back_tries++;
             return;
         }
-        if (d.level_written)
+        if (d.own_kept)
             KeepBrightness(d.info.pid, -1);
         d.fw_original = -1;
-        d.level_written = false;
+        d.level_written = d.own_kept = false;
         d.hand_back_tries = 0;
         d.watch = {};
     }
@@ -2263,6 +2280,7 @@ struct Unit
                         fresh->second.wanted_level = d.wanted_level;
                         fresh->second.fw_original = d.fw_original;
                         fresh->second.level_written = d.level_written;
+                        fresh->second.own_kept = d.own_kept;
                         fresh->second.hand_back_tries = d.hand_back_tries;
                     } else {
                         hdrlog::Write("Razer direct: %ls gone", d.info.name.c_str());
