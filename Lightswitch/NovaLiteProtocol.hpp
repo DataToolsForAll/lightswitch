@@ -303,6 +303,13 @@ inline bool SameEndpoint(const std::string& a, const std::string& b)
     return !a.empty() && !b.empty() && EndpointKey(a) == EndpointKey(b);
 }
 
+/// What an arrow key adds to a volume. The base station has 56 steps, so a change of 1 % can
+/// round back to the step it is on and never move; 2 % always moves.
+inline int KeyStep(bool nova_lite, int delta)
+{
+    return nova_lite && (delta == 1 || delta == -1) ? delta * 2 : delta;
+}
+
 // The commands, each a line
 inline std::string SetLine(int percent)
 {

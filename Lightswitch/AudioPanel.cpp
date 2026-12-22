@@ -4,6 +4,7 @@
 #include "AudioPanel.hpp"
 
 #include "Modal.hpp"
+#include "NovaLiteProtocol.hpp"
 #include "Settings.hpp"
 
 #include <algorithm>
@@ -2110,6 +2111,24 @@ struct AudioPanel::Impl
         }
     }
 
+    /// Whether the page has Nova Lite's headset block (battery, noise control, sidetone), which
+    /// is there while the default output is that headset
+    bool HeadsetShown() const
+    {
+        const Device* d = service.Default(Flow::Output);
+        return d && d->nova_lite;
+    }
+
+    /// The block came or went, and every row under it moved: the second click of a double-click
+    /// would land on another control, so for that long no press counts
+    void GuardRowsMoved(bool headset_before)
+    {
+        if (HeadsetShown() == headset_before)
+            return;
+        enable_guard_until = GetTickCount64() + GetDoubleClickTime();
+        enable_guard_id.clear();
+    }
+
     void Activate(const Element& held)
     {
         Element e = held; // (an action lays the page out anew)
@@ -2129,7 +2148,9 @@ struct AudioPanel::Impl
                     Invalidate();
                     break;
                 }
+                bool headset_before = HeadsetShown();
                 service.SetDefault(e.id, Role::Audio);
+                GuardRowsMoved(headset_before);
                 Reread();
             }
             break;
@@ -2144,10 +2165,12 @@ struct AudioPanel::Impl
                 // (a toggle: the second click of a double-click must not undo the first)
                 enable_guard_until = GetTickCount64() + GetDoubleClickTime();
                 enable_guard_id = e.id;
+                bool headset_before = HeadsetShown();
                 if (d->default_audio)
                     service.UnsetDefault(e.id, Role::Audio);
                 else
                     service.SetDefault(e.id, Role::Audio);
+                GuardRowsMoved(headset_before);
                 Reread();
             }
             break;
@@ -2513,6 +2536,11 @@ struct AudioPanel::Impl
             SpatialMenu(*e);
             return true;
         }
+        if (e && (e->kind == Kind::AppMute || e->kind == Kind::AppSlider)) {
+            Element app = *e;
+            AppMenu(app, app.rect.left, app.rect.bottom + 2.f);
+            return true;
+        }
         if (!e || !OpensMenu(*e))
             return false;
         // (below the row's "…" where it has one, else below the control)
@@ -2533,7 +2561,10 @@ struct AudioPanel::Impl
         switch (e->kind) {
         case Kind::MasterSlider:
         case Kind::AppSlider:
-            Step(*e, delta);
+            {
+                const Device* d = e->kind == Kind::MasterSlider ? service.Find(e->id) : nullptr;
+                Step(*e, nova::KeyStep(d && d->nova_lite, delta));
+            }
             return true;
         default:
             return false;

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -126,6 +127,49 @@ inline std::wstring DecideRestore(const RestoreInput& in)
     }
     return {};
 }
+
+/// What Nova Lite says of its headset's power switch
+enum class Power
+{
+    Unknown, ///< Nova Lite isn't running, has lost the base station, or hasn't read it yet
+    Off,
+    On,
+};
+
+/**
+ * Which devices are there but of no use because their headset is switched off. The base station
+ * keeps them active in Windows, so only Nova Lite's word tells. A headset counts as arrived
+ * only once it is reported on: Nova Lite closing, or not knowing for a moment, says nothing
+ * about the headset, and sound must not move to one that is still off.
+ */
+struct HeadsetPower
+{
+    std::set<std::wstring> off;     ///< off as far as is known now
+    std::set<std::wstring> was_off; ///< seen off and not seen on since
+
+    /// A report: `running` whether Nova Lite is there to say, `ids` the headset's devices (Off
+    /// only). Returns the devices that have just been switched on.
+    std::set<std::wstring> Report(bool running, Power power, std::set<std::wstring> ids = {})
+    {
+        std::set<std::wstring> arrived;
+        switch (power) {
+        case Power::Off:
+            off = std::move(ids);
+            was_off = off;
+            break;
+        case Power::On:
+            arrived.swap(was_off);
+            off.clear();
+            break;
+        case Power::Unknown:
+            // With nobody left to say when it is switched on, it can't be left out for good
+            if (!running)
+                off.clear();
+            break;
+        }
+        return arrived;
+    }
+};
 
 } // namespace audio::choices
 

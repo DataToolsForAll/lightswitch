@@ -909,7 +909,7 @@ struct Service::Impl
     std::wstring restoring[2][2];
     std::wstring manual_override[2][2];
     /// Devices Nova Lite reports as powered off (output + matching-adapter input) at the last read
-    std::set<std::wstring> last_off_ids;
+    choices::HeadsetPower headset_power;
     /// While Remember is on: each device's last volume, most recently changed first, and
     /// whether that has changed since it was last stored
     std::vector<std::pair<std::wstring, int>> volumes;
@@ -1062,7 +1062,9 @@ struct Service::Impl
         for (auto& device : next.outputs)
             if (auto link = next_links.find(device.id); device.state == State::Active && link != next_links.end())
                 ReadVolume(link->second, device);
-        std::set<std::wstring> off_ids = NovaOffIds(next);
+        std::set<std::wstring> last_off_ids = headset_power.off;
+        std::set<std::wstring> switched_on = ReadHeadsetPower(next);
+        const std::set<std::wstring>& off_ids = headset_power.off;
         std::set<std::wstring> arrived[2];
         if (snapshot.available) {
             for (int f = 0; f < 2; ++f) {
@@ -1070,7 +1072,7 @@ struct Service::Impl
                 const auto& before = f == 0 ? snapshot.outputs : snapshot.inputs;
                 for (const auto& d : list) {
                     bool now_usable = d.state == State::Active && !off_ids.count(d.id);
-                    bool was_usable = ActiveIn(before, d.id) && !departed.count(d.id) && !last_off_ids.count(d.id);
+                    bool was_usable = ActiveIn(before, d.id) && !departed.count(d.id) && !switched_on.count(d.id);
                     if (now_usable && !was_usable)
                         arrived[f].insert(d.id);
                 }
@@ -1096,7 +1098,6 @@ struct Service::Impl
         MarkReturning(next, departed);
         links = std::move(next_links);
         snapshot = std::move(next);
-        last_off_ids = std::move(off_ids);
         RestoreChoices(false, windows_moved, arrived);
         NoteVolumes();
         SaveVolumes();
@@ -1404,15 +1405,25 @@ struct Service::Impl
         return ActiveIn(list, id) && !off.count(id);
     }
 
-    /// Output and matching-adapter input ids for a Nova Lite headset that reports powered off
-    std::set<std::wstring> NovaOffIds(const Snapshot& snap) const
+    /// Takes in what Nova Lite says of its headset's power switch; returns the devices of a
+    /// headset that has just been switched on
+    std::set<std::wstring> ReadHeadsetPower(const Snapshot& snap)
+    {
+        auto h = nova ? nova->CurrentHeadset() : std::nullopt;
+        if (!h || !h->station || !h->on)
+            return headset_power.Report(h.has_value(), choices::Power::Unknown);
+        if (*h->on)
+            return headset_power.Report(true, choices::Power::On);
+        std::set<std::wstring> ids = NovaIds(snap);
+        return headset_power.Report(true, ids.empty() ? choices::Power::Unknown : choices::Power::Off, std::move(ids));
+    }
+
+    /// Output and matching-adapter input ids of Nova Lite's headset
+    std::set<std::wstring> NovaIds(const Snapshot& snap) const
     {
         std::set<std::wstring> off;
-        if (!nova)
-            return off;
-        auto h = nova->CurrentHeadset();
-        auto r = nova->Current();
-        if (!h || !h->station || h->on != false || !r || r->endpoint.empty())
+        auto r = nova ? nova->Current() : std::nullopt;
+        if (!r || r->endpoint.empty())
             return off;
         for (const auto& d : snap.outputs) {
             std::string narrow(d.id.begin(), d.id.end());
@@ -1586,7 +1597,7 @@ struct Service::Impl
             return;
         for (int f = 0; f < 2; ++f) {
             const auto& list = f == 0 ? snapshot.outputs : snapshot.inputs;
-            auto usable = [&](const std::wstring& id) { return UsableIn(list, last_off_ids, id); };
+            auto usable = [&](const std::wstring& id) { return UsableIn(list, headset_power.off, id); };
             auto is_arrived = [&](const std::wstring& id) { return arrived[f].count(id) != 0; };
             for (int r = 0; r < 2; ++r) {
                 choices::RestoreInput in { chosen[f][r], current[f][r], manual_override[f][r],
@@ -1630,13 +1641,13 @@ struct Service::Impl
     {
         if (!snapshot.available)
             return;
-        std::set<std::wstring> new_off = NovaOffIds(snapshot);
-        if (new_off == last_off_ids)
+        std::set<std::wstring> last_off_ids = headset_power.off;
+        std::set<std::wstring> switched_on = ReadHeadsetPower(snapshot);
+        const std::set<std::wstring>& new_off = headset_power.off;
+        if (new_off == last_off_ids && switched_on.empty())
             return;
         std::set<std::wstring> arrived[2];
-        for (const auto& id : last_off_ids) {
-            if (new_off.count(id))
-                continue;
+        for (const auto& id : switched_on) {
             for (int f = 0; f < 2; ++f)
                 if (ActiveIn(f == 0 ? snapshot.outputs : snapshot.inputs, id))
                     arrived[f].insert(id);
@@ -1652,7 +1663,6 @@ struct Service::Impl
                         restoring[f][r].clear();
                 }
         }
-        last_off_ids = std::move(new_off);
         bool empty_wm[2][2] = {};
         RestoreChoices(false, empty_wm, arrived);
     }
@@ -1898,7 +1908,7 @@ struct Service::Impl
         };
         auto ready = [&](const std::wstring& other) -> const Device* {
             const Device* d = usable(other);
-            return d && !last_off_ids.count(other) ? d : nullptr;
+            return d && !headset_power.off.count(other) ? d : nullptr;
         };
         if (remember)
             for (const auto& cid : chosen[FlowIndex(flow)][RoleIndex(role)])
@@ -1920,7 +1930,7 @@ struct Service::Impl
         for (const auto& d : flow == Flow::Output ? snapshot.outputs : snapshot.inputs) {
             if (!usable(d.id))
                 continue;
-            if (last_off_ids.count(d.id)) {
+            if (headset_power.off.count(d.id)) {
                 if (!off_fallback)
                     off_fallback = &d;
                 continue;
@@ -2323,7 +2333,7 @@ void Service::Remember(bool on, bool adopt)
     impl->volumes_dirty = false;
     impl->NoteVolumes();
     impl->SaveVolumes();
-    impl->last_off_ids = impl->NovaOffIds(impl->snapshot);
+    impl->ReadHeadsetPower(impl->snapshot);
     for (int f = 0; f < 2; ++f) {
         const auto& list = f == 0 ? impl->snapshot.outputs : impl->snapshot.inputs;
         for (int r = 0; r < 2; ++r) {

@@ -66,8 +66,18 @@ struct Client::Impl
         return WaitForSingleObject(stop, 0) == WAIT_OBJECT_0;
     }
 
+    /// Whether the pipe's other end runs in this sign-in session. Pipe names are shared by the
+    /// whole PC: with two accounts signed in, one's program could pose as the other's Nova Lite.
+    static bool OwnSession(HANDLE pipe)
+    {
+        ULONG server = 0;
+        DWORD own = 0;
+        return GetNamedPipeServerSessionId(pipe, &server) && ProcessIdToSessionId(GetCurrentProcessId(), &own) && server == own;
+    }
+
     void Run()
     {
+        bool foreign_logged = false;
         while (!Stopping()) {
             /* SECURITY_IDENTIFICATION: whatever owns the pipe can't act as this user (only see who
              * it is), in case something else took the name */
@@ -78,6 +88,14 @@ struct Client::Impl
                 WaitForSingleObject(stop, GetLastError() == ERROR_PIPE_BUSY ? 250 : kRetryMs);
                 continue;
             }
+            if (!OwnSession(pipe)) {
+                CloseHandle(pipe);
+                if (!std::exchange(foreign_logged, true))
+                    hdrlog::Write("Nova Lite: the volume pipe belongs to another signed-in account; not used");
+                WaitForSingleObject(stop, kRetryMs);
+                continue;
+            }
+            foreign_logged = false;
             hdrlog::Write("Nova Lite: connected to its volume pipe");
             {
                 std::lock_guard lock(mutex);

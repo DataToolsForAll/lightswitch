@@ -25,7 +25,9 @@
 
 #include <commctrl.h>
 #include <cstdio>
+#include <cmath>
 #include <limits>
+#include <set>
 #include <string>
 
 static int failures = 0;
@@ -472,6 +474,25 @@ static void NovaLiteTests()
 }
 
 /// The Screen effect's colors from a picture (lighting/ScreenColors.hpp)
+/// The arrow keys always move the volume of a headset with 56 volume steps
+static void NovaLiteKeyStepTests()
+{
+    // (Nova Lite's own rounding between percent and the base station's steps)
+    auto percent = [](int raw) { return int(std::nearbyint((1 - raw / 56.0) * 100)); };
+    auto raw = [](int p) { return int(std::nearbyint((100 - p) / 100.0 * 56)); };
+    bool moves = true;
+    for (int step = 0; step <= 56; step++) {
+        int at = percent(step);
+        for (int delta : { -1, 1 }) {
+            int to = std::clamp(at + nova::KeyStep(true, delta), 0, 100);
+            moves &= to == at || percent(raw(to)) != at;
+        }
+    }
+    Check(moves, "every arrow key press moves the headset's volume");
+    Check(nova::KeyStep(false, 1) == 1 && nova::KeyStep(true, 10) == 10 && nova::KeyStep(true, -1000) == -1000,
+          "other devices and larger steps are as they were");
+}
+
 static void ScreenColorTests()
 {
     using namespace screen_colors;
@@ -587,6 +608,37 @@ static void AudioChoiceTests()
           "forced restore enforces highest-priority usable device");
     Check(DecideRestore({ prio, L"beats", L"", false, true, only({ L"beats", L"arctis" }), none }).empty(),
           "forced restore does nothing when already on best usable device");
+}
+
+/// A headset switched off (Nova Lite says so) counts as back only once it is reported on
+static void HeadsetPowerTests()
+{
+    using namespace audio::choices;
+    using Ids = std::set<std::wstring>;
+    const std::vector<std::wstring> order { L"headset", L"speakers" };
+    auto wanted = [&](const HeadsetPower& p, const Ids& arrived) {
+        return DecideRestore({ order, L"speakers", L"", false, false, [&](const std::wstring& id) { return !p.off.count(id); },
+                               [&](const std::wstring& id) { return arrived.count(id) != 0; } });
+    };
+
+    HeadsetPower p;
+    Check(p.Report(true, Power::Off, { L"headset" }).empty() && p.off == Ids { L"headset" }, "switched off: left out");
+    Ids arrived = p.Report(false, Power::Unknown);
+    Check(arrived.empty() && wanted(p, arrived).empty(), "Nova Lite quits with the headset off: the sound stays on the speakers");
+    arrived = p.Report(true, Power::Off, { L"headset" });
+    Check(arrived.empty() && p.off.count(L"headset"), "Nova Lite is back and the headset still off");
+    arrived = p.Report(true, Power::Unknown);
+    Check(arrived.empty() && p.off.count(L"headset") && wanted(p, arrived).empty(),
+          "Nova Lite loses the base station for a moment: still off as far as is known");
+    arrived = p.Report(true, Power::On);
+    Check(arrived == Ids { L"headset" } && p.off.empty() && wanted(p, arrived) == L"headset", "switched on: the sound goes back to it");
+    Check(p.Report(true, Power::On).empty(), "on again changes nothing");
+
+    p.Report(true, Power::Off, { L"headset" });
+    p.Report(false, Power::Unknown);
+    Check(p.off.empty(), "with Nova Lite gone the headset isn't left out for good");
+    arrived = p.Report(true, Power::On);
+    Check(wanted(p, arrived) == L"headset", "switched on while Nova Lite was away: the sound goes back to it");
 }
 
 /// Global shortcut duplicate matching (Hotkeys.hpp)
@@ -731,10 +783,12 @@ int main()
 {
     ScrubTests();
     AudioChoiceTests();
+    HeadsetPowerTests();
     HotkeyTests();
     MicMuteTests();
     LookAdoptionTests();
     NovaLiteTests();
+    NovaLiteKeyStepTests();
     ScreenColorTests();
     SensorTests();
     VendorTests();
