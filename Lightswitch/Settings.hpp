@@ -111,7 +111,8 @@ bool StartsAtSignIn();
 /// Turns autostart (the per-user Run entry) on or off
 void SetStartAtSignIn(bool enable);
 /// At start: brings the Run entry in line with this copy (an entry left pointing at a moved
-/// or deleted program, an older form without --autostart)
+/// or deleted program, an older form without --autostart, a portable copy when this is the
+/// installed one)
 void RepairSignInEntry();
 
 /// The registry hive of the logged-on user's settings: HKEY_CURRENT_USER, unless this process was

@@ -1772,6 +1772,8 @@ static void WindowSizeTests()
     Check(r.left == 100 && r.top == 80 && r.right == 600 && r.bottom == 640, "one that fits stays where it is asked for");
 }
 
+int SignInTests(); // signin-tests.cpp
+
 int main()
 {
     LangTests();
@@ -1806,6 +1808,7 @@ int main()
     VendorTests();
     SdrNoticeTests();
     ScreenPortTests();
+    failures += SignInTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }

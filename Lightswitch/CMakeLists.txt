@@ -53,6 +53,7 @@ add_executable(Lightswitch
                Scrub.hpp
                Scrub.cpp
                Settings.hpp
+               SignInEntry.hpp
                Modal.hpp
                Lang.hpp
                Settings.cpp
