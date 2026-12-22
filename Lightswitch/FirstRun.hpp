@@ -5,6 +5,7 @@
 #define FIRSTRUN_HPP_
 
 #include "InfoWindow.hpp"
+#include "Lang.hpp"
 
 #include <string>
 
@@ -23,14 +24,17 @@ enum class Choice
 /// until they are switched on. Kept to what a first look needs: the rest is in the guide online.
 inline std::wstring GuideText()
 {
-    return L"Lightswitch is the small sun next to the clock. If you don't see it, it is behind the ^ arrow: drag it "
-           L"onto the taskbar to keep it in sight.\n\n"
-           L"•  Click it for the tabs: Display (HDR and brightness), Lighting and Audio.\n"
-           L"•  Right-click it for scenes, hotkeys and the other settings.\n"
-           L"•  Middle-click it to switch HDR.\n\n"
-           L"Your lights stay as they are. Lightswitch only controls the ones you switch on, on the Lighting tab, and "
-           L"gives them back to their own software when you quit.\n\n"
-           L"No account and no tracking, and it never runs with administrator rights.";
+    std::wstring text = T(L"Lightswitch is the small sun next to the clock. If you don't see it, it is behind the ^ arrow: drag it "
+                          L"onto the taskbar to keep it in sight.");
+    // lang: a line of a list, after a dot; "it" is the icon; the tabs' names are those in the program
+    text += std::wstring(L"\n\n•  ") + T(L"Click it for the tabs: Display (HDR and brightness), Lighting and Audio.");
+    text += std::wstring(L"\n•  ") + T(L"Right-click it for scenes, hotkeys and the other settings."); // lang: "it" is the icon
+    text += std::wstring(L"\n•  ") + T(L"Middle-click it to switch HDR.");                              // lang: "it" is the icon
+    text += std::wstring(L"\n\n")
+        + T(L"Your lights stay as they are. Lightswitch only controls the ones you switch on, on the Lighting tab, and "
+            L"gives them back to their own software when you quit.");
+    text += std::wstring(L"\n\n") + T(L"No account and no tracking, and it never runs with administrator rights.");
+    return text;
 }
 
 /// The guide's window (the pictures for review are drawn from this too)

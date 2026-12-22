@@ -21,6 +21,7 @@
 #include "ShellRun.hpp"
 #include "UiText.h"
 #include "WinBuild.h"
+#include "Lang.hpp"
 #include "LangUse.hpp"
 #include "LightingSetup.hpp"
 #include "SmartLightsWindow.hpp"
@@ -146,10 +147,12 @@ int HandOverFromElevated(const CommandLine& args, bool diagnostic_mode)
     case limited_start::Way::Refuse:
         break;
     }
-    std::wstring text = std::wstring(app_ids::product)
-        + L" doesn't run with administrator rights. Start it normally, not with \"Run as administrator\"";
-    text += shell_is_plain ? L"." : L". User Account Control is off on this account, so every program gets administrator rights.";
-    MessageBoxW(nullptr, text.c_str(), app_ids::product, MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+    // lang: "Run as administrator" and User Account Control as Windows calls them
+    const wchar_t* text = shell_is_plain
+        ? T(L"Lightswitch doesn't run with administrator rights. Start it normally, not with \"Run as administrator\".")
+        : T(L"Lightswitch doesn't run with administrator rights. Start it normally, not with \"Run as administrator\". User Account "
+            L"Control is off on this account, so every program gets administrator rights."); // lang: User Account Control as Windows calls it
+    MessageBoxW(nullptr, text, app_ids::product, MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
     return 1;
 }
 

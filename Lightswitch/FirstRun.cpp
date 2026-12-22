@@ -24,21 +24,20 @@ constexpr int kWidth = 500;
 
 info_window::Page GuidePage(bool first_time, bool starts_at_sign_in, bool tells_of_versions)
 {
-    const std::wstring name = app_ids::product;
     info_window::Page page;
     page.icon = true;
-    page.heading = first_time ? L"Welcome to " + name : name + L" quick guide";
+    page.heading = first_time ? T(L"Welcome to Lightswitch") : T(L"Lightswitch quick guide");
     page.text = GuideText();
-    page.small_print = L"To see this again: right-click the icon, then Help and troubleshooting, Quick guide.";
+    page.small_print = T(L"To see this again: right-click the icon, then Help and troubleshooting, Quick guide."); // lang: the names are those in the menu
     // Offered, never pre-ticked: ticked only when they are on already
     page.choices = {
-        { CHK_AUTOSTART, L"&Start " + name + L" when I sign in", starts_at_sign_in },
-        { CHK_TELL, T(L"&Tell me about new versions (asks GitHub once a week)"), tells_of_versions },
+        { CHK_AUTOSTART, T(L"&Start Lightswitch when I sign in"), starts_at_sign_in },
+        { CHK_TELL, T(L"&Tell me about new versions (asks GitHub once a week)"), tells_of_versions }, // lang: menu welcome
     };
     page.buttons = {
-        { BTN_OPEN, L"&Open Lightswitch" },
-        { BTN_SETUP, L"&Choose lights…" },
-        { BTN_CLOSE, L"C&lose" },
+        { BTN_OPEN, T(L"&Open Lightswitch") },   // lang: a button; menu welcome
+        { BTN_SETUP, T(L"&Choose lights…") }, // lang: a button: opens Lighting setup; menu welcome
+        { BTN_CLOSE, T(L"C&lose") },         // lang: a button; menu welcome
     };
     page.closes = BTN_CLOSE;
     return page;

@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Lightswitch contributors
 #pragma once
 
+#include "Lang.hpp"
+
 #include <cstddef>
 #include <map>
 #include <set>
@@ -22,15 +24,14 @@ namespace mic_mute {
 inline std::wstring Notice(bool mute, size_t inputs, size_t done, size_t unreadable = 0)
 {
     if (inputs == 0)
-        return !unreadable ? L"No microphone" : mute ? L"Couldn't mute the microphone" : L"Couldn't unmute the microphone";
+        return !unreadable ? T(L"No microphone") : mute ? T(L"Couldn't mute the microphone") : T(L"Couldn't unmute the microphone");
     if (!mute)
-        return done > 0 ? L"Microphone on" : L"Couldn't unmute the microphone";
+        return done > 0 ? T(L"Microphone on") : T(L"Couldn't unmute the microphone"); // lang: no longer muted
     if (done == inputs && unreadable == 0)
-        return L"Microphone muted";
+        return T(L"Microphone muted");
     if (inputs + unreadable == 1)
-        return L"Couldn't mute the microphone";
-    size_t left = inputs - done + unreadable;
-    return std::to_wstring(left) + (left == 1 ? L" microphone is still on" : L" microphones are still on");
+        return T(L"Couldn't mute the microphone");
+    return TN(L"%1 microphone is still on|%1 microphones are still on", static_cast<long long>(inputs - done + unreadable));
 }
 
 /// Which lights show a muted microphone: what the user chose (`stored`, null when nothing was yet),

@@ -6,6 +6,7 @@
 
 #include "WinSdk.h"
 #include "DisplayHdr.h"
+#include "Lang.hpp"
 #include "Settings.hpp"
 
 #include <cstdlib>
@@ -17,6 +18,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -118,6 +120,20 @@ struct DisplayState
     Control& Of(Kind kind) { return kind == Kind::SdrContent ? sdr : backlight; }
     const Control& Of(Kind kind) const { return kind == Kind::SdrContent ? sdr : backlight; }
 };
+
+/// A display's name as it is shown: its own, or the one made up for a display without any
+/// (FallbackName in common/DisplayHdr.cpp, English there for the log and lsw)
+inline std::wstring ShownName(const std::wstring& name)
+{
+    constexpr std::wstring_view numbered = L"Display ";
+    if (name == L"Built-in display")
+        return T(L"Built-in display"); // lang: a laptop's own screen
+    if (name == L"Display")
+        return TC(L"monitor", L"Display"); // lang: a monitor without a name of its own
+    if (name.size() > numbered.size() && name.starts_with(numbered) && name.find_first_not_of(L"0123456789", numbered.size()) == std::wstring::npos)
+        return lang::Fill(T(L"Display %1"), { name.substr(numbered.size()) }); // lang: a monitor without a name of its own; %1 is its number
+    return name;
+}
 
 /// How often the monitors are asked whether they are still on (for "lights out")
 enum class Watch
