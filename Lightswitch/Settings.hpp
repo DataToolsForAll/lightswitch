@@ -102,6 +102,19 @@ std::wstring SensorHelperPath();
 HANDLE OpenSensorSection(DWORD access);
 /// The helper's task is installed (HKLM\SOFTWARE\Lightswitch\MemorySensors = 1, written by the helper)
 bool MemorySensorsInstalled();
+
+/// Fan control as the helper keeps it in HKLM (common/FanSettings.h); read when a menu opens, and changed
+/// only by the helper itself
+struct FanControl
+{
+    bool unlocked = false;      ///< without this it isn't shown anywhere
+    int profile = 0;            ///< 0: the board decides, 1: quieter, 2: cooler
+    bool other_program = false; ///< another program set the fans, so they were given back
+    bool driving = false;       ///< Lightswitch sets them at the moment
+    std::wstring state;         ///< in English, for the self-test's report
+    std::vector<std::wstring> history;
+};
+FanControl GetFanControl(bool with_history = false);
 /// What the helper's reset of the Universal Screen's USB port is doing, from its section (opened,
 /// copied and closed again; every field judged by memsensors::ValidatePort). `running` is false
 /// when no helper runs; `present` false in the result when it is one from before the port reset.

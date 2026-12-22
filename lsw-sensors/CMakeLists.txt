@@ -6,6 +6,12 @@
 add_executable(lsw-sensors
                lsw-sensors.cpp
                cpu-temp.h
+               fan-control.cpp
+               fan-control.h
+               fan-process.cpp
+               fan-process.h
+               fan-service.cpp
+               fan-service.h
                memory-temps.cpp
                memory-temps.h
                pawnio.cpp
@@ -19,6 +25,7 @@ add_executable(lsw-sensors
                nuvoton-boards.inc
                lsw-sensors.rc
                lsw-sensors.manifest
+               ../common/FanSettings.h
                ../common/MemorySensors.h
                ../common/ScreenPortMemory.h)
 target_compile_definitions(lsw-sensors PRIVATE UNICODE _UNICODE)

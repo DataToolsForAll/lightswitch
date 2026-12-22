@@ -28,11 +28,19 @@
  *   uninstall  stops and removes the task, and once it is gone the HKLM value
  *   look       prints what the screen's port reset would act on now, and why; changes nothing
  *              and needs no administrator rights
+ *   fans-unlock, fans-lock                    let fan control be used, and take that back
+ *   fans-board, fans-quieter, fans-cooler     who runs the fans; the last two only when unlocked
+ *   fans-status                               what fan control does now (reads only, no rights needed)
+ *   fans-service, fans-worker                 its processes; started by Windows and by the first one
+ *
+ * Fan control (fan-service.cpp, fan-process.h, fan-control.h) is locked until an administrator runs
+ * fans-unlock: before that no value of the chip that sets a fan is ever written. Unlocked and switched on,
+ * a service sets the case fans' and the CPU fan's speed on mainboards whose headers are known, never a
+ * pump's, and gives them back to the board when it stops, crashes or is ended.
  *
  * What it does not do, by design: read anything from HKEY_CURRENT_USER, from the environment
  * or from a folder a user can write (it reads the mainboard's name from HKLM\HARDWARE, which only
- * Windows writes); take any other input; write any file; change any fan's speed;
- * open a window; touch the network. COM is used only by install and uninstall, for the Task Scheduler, from
+ * Windows writes); take any other input; write any file; open a window; touch the network. COM is used only by install and uninstall, for the Task Scheduler, from
  * ole32.dll loaded by its System32 path (an elevated process ignores per-user COM
  * registrations); `run` loads no COM, no shell and nothing from a user profile.
  *
@@ -42,6 +50,7 @@
 
 #include "MemorySensors.h"
 #include "PathTrust.h"
+#include "fan-service.h"
 #include "memory-temps.h"
 #include "pawnio.h"
 #include "screen-port.h"
@@ -76,7 +85,7 @@ namespace {
 enum Exit : int
 {
     exit_ok = 0,
-    exit_usage = 2,           ///< not one of the four verbs
+    exit_usage = 2,           ///< not one of the verbs
     exit_not_elevated = 3,    ///< install/uninstall/run without administrator rights
     exit_untrusted = 4,       ///< this program's folder can be changed by non-administrators
     exit_scheduler = 5,       ///< the Task Scheduler refused
@@ -84,6 +93,11 @@ enum Exit : int
     exit_section = 7,         ///< run: the namespace or the section couldn't be made
     exit_setting = 8,         ///< the HKLM value couldn't be written or deleted (install: the task is removed again)
     exit_setting_task = 9,    ///< install: the HKLM value couldn't be written, and the task couldn't be removed again
+    exit_fans_locked = 10,    ///< fan control: "fans-unlock" first
+    exit_fans_none = 11,      ///< fan control: no fan of this PC can be taken
+    exit_fans_service = 12,   ///< fan control: its service couldn't be made, started or removed
+    exit_fans_sensors = 13,   ///< fan control: "install" first
+    exit_fans_kept = 14,      ///< fan control: the chip didn't answer, the fans may not be given back yet
 };
 
 // ---------------------------------------------------------------------------
@@ -255,6 +269,21 @@ bool TaskGone(Com& com, Scheduler& ts)
     return hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
 }
 
+int ExitFor(fans::Outcome outcome)
+{
+    using fans::Outcome;
+    switch (outcome) {
+    case Outcome::Done: return exit_ok;
+    case Outcome::Locked: Say(L"fan control is locked (lsw-sensors fans-unlock)"); return exit_fans_locked;
+    case Outcome::SensorsOff: Say(L"switch on Memory temperatures and CPU fan in Lightswitch first (lsw-sensors install)"); return exit_fans_sensors;
+    case Outcome::NothingToTake: return exit_fans_none;
+    case Outcome::ServiceFailed: Say(L"the fans' service could not be made, started or removed"); return exit_fans_service;
+    case Outcome::NotGivenBack: Say(L"the chip did not answer: the fans may still run as Lightswitch set them. Restart the PC to be sure."); return exit_fans_kept;
+    case Outcome::NotSaved: Say(L"the setting could not be written"); return exit_setting;
+    }
+    return exit_setting;
+}
+
 int Install(const std::wstring& exe)
 {
     Com com;
@@ -376,10 +405,12 @@ int Install(const std::wstring& exe)
     Release(running);
     Release(task);
     Say(L"installed; the readings start in a few seconds");
-    return exit_ok;
+    // Fan control, when it was in use before an upgrade took it away
+    return ExitFor(fans::Resume(exe));
 }
 
-int Uninstall()
+/// The task and its setting. The fans were given back before this.
+int RemoveTask()
 {
     Com com;
     Scheduler ts;
@@ -436,6 +467,14 @@ int Uninstall()
     return result;
 }
 
+int Uninstall()
+{
+    // The fans first, while everything that could give them back is still there
+    const fans::Outcome given_back = fans::Suspend();
+    const int result = RemoveTask();
+    return result != exit_ok ? result : ExitFor(given_back);
+}
+
 // ---------------------------------------------------------------------------
 // run: the reader
 
@@ -485,6 +524,8 @@ public:
                 ReadFans();
             else if (fan_status != memsensors::FanStatus::BusBusy)
                 PublishFans(fan_status, false); // a state, kept fresh so the tray can tell it from a stopped helper
+            // Fans that nobody looks after any more go back to the board (fan-process.h)
+            fans::LookAfter(*fan_host, chip_found ? lpc.get() : nullptr, &chip);
             // And the Universal Screen's USB port (screen-port.cpp)
             screen.Tick(GetTickCount64());
             Write();
@@ -517,6 +558,7 @@ private:
     memsensors::FanStatus fan_status = memsensors::FanStatus::Starting;
     uint64_t fan_tick = 0;
     uint64_t next_fan_init = 0, next_detect = 0;
+    const std::unique_ptr<fans::Host> fan_host = fans::RealHost({});
 
     // The CPU's own sensor, asked only where the mainboard's chip doesn't have the CPU's temperature
     std::unique_ptr<sensors::CpuSensor> cpu;
@@ -905,30 +947,50 @@ int APIENTRY wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPWSTR command_li
     if (!sys.empty())
         SetCurrentDirectoryW(sys.c_str());
 
-    // The command line is exactly one of four fixed words
+    // The command line is exactly one of these fixed words
     std::wstring verb = command_line ? command_line : L"";
     while (!verb.empty() && (verb.back() == L' ' || verb.back() == L'\t'))
         verb.pop_back();
     while (!verb.empty() && (verb.front() == L' ' || verb.front() == L'\t'))
         verb.erase(0, 1);
-    if (verb != L"run" && verb != L"install" && verb != L"uninstall" && verb != L"look") {
-        Say(L"usage: lsw-sensors run | install | uninstall | look");
+    bool known = false;
+    for (const wchar_t* word : { L"run", L"install", L"uninstall", L"look", L"fans-unlock", L"fans-lock", L"fans-board", L"fans-quieter", L"fans-cooler", L"fans-status",
+                                 L"fans-service", L"fans-worker" })
+        known = known || verb == word;
+    if (!known) {
+        Say(L"usage: lsw-sensors run | install | uninstall | look | fans-unlock | fans-lock | fans-board | fans-quieter | fans-cooler | fans-status");
         return exit_usage;
     }
     if (verb == L"look")
         return LookAtScreenPort(); // reads only: no rights needed
+    if (verb == L"fans-status") {
+        fans::Status(Print); // the same
+        return exit_ok;
+    }
     if (!IsElevated()) {
         Say(L"needs administrator rights");
         return exit_not_elevated;
     }
     if (verb == L"uninstall")
         return Uninstall(); // removing needs no trust in this copy's folder
+    if (verb == L"fans-board" || verb == L"fans-lock") // nor does giving the fans back
+        return ExitFor(verb == L"fans-lock" ? fans::Lock() : fans::Choose(fans::Profile::Board, {}));
     pathtrust::Result trust = pathtrust::CheckOwnImage();
+    if (verb == L"fans-service" || verb == L"fans-worker") {
+        // A crash ends them at once, without Windows' error report holding them open: the next one gives back
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX | SEM_NOGPFAULTERRORBOX);
+        const std::wstring program = trust.ok ? trust.final_path : std::wstring(); // (without: only gives back)
+        return verb == L"fans-service" ? fans::RunService(program) : fans::RunWorker(*fans::RealHost(program));
+    }
     if (!trust.ok) {
         Say(L"refused: " + trust.problem);
         return exit_untrusted;
     }
     if (verb == L"install")
         return Install(trust.final_path);
+    if (verb == L"fans-unlock")
+        return ExitFor(fans::Unlock(Print));
+    if (verb == L"fans-quieter" || verb == L"fans-cooler")
+        return ExitFor(fans::Choose(verb == L"fans-cooler" ? fans::Profile::Cooler : fans::Profile::Quieter, trust.final_path));
     return Run();
 }

@@ -276,7 +276,7 @@ int ReaderRole(const Names& names)
     sensors::SuperIo chip;
     FindChip(host, *bus, chip);
     while (WaitForSingleObject(stop, 5000 / 25) == WAIT_TIMEOUT)
-        LookAfter(host, *bus, chip);
+        LookAfter(host, bus.get(), &chip);
     return 0;
 }
 

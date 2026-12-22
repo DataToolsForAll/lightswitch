@@ -399,7 +399,7 @@ int RunWorker(Host& host)
     return given_back ? 0 : 5;
 }
 
-void LookAfter(Host& host, sensors::Lpc& bus, const sensors::SuperIo& chip)
+void LookAfter(Host& host, sensors::Lpc* bus, const sensors::SuperIo* chip)
 {
     Note note;
     if (!host.Notes().Load(note))
@@ -409,16 +409,23 @@ void LookAfter(Host& host, sensors::Lpc& bus, const sensors::SuperIo& chip)
         return;
     if (!sign && now < host.timing.dead) // (Windows has only just started: the service comes first)
         return;
+    Reach own;
+    if (!bus || !chip || !chip->ite) {
+        if (!own.Ready(host, true))
+            return; // the next round tries again
+        bus = own.bus.get();
+        chip = &own.chip;
+    }
     HANDLE hand = host.OpenHand();
     const bool mine = TakeMutex(hand, 0);
     if (mine) {
-        if (Recover(bus, chip, host.Notes(), host.timing.patience))
+        if (Recover(*bus, *chip, host.Notes(), host.timing.patience))
             host.Event(L"the sensor helper gave the fans back to the board: nothing else was looking after them");
         ReleaseMutex(hand);
     } else {
         // Whoever holds the hand hangs. The note stays for whoever comes after it.
-        sensors::Hold held(bus, host.timing.patience);
-        GiveBack(bus, chip, note, host.Notes().Boot());
+        sensors::Hold held(*bus, host.timing.patience);
+        GiveBack(*bus, *chip, note, host.Notes().Boot());
     }
     if (hand)
         CloseHandle(hand);

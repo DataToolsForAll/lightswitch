@@ -512,6 +512,19 @@ int RenderFlyoutPreviews(const std::wstring& dir)
             ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-settings.png").c_str(), 144, true, tray, settings_at);
             ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-settings-light.png").c_str(), 144, false, tray, settings_at);
             ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-help.png").c_str(), 144, true, tray, settings_at + 1);
+            // The fans, as they are while fan control is unlocked and another program set them
+            if (HMENU sub = GetSubMenu(tray, settings_at)) {
+                settings::FanControl fans;
+                fans.unlocked = fans.other_program = true;
+                fans.profile = 1;
+                tray_menu::FillFans(sub, fans, true, false);
+                int fans_at = -1;
+                for (int i = 0, n = GetMenuItemCount(sub); i < n; i++)
+                    if (HMENU inner = GetSubMenu(sub, i); inner && GetMenuState(inner, CMD_FANS_BOARD, MF_BYCOMMAND) != UINT(-1))
+                        fans_at = i;
+                ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-fans.png").c_str(), 144, true, sub, fans_at);
+                ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-fans-light.png").c_str(), 144, false, sub, fans_at);
+            }
         }
         if (resource)
             DestroyMenu(resource); // (the Scenes submenu with it)
@@ -622,6 +635,15 @@ static void MemorySensorReport(FILE* f)
         settings::MemorySensorsInstalled() ? "yes" : "no");
     if (!problem.empty())
         Out(f, "  why: %s\n", Narrow(problem).c_str());
+    if (const settings::FanControl fans = settings::GetFanControl(true); fans.unlocked) {
+        static const char* const chosen[] = { "the board decides", "quieter", "cooler" };
+        Out(f, "  fan control: unlocked, chosen: %s%s\n    now: %s\n", chosen[fans.profile], fans.other_program ? " (another program set the fans)" : "",
+            fans.state.empty() ? "the board runs its fans" : Narrow(fans.state).c_str());
+        for (const std::wstring& line : fans.history)
+            Out(f, "    %s\n", Narrow(line).c_str());
+    } else {
+        Out(f, "  fan control: locked\n");
+    }
     HANDLE mapping = settings::OpenSensorSection(FILE_MAP_READ);
     if (!mapping) {
         Out(f, "  its block: not there (the helper isn't running)\n");

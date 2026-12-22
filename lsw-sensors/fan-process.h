@@ -91,8 +91,9 @@ void RunGuard(Host& host, const GuardEvents& events);
 /// The worker. Its standard handles are the section, the guard's process and the stop event.
 int RunWorker(Host& host);
 
-/// Layer 4, called by the reader every round
-void LookAfter(Host& host, sensors::Lpc& bus, const sensors::SuperIo& chip);
+/// Layer 4, called by the reader every round, with the chip it reads; null while it has none (then one
+/// is opened for this, if a note asks for it)
+void LookAfter(Host& host, sensors::Lpc* bus, const sensors::SuperIo* chip);
 
 /// Gives back what a note says was taken, with a bus of its own, for up to `tries` seconds
 bool GiveBackLeftovers(Host& host, int tries, HANDLE stop = nullptr);
