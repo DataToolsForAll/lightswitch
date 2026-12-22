@@ -28,6 +28,16 @@ public:
     void Hide();
     bool Visible() const { return shown; }
 
+    /// Where a tip goes when the shell can't say where the icon is (hidden under the ^ arrow):
+    /// the spot on the taskbar's edge by the clock, from the monitor's work area and full area
+    static RECT ByTheClock(const RECT& work, const RECT& monitor)
+    {
+        LONG x = work.right - 1;
+        if (work.top > monitor.top)
+            return { x, work.top - 1, x + 1, work.top };
+        return { x, work.bottom, x + 1, work.bottom + 1 };
+    }
+
 private:
     void Create();
     void Place(const RECT& icon);

@@ -5,10 +5,12 @@
 add_executable(lightswitch-tests
                lightswitch-tests.cpp
                ../Lightswitch/AudioChoices.hpp
+               ../Lightswitch/MicMute.hpp
                ../Lightswitch/NovaLiteProtocol.hpp
                ../Lightswitch/Scrub.cpp
                ../Lightswitch/Scrub.hpp
                ../Lightswitch/SdrNotice.hpp
+               ../Lightswitch/TrayTip.hpp
                ../Lightswitch/lighting/Log.cpp
                ../Lightswitch/lighting/LookAdoption.hpp
                ../Lightswitch/lighting/ScreenColors.cpp

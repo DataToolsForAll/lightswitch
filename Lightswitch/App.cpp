@@ -13,6 +13,7 @@
 #include "HdrWatch.hpp"
 #include "Hotkeys.hpp"
 #include "LightingSetup.hpp"
+#include "MicMute.hpp"
 #include "Modal.hpp"
 #include "Presets.hpp"
 #include "ResourceIds.h"
@@ -1194,32 +1195,43 @@ void Controller::ToggleMicMute()
         return;
     const audio::Snapshot& now = audio->Get();
     std::vector<std::wstring> active;
+    size_t unreadable = 0;
     bool all_muted = true;
-    for (const audio::Device& d : now.inputs)
-        if (d.state == audio::State::Active && d.has_volume) {
-            active.push_back(d.id);
-            all_muted &= d.muted;
+    for (const audio::Device& d : now.inputs) {
+        if (d.state != audio::State::Active)
+            continue;
+        if (!d.has_volume) {
+            unreadable++;
+            continue;
         }
+        active.push_back(d.id);
+        all_muted &= d.muted;
+    }
     if (active.empty()) {
-        ShowNotice(L"No microphone");
+        ShowNotice(mic_mute::Notice(true, 0, 0, unreadable));
         return;
     }
     bool mute = !all_muted;
-    int done = 0;
+    size_t done = 0;
     for (const std::wstring& id : active)
         done += audio->SetMute(id, mute) ? 1 : 0;
-    hdrlog::Write("Hotkeys: microphone mute, %d of %zu inputs now %s", done, active.size(), mute ? "muted" : "on");
+    hdrlog::Write("Hotkeys: microphone mute, %zu of %zu inputs now %s", done, active.size() + unreadable, mute ? "muted" : "on");
     // (Windows reports the change as well; the lights and the badge follow at once)
     MicIndicatorFollows();
-    ShowNotice(mute ? L"Microphone muted" : L"Microphone on");
+    ShowNotice(mic_mute::Notice(mute, active.size(), done, unreadable));
 }
 
 void Controller::ShowNotice(const std::wstring& text)
 {
     Tray* icon = audio_tray && audio_tray->Visible() ? audio_tray.get() : &tray;
     std::optional<RECT> at = icon->Bounds();
-    if (!at)
-        return;
+    if (!at) {
+        // Under the ^ arrow, where Windows 11 puts every new icon: by the clock's end of the
+        // main taskbar instead, so that the hotkey never works without a word
+        MONITORINFO mi = { sizeof(mi) };
+        GetMonitorInfoW(MonitorFromPoint({ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), &mi);
+        at = TrayTip::ByTheClock(mi.rcWork, mi.rcMonitor);
+    }
     if (!notice_tip)
         notice_tip = std::make_unique<TrayTip>(window);
     notice_tip->Hide(); // (placed again, by the icon as it is now)

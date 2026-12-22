@@ -12,6 +12,7 @@ add_executable(Lightswitch
                NightLight.cpp
                Tray.hpp
                Tray.cpp
+               MicMute.hpp
                TrayTip.hpp
                TrayTip.cpp
                Resources.rc

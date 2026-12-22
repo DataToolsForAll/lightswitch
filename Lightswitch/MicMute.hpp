@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+#pragma once
+
+#include <cstddef>
+#include <string>
+
+/**
+ * What the notice by the icon says after the microphone mute hotkey. "Muted" is said only when
+ * every microphone in use is muted: someone relies on it before speaking.
+ *
+ * Pure: no Windows calls, for the unit tests.
+ */
+namespace mic_mute {
+
+/// `inputs`: the active microphones whose mute was set; `done`: how many of them took it;
+/// `unreadable`: active microphones whose mute state Windows doesn't give, so none was set
+inline std::wstring Notice(bool mute, size_t inputs, size_t done, size_t unreadable = 0)
+{
+    if (inputs == 0)
+        return unreadable ? L"Couldn't mute the microphone" : L"No microphone";
+    if (!mute)
+        return done > 0 ? L"Microphone on" : L"Couldn't unmute the microphone";
+    if (done == inputs && unreadable == 0)
+        return L"Microphone muted";
+    if (inputs + unreadable == 1)
+        return L"Couldn't mute the microphone";
+    size_t left = inputs - done + unreadable;
+    return std::to_wstring(left) + (left == 1 ? L" microphone is still on" : L" microphones are still on");
+}
+
+} // namespace mic_mute

@@ -12,6 +12,7 @@
 
 #include "AudioChoices.hpp"
 #include "Hotkeys.hpp"
+#include "MicMute.hpp"
 #include "NovaLiteProtocol.hpp"
 #include "lighting/LookAdoption.hpp"
 #include "lighting/ScreenColors.hpp"
@@ -19,6 +20,7 @@
 #include "ScreenPortMemory.h"
 #include "Scrub.hpp"
 #include "SdrNotice.hpp"
+#include "TrayTip.hpp"
 #include "lighting/VendorPrograms.hpp"
 
 #include <commctrl.h>
@@ -601,6 +603,27 @@ static void HotkeyTests()
 }
 
 /// Hardware-adopted group look behavior and migration (LookAdoption.hpp)
+/// The mute hotkey says "muted" only when every microphone is, and always has a place to say it
+static void MicMuteTests()
+{
+    using mic_mute::Notice;
+    Check(Notice(true, 2, 2) == L"Microphone muted", "every microphone took the mute");
+    Check(Notice(false, 2, 2) == L"Microphone on", "every microphone is on again");
+    Check(Notice(true, 0, 0) == L"No microphone", "no microphone");
+    Check(Notice(true, 1, 0) == L"Couldn't mute the microphone", "the only microphone refused");
+    Check(Notice(true, 3, 2) == L"1 microphone is still on", "one of three refused");
+    Check(Notice(true, 3, 0) == L"3 microphones are still on", "all of three refused");
+    Check(Notice(true, 1, 1, 1) == L"1 microphone is still on", "one whose mute can't be read isn't called muted");
+    Check(Notice(true, 0, 0, 1) == L"Couldn't mute the microphone", "the only microphone can't be read");
+    Check(Notice(false, 1, 0) == L"Couldn't unmute the microphone", "unmuting refused");
+
+    RECT monitor { 0, 0, 1920, 1080 };
+    RECT bottom = TrayTip::ByTheClock({ 0, 0, 1920, 1032 }, monitor);
+    Check(bottom.left == 1919 && bottom.top == 1032, "taskbar at the bottom: on its edge, by the clock");
+    RECT top = TrayTip::ByTheClock({ 0, 48, 1920, 1080 }, monitor);
+    Check(top.bottom == 48 && top.top == 47, "taskbar at the top: on its edge");
+}
+
 static void LookAdoptionTests()
 {
     using namespace lighting;
@@ -709,6 +732,7 @@ int main()
     ScrubTests();
     AudioChoiceTests();
     HotkeyTests();
+    MicMuteTests();
     LookAdoptionTests();
     NovaLiteTests();
     ScreenColorTests();
