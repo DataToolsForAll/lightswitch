@@ -8,6 +8,12 @@ namespace {
 constexpr char program_name[] = "Lightswitch.exe";
 } // namespace
 
+Source& TheSource()
+{
+    static Source& source = *new Source; // (never destroyed: a worker may still read it while the program ends)
+    return source;
+}
+
 Problem LookUp(const Source& source, const std::atomic<bool>& cancel, Release& release)
 {
     std::string answer;
@@ -63,17 +69,28 @@ Problem Download(const Source& source, const Release& release, const Version& ow
     }
     if (problem) {
         held = {};
-        RemoveDownloads(base);
+        if (!folder.empty())
+            RemoveDownload(folder); // (this one's only: another may have begun since it was cancelled)
     }
     return problem;
 }
 
-Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring& folder, Swap& swap, bool check_program)
+Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring& exe, Swap& swap, bool check_program)
 {
     std::vector<Unpacked> files = ReadZip(ReadHeld(zip));
     if (files.empty())
         return { Error::Archive };
-    return swap.Do(files, program_name, [&](const std::wstring& program) -> Problem {
+    std::string own_name = Utf8(exe.substr(exe.find_last_of(L'\\') + 1));
+    if (_stricmp(own_name.c_str(), program_name) != 0)
+        for (Unpacked& f : files) {
+            if (_stricmp(f.name.c_str(), own_name.c_str()) == 0)
+                return { Error::Archive }; // (the name of another of its files)
+            if (f.name == program_name)
+                f.name = own_name;
+        }
+    else
+        own_name = program_name;
+    return swap.Do(files, own_name, [&](const std::wstring& program) -> Problem {
         if (!check_program)
             return {};
         Held held;

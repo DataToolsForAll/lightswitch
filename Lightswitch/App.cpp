@@ -592,7 +592,7 @@ void Controller::HdrSwitchDone(WPARAM wparam, LPARAM lparam)
     // A switch that found every display there already changed nothing that is to be undone later
     hdr_for_programs.SwitchFinished(moved, refused);
     if (!switched)
-        tray.Notify(ui_text::View(TXT_PRODUCT), ui_text::View(TXT_HDR_SWITCH_FAILED), NIIF_ERROR);
+        Balloon(ui_text::Get(TXT_HDR_SWITCH_FAILED), NIIF_ERROR);
     // The state read after the switch is the one the later checks compare with: the icon
     // follows it here, as they would see no change to show
     RefreshTooltip();

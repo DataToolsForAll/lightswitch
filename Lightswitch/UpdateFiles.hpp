@@ -66,6 +66,9 @@ private:
 Problem MakeDownloadFolder(const std::wstring& base, std::wstring& folder);
 /// Deletes what downloads left in `base`\Update; false while something is still in use
 bool RemoveDownloads(const std::wstring& base);
+/// Deletes one download's `folder` (as MakeDownloadFolder made it) and nothing of another one that has
+/// begun meanwhile. True when no download is left at all.
+bool RemoveDownload(const std::wstring& folder);
 
 /// Writes a download into a new file; what is written is on the disk when Finish returns true
 class Writer
@@ -143,7 +146,7 @@ class Swap
 {
 public:
     explicit Swap(std::wstring folder);
-    /// `check` judges the new program, by its path in the swap folder, before anything is moved
+    /// `check` judges each new program file (.exe), by its path in the swap folder, before anything is moved
     Problem Do(const std::vector<Unpacked>& files, const std::string& last,
                const std::function<Problem(const std::wstring& path)>& check = {});
     /// Back to the old files (when the new version doesn't start). False when not all went back.
@@ -158,6 +161,8 @@ private:
 /// What an update left in `folder`: one that got through leaves old files, which are deleted; one
 /// cut off in the middle is taken back. True when nothing is left.
 bool Recover(const std::wstring& folder);
+/// Whether an update left something in `folder` (one look at the disk)
+bool LeftOver(const std::wstring& folder);
 
 } // namespace update
 

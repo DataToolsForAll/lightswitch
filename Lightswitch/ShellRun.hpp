@@ -12,8 +12,8 @@
  *  - started elevated by someone ("Run as administrator"), it starts itself again through the
  *    desktop shell (Explorer, which runs as the plain user) and leaves: RestartThroughDesktop;
  *  - the fixed jobs that need rights (the memory sensor helper's install/uninstall, an OpenRGB
- *    service restart, the Universal Screen's Reconnect, and "Close them" for a lighting
- *    program's services) go through a UAC prompt for a program given by its full path, with
+ *    service restart, the Universal Screen's Reconnect, "Close them" for a lighting program's
+ *    services, and the checked installer of a new version) go through a UAC prompt for a program given by its full path, with
  *    arguments Lightswitch makes: RunElevated.
  */
 namespace shell_run {

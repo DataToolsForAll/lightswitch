@@ -7,6 +7,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include "Modal.hpp"
 #include "Update.hpp"
 
 #include <cstdio>
@@ -665,6 +666,14 @@ void HoldTests()
     Expect(bool(Hold(path, held)), "a file with a second name is refused");
     Expect(RemoveDownloads(base) && !There(base + L"\\Update") && RemoveDownloads(base), "cleared away");
 
+    // Two at once (one cancelled, but not ended yet): each clears away its own only
+    std::wstring first, next;
+    Expect(!MakeDownloadFolder(base, first) && !MakeDownloadFolder(base, next) && first != next, "two downloads");
+    Write(first + L"\\a", "a");
+    Write(next + L"\\a", "a");
+    Expect(!RemoveDownload(first) && !There(first) && There(next + L"\\a"), "one cleared away, the other left");
+    Expect(RemoveDownload(next) && !There(base + L"\\Update") && RemoveDownload(next) && RemoveDownload(L""), "then the other");
+
     // A held program can be started: what the update does with the installer
     std::wstring exe = folder.substr(0, folder.rfind(L'\\'));
     exe = Folder(L"start") + L"\\sleeper.exe";
@@ -731,6 +740,14 @@ void SwapTests()
             return Read(path) == "new" ? Problem { Error::OtherVersion } : Problem {};
         });
         Expect(p.error == Error::OtherVersion && is_old() && !There(both), "a program that doesn't pass");
+        int asked = 0;
+        p = swap.Do(files, "Lightswitch.exe", [&](const std::wstring& path) {
+            asked++;
+            return Read(path) == "n2" ? Problem { Error::Signature } : Problem {};
+        });
+        Expect(p.error == Error::Signature && asked <= 2 && is_old() && !There(both), "nor may the program beside it", asked);
+        CreateDirectoryW(both.c_str(), nullptr);
+        Expect(LeftOver(dir) && Recover(dir) && !LeftOver(dir), "what is left over is seen");
     }
     // One of the files is held by another program, in each place of the order
     for (const wchar_t* name : { L"\\lsw.exe", L"\\Lightswitch.exe" }) {
@@ -839,12 +856,21 @@ void WholeTests(Server& server)
         Expect(!p && progress.done == zip.size() && progress.total == zip.size(), "downloaded and checked", (long long)p.error);
         Write(dir + L"\\Lightswitch.exe", "old");
         Swap swap(dir);
-        Expect(ReplaceFiles(held, release, dir, swap).error == Error::OtherVersion && Read(dir + L"\\Lightswitch.exe") == "old",
+        Expect(ReplaceFiles(held, release, dir + L"\\Lightswitch.exe", swap).error == Error::OtherVersion && Read(dir + L"\\Lightswitch.exe") == "old",
                "a program without a version is refused");
-        Expect(!ReplaceFiles(held, release, dir, swap, false) && Read(dir + L"\\Lightswitch.exe") == "new" && Read(dir + L"\\lsw.exe") == "n2",
+        Expect(!ReplaceFiles(held, release, dir + L"\\Lightswitch.exe", swap, false) && Read(dir + L"\\Lightswitch.exe") == "new" && Read(dir + L"\\lsw.exe") == "n2",
                "and in place");
+        Expect(Recover(dir), "with nothing left over");
+        // Someone gave the program another name: the new one takes it, and none appears beside it
+        std::wstring other = Folder(L"whole renamed");
+        Write(other + L"\\Lights \x00E9.exe", "old");
+        Swap renamed(other);
+        Expect(!ReplaceFiles(held, release, other + L"\\Lights \x00E9.exe", renamed, false) && Read(other + L"\\Lights \x00E9.exe") == "new"
+                   && Read(other + L"\\lsw.exe") == "n2" && !There(other + L"\\Lightswitch.exe"),
+               "a renamed program keeps its name");
+        Expect(Recover(other) && ReplaceFiles(held, release, other + L"\\LSW.exe", renamed, false).error == Error::Archive, "but not another file's");
         held = {};
-        Expect(Recover(dir) && RemoveDownloads(base), "with nothing left over");
+        Expect(RemoveDownloads(base), "and no download");
     }
     // The installer has to say itself which version it is
     Expect(download(Copy::Installed) == Error::OtherVersion, "an installer of another version");
@@ -887,6 +913,48 @@ void WholeTests(Server& server)
     Expect(download(Copy::Portable) == Error::Malformed, "an answer without a release");
 }
 
+/// A quit that Windows sends (not posts) has to end a window's loop also when nothing else goes on. The
+/// window here only takes messages: it can't be seen.
+void QuitTests()
+{
+    constexpr UINT quit = WM_APP + 1;
+    WNDCLASSW wc {};
+    wc.lpszClassName = L"LightswitchUpdateTest";
+    wc.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
+        if (m == quit) {
+            modal::RequestQuit();
+            return 0;
+        }
+        return DefWindowProcW(h, m, w, l);
+    };
+    RegisterClassW(&wc);
+    HWND window = CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    Expect(window != nullptr, "a window for messages");
+    if (!window)
+        return;
+    modal::SetQuitTarget(window, WM_NULL, 0);
+    std::atomic<bool> ended { false };
+    std::thread other([&] {
+        Sleep(100);
+        SendMessageW(window, quit, 0, 0);
+        for (int i = 0; i < 300 && !ended; i++)
+            Sleep(10);
+        PostMessageW(window, WM_NULL, 0, 0); // (so that a failure ends too)
+    });
+    ULONGLONG start = GetTickCount64();
+    {
+        modal::Scope scope;
+        MSG msg;
+        while (!modal::QuitRequested() && GetMessageW(&msg, nullptr, 0, 0) > 0)
+            DispatchMessageW(&msg);
+    }
+    ended = true;
+    Expect(GetTickCount64() - start < 2500, "a quit that is sent wakes the loop", (long long)(GetTickCount64() - start));
+    other.join();
+    modal::SetQuitTarget(nullptr, 0, 0);
+    DestroyWindow(window);
+}
+
 void RemoveAll(const std::wstring& folder)
 {
     WIN32_FIND_DATAW found {};
@@ -927,6 +995,7 @@ int UpdateTests()
     }
     HoldTests();
     SwapTests();
+    QuitTests();
     for (int i = 0; i < 30 && There(temp); i++, Sleep(100))
         RemoveAll(temp); // (Windows holds an ended program's file a moment)
     Expect(!There(temp), "the test's folder is gone");

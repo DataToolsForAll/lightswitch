@@ -83,7 +83,7 @@ enum class VersionNote
     Found,   ///< the newest version seen that is newer than the one that saw it
     Told,    ///< the last version a notice was shown for
     Looked,  ///< when GitHub last answered (Unix time)
-    Running, ///< an update under way: "download 0.12.1", or "install 0.12.1" once the files are replaced
+    Running, ///< an update under way: "download 0.12.1", or "install 0.12.1" once they are being put in place
 };
 std::wstring GetVersionNote(VersionNote note);
 /// An empty text removes the note

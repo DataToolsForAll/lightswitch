@@ -188,6 +188,16 @@ bool RemoveDownloads(const std::wstring& base)
     return RemoveDirectoryW(parent.c_str()) != 0;
 }
 
+bool RemoveDownload(const std::wstring& folder)
+{
+    size_t bar = folder.find_last_of(L'\\');
+    if (bar == std::wstring::npos)
+        return true;
+    std::wstring parent = folder.substr(0, bar);
+    RemoveFolder(folder);
+    return !Exists(parent) || (IsPlainFolder(parent) && RemoveDirectoryW(parent.c_str()));
+}
+
 Writer::Writer(const std::wstring& path)
     : file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr))
 {
@@ -736,11 +746,15 @@ Problem Swap::Do(const std::vector<Unpacked>& files, const std::string& last,
             names.push_back(Wide(f.name));
     }
     names.push_back(Wide(last));
-    if (check)
-        if (Problem refused = check(fresh + L"\\" + Wide(last))) {
+    for (const std::wstring& name : names) {
+        bool program = name == names.back() || (name.size() > 4 && _wcsicmp(name.c_str() + name.size() - 4, L".exe") == 0);
+        if (!check || !program)
+            continue;
+        if (Problem refused = check(fresh + L"\\" + name)) {
             Recover(folder);
             return refused;
         }
+    }
 
     for (const std::wstring& name : names) {
         std::wstring here = folder + L"\\" + name;
@@ -776,6 +790,8 @@ bool Swap::Undo()
         Recover(folder);
     return whole;
 }
+
+bool LeftOver(const std::wstring& folder) { return Exists(folder + L"\\" + swap_folder); }
 
 bool Recover(const std::wstring& folder)
 {

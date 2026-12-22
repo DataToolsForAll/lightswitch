@@ -15,12 +15,14 @@
 
 namespace update {
 
-/// Where the tests send the question instead
+/// Who is asked: GitHub, or the tests' own server
 struct Source
 {
     std::string latest = latest_release_url;
     Rules rules;
 };
+/// What the window and the weekly look ask: GitHub (and nobody else, outside the tests)
+Source& TheSource();
 
 /// The latest release. Never a draft; one marked as a beta is given as it is.
 Problem LookUp(const Source& source, const std::atomic<bool>& cancel, Release& release);
@@ -39,9 +41,10 @@ struct Progress
 Problem Download(const Source& source, const Release& release, const Version& own, Copy copy, const std::wstring& base,
                  const std::atomic<bool>& cancel, Progress& progress, Held& held);
 
-/// The portable copy: the held zip's files in place of those in `folder`. `check_program` false: only
-/// for tests, whose files are no programs.
-Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring& folder, Swap& swap, bool check_program = true);
+/// The portable copy: the held zip's files in place of those beside `exe`, the program that runs. The new
+/// program takes that very name, also when someone gave it another one. `check_program` false: only for
+/// tests, whose files are no programs.
+Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring& exe, Swap& swap, bool check_program = true);
 
 /// Starts the new version's program, which waits for this one (`--updated <process id>`). It has to be
 /// alive a moment later: one that Windows can't load, or that gives up at once, counts as not started.

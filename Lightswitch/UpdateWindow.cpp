@@ -10,6 +10,7 @@
 #include "lighting/Log.hpp"
 
 #include <algorithm>
+#include <ctime>
 #include <memory>
 #include <thread>
 
@@ -107,6 +108,8 @@ std::wstring Say(const Problem& p)
     case Error::Signature:
         return T(L"The download isn't signed by its publisher, so it was not used.");
     case Error::Disk:
+        if (p.detail == ERROR_VIRUS_INFECTED || p.detail == ERROR_VIRUS_DELETED)
+            return T(L"An antivirus program stopped the download. If you trust Lightswitch, allow it there, then try again.");
         return Fill(T(L"A file couldn't be written or read (error %1). Check that there is free space on the drive."), { code });
     case Error::ReadOnly:
         return T(L"The folder Lightswitch runs from can't be changed.");
@@ -233,7 +236,7 @@ Page FoundPage(const Version& own, const Release& release, const ThisCopy& here,
     page.text = Fill(T(L"You have version %1."), { Name(own) });
     page.long_label = T(L"What's new:");
     page.long_text = release.notes;
-    std::optional<update::Files> files = here.copy == Copy::Scoop ? std::nullopt : update::PickFiles(release, here.copy);
+    std::optional<update::Files> files = here.copy == Copy::Scoop ? std::nullopt : update::PickFiles(release, here.copy, update::TheSource().rules.allowed);
     if (here.copy == Copy::Scoop) {
         page.text += L"\n\n";
         page.text += T(L"This copy was installed with Scoop, which updates it. Quit Lightswitch, then run this command:");
@@ -358,6 +361,10 @@ public:
         window.Run();
         shown = nullptr;
         job->cancel = true;
+        // The program quits while its files are being replaced: that comes to an end first (a second or so)
+        if (step == Step::Install && here.copy == Copy::Portable)
+            for (int i = 0; i < 500 && !job->one_done; i++)
+                Sleep(20);
         // Closed just as the download was done, before it was put to use
         if (step == Step::Download && job->one_done.exchange(true))
             ClearAway(*job);
@@ -405,20 +412,21 @@ private:
     {
         hdrlog::Write("Update: asking GitHub for the latest release");
         window.Set(LookingPage());
-        Start(Step::Look, [](Job& j) { return update::LookUp({}, j.cancel, j.release); });
+        Start(Step::Look, [](Job& j) { return update::LookUp(update::TheSource(), j.cancel, j.release); });
     }
 
     void Download()
     {
-        std::optional<update::Files> files = update::PickFiles(release, here.copy);
+        std::optional<update::Files> files = update::PickFiles(release, here.copy, update::TheSource().rules.allowed);
         uint64_t size = files ? files->package.size : 0;
         hdrlog::Write("Update: downloading %s (%llu bytes)", update::PackageName(release, here.copy).c_str(), size);
         window.Set(DownloadingPage(release, size));
         SetTimer(window.Handle(), kTimerProgress, 100, nullptr);
         Start(Step::Download, [release = release, copy = here.copy](Job& j) {
             settings::SetVersionNote(settings::VersionNote::Running, L"download " + Name(release.version));
-            Problem p = update::Download({}, release, OwnVersion(), copy, DownloadBase(), j.cancel, j.progress, j.held);
-            if (p) // (nothing is left of it, so nothing has to be cleared away at the next start)
+            Problem p = update::Download(update::TheSource(), release, OwnVersion(), copy, DownloadBase(), j.cancel, j.progress, j.held);
+            // (nothing left of it, nor of another begun since: nothing to clear away at the next start)
+            if (p && GetFileAttributesW((DownloadBase() + L"\\Update").c_str()) == INVALID_FILE_ATTRIBUTES)
                 settings::SetVersionNote(settings::VersionNote::Running, L"");
             return p;
         });
@@ -434,11 +442,16 @@ private:
             Start(Step::Install, [release = release, here = here](Job& j) { return Replace(j, release, here); });
     }
 
-    static void ClearAway(Job& j)
+    /// The download is of no more use. What can't be deleted yet is noted for the next start, as a mere
+    /// download: how the update went has been said.
+    static void ClearAway(Job& j, bool installing = false)
     {
+        size_t bar = j.held.path.find_last_of(L'\\');
+        std::wstring folder = bar == std::wstring::npos ? std::wstring() : j.held.path.substr(0, bar);
         j.held = {};
-        if (update::RemoveDownloads(DownloadBase()))
-            settings::SetVersionNote(settings::VersionNote::Running, L"");
+        bool gone = update::RemoveDownload(folder);
+        if (gone || installing)
+            settings::SetVersionNote(settings::VersionNote::Running, gone ? L"" : L"download");
     }
 
     /* The installer, by the path of the very file that was checked and is still held (nobody can
@@ -466,7 +479,7 @@ private:
             p = { Error::NotStarted, error };
         else if (!ended || (exit_code != 0 && exit_code != 6))
             p = { Error::Installer, ended ? exit_code : ERROR_TIMEOUT };
-        ClearAway(j);
+        ClearAway(j, true);
         return p;
     }
 
@@ -476,7 +489,7 @@ private:
         if (j.cancel)
             return { Error::Cancelled };
         update::Swap swap(here.folder);
-        Problem p = update::ReplaceFiles(j.held, release, here.folder, swap);
+        Problem p = update::ReplaceFiles(j.held, release, here.exe, swap);
         if (!p) {
             hdrlog::Write("Update: the program's files are replaced; starting the new version");
             // (quit meanwhile: the new version is there at the next start)
@@ -487,7 +500,7 @@ private:
                 hdrlog::Write("Update: not all of the earlier files could be put back; the next start tries again");
         }
         if (p)
-            ClearAway(j);
+            ClearAway(j, true);
         return p;
     }
 
@@ -544,6 +557,7 @@ private:
         std::wstring name = Name(release.version);
         hdrlog::Write("Update: the latest release is %s; this is " VERSION_STR " (%s)", release.version.Text().c_str(),
                       here.copy == Copy::Installed ? "installed" : here.copy == Copy::Scoop ? "Scoop" : "portable");
+        settings::SetVersionNote(settings::VersionNote::Looked, std::to_wstring(time(nullptr)));
         settings::SetVersionNote(settings::VersionNote::Found, newer ? name : L"");
         if (newer) // (seen here: a notice about it would say nothing new)
             settings::SetVersionNote(settings::VersionNote::Told, name);
@@ -599,6 +613,8 @@ private:
         }
         if (memory && !taken)
             GlobalFree(memory);
+        if (taken)
+            window.SetButtonText(BTN_COPY, T(L"Copied"));
     }
 };
 

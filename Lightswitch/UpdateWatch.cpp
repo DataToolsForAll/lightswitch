@@ -33,6 +33,12 @@ constexpr uint64_t kLongestTimerS = 6 * 3600;
 constexpr UINT kFinishFirstMs = 5000, kFinishAgainMs = 20000;
 constexpr int kFinishTries = 6;
 
+std::wstring ExeFolder()
+{
+    std::wstring exe = settings::ExePath();
+    return exe.substr(0, exe.find_last_of(L'\\'));
+}
+
 std::optional<Version> Noted(const std::wstring& text) { return Version::Parse(update::Utf8(text)); }
 
 } // namespace
@@ -51,7 +57,8 @@ Watcher::Watcher(const Wiring& wiring_)
     , started(GetTickCount64())
 {
     BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&luck), sizeof(luck), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-    if (!settings::GetVersionNote(VersionNote::Running).empty()) {
+    // (the folder without the note: a portable copy on a stick, cut off at another PC)
+    if (!settings::GetVersionNote(VersionNote::Running).empty() || update::LeftOver(ExeFolder())) {
         finishing = kFinishTries;
         SetTimer(wiring.window, wiring.timer, kFinishFirstMs, nullptr);
     } else {
@@ -109,8 +116,7 @@ std::optional<Notice> Watcher::Finish()
     bool clear = false;
     if (!update_window::IsOpen()) {
         clear = update::RemoveDownloads(update_window::DownloadBase());
-        std::wstring exe = settings::ExePath();
-        clear &= update::Recover(exe.substr(0, exe.find_last_of(L'\\')));
+        clear &= update::Recover(ExeFolder());
     }
     if (clear || --finishing <= 0) {
         // (what could not be deleted by now is tried again at the next update)
@@ -146,7 +152,7 @@ std::optional<Notice> Watcher::OnTimer()
         SetThreadDescription(GetCurrentThread(), L"Lightswitch weekly look");
         auto answer = std::make_unique<Answer>();
         std::atomic<bool> never { false };
-        answer->problem = update::LookUp({}, never, answer->release);
+        answer->problem = update::LookUp(update::TheSource(), never, answer->release);
         if (PostMessageW(window, message, 0, reinterpret_cast<LPARAM>(answer.get())))
             (void)answer.release(); // (OnMessage has it now)
     }).detach();
