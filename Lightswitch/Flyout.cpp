@@ -7,6 +7,7 @@
 #include "Access.hpp"
 #include "AudioPanel.hpp"
 #include "FlyoutUI.hpp"
+#include "UiTheme.hpp"
 #include "LightingPanel.hpp"
 #include "LightingSetup.hpp"
 #include "Modal.hpp"
@@ -113,12 +114,6 @@ template<typename T> static void SafeRelease(T*& p)
 static D2D1_COLOR_F RGBColor(uint32_t rgb, float alpha = 1.f)
 {
     return D2D1::ColorF(((rgb >> 16) & 0xff) / 255.f, ((rgb >> 8) & 0xff) / 255.f, (rgb & 0xff) / 255.f, alpha);
-}
-
-static D2D1_COLOR_F SysColor(int index, float alpha = 1.f)
-{
-    COLORREF c = GetSysColor(index);
-    return D2D1::ColorF(GetRValue(c) / 255.f, GetGValue(c) / 255.f, GetBValue(c) / 255.f, alpha);
 }
 
 static D2D1_COLOR_F WithAlpha(D2D1_COLOR_F c, float alpha)
@@ -537,92 +532,7 @@ struct Flyout::Impl : reader::Host
         dark = force_dark.value_or(theme::IsSystemDark());
         high_contrast = force_high_contrast || (!force_dark && theme::IsHighContrast());
         use_backdrop = !force_dark && winbuild::Current() >= winbuild::Win11_22H2 && theme::TransparencyEnabled() && !high_contrast;
-        auto accent = theme::GetAccentColors();
-
-        Colors& c = colors;
-        if (high_contrast) {
-            c.fill_background = true;
-            c.background = SysColor(COLOR_WINDOW);
-            c.footer = SysColor(COLOR_WINDOW);
-            c.separator = SysColor(COLOR_WINDOWTEXT);
-            c.border = SysColor(COLOR_WINDOWTEXT);
-            c.text = SysColor(COLOR_WINDOWTEXT);
-            c.text_secondary = SysColor(COLOR_WINDOWTEXT);
-            c.text_disabled = SysColor(COLOR_GRAYTEXT);
-            c.accent = SysColor(COLOR_HIGHLIGHT);
-            c.text_on_accent = SysColor(COLOR_HIGHLIGHTTEXT);
-            c.rail = SysColor(COLOR_WINDOWTEXT);
-            c.thumb = SysColor(COLOR_WINDOW);
-            c.thumb_border = SysColor(COLOR_WINDOWTEXT);
-            c.control_fill = SysColor(COLOR_WINDOW);
-            c.hover_fill = SysColor(COLOR_HIGHLIGHT, 0.3f);
-            c.pressed_fill = SysColor(COLOR_HIGHLIGHT, 0.5f);
-            c.focus = SysColor(COLOR_WINDOWTEXT);
-            c.card = SysColor(COLOR_WINDOW);
-            c.card_border = SysColor(COLOR_WINDOWTEXT);
-            c.shadow = RGBColor(0x000000, 0.f);
-            c.well = SysColor(COLOR_WINDOW);
-            c.control_edge = SysColor(COLOR_WINDOWTEXT);
-            c.knob_on = SysColor(COLOR_HIGHLIGHTTEXT);
-            c.knob_off = SysColor(COLOR_WINDOWTEXT);
-            c.toggle_on = SysColor(COLOR_HIGHLIGHT);
-            c.toggle_on_edge = SysColor(COLOR_HIGHLIGHT);
-        } else if (dark) {
-            c.fill_background = !use_backdrop;
-            c.background = RGBColor(0x2C2C2C);
-            c.footer = RGBColor(0x000000, use_backdrop ? 0.22f : 0.25f);
-            c.separator = RGBColor(0x000000, 0.35f);
-            c.border = RGBColor(0x454545);
-            c.text = RGBColor(0xFFFFFF);
-            c.text_secondary = RGBColor(0xFFFFFF, 0.7f);
-            c.text_disabled = RGBColor(0xFFFFFF, 0.363f);
-            c.accent = RGBColor(accent.light2);
-            c.text_on_accent = RGBColor(0x000000);
-            c.rail = RGBColor(0xFFFFFF, 0.3f);
-            c.thumb = RGBColor(0x454545);
-            c.thumb_border = RGBColor(0xFFFFFF, 0.094f);
-            c.control_fill = RGBColor(0xFFFFFF, 0.06f);
-            c.hover_fill = RGBColor(0xFFFFFF, 0.084f);
-            c.pressed_fill = RGBColor(0xFFFFFF, 0.054f);
-            c.focus = RGBColor(0xFFFFFF);
-            c.card = RGBColor(0xFFFFFF, 0.05f);
-            c.card_border = RGBColor(0xFFFFFF, 0.07f);
-            c.shadow = RGBColor(0x000000, 0.35f);
-            c.well = RGBColor(0x000000, 0.2f);
-            c.control_edge = RGBColor(0xFFFFFF, 0.1f);
-            c.knob_on = RGBColor(0xFFFFFF);
-            c.knob_off = RGBColor(0xFFFFFF, 0.62f);
-            c.toggle_on = RGBColor(0x2FA866);
-            c.toggle_on_edge = RGBColor(0x6FE0A0, 0.35f);
-        } else {
-            c.fill_background = !use_backdrop;
-            c.background = RGBColor(0xF9F9F9);
-            c.footer = RGBColor(0x000000, 0.04f);
-            c.separator = RGBColor(0x000000, 0.08f);
-            c.border = RGBColor(0xD6D6D6);
-            c.text = RGBColor(0x000000, 0.896f);
-            c.text_secondary = RGBColor(0x000000, 0.58f);
-            c.text_disabled = RGBColor(0x000000, 0.361f);
-            c.accent = RGBColor(accent.dark1);
-            c.text_on_accent = RGBColor(0xFFFFFF);
-            c.rail = RGBColor(0x000000, 0.25f);
-            c.thumb = RGBColor(0xFFFFFF);
-            c.thumb_border = RGBColor(0x000000, 0.12f);
-            c.control_fill = RGBColor(0x000000, 0.024f);
-            c.hover_fill = RGBColor(0x000000, 0.037f);
-            c.pressed_fill = RGBColor(0x000000, 0.024f);
-            c.focus = RGBColor(0x000000, 0.896f);
-            c.card = RGBColor(0xFFFFFF, use_backdrop ? 0.5f : 0.7f);
-            c.card_border = RGBColor(0x000000, 0.06f);
-            c.shadow = RGBColor(0x000000, 0.14f);
-            c.well = RGBColor(0x000000, 0.05f);
-            c.control_edge = RGBColor(0x000000, 0.12f);
-            c.knob_on = RGBColor(0xFFFFFF);
-            c.knob_off = RGBColor(0x000000, 0.5f);
-            c.toggle_on = RGBColor(0x1E8C4E);
-            c.toggle_on_edge = RGBColor(0x0B5C2F, 0.35f);
-        }
-
+        colors = ui_theme::MakeColors(dark, high_contrast, use_backdrop);
         ApplyWindowAttributes();
     }
 

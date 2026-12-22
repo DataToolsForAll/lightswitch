@@ -4,6 +4,7 @@
 #ifndef LIGHTINGPANEL_HPP_
 #define LIGHTINGPANEL_HPP_
 
+#include "ColorTools.hpp"
 #include "FlyoutPage.hpp"
 #include "FlyoutUI.hpp"
 #include "lighting/Lighting.hpp"
@@ -198,11 +199,7 @@ private:
      * say (white says nothing at all): what an editor made its color from is kept while its
      * color is still that one, so the saturation slider comes back from white to the same
      * color. */
-    struct Tint
-    {
-        uint32_t base;
-        float amount; ///< 0: white, 1: the base
-    };
+    using Tint = color_tools::Tint;
     struct TintMemo
     {
         uint32_t color;
