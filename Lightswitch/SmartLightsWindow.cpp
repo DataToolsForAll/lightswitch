@@ -341,8 +341,17 @@ struct Window
         return s == State::Searching || s == State::PressHue || s == State::HoldNanoleaf || s == State::AskingAddress;
     }
 
+    /// The engine makes its list of lights again when the PC goes to another user and back: the
+    /// one from before has ended, and would take a change without showing it
+    void Follow()
+    {
+        if (auto now = engine->SmartLights(); now != lights)
+            lights = std::move(now);
+    }
+
     void Update()
     {
+        Follow();
         auto now = Rows();
         if (now != rows)
             Fill(std::move(now));
@@ -502,6 +511,7 @@ struct Window
 
     void OnCommand(int id)
     {
+        Follow();
         switch (id) {
         case ID_FIND:
             if (Busy(lights->GetProgress().state))
