@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.1 (beta) - 2026-12-21
+
+### Fixed
+
+- **Razer keyboards and other Razer devices with a brightness of their own no longer detach from
+  the main Lighting controls.** In 0.11.0, turning brightness with a device's own brightness keys
+  gave its group a permanent look of its own, even after turning it back to match the main level,
+  so later moves of the main Lighting brightness slider (or color and effect changes) left that
+  device behind. Returning the device's brightness to the main level, or moving the main
+  brightness slider, now rejoins its group to the main look; changing only the main color or
+  effect keeps the device's level on top of the new color. Explicit per-group overrides set in the
+  Lighting page stay independent, and stale redundant group looks left by 0.11.0 are cleared on
+  startup.
+
 ## 0.11.0 (beta) - 2026-12-21
 
 ### Added
