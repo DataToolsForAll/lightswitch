@@ -3,6 +3,7 @@
 #ifndef LIGHTING_LOOKADOPTION_HPP_
 #define LIGHTING_LOOKADOPTION_HPP_
 
+#include "BrightnessKeys.hpp"
 #include "Lighting.hpp"
 
 #include <algorithm>
@@ -22,6 +23,11 @@ enum class AdoptResult
 inline AdoptResult AdoptGroupLevel(const Look& global, std::optional<Look>& group, bool& adopted, int percent)
 {
     percent = std::clamp(percent, 0, 100);
+    /* The lowest levels share a brightness on the device (10% and 11% are both 3 of 255): turned
+     * back to where the level is, it is that level, and the group shows the main look again */
+    const int here = group && !adopted ? group->brightness : global.brightness;
+    if (brightness_keys::Raw(percent) == brightness_keys::Raw(here))
+        percent = here;
     if (group && !adopted) {
         if (group->brightness == percent)
             return AdoptResult::Unchanged;

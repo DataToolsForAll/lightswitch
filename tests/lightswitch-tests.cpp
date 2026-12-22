@@ -802,6 +802,12 @@ static void LookAdoptionTests()
     moved.brightness = 90;
     Check(SyncAdoptedOnMainLook(other_color, moved, group, adopted) && !group, "the main slider brings it back");
 
+    // The lowest levels share a brightness on the device: stepped away and back is back
+    Look low = global;
+    low.brightness = 10;
+    AdoptGroupLevel(low, group, adopted, 25);
+    Check(AdoptGroupLevel(low, group, adopted, 11) == AdoptResult::ReturnedToMain && !group, "back at 10%, which reads as 11%");
+
     // Main color/effect/speed change (brightness unchanged) syncs into adopted look while keeping brightness
     AdoptGroupLevel(global, group, adopted, 40);
     Look main_color = global;
