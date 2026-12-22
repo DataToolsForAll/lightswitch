@@ -45,6 +45,7 @@ enum : USAGE
     U_GreenLevels = 0x29,
     U_BlueLevels = 0x2A,
     U_IntensityLevels = 0x2B,
+    U_InputBinding = 0x2D,
     U_Red = 0x51,
     U_Green = 0x52,
     U_Blue = 0x53,
@@ -352,14 +353,14 @@ struct Devices::Impl
 
     /// Lamp positions, to order the lamps left to right (a request report per lamp: the
     /// LampArray standard's way of asking, sent only to a device the user switched on)
-    static void ReadPositions(Dev& d)
+    static std::shared_ptr<const Layout> ReadPositions(Dev& d)
     {
         d.positions = true;
         ULONG count = d.info.lamps;
         struct Pos
         {
             uint16_t id;
-            ULONG x, y;
+            ULONG x, y, binding;
         };
         std::vector<Pos> lamps;
         if (d.rid_request && d.rid_response) {
@@ -384,18 +385,28 @@ struct Devices::Impl
                             d.levels[k] = std::min<ULONG>(levels, 255);
                     }
                 }
-                lamps.push_back({ uint16_t(i), x, y });
+                ULONG binding = 0; // (only some keyboards say it)
+                d.Get(resp, U_InputBinding, binding);
+                lamps.push_back({ uint16_t(i), x, y, binding });
             }
         }
         if (lamps.size() != count) {
             lamps.clear();
             for (ULONG i = 0; i < count; i++)
-                lamps.push_back({ uint16_t(i), i, 0 });
+                lamps.push_back({ uint16_t(i), i, 0, 0 });
+        }
+        auto layout = std::make_shared<Layout>();
+        for (const auto& l : lamps) {
+            layout->x.push_back(l.x);
+            layout->y.push_back(l.y);
+            layout->binding.push_back(l.binding);
         }
         std::stable_sort(lamps.begin(), lamps.end(), [](const Pos& a, const Pos& b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
         d.order.clear();
         for (const auto& l : lamps)
             d.order.push_back(l.id);
+        layout->order = d.order;
+        return layout;
     }
 
     struct ScanResult
@@ -674,11 +685,14 @@ struct Devices::Impl
                     }
                     auto colors = d.wanted;
                     lock.unlock();
+                    std::shared_ptr<const Layout> layout;
                     if (!d.positions)
-                        ReadPositions(d); // (the map only changes on this thread)
+                        layout = ReadPositions(d); // (the map only changes on this thread)
                     bool ok = Prepare(d) && Send(d, colors);
                     DWORD err = ok ? 0 : GetLastError();
                     lock.lock();
+                    if (layout)
+                        d.info.layout = std::move(layout);
                     d.last_send = clock::now();
                     if (ok) {
                         d.sent = colors;

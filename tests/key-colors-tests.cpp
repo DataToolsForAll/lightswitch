@@ -85,6 +85,18 @@ static void StorageTests()
     Check(keycolors::Decode(L"FF0000:-5,7").empty(), "a minus sign");
 }
 
+static void PaintTests()
+{
+    const Colors c { none, 0x80FF00, 0x000000 };
+    Check(keycolors::Over(&c, 1.f, 1, 0x123456) == 0x80FF00, "a key's color lies over the look");
+    Check(keycolors::Over(&c, 1.f, 0, 0x123456) == 0x123456 && keycolors::Over(&c, 1.f, 7, 0x123456) == 0x123456,
+          "a key without one shows the look");
+    Check(keycolors::Over(&c, 0.25f, 1, 0x123456) == 0x204000, "at the look's level");
+    Check(keycolors::Over(&c, 1.f, 2, 0x123456) == 0, "black is a color: that key is dark");
+    Check(keycolors::Over(&c, 0.f, 1, 0) == 0, "brightness 0 is dark");
+    Check(keycolors::Over(nullptr, 1.f, 1, 0x123456) == 0x123456, "a zone without key colors");
+}
+
 static void MoveTests()
 {
     const uint32_t red = 0xFF0000, blue = 0x0000FF;
@@ -100,6 +112,29 @@ static void MoveTests()
     Check(z.empty(), "forgotten");
     z = { { "a|z", { red } } };
     Check(keycolors::MoveKey(z, "a", "a").empty() && z.size() == 1, "moved to itself");
+}
+
+static void SceneTests()
+{
+    auto wide = [](const std::string& s) { return std::wstring(s.begin(), s.end()); };
+    auto narrow = [](const std::wstring& s) { return std::string(s.begin(), s.end()); };
+    auto read = [&](const std::vector<std::vector<std::wstring>>& lines) {
+        keycolors::InScene s;
+        for (const auto& l : lines)
+            s.Read(l, narrow);
+        return s;
+    };
+    const keycolors::ByZone now { { "razer|a|led", { 0xFF0000 } } };
+    keycolors::InScene saved { true, { { "razer|a|led", { none, 0x00FF00 } }, { "orgb|b|z", { 0x0000FF } } } };
+    Check(saved.Lines(wide) == L"keycolors\nkeycolor\torgb|b|z\t0000FF:0\nkeycolor\trazer|a|led\t00FF00:1\n", "scene: the lines");
+    auto back = read({ { L"keycolors" }, { L"keycolor", L"orgb|b|z", L"0000FF:0" }, { L"keycolor", L"razer|a|led", L"00FF00:1" } });
+    Check(back.named && back.zones == saved.zones && back.Applied(now) == saved.zones, "scene: read back, it replaces the colors set now");
+    Check(keycolors::InScene().Lines(wide).empty() && read({ { L"zone", L"x", L"1" } }).Applied(now) == now,
+          "scene: one that doesn't know of them leaves them alone");
+    Check(read({ { L"keycolors" } }).Applied(now).empty(), "scene: one saved without any takes them away");
+    keycolors::InScene bad = read({ { L"keycolor" }, { L"keycolor", L"x" }, { L"keycolor", L"x", L"nonsense" }, { L"" } });
+    Check(!bad.named && bad.zones.empty(), "scene: broken lines");
+    Check(!keycolors::InScene().Read({ L"mode", L"a", L"b" }, narrow), "scene: another line isn't one of these");
 }
 
 static void LayoutTests()
@@ -181,6 +216,11 @@ static void LayoutTests()
     Check(l.cells.back().led == 5 && l.cells.back().kind == keylayout::Kind::None, "lamps: the light below the keys comes last");
     l = keylayout::FromLamps(false, std::vector<keylayout::Lamp>(12));
     Check(l.cells.size() == 12 && l.height == 1, "lamps without positions: chain order");
+    std::vector<keylayout::Lamp> bar(60);
+    for (unsigned i = 0; i < 60; i++)
+        bar[i].x = 1000 * (60 - i); // (lamp 59 is the leftmost)
+    l = keylayout::FromLamps(false, bar);
+    Check(l.cells.size() == 60 && l.width <= 30 && l.cells[0].led == 59, "a long bar of lamps goes over several rows, left to right");
     l = keylayout::FromLamps(false, { { 0, 0, 0 }, { 1, 0, 0 }, { 2, 0, 0 }, { 4000000000u, 4000000000u, 0 } });
     Check(l.cells.size() == 4 && l.width < 300, "lamps kilometers apart: chain order");
     Check(keylayout::FromLamps(true, {}).cells.empty(), "no lamps");
@@ -420,7 +460,9 @@ int KeyColorTests()
 {
     failures = 0;
     StorageTests();
+    PaintTests();
     MoveTests();
+    SceneTests();
     LayoutTests();
     MoveInLayoutTests();
     EditorTests();

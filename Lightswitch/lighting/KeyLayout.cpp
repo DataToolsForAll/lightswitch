@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <numeric>
 #include <utility>
 
 namespace lighting::keylayout {
@@ -455,6 +456,8 @@ Layout FromLamps(bool keyboard, const std::vector<Lamp>& lamps)
         if (best > 0)
             nearest.push_back(best);
     }
+    std::vector<unsigned> chain(count);
+    std::iota(chain.begin(), chain.end(), 0u);
     Layout l;
     double unit = 0;
     if (nearest.size() * 2 >= count && !nearest.empty()) {
@@ -470,12 +473,18 @@ Layout FromLamps(bool keyboard, const std::vector<Lamp>& lamps)
             y0 = std::min(y0, lamps[i].y), y1 = std::max(y1, lamps[i].y);
         }
         usable = (x1 - x0) / unit <= 200 && (y1 - y0) / unit <= 200;
+        // One long line of lamps: in rows, as a chain is
+        if (y0 == y1 && count > 24) {
+            usable = false;
+            std::stable_sort(chain.begin(), chain.end(), [&](unsigned a, unsigned b) { return lamps[a].x < lamps[b].x; });
+        }
     }
     if (!usable)
         l = FromChain(count);
-    for (unsigned i = 0; i < count; i++) {
+    for (unsigned at = 0; at < count; at++) {
+        const unsigned i = chain[at];
         Cell made;
-        Cell& c = usable ? made : l.cells[i]; // (the chain's cells are in lamp order)
+        Cell& c = usable ? made : l.cells[at];
         c.led = int(i);
         if (keyboard && lamps[i].binding)
             if (const Key* k = FindUsage(lamps[i].binding)) {

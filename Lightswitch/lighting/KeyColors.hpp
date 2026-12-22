@@ -44,6 +44,22 @@ inline void Trim(Colors& c)
 
 inline uint32_t At(const Colors& c, size_t led) { return led < c.size() ? c[led] : none; }
 
+/**
+ * What an LED shows: its own color at `level` (0-1, the zone's look's), or `under`, what the look
+ * makes of it. `colors` is null for a zone without key colors, and for one that has to show
+ * something else now (dark, an alert).
+ */
+inline uint32_t Over(const Colors* colors, float level, size_t led, uint32_t under)
+{
+    uint32_t c = colors ? At(*colors, led) : none;
+    if (c == none)
+        return under;
+    uint32_t out = 0;
+    for (int shift = 16; shift >= 0; shift -= 8)
+        out |= uint32_t(float(c >> shift & 0xFF) * std::clamp(level, 0.f, 1.f) + 0.5f) << shift;
+    return out;
+}
+
 /// "FF0000:0-5,9;00FF00:12": each color with its LEDs, counted from 0. Empty for no colors.
 inline std::wstring Encode(Colors c)
 {
@@ -158,6 +174,45 @@ inline std::vector<std::string> MoveKey(ByZone& zones, const std::string& from, 
     }
     return changed;
 }
+
+/**
+ * The key colors in a scene's text: a line "keycolors" that says the scene knows of them, and one
+ * "keycolor", zone, colors for each zone that has some. A scene without the first (saved by a
+ * version before 0.12.0, or a ready-made one) leaves the colors set now as they are; those versions
+ * skip both lines, as every line they don't know.
+ */
+struct InScene
+{
+    bool named = false;
+    ByZone zones;
+
+    /// `text`: a zone's key as it goes into a field
+    template <typename Text> std::wstring Lines(Text text) const
+    {
+        if (!named)
+            return {};
+        std::wstring out = L"keycolors\n";
+        for (const auto& [key, colors] : zones)
+            out += L"keycolor\t" + text(key) + L"\t" + Encode(colors) + L"\n";
+        return out;
+    }
+    /// One line's fields; false when it is not one of these. `key`: a field as a zone's key.
+    template <typename Key> bool Read(const std::vector<std::wstring>& fields, Key key)
+    {
+        if (fields[0] == L"keycolors") {
+            named = true;
+            return true;
+        }
+        if (fields[0] != L"keycolor")
+            return false;
+        if (fields.size() >= 3 && zones.size() < max_zones)
+            if (Colors c = Decode(fields[2]); !c.empty())
+                zones[key(fields[1])] = std::move(c);
+        return true;
+    }
+    /// The colors there are once the scene is applied where there were `now`
+    const ByZone& Applied(const ByZone& now) const { return named ? zones : now; }
+};
 
 } // namespace lighting::keycolors
 

@@ -7,6 +7,8 @@
 
 #include <array>
 #include "ClosePrograms.hpp"
+#include "KeyColors.hpp"
+#include "KeyLayout.hpp"
 #include "ScreenPanel.hpp"
 
 #include <cstdint>
@@ -139,6 +141,8 @@ struct ZoneView
     std::string whole;
     std::wstring whole_name;
     unsigned whole_leds = 0, first = 0;
+    unsigned rows = 1;          ///< the LEDs lie in this many equal rows (Razer, Lian Li)
+    bool key_colors = false;    ///< some of its LEDs have a color of their own (Engine::SetKeyColors)
     bool operator==(const ZoneView&) const = default;
 };
 
@@ -174,6 +178,23 @@ struct DeviceView
     std::string id_hash;        ///< short hash of serial/path for reports (never the serial itself)
     std::vector<ZoneView> zones;
     bool operator==(const DeviceView&) const = default;
+};
+
+/// Whether single LEDs of a zone can be given colors: it has several, and Lightswitch colors each
+inline bool HasKeyColors(const DeviceView& d, const ZoneView& z)
+{
+    return d.supported && d.direct && d.backend != Backend::RazerSdk && !z.backlight && z.leds > 1;
+}
+
+/// What the "Key colors" window works on
+struct KeyZone
+{
+    std::string key;                ///< the whole zone's
+    std::wstring device, name;      ///< as listed; the part's name for a part of a split zone
+    bool keyboard = false;          ///< call them keys, not LEDs
+    bool shown = false;             ///< switched on and lit: colors show on the device at once
+    keylayout::Layout layout;       ///< of the zone or the part, with LED numbers of the whole zone
+    keycolors::Colors colors;       ///< the stored colors of the whole zone
 };
 
 /// A vendor's lighting program that is running and may hold devices
@@ -284,6 +305,17 @@ public:
     /// What a group shows
     Look EffectiveLook(Group group) const;
     void SetZoneLook(const std::string& zone_key, std::optional<Look> look);
+
+    // ---- Colors of single keys or LEDs, on top of the zone's look (see KeyColors.hpp)
+    /// A zone (or a part of one) with where its LEDs are; nullopt when it isn't listed or has no
+    /// LEDs to color (HasKeyColors). Reads what is known; sends nothing.
+    std::optional<KeyZone> GetKeyZone(const std::string& zone_key) const;
+    /// Stores a whole zone's colors, by KeyZone::key; an empty list takes them all away
+    void SetKeyColors(const std::string& whole_key, keycolors::Colors colors);
+    /// Shows colors on a zone without storing them, while the window is open; nullopt: the stored
+    /// ones again. One zone at a time.
+    void PreviewKeyColors(const std::string& whole_key, std::optional<keycolors::Colors> colors);
+
     /// The saved colors, the same in every color editor. nullopt: an empty slot
     CustomColors GetCustomColors() const;
     void SetCustomColor(int slot, std::optional<uint32_t> color);

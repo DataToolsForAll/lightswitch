@@ -27,6 +27,14 @@ enum class Kind : unsigned
     Art = 10,
 };
 
+/// Where a device's lamps are, as it says itself; by lamp id
+struct Layout
+{
+    std::vector<uint32_t> x, y;     ///< micrometers
+    std::vector<uint32_t> binding;  ///< the key a lamp belongs to (keyboard page usage), 0: none said
+    std::vector<uint16_t> order;    ///< the lamp ids left to right: the order of a frame's colors
+};
+
 struct DeviceInfo
 {
     std::string id;
@@ -35,6 +43,8 @@ struct DeviceInfo
     Kind kind = Kind::Unknown;
     unsigned lamps = 0; ///< colors per frame, ordered left to right across the device
     bool allowed = false; ///< switched on by the user (only these are ever written to)
+    /// Read once the device is switched on; until then a frame's colors go by lamp id
+    std::shared_ptr<const Layout> layout;
     bool claimed = false; ///< another driver has this controller (SetClaimed): never written to
 };
 
