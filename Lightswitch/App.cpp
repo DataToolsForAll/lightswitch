@@ -8,12 +8,14 @@
 #include "AudioChoices.hpp"
 #include "AudioPanel.hpp"
 #include "Brightness.hpp"
+#include "FanSettings.h"
 #include "FirstRun.hpp"
 #include "Flyout.hpp"
 #include "HdrPrograms.hpp"
 #include "HdrWatch.hpp"
 #include "HdrWish.hpp"
 #include "Hotkeys.hpp"
+#include "Lang.hpp"
 #include "LightingSetup.hpp"
 #include "MicMute.hpp"
 #include "Modal.hpp"
@@ -63,6 +65,7 @@ enum : UINT
     kMsgAudioTrayIcon,         ///< the audio notification icon's callback
     kMsgLightingTrayIcon,      ///< the lighting notification icon's callback
     kMsgIconWheel,             ///< the wheel turned while the pointer is on an icon (wParam: its delta)
+    kMsgFans,                  ///< the sensor helper's word for the fans returned
 };
 
 // Timers on the window
@@ -330,7 +333,10 @@ private:
     /// This copy's user is the one who uses the PC: only then is anything set or switched
     bool Drives() const { return !sessions || sessions->Drives(); }
 
+    void AskHelper(const std::wstring& helper, const wchar_t* verb, UINT message, WPARAM what);
     void MemoryTemperaturesClicked();
+    void FansClicked(int profile);
+    void FansDone(int profile, bool started, unsigned long exit_code);
     void SelfTestClicked();
     void MemoryTemperaturesDone(bool wanted, bool started, unsigned long exit_code);
 
@@ -1797,6 +1803,11 @@ void Controller::Command(UINT id)
     case CMD_MEMORY_TEMPS:
         MemoryTemperaturesClicked();
         break;
+    case CMD_FANS_BOARD:
+    case CMD_FANS_QUIETER:
+    case CMD_FANS_COOLER:
+        FansClicked(int(id - CMD_FANS_BOARD));
+        break;
     case CMD_AUDIO_REMEMBER: {
         // Switched on, the defaults in use now are the ones chosen
         bool on = !settings::GetAudioRemember();
@@ -2084,18 +2095,61 @@ void Controller::MemoryTemperaturesClicked()
     bool turn_on = !settings::MemorySensorsInstalled();
     sensor_helper_busy = true;
     hdrlog::Write("Memory temperatures and CPU fan: asking for administrator rights to %s the sensor helper", turn_on ? "install" : "remove");
+    AskHelper(helper, turn_on ? L"install" : L"uninstall", kMsgSensorHelper, turn_on ? 1 : 0);
+}
+
+/// Runs the helper with one of its fixed words behind Windows' prompt, and posts `message` when it has ended:
+/// `what`, 2 when it gave the exit code in lParam, 4 when it was started
+void Controller::AskHelper(const std::wstring& helper, const wchar_t* verb, UINT message, WPARAM what)
+{
     wchar_t system32[MAX_PATH] = {};
     UINT length = GetSystemDirectoryW(system32, MAX_PATH);
     std::wstring work_dir = length && length < MAX_PATH ? std::wstring(system32, length) : std::wstring();
     HWND reply_to = window;
-    std::thread([reply_to, helper, work_dir, turn_on] {
+    std::thread([reply_to, helper, work_dir, verb, message, what] {
         SetThreadDescription(GetCurrentThread(), L"Lightswitch sensor helper prompt");
         unsigned long exit_code = ~0ul, start_error = 0;
-        bool ended = shell_run::RunElevated(helper, turn_on ? L"install" : L"uninstall", work_dir, true, true, 60000, &exit_code, &start_error);
+        bool ended = shell_run::RunElevated(helper, verb, work_dir, true, true, 60000, &exit_code, &start_error);
         // 2: it ended and gave its exit code; 4: it was started (the prompt was answered yes)
         bool started = ended || start_error == 0;
-        PostMessageW(reply_to, kMsgSensorHelper, (turn_on ? 1 : 0) | (ended ? 2 : 0) | (started ? 4 : 0), LPARAM(exit_code));
+        PostMessageW(reply_to, message, what | (ended ? 2 : 0) | (started ? 4 : 0), LPARAM(exit_code));
     }).detach();
+}
+
+/// Who runs the fans: the helper's word for it, which it keeps itself (common/FanSettings.h)
+void Controller::FansClicked(int profile)
+{
+    std::wstring problem, helper;
+    if (sensor_helper_busy || !settings::GetFanControl().unlocked
+        || settings::SensorHelperAvailability(&problem, &helper) != settings::SensorHelper::Available) {
+        if (!problem.empty())
+            hdrlog::Write("Fans: the helper isn't used (%ls)", problem.c_str());
+        return;
+    }
+    static const wchar_t* const verbs[] = { fansettings::verb_board, fansettings::verb_quieter, fansettings::verb_cooler };
+    sensor_helper_busy = true;
+    hdrlog::Write("Fans: asking for administrator rights for %ls", verbs[profile]);
+    AskHelper(helper, verbs[profile], kMsgFans, WPARAM(profile) << 3);
+}
+
+void Controller::FansDone(int profile, bool started, unsigned long exit_code)
+{
+    sensor_helper_busy = false;
+    hdrlog::Write("Fans: the helper's %s ended with %lu", profile == 0 ? "fans-board" : profile == 1 ? "fans-quieter" : "fans-cooler", exit_code);
+    if (exit_code == 0) {
+        Balloon(profile == 0 ? T(L"The board runs its fans again.")
+                             : T(L"Lightswitch runs the fans from now on, by the CPU's temperature. The pump stays with the board."));
+        return;
+    }
+    // (the chip didn't answer while they were given back: only that calls for doing something)
+    const wchar_t* text = exit_code == 14 ? T(L"The fans may still run at the speed Lightswitch set. Restart the PC to give them back to the board.")
+        : exit_code == 13                 ? T(L"Switch on Memory temperatures and CPU fan first, then choose again.")
+        : exit_code == 11                 ? T(L"The board still runs the fans: none can be taken now. Close other programs that set fans, then choose again.")
+        : exit_code == 12                 ? T(L"The fans' service couldn't be changed. Choose again to retry.")
+        : exit_code == ~0ul && started    ? T(L"The sensor helper didn't finish within a minute. Check Case and CPU fans in the menu, then choose again.")
+        : exit_code == ~0ul               ? T(L"Nothing was changed. Administrator rights were not granted.")
+                                          : T(L"The fans couldn't be changed. Check the diagnostics log for details.");
+    Balloon(text, NIIF_WARNING);
 }
 
 /// "Run the self-test": a second copy writes the report (the displays, the lighting devices
@@ -2144,6 +2198,11 @@ void Controller::MemoryTemperaturesDone(bool wanted, bool started, unsigned long
         Balloon(L"The sensor helper didn't finish within a minute. Memory temperatures and CPU fan may not have been "
                 L"switched " + std::wstring(wanted ? L"on." : L"off."),
                 NIIF_WARNING);
+        return;
+    }
+    // (the fans, which go back to the board with the helper and come back with it: FansDone's exit codes)
+    if (exit_code == 12 || exit_code == 14) {
+        FansDone(0, started, exit_code);
         return;
     }
     // (install: the setting could not be stored, and the task it had registered could not be removed)
@@ -2365,6 +2424,10 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
 
     case kMsgSensorHelper:
         MemoryTemperaturesDone((wparam & 1) != 0, (wparam & 4) != 0, (wparam & 2) ? static_cast<unsigned long>(lparam) : ~0ul);
+        return 0;
+
+    case kMsgFans:
+        FansDone(int(wparam >> 3), (wparam & 4) != 0, (wparam & 2) ? static_cast<unsigned long>(lparam) : ~0ul);
         return 0;
 
     case kMsgLighting:

@@ -13,6 +13,11 @@ add_executable(lightswitch-tests
                usb-sim.cpp
                usb-sim.hpp
                ../ext/tinyuz/decompress/tuz_dec.c
+               board-sensors-tests.cpp
+               fake-buses.hpp
+               fan-process-tests.cpp
+               fan-tests.cpp
+               sim-chip.hpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
@@ -40,6 +45,10 @@ add_executable(lightswitch-tests
                ../Lightswitch/lighting/ClosePrograms.cpp
                ../Lightswitch/lighting/ClosePrograms.hpp
                closing-tests.cpp
+               ../lsw-sensors/fan-control.cpp
+               ../lsw-sensors/fan-process.cpp
+               ../lsw-sensors/memory-temps.cpp
+               ../lsw-sensors/superio.cpp
                ../common/MemorySensors.h
                ../common/ScreenPortMemory.h)
 target_compile_definitions(lightswitch-tests PRIVATE UNICODE _UNICODE)
@@ -51,3 +60,24 @@ target_link_libraries(lightswitch-tests PRIVATE advapi32 user32 d3d11 dxgi ole32
 # usb-sim.cpp has the functions)
 add_dependencies(lightswitch-tests libusb)
 set_target_properties(lightswitch-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+# The proof that the mainboard always gets its fans back: the sensor helper's fan processes against a
+# simulated chip, killed at every access and at random moments. It takes minutes, so it isn't part of the
+# unit tests; run it after any change to lsw-sensors/fan-*.cpp or superio.cpp:
+#   out\lightswitch-fan-proof.exe 5000 12
+# No real bus is linked in: not pawnio.cpp, not the permission check it uses.
+add_executable(lightswitch-fan-proof
+               fan-proof.cpp
+               sim-chip.hpp
+               ../lsw-sensors/fan-control.cpp
+               ../lsw-sensors/fan-control.h
+               ../lsw-sensors/fan-process.cpp
+               ../lsw-sensors/fan-process.h
+               ../lsw-sensors/superio.cpp
+               ../lsw-sensors/superio.h)
+target_compile_definitions(lightswitch-fan-proof PRIVATE UNICODE _UNICODE)
+target_include_directories(lightswitch-fan-proof PRIVATE ../common)
+set_target_properties(lightswitch-fan-proof PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+if(MINGW)
+    target_link_options(lightswitch-fan-proof PRIVATE -municode)
+endif()

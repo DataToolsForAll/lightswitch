@@ -5,6 +5,7 @@
 #include "WinSdk.h"
 
 #include "AppIds.h"
+#include "FanSettings.h"
 #include "MemorySensors.h"
 #include "MicMute.hpp"
 #include "PathTrust.h"
@@ -455,6 +456,35 @@ bool MemorySensorsInstalled()
                         nullptr, &value, &size)
         == ERROR_SUCCESS
         && value == 1;
+}
+
+FanControl GetFanControl(bool with_history)
+{
+    auto number = [](const wchar_t* key, const wchar_t* name) {
+        DWORD value = 0, size = sizeof(value);
+        return RegGetValueW(HKEY_LOCAL_MACHINE, key, name, RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY, nullptr, &value, &size) == ERROR_SUCCESS ? value : 0;
+    };
+    FanControl f;
+    f.unlocked = number(fansettings::key, fansettings::unlocked) == 1;
+    if (!f.unlocked)
+        return f;
+    const DWORD profile = number(fansettings::key, fansettings::profile);
+    f.profile = profile <= 2 ? int(profile) : 0;
+    f.other_program = number(fansettings::key, fansettings::other_program) != 0;
+    f.driving = number(fansettings::now_key, fansettings::driving) == 1;
+    if (!with_history)
+        return f;
+    wchar_t text[8192] = {};
+    DWORD size = sizeof(text) - 2 * sizeof(wchar_t);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, fansettings::now_key, fansettings::state, RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, text, &size) == ERROR_SUCCESS)
+        f.state = text;
+    memset(text, 0, sizeof(text));
+    size = sizeof(text) - 2 * sizeof(wchar_t);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, fansettings::now_key, fansettings::history, RRF_RT_REG_MULTI_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, text, &size)
+        == ERROR_SUCCESS)
+        for (const wchar_t* line = text; *line; line += wcslen(line) + 1)
+            f.history.push_back(line);
+    return f;
 }
 
 // "<exe>" --autostart

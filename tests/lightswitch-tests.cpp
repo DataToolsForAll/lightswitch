@@ -1858,6 +1858,10 @@ static void WindowSizeTests()
     Check(r.left == 100 && r.top == 80 && r.right == 600 && r.bottom == 640, "one that fits stays where it is asked for");
 }
 
+int BoardSensorTests(); // board-sensors-tests.cpp
+int FanTests(); // fan-tests.cpp
+int FanProcessTests(); // fan-process-tests.cpp
+
 int main()
 {
     // A copy of this program started by closing-tests.cpp, in place of a vendor's
@@ -1902,6 +1906,9 @@ int main()
     failures += SessionTests();
     failures += LianLiTests();
     failures += ClosingTests();
+    failures += BoardSensorTests();
+    failures += FanTests();
+    failures += FanProcessTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }

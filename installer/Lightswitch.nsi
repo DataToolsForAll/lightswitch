@@ -395,6 +395,8 @@ FunctionEnd
 
 ; 1 when this uninstaller's folder is the one HKLM records as installed (un.onInit)
 Var Registered
+; 1 when the fans could not be given back to the mainboard
+Var FansKept
 
 ; The uninstaller works on the folder it runs from ($INSTDIR: NSIS runs it from a copy in the
 ; temporary folder with _?= set to that folder). A copy of it run from anywhere else would
@@ -406,6 +408,7 @@ Function un.onInit
   SetShellVarContext all
   SetRegView 64
   StrCpy $Registered 0
+  StrCpy $FansKept 0
   ReadRegStr $R0 HKLM "${UNINST_KEY}" "InstallLocation"
   ${If} $R0 != ""
     Push $R0
@@ -614,6 +617,10 @@ Section "Uninstall"
   ${If} ${FileExists} "$INSTDIR\${HELPER}"
   ${AndIf} $Registered = 1
     ExecWait '"$INSTDIR\${HELPER}" uninstall' $0
+    ; 14: the fans couldn't be given back
+    ${If} $0 == 14
+      StrCpy $FansKept 1
+    ${EndIf}
   ${EndIf}
   ; Whatever that did, and also when the helper's file is gone (antivirus may have taken it),
   ; Windows' own tool looks for the task and removes it. A task left behind starts its file as
@@ -638,6 +645,22 @@ Section "Uninstall"
     StrCpy $R1 "$INSTDIR\${HELPER}"
     Call un.WaitWritable
   ${EndIf}
+  ; Fan control (only there when it was unlocked and in use): the helper's uninstall above has given
+  ; the fans back to the mainboard and removed its service. Where the helper couldn't be started,
+  ; Windows' own tool stops and removes the service, which gives the fans back as it stops.
+  nsExec::Exec '"$SYSDIR\sc.exe" query LightswitchFans'
+  Pop $1
+  ${If} $1 == 0
+    nsExec::Exec '"$SYSDIR\sc.exe" stop LightswitchFans'
+    Pop $1
+    Sleep 5000
+    nsExec::Exec '"$SYSDIR\sc.exe" delete LightswitchFans'
+    Pop $1
+  ${EndIf}
+  ${If} $FansKept = 1
+    MessageBox MB_OK|MB_ICONEXCLAMATION "The mainboard's fan chip did not answer, so some fans may still run at the speed ${NAME} set.$\r$\n$\r$\nRestart the PC to give them back to the mainboard." /SD IDOK
+  ${EndIf}
+  DeleteRegKey HKLM "${MACHINE_KEY}\Fans"
   DeleteRegValue HKLM "${MACHINE_KEY}" "MemorySensors"
   ; The helper's memory of the Universal Screen's port (written by the helper only; kept by its
   ; uninstall, which an upgrade runs too)
@@ -660,6 +683,9 @@ Section "Uninstall"
   ; the folder is administrators-only, so nothing a user put there is deleted
   Delete /REBOOTOK "$INSTDIR\LpcIO.bin"
   Delete /REBOOTOK "$INSTDIR\SmbusPIIX4.bin"
+  Delete /REBOOTOK "$INSTDIR\SmbusI801.bin"
+  Delete /REBOOTOK "$INSTDIR\AMDFamily17.bin"
+  Delete /REBOOTOK "$INSTDIR\IntelMSR.bin"
   Delete /REBOOTOK "$INSTDIR\libusb-1.0.dll"
   Delete /REBOOTOK "$INSTDIR\LICENSE.txt"
   Delete /REBOOTOK "$INSTDIR\THIRD-PARTY-NOTICES.txt"

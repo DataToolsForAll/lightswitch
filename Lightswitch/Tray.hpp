@@ -9,6 +9,7 @@
 #ifndef TRAY_HPP_
 #define TRAY_HPP_
 
+#include "Settings.hpp"
 #include "WinSdk.h"
 
 #include <functional>
@@ -138,6 +139,8 @@ HMENU BuildSettings(HMENU tray_menu);
 /// The settings items' ticks and texts as the stored settings have them, in either menu.
 /// `helper_busy`: the sensor helper is being installed or removed.
 void FillSettings(HMENU menu, bool helper_busy);
+/// The fans' submenu, below the sensor helper's item, while fan control is unlocked (FillSettings does it)
+void FillFans(HMENU menu, const settings::FanControl& fans, bool sensors_on, bool helper_busy);
 /// "Stats page…" (the Universal Screen's stats page options) before "HDR for programs…", in
 /// either menu; RemoveStatsPage takes it out again (the icon's menu is kept between uses)
 void AddStatsPage(HMENU menu);

@@ -5,11 +5,27 @@
 # uninstall verbs) is loaded at run time from System32.
 add_executable(lsw-sensors
                lsw-sensors.cpp
+               cpu-temp.h
+               fan-control.cpp
+               fan-control.h
+               fan-process.cpp
+               fan-process.h
+               fan-service.cpp
+               fan-service.h
+               memory-temps.cpp
+               memory-temps.h
+               pawnio.cpp
+               pawnio.h
+               ports.h
                screen-port.cpp
                screen-port.h
+               superio.cpp
+               superio.h
                boards.inc
+               nuvoton-boards.inc
                lsw-sensors.rc
                lsw-sensors.manifest
+               ../common/FanSettings.h
                ../common/MemorySensors.h
                ../common/ScreenPortMemory.h)
 target_compile_definitions(lsw-sensors PRIVATE UNICODE _UNICODE)

@@ -3,6 +3,7 @@
 
 #include "Tray.hpp"
 
+#include "Lang.hpp"
 #include "ResourceIds.h"
 #include "Settings.hpp"
 #include "Theme.hpp"
@@ -492,6 +493,43 @@ void FillSettings(HMENU menu, bool helper_busy)
                  MFS_DISABLED);
         break;
     }
+    FillFans(menu, settings::GetFanControl(), settings::MemorySensorsInstalled(), helper_busy);
+}
+
+void FillFans(HMENU menu, const settings::FanControl& fans, bool sensors_on, bool helper_busy)
+{
+    HMENU target = SubmenuWith(menu, CMD_MEMORY_TEMPS);
+    if (!target)
+        target = menu;
+    // Made afresh each time, so that it is gone when fan control was locked again
+    for (int i = GetMenuItemCount(target) - 1; i >= 0; i--)
+        if (HMENU sub = GetSubMenu(target, i); sub && GetMenuState(sub, CMD_FANS_BOARD, MF_BYCOMMAND) != UINT(-1))
+            DeleteMenu(target, UINT(i), MF_BYPOSITION);
+    if (!fans.unlocked)
+        return;
+    int at = -1;
+    for (int i = 0, n = GetMenuItemCount(target); i < n && at < 0; i++)
+        if (GetMenuItemID(target, i) == CMD_MEMORY_TEMPS)
+            at = i + 1;
+    HMENU sub = CreatePopupMenu();
+    if (!sub)
+        return;
+    const UINT state = helper_busy ? MF_GRAYED : MF_ENABLED, ours = sensors_on ? state : MF_GRAYED;
+    AppendMenuW(sub, MF_STRING | state, CMD_FANS_BOARD, T(L"&Board decides"));
+    AppendMenuW(sub, MF_STRING | ours, CMD_FANS_QUIETER, T(L"&Quieter"));
+    AppendMenuW(sub, MF_STRING | ours, CMD_FANS_COOLER, T(L"&Cooler"));
+    CheckMenuRadioItem(sub, CMD_FANS_BOARD, CMD_FANS_COOLER, CMD_FANS_BOARD + UINT(sensors_on ? fans.profile : 0), MF_BYCOMMAND);
+    // Why the board runs them although something else is chosen
+    const wchar_t* why = !sensors_on                  ? T(L"Needs Memory temperatures and CPU fan")
+        : !fans.profile || fans.driving || helper_busy ? nullptr
+        : fans.other_program                          ? T(L"Paused: another program sets the fans. Close it, then choose again.")
+                                                      : T(L"The board runs the fans for now");
+    if (why) {
+        AppendSeparator(sub);
+        AppendMenuW(sub, MF_STRING | MF_GRAYED, CMD_FANS_STATE, why);
+    }
+    if (!InsertMenuW(target, UINT(at), MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(sub), T(L"Case and CP&U fans (asks for administrator rights)")))
+        DestroyMenu(sub);
 }
 
 void AddStatsPage(HMENU menu)

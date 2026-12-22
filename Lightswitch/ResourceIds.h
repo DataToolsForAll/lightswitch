@@ -55,6 +55,11 @@
 /* Which lights show a muted microphone in red: CMD_MIC_LIGHT_BASE + settings::GetMicMuteLight() */
 #define CMD_MIC_LIGHT_BASE            0x4060
 #define CMD_MIC_LIGHT_LAST            0x406E
+/* Who runs the PC's fans (in the menu only while fan control is unlocked, see common/FanSettings.h) */
+#define CMD_FANS_BOARD                0x4080
+#define CMD_FANS_QUIETER              0x4081
+#define CMD_FANS_COOLER               0x4082
+#define CMD_FANS_STATE                0x4083 /* a line that says why the board runs them, never enabled */
 
 // Strings, by where they are shown
 #define TXT_PRODUCT                   300
