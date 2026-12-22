@@ -85,15 +85,16 @@ struct Worker
         std::wstring command = L"\"" + program + L"\" " + host.WorkerArguments();
         const bool ok = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, pass, sizeof(pass), nullptr, nullptr)
             && CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE,
-                              CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &si.StartupInfo, &pi);
+                              CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &si.StartupInfo, &pi);
         DeleteProcThreadAttributeList(list);
         if (!ok)
             return false;
         process = pi.hProcess;
-        // Known before it can do anything
-        host.RememberWorker(pi.dwProcessId, CreatedAt(process));
-        ResumeThread(pi.hThread);
         CloseHandle(pi.hThread);
+        // Known before it does anything. (It waits for that itself, rather than being started suspended: a guard
+        // that is ended right here would leave a process behind that nobody ever wakes or ends.)
+        host.RememberWorker(pi.dwProcessId, CreatedAt(process));
+        InterlockedExchange(&shared->known, 1);
         return true;
     }
 };
@@ -339,6 +340,9 @@ int RunWorker(Host& host)
     auto* shared = section ? static_cast<Shared*>(MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, sizeof(Shared))) : nullptr;
     if (!shared || WaitForSingleObject(guard, 0) != WAIT_TIMEOUT || WaitForSingleObject(stop, 0) == WAIT_FAILED)
         return 2; // not started by a guard
+    for (const uint64_t since = GetTickCount64(); !shared->known; Sleep(1))
+        if (WaitForSingleObject(guard, 0) != WAIT_TIMEOUT || GetTickCount64() - since >= t.guard_hangs)
+            return 2;
     HANDLE hand = host.OpenHand();
     if (!TakeMutex(hand, t.guard_hangs))
         return 3;

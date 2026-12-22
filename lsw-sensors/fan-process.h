@@ -36,6 +36,7 @@ namespace fans {
 struct Shared
 {
     volatile LONG64 guard_beat, worker_beat; ///< GetTickCount64
+    volatile LONG known;                     ///< the guard has remembered the worker: it may begin
     volatile LONG state, reason, degrees, count;
     struct
     {

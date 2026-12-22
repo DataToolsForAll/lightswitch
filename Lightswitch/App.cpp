@@ -2032,15 +2032,14 @@ void Controller::FansDone(int profile, bool started, unsigned long exit_code)
     hdrlog::Write("Fans: the helper's %s ended with %lu", profile == 0 ? "fans-board" : profile == 1 ? "fans-quieter" : "fans-cooler", exit_code);
     if (exit_code == 0) {
         Balloon(profile == 0 ? T(L"The board runs its fans again.")
-                             : T(L"Lightswitch runs the fans from now on, by the CPU's temperature. It leaves the pump to the board, and gives "
-                                 L"everything back if anything looks wrong."));
+                             : T(L"Lightswitch runs the fans from now on, by the CPU's temperature. The pump stays with the board."));
         return;
     }
     // (the chip didn't answer while they were given back: only that calls for doing something)
     const wchar_t* text = exit_code == 14 ? T(L"The fans may still run at the speed Lightswitch set. Restart the PC to give them back to the board.")
         : exit_code == 13                 ? T(L"Switch on Memory temperatures and CPU fan first, then choose again.")
         : exit_code == 12                 ? T(L"The fans' service couldn't be changed. Choose again to retry.")
-        : exit_code == ~0ul && started    ? T(L"The sensor helper didn't finish within a minute. Check Fans in the menu, then choose again.")
+        : exit_code == ~0ul && started    ? T(L"The sensor helper didn't finish within a minute. Check Case and CPU fans in the menu, then choose again.")
         : exit_code == ~0ul               ? T(L"Nothing was changed. Administrator rights were not granted.")
                                           : T(L"The fans couldn't be changed. Check the diagnostics log for details.");
     Balloon(text, NIIF_WARNING);
@@ -2092,6 +2091,11 @@ void Controller::MemoryTemperaturesDone(bool wanted, bool started, unsigned long
         Balloon(L"The sensor helper didn't finish within a minute. Memory temperatures and CPU fan may not have been "
                 L"switched " + std::wstring(wanted ? L"on." : L"off."),
                 NIIF_WARNING);
+        return;
+    }
+    // (the fans, which go back to the board with the helper and come back with it: FansDone's exit codes)
+    if (exit_code == 12 || exit_code == 14) {
+        FansDone(0, started, exit_code);
         return;
     }
     // (install: the setting could not be stored, and the task it had registered could not be removed)
