@@ -603,8 +603,12 @@ void Controller::SessionEnds(LPARAM how)
         hdrlog::Write("Session ending: shutting down");
         // (within 4 s, before Windows says the program holds up the sign-out or shut-down)
         EndProcessAfter(4000, "Session ending");
-        if (lighting)
+        if (lighting) {
             lighting->SetPcGone(true);
+            // (with a window or menu open nothing is handed back, see Stop; the room's lights are)
+            if (modal::Active())
+                lighting->WaitForSmartLights(1500);
+        }
         Stop();
         return;
     }
