@@ -198,6 +198,7 @@ private:
     mutable std::mutex mutex;
     std::vector<Stored> lights;
     std::map<std::string, std::shared_ptr<Link>> links; ///< by owner
+    std::map<std::string, std::shared_ptr<Link>> link_of; ///< by the key of each light that is in the list
     bool stopped = false, session_ending = false;
     std::vector<Candidate> candidates;
     Progress progress;

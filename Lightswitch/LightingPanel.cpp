@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Lightswitch contributors
 
 #include "LightingPanel.hpp"
+#include "Lang.hpp"
 #include "lighting/SwitchOn.hpp"
 
 #include <algorithm>
@@ -871,6 +872,21 @@ float LightingPanel::Layout(float new_width)
         back.interactive = true;
         elements.push_back(back);
     }
+    // The lights on the home network: at the right of that line, or under it where that place is taken
+    if (callbacks.open_smart_lights) {
+        if (callbacks.move_back)
+            y += 24.f;
+        else
+            elements.back().rect.right = (pad_x + right) / 2;
+        bool any = std::any_of(status.devices.begin(), status.devices.end(),
+                               [](const DeviceView& d) { return d.backend == lighting::Backend::Network; });
+        Element smart { Kind::Link, D2D1::RectF(callbacks.move_back ? pad_x : (pad_x + right) / 2, y, right, y + 24.f) };
+        smart.action = Action::SmartLights;
+        smart.text = any ? T(L"Smart lights…") : T(L"Find smart lights…");
+        smart.secondary = !callbacks.move_back;
+        smart.interactive = true;
+        elements.push_back(smart);
+    }
     y += 30.f;
 
     height = y;
@@ -1306,6 +1322,8 @@ std::wstring LightingPanel::TipAt(float x, float y) const
             return L"Save the current lighting as a scene, or load a saved one";
         if (e.action == Action::Setup)
             return L"Set LED counts, split headers, restart OpenRGB, open the log or run the self-test";
+        if (e.action == Action::SmartLights)
+            return T(L"WLED, Philips Hue, Nanoleaf and Govee lights on your home network");
         if (e.action == Action::MoveBack)
             return L"Move lighting back into the Lightswitch flyout";
         return {};
@@ -1610,6 +1628,8 @@ void LightingPanel::Activate(const Element& e)
     case Kind::Link:
         if (e.action == Action::Setup && callbacks.open_setup)
             callbacks.open_setup();
+        else if (e.action == Action::SmartLights && callbacks.open_smart_lights)
+            callbacks.open_smart_lights();
         else if (e.action == Action::MoveBack && callbacks.move_back)
             callbacks.move_back();
         else if (e.action == Action::Presets && callbacks.show_presets)

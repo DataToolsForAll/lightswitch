@@ -107,6 +107,8 @@ add_executable(Lightswitch
                lighting/OpenRGBClient.cpp
                lighting/RazerChroma.hpp
                lighting/RazerChroma.cpp
+               SmartLightsWindow.hpp
+               SmartLightsWindow.cpp
                lighting/net/Discovery.hpp
                lighting/net/Discovery.cpp
                lighting/net/Drivers.hpp

@@ -32,6 +32,7 @@ public:
         std::function<void()> relayout;   ///< Content height may have changed
         std::function<void()> invalidate; ///< Needs repaint
         std::function<void()> open_setup; ///< "Lighting setup..." clicked
+        std::function<void()> open_smart_lights;
         /// The lighting icon's flyout: "Back into Lightswitch" at the foot (none where unset)
         std::function<void()> move_back;
         std::function<void()> install_openrgb; ///< "Install OpenRGB" clicked (asks the user first)
@@ -152,6 +153,7 @@ private:
         Rescan,     ///< look for every lighting device again (a notice's button)
         UseParent,
         MoveBack, ///< "Back into Lightswitch"
+        SmartLights, ///< the window with the lights on the home network
         StartOpenRGB,
         InstallOpenRGB,
         DynamicLightingSettings,

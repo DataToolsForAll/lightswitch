@@ -3746,6 +3746,10 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
             if (impl->callbacks.open_lighting_setup)
                 impl->callbacks.open_lighting_setup();
         };
+        panel_callbacks.open_smart_lights = [this]() {
+            if (impl->callbacks.open_smart_lights)
+                impl->callbacks.open_smart_lights();
+        };
         panel_callbacks.show_presets = [this](float panel_x, float panel_y) {
             if (!impl->callbacks.show_presets)
                 return;

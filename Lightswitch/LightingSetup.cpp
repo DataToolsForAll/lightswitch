@@ -5,9 +5,11 @@
 #include "LightingSetup.hpp"
 
 #include "AppIds.h"
+#include "Lang.hpp"
 
 #include "ResourceIds.h"
 #include "ScreenBackground.hpp"
+#include "SmartLightsWindow.hpp"
 #include "WindowParts.hpp"
 
 #include <commctrl.h>
@@ -45,6 +47,7 @@ enum
     ID_RAZER_OPENRGB,
     ID_SPLIT,
     ID_CLOSE_PROGRAMS,
+    ID_SMART_LIGHTS,
 };
 
 /* ---- Stats page options: a small window beside Lighting setup. Every change applies at once
@@ -1273,6 +1276,7 @@ struct Window
         SendMessageW(spin, UDM_SETBUDDY, reinterpret_cast<WPARAM>(leds), 0);
         Child(WC_BUTTONW, L"Set", BS_PUSHBUTTON | WS_TABSTOP, ID_APPLY_LEDS);
         Child(WC_BUTTONW, L"Split…", BS_PUSHBUTTON | WS_TABSTOP, ID_SPLIT);
+        Child(WC_BUTTONW, T(L"Smart lights…"), BS_PUSHBUTTON | WS_TABSTOP, ID_SMART_LIGHTS);
         status = Child(L"STATIC", L"", SS_NOPREFIX, ID_STATUS);
         Child(WC_BUTTONW, L"Start OpenRGB", BS_PUSHBUTTON | WS_TABSTOP, ID_START_OPENRGB);
         HWND razer_box = Child(WC_BUTTONW, L"Drive Razer devices directly (not through Synapse’s Chroma SDK)",
@@ -1336,6 +1340,8 @@ struct Window
         SendMessageW(spin, UDM_SETBUDDY, reinterpret_cast<WPARAM>(leds), 0);
         place(GetDlgItem(hwnd, ID_APPLY_LEDS), Scale(50), group_gap);
         place(GetDlgItem(hwnd, ID_SPLIT), Scale(80), 0);
+        // (at the right end, over Close: it is not about the row that is selected)
+        MoveWindow(GetDlgItem(hwnd, ID_SMART_LIGHTS), w - m - Scale(kCloseW), y, Scale(kCloseW), fh, TRUE);
         y += fh + gap;
         MoveWindow(status, m, y, w - 2 * m, status_h, TRUE);
         y += status_h + gap;
@@ -1415,6 +1421,9 @@ struct Window
         case ID_RECONNECT_SCREEN:
             engine->ReconnectScreen();
             SetTimer(hwnd, 1, 8000, nullptr);
+            break;
+        case ID_SMART_LIGHTS:
+            smart_lights_window::Show(*engine);
             break;
         case ID_OPEN_LOG:
         case ID_SELFTEST:

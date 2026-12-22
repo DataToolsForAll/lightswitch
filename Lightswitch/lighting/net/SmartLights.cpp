@@ -276,6 +276,17 @@ private:
         store->SaveKept(key, { hold.before, hold.dark, hold.kept_at });
     }
 
+    /// Forgotten lights whose part is done, with what was kept of them (mutex held)
+    template <class F> void DropGone(F which)
+    {
+        std::erase_if(lamps, [&](const auto& l) {
+            if (!l.second.gone || !which(l))
+                return false;
+            store->RemoveKept(l.first);
+            return true;
+        });
+    }
+
     void Mark(const std::string& key, bool held, bool dark, Condition condition)
     {
         std::lock_guard lock(mutex);
@@ -386,9 +397,7 @@ void Link::Run()
                 for (auto& [key, lamp] : lamps)
                     lamp.mode = session_ending && lamp.light.dark_with_pc && lamp.mode != Mode::Nothing ? Mode::Dark : Mode::Nothing;
             // (a forgotten one goes once it is given back, a Nanoleaf also once it has forgotten its key)
-            std::erase_if(lamps, [&](const auto& l) {
-                return l.second.gone && !holds.count(l.first) && !(l.second.light.kind == Kind::Nanoleaf && secret && !end);
-            });
+            DropGone([&](const auto& l) { return !holds.count(l.first) && !(l.second.light.kind == Kind::Nanoleaf && secret && !end); });
             want = lamps;
             for (const auto& [key, lamp] : want) {
                 auto hold = holds.find(key);
@@ -441,7 +450,7 @@ void Link::Run()
                     Log(tag, "didn't answer, so it couldn't be given back");
                 holds.clear();
                 std::lock_guard lock(mutex);
-                std::erase_if(lamps, [](const auto& l) { return l.second.gone; });
+                DropGone([](const auto&) { return true; });
                 for (auto& [key, lamp] : lamps)
                     lamp.held = lamp.dark = false;
                 continue;
@@ -534,8 +543,7 @@ void Link::Run()
             if (lamp.gone && !holds.count(key)) {
                 driver->Forget();
                 std::lock_guard lock(mutex);
-                if (auto it = lamps.find(key); it != lamps.end() && it->second.gone)
-                    lamps.erase(it);
+                DropGone([&](const auto& l) { return l.first == key; });
                 forgot = true;
             }
         if (forgot)
@@ -670,6 +678,7 @@ void Manager::AddLocked(const Stored& light)
     if (!link)
         link = std::make_shared<Link>(store, options);
     link->Add(light);
+    link_of[light.Key()] = link;
 }
 
 std::shared_ptr<Link> Manager::LinkOf(const std::string& key) const
@@ -677,11 +686,8 @@ std::shared_ptr<Link> Manager::LinkOf(const std::string& key) const
     std::lock_guard lock(mutex);
     if (stopped || options.look_only)
         return nullptr;
-    for (const auto& l : lights)
-        if (l.Key() == key)
-            if (auto it = links.find(l.Owner()); it != links.end())
-                return it->second;
-    return nullptr;
+    auto it = link_of.find(key);
+    return it == link_of.end() ? nullptr : it->second;
 }
 
 /// With the address and the name its thread has found out
@@ -775,6 +781,7 @@ void Manager::Forget(const std::string& key)
         return;
     std::string owner = it->Owner();
     lights.erase(it);
+    link_of.erase(key);
     if (auto link = links.find(owner); link != links.end())
         link->second->Forget(key);
     // (after that: its thread stores nothing about it any more)

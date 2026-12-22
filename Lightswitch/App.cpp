@@ -14,6 +14,7 @@
 #include "HdrWatch.hpp"
 #include "Hotkeys.hpp"
 #include "LightingSetup.hpp"
+#include "SmartLightsWindow.hpp"
 #include "MicMute.hpp"
 #include "Modal.hpp"
 #include "Presets.hpp"
@@ -451,6 +452,7 @@ Flyout::Callbacks Controller::FlyoutCallbacks()
     on.show_presets = [this](HWND owner, POINT at) { PresetsMenu(owner, at); };
     // The flyout may be destroyed by what these do, so they arrive as commands, later
     on.open_lighting_setup = [this] { PostMessageW(window, WM_COMMAND, CMD_LIGHTING_SETUP, 0); };
+    on.open_smart_lights = [this] { PostMessageW(window, WM_COMMAND, CMD_SMART_LIGHTS, 0); };
     on.zone_setup = [this](const std::string& zone_key, bool split) {
         setup_zone = zone_key;
         setup_split = split;
@@ -500,6 +502,7 @@ void Controller::Stop(bool leave_dark)
         leave_dark = true;
     } else {
         lighting_setup::Close();
+        smart_lights_window::Close();
     }
     // The flyouts first: they use the services
     flyout.reset();
@@ -1752,6 +1755,11 @@ void Controller::Command(UINT id)
         hide_flyout();
         if (lighting)
             lighting_setup::Show(*lighting);
+        break;
+    case CMD_SMART_LIGHTS:
+        hide_flyout();
+        if (lighting)
+            smart_lights_window::Show(*lighting);
         break;
     case CMD_ZONE_SETUP:
         hide_flyout();
