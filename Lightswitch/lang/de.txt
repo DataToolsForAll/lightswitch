@@ -63,10 +63,10 @@ en: Display
 de: Anzeige
 
 en: Lightswitch audio
-de: Lightswitch Audio
+de: Lightswitch-Audio
 
 en: Lightswitch lighting
-de: Lightswitch Beleuchtung
+de: Lightswitch-Beleuchtung
 
 en: Give audio its own tray icon
 de: Audio ein eigenes Symbol im Infobereich geben
@@ -278,7 +278,7 @@ de: SDR %d Nits
 
 # after a display's name; the monitor's own brightness; %% is a percent sign
 en: backlight %d%%
-de: Hintergrundbeleuchtung %d %%
+de: Monitorhelligkeit %d %%
 
 en: All displays
 de: Alle Bildschirme

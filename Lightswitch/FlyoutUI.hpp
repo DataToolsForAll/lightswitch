@@ -99,13 +99,13 @@ struct UiContext
         const float width = rect.right - rect.left;
         if (dwrite && float(text.size()) * fmt->GetFontSize() > width && fmt->GetWordWrapping() == DWRITE_WORD_WRAPPING_NO_WRAP
             && TextLine(text, fmt, rect, width))
-            return;
+            return; // (measured and drawn at once: no more work than DrawText, which lays it out too)
         rt->DrawText(text.c_str(), static_cast<UINT32>(text.size()), fmt, &rect, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP,
                      DWRITE_MEASURING_MODE_NATURAL);
     }
 
 private:
-    /// Draws a text that is too wide for `rect` with an ellipsis; false: it isn't, and isn't drawn
+    /// Draws a text, with an ellipsis where it is too wide for `rect`; false: it couldn't, and nothing is drawn
     bool TextLine(const std::wstring& text, IDWriteTextFormat* fmt, const D2D1_RECT_F& rect, float width) const
     {
         // (too narrow for the ellipsis itself: as before, cut off)
@@ -126,15 +126,15 @@ private:
             layout->SetTrimming(&trimming, sign);
             if (sign)
                 sign->Release();
-            rt->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), layout, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
             if (cut && cut->size() < 200) {
                 D2D1_MATRIX_3X2_F at;
                 rt->GetTransform(&at);
                 cut->push_back({ D2D1::RectF(rect.left + at._31, rect.top + at._32, rect.right + at._31, rect.bottom + at._32), text });
             }
         }
+        rt->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), layout, brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
         layout->Release();
-        return over;
+        return true;
     }
 
 public:
