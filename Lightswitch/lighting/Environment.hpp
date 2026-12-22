@@ -36,9 +36,13 @@ struct VendorApp
 
 /// The vendor lighting programs running now (by exact program file and service names)
 std::vector<VendorApp> FindVendorApps();
+/// The ones among these processes and services
+std::vector<VendorApp> VendorApps(const std::vector<vendor_programs::Process>& processes, const std::vector<std::wstring>& services);
 
 /// The processes that run (file name, id, whether in the signed-in user's session)
 std::vector<vendor_programs::Process> RunningProcesses();
+/// The short names of the services that run
+std::vector<std::wstring> RunningServices();
 /// The short names of the Windows services that run
 std::vector<std::wstring> RunningServices();
 

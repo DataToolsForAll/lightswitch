@@ -50,7 +50,9 @@
 #include <set>
 #include <string>
 
-int LianLiTests(); // lianli-tests.cpp
+int LianLiTests();
+int ClosingTests();
+int StandIn(const wchar_t* kind); // lianli-tests.cpp
 
 static int failures = 0;
 
@@ -258,6 +260,9 @@ static void VendorTests()
     Check(found.empty(), "a window in another session does not count");
     found = Find({ { L"SignalRgb.exe", 9, true } }, { L"lconnectservice" });
     Check(found.size() == 2, "SignalRGB and L-Connect (a service name without case) are both found");
+    Check(Find({}, { L"SignalRgbService" }).empty(), "SignalRGB's service alone, its window closed, is no program in the way");
+    found = Find({ { L"SignalRgb.exe", 9, true } }, { L"SignalRgbService" });
+    Check(found.size() == 1 && found[0].found.size() == 2 && found[0].found[1].kind == Kind::Service, "with its window it is found too");
 
     // The command line: tools by full path, the watcher stopped before the service it starts again,
     // a process only by its id and while it is still the table's file in its session
@@ -1782,6 +1787,9 @@ static void WindowSizeTests()
 
 int main()
 {
+    // A copy of this program started by closing-tests.cpp, in place of a vendor's
+    if (const wchar_t* kind = wcsstr(GetCommandLineW(), L" --stand-in "))
+        return StandIn(kind + 12);
     LangTests();
     ScrubTests();
     AudioChoiceTests();
@@ -1815,6 +1823,7 @@ int main()
     SdrNoticeTests();
     ScreenPortTests();
     failures += LianLiTests();
+    failures += ClosingTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }

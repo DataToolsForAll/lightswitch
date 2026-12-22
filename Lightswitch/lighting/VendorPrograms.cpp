@@ -82,8 +82,14 @@ const std::vector<Program>& Table()
           L"Turn its lighting (AlienFX) off for those devices, or quit it, then press Rescan.",
           { L"AWCC.exe", L"AWCC.Background.Server.exe" }, { { L"AWCCService", L"AWCCService", nullptr } }, nullptr,
           { L"alienware", L"aw3", L"aw2" }, false, false, false, nullptr, Home::None, nullptr },
-        { L"SignalRGB", L"any RGB device it supports", nullptr, { L"SignalRgb.exe", L"SignalRgbLauncher.exe" }, {}, nullptr, {}, false,
-          true, true, nullptr, Home::LocalAppData, L"VortxEngine" },
+        /* SignalRGB: its window, and since its 2025 versions a background service that talks to the
+         * devices (docs.signalrgb.com, "SignalRgbService"). The service's short name is written both
+         * ways in what its maker publishes, so both are listed; only one that Windows really has, and
+         * that starts this file from this folder, is ever stopped. */
+        { L"SignalRGB", L"any RGB device it supports", nullptr, { L"SignalRgb.exe", L"SignalRgbLauncher.exe" },
+          { { L"SignalRgbService", L"SignalRGB service", L"SignalRgbService.exe", L"WhirlwindFX\\SignalRgb", true },
+            { L"SignalRgb.Service", L"SignalRGB service", L"SignalRgbService.exe", L"WhirlwindFX\\SignalRgb", true } },
+          nullptr, {}, false, true, true, nullptr, Home::LocalAppData, L"VortxEngine" },
     };
     return table;
 }
@@ -113,9 +119,10 @@ std::vector<Match> Find(const std::vector<Process>& processes, const std::vector
             if (program.part_of_name && Lower(proc.exe).find(program.part_of_name) != std::wstring::npos)
                 m.found.push_back({ Kind::Window, SIZE_MAX, proc.exe, proc.pid });
         }
+        bool window = m.HasWindow();
         for (size_t i = 0; i < program.services.size(); i++)
             for (const auto& s : services)
-                if (Same(s, program.services[i].name)) {
+                if ((window || !program.services[i].with_window) && Same(s, program.services[i].name)) {
                     m.found.push_back({ Kind::Service, i, program.services[i].display, 0 });
                     break;
                 }

@@ -45,6 +45,8 @@ static const std::wstring own_folder = [] {
     wchar_t temp[MAX_PATH] = {};
     GetEnvironmentVariableW(L"TEMP", temp, MAX_PATH);
     std::wstring dir = std::wstring(temp) + L"\\lightswitch-tests";
+    if (wcsstr(GetCommandLineW(), L" --stand-in ")) // (started by closing-tests.cpp, from a folder in there)
+        return dir;
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);
     CreateDirectoryW(dir.c_str(), nullptr);
@@ -358,9 +360,13 @@ static void TwoReceivers()
                m.GetStatus());
         a.Plug();
         m.Expect(There(2));
-        Expect(Until([&] { return m.GetDevices().size() == 3; }), "and comes back");
+        Expect(Until([&] { return m.GetDevices().size() == 3 && a.rx->claimed && b.rx->claimed; }), "and comes back");
 
-        int before = a.tx->opened + b.tx->opened;
+        int before;
+        {
+            std::lock_guard lock(TheBus().mutex);
+            before = a.tx->opened + b.tx->opened;
+        }
         m.Reconnect();
         Expect(Until([&] { return a.tx->opened + b.tx->opened == before + 2 && m.GetDevices().size() == 3; }), "Reconnect opens both again");
         m.SetEnabled(false, false, false);

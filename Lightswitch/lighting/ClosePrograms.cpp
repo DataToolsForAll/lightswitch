@@ -55,18 +55,25 @@ std::wstring Plan::Programs() const
 
 namespace {
 
-/// The folder a program is installed in, by this PC's own known folders (empty: not known)
-std::wstring HomeFolder(const Program& program)
+std::wstring KnownFolder(vendor_programs::Home home)
 {
-    if (!program.home || program.home_base == vendor_programs::Home::None)
+    if (home == vendor_programs::Home::None)
         return {};
     PWSTR base = nullptr;
-    const KNOWNFOLDERID& id = program.home_base == vendor_programs::Home::ProgramFiles ? FOLDERID_ProgramFiles : FOLDERID_LocalAppData;
+    const KNOWNFOLDERID& id = home == vendor_programs::Home::ProgramFiles ? FOLDERID_ProgramFiles : FOLDERID_LocalAppData;
     std::wstring folder;
     if (SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, nullptr, &base)) && base)
-        folder = std::wstring(base) + L"\\" + program.home;
+        folder = base;
     CoTaskMemFree(base);
     return folder;
+}
+
+/// The folder a program is installed in, by this PC's own known folders (empty: not known), or
+/// `sub` there
+std::wstring HomeFolder(const Host& host, const Program& program, const wchar_t* sub = nullptr)
+{
+    std::wstring base = program.home ? host.folder(program.home_base) : std::wstring();
+    return base.empty() ? base : base + L"\\" + (sub ? sub : program.home);
 }
 
 std::wstring FileName(const std::wstring& path)
@@ -147,7 +154,7 @@ enum class Now
  * folder, in this session, not another account's. When it is Mine and `handle` is given, a
  * handle that can wait for it and end it is left there.
  */
-Now Check(const Program& program, const vendor_programs::Found& f, HANDLE* handle = nullptr)
+Now Check(const Host& host, const Program& program, const vendor_programs::Found& f, HANDLE* handle = nullptr)
 {
     bool can_end = true;
     HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, f.pid);
@@ -164,7 +171,7 @@ Now Check(const Program& program, const vendor_programs::Found& f, HANDLE* handl
     } else {
         std::wstring path = ImagePath(h);
         bool it = !path.empty() && _wcsicmp(FileName(path).c_str(), f.name.c_str()) == 0
-            && vendor_programs::InFolder(path, HomeFolder(program)) && ProcessIdToSessionId(GetCurrentProcessId(), &own)
+            && vendor_programs::InFolder(path, HomeFolder(host, program)) && ProcessIdToSessionId(GetCurrentProcessId(), &own)
             && ProcessIdToSessionId(f.pid, &session) && session == own && !OtherAccount(f.pid);
         now = !it ? Now::NotIt : can_end ? Now::Mine : Now::Elevated;
     }
@@ -175,55 +182,47 @@ Now Check(const Program& program, const vendor_programs::Found& f, HANDLE* handl
     return now;
 }
 
-/// A service's state and process, by its short name (state 0: unknown)
-SERVICE_STATUS_PROCESS ServiceStatus(const wchar_t* name)
+ServiceNow LookAtService(const wchar_t* name)
 {
-    SERVICE_STATUS_PROCESS status {};
+    ServiceNow now;
     if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {
         if (SC_HANDLE svc = OpenServiceW(scm, name, SERVICE_QUERY_STATUS)) {
+            SERVICE_STATUS_PROCESS status {};
             DWORD size = 0;
-            if (!QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<BYTE*>(&status), sizeof(status), &size))
-                status = {};
+            if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<BYTE*>(&status), sizeof(status), &size)) {
+                now.running = status.dwCurrentState != 0 && status.dwCurrentState != SERVICE_STOPPED;
+                now.pid = status.dwProcessId;
+            }
             CloseServiceHandle(svc);
         }
-        CloseServiceHandle(scm);
-    }
-    return status;
-}
-
-bool Running(DWORD state)
-{
-    return state != 0 && state != SERVICE_STOPPED;
-}
-
-/// The service is the program's: Windows starts it from the table's file in the program's own
-/// install folder (read from the service's configuration)
-bool ServiceFits(const Program& program, const vendor_programs::Service& s)
-{
-    if (!s.image)
-        return false;
-    bool fits = false;
-    if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {
-        if (SC_HANDLE svc = OpenServiceW(scm, s.name, SERVICE_QUERY_CONFIG)) {
+        if (SC_HANDLE svc = OpenServiceW(scm, name, SERVICE_QUERY_CONFIG)) {
             DWORD needed = 0;
             QueryServiceConfigW(svc, nullptr, 0, &needed);
             std::vector<BYTE> buf(needed);
             auto* config = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(buf.data());
-            if (needed && QueryServiceConfigW(svc, config, needed, &needed) && config->lpBinaryPathName) {
-                std::wstring path = config->lpBinaryPathName;
-                // (the file, without the quotes and any arguments after them)
-                if (!path.empty() && path.front() == L'"')
-                    path = path.substr(0, path.find(L'"', 1) + 1);
-                std::wstring file = FileName(path);
-                if (!file.empty() && file.back() == L'"')
-                    file.pop_back();
-                fits = vendor_programs::InFolder(path, HomeFolder(program)) && _wcsicmp(file.c_str(), s.image) == 0;
-            }
+            if (needed && QueryServiceConfigW(svc, config, needed, &needed) && config->lpBinaryPathName)
+                now.command = config->lpBinaryPathName;
             CloseServiceHandle(svc);
         }
         CloseServiceHandle(scm);
     }
-    return fits;
+    return now;
+}
+
+/// The service is the program's: Windows starts it from the table's file in the program's own
+/// install folder (read from the service's configuration)
+bool ServiceFits(const Host& host, const Program& program, const vendor_programs::Service& s, const ServiceNow& now)
+{
+    std::wstring path = now.command;
+    if (!s.image || path.empty())
+        return false;
+    // (the file, without the quotes and any arguments after them)
+    if (path.front() == L'"')
+        path = path.substr(0, path.find(L'"', 1) + 1);
+    std::wstring file = FileName(path);
+    if (!file.empty() && file.back() == L'"')
+        file.pop_back();
+    return vendor_programs::InFolder(path, HomeFolder(host, program, s.home)) && _wcsicmp(file.c_str(), s.image) == 0;
 }
 
 /// Asks the process's top-level windows to close (a program in the notification area has a
@@ -246,12 +245,27 @@ BOOL CALLBACK CloseWindowsOf(HWND hwnd, LPARAM lparam)
 
 } // namespace
 
-Plan Make(const std::set<size_t>& programs)
+const Host& ThisPc()
+{
+    static const Host host {
+        [] { return environment::FindVendorApps(); },
+        [] { return environment::RunningProcesses(); },
+        KnownFolder,
+        LookAtService,
+        [](const std::wstring& exe, const std::wstring& params, const std::wstring& dir, unsigned long& error) {
+            unsigned long code = ~0ul;
+            return shell_run::RunElevated(exe, params, dir, true, true, 60000, &code, &error);
+        },
+    };
+    return host;
+}
+
+Plan Make(const std::set<size_t>& programs, const Host& host)
 {
     Plan plan;
     plan.admin_user = AdminUser();
     const auto& table = vendor_programs::Table();
-    for (const auto& app : environment::FindVendorApps()) {
+    for (const auto& app : host.apps()) {
         if (!app.closable || !programs.count(app.program))
             continue;
         const Program& program = table[app.program];
@@ -263,14 +277,15 @@ Plan Make(const std::set<size_t>& programs)
             item.program = app.program;
             item.found = f;
             if (f.kind == Kind::Service) {
-                if (!ServiceFits(program, program.services[f.index])) {
-                    hdrlog::Write("Close: the service %ls is not started from %ls's own folder; left alone", program.services[f.index].name,
+                const auto& s = program.services[f.index];
+                if (!ServiceFits(host, program, s, host.service(s.name))) {
+                    hdrlog::Write("Close: the service %ls is not started from %ls's own folder; left alone", s.name,
                                   program.name);
                     continue;
                 }
                 item.needs_admin = true;
             } else {
-                Now now = Check(program, f);
+                Now now = Check(host, program, f);
                 if (now == Now::NotIt)
                     hdrlog::Write("Close: %ls (pid %lu) is not %ls's own file; left alone", f.name.c_str(),
                                   static_cast<unsigned long>(f.pid), program.name);
@@ -350,7 +365,7 @@ std::wstring ConfirmText(const Plan& plan)
     return text;
 }
 
-std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait)
+std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait, const Host& host)
 {
     const auto& table = vendor_programs::Table();
     // Named as the user knows them: a window by its program's name, a service by the name
@@ -373,7 +388,7 @@ std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait)
         if (i.found.kind != Kind::Window)
             continue;
         HANDLE h = nullptr;
-        Now now = Check(table[i.program], i.found, &h);
+        Now now = Check(host, table[i.program], i.found, &h);
         if (now == Now::Gone || now == Now::NotIt) {
             closed.push_back(&i); // (the one found has gone: its id may belong to another program by now)
         } else if (now == Now::Elevated) {
@@ -429,14 +444,14 @@ std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait)
             continue;
         const Program& program = table[i.program];
         const auto& s = program.services[i.found.index];
-        SERVICE_STATUS_PROCESS status = ServiceStatus(s.name);
-        if (!Running(status.dwCurrentState)) {
+        ServiceNow now = host.service(s.name);
+        if (!now.running) {
             closed.push_back(&i); // (stopped since it was listed)
-        } else if (!ServiceFits(program, s)) {
+        } else if (!ServiceFits(host, program, s, now)) {
             hdrlog::Write("Close: the service %ls is not started from %ls's own folder any more; left alone", s.name, program.name);
             failed.push_back(&i);
         } else {
-            services.push_back({ i.program, i.found.index, status.dwProcessId });
+            services.push_back({ i.program, i.found.index, now.pid });
             elevated_items.push_back(&i);
         }
     }
@@ -459,8 +474,7 @@ std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait)
         } else {
             hdrlog::Write("Close: asking for administrator rights to stop %zu services and close %zu programs", services.size(),
                           elevated_windows.size());
-            unsigned long code = ~0ul;
-            bool finished = shell_run::RunElevated(dir + L"\\cmd.exe", params, dir, true, true, 60000, &code, &start_error);
+            bool finished = host.elevated(dir + L"\\cmd.exe", params, dir, start_error);
             asked = finished               ? Asked::Done
                 : start_error == ERROR_CANCELLED ? Asked::Refused
                 : start_error                ? Asked::Failed
@@ -475,11 +489,11 @@ std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait)
         for (const Item* i : elevated_items) {
             bool gone;
             if (i->found.kind == Kind::Window) {
-                Now now = Check(table[i->program], i->found);
+                Now now = Check(host, table[i->program], i->found);
                 gone = now == Now::Gone || now == Now::NotIt;
             } else {
                 const wchar_t* name = table[i->program].services[i->found.index].name;
-                gone = !Running(ServiceStatus(name).dwCurrentState);
+                gone = !host.service(name).running;
                 hdrlog::Write("Close: %ls is %s", name, gone ? "stopped" : "still running");
             }
             if (gone)
@@ -496,15 +510,21 @@ std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait)
     // 3. Whether anything starts again by itself (a watcher, Windows' recovery, a program's own
     //    restarter): looked at for 10 s when something was closed, and said, not fought
     for (unsigned waited = 0; !closed.empty() && waited < 10000 && wait(1000); waited += 1000) {}
-    std::vector<vendor_programs::Process> processes = environment::RunningProcesses();
+    std::vector<vendor_programs::Process> processes = host.processes();
     for (auto it = closed.begin(); it != closed.end();) {
         const Item& i = **it;
         bool back = false;
         if (i.found.kind == Kind::Service) {
-            back = Running(ServiceStatus(table[i.program].services[i.found.index].name).dwCurrentState);
+            back = host.service(table[i.program].services[i.found.index].name).running;
         } else {
+            // (the program's own file: another program's of the same name is none of this)
             for (const auto& p : processes)
-                back |= p.own_session && _wcsicmp(p.exe.c_str(), i.found.name.c_str()) == 0;
+                if (p.own_session && _wcsicmp(p.exe.c_str(), i.found.name.c_str()) == 0) {
+                    vendor_programs::Found same = i.found;
+                    same.pid = p.pid;
+                    Now now = Check(host, table[i.program], same);
+                    back |= now == Now::Mine || now == Now::Elevated;
+                }
         }
         if (back) {
             hdrlog::Write("Close: %ls started again by itself", i.found.name.c_str());

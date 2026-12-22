@@ -27,11 +27,14 @@ add_executable(lightswitch-tests
                ../Lightswitch/lighting/Timing.cpp
                ../Lightswitch/lighting/VendorPrograms.cpp
                ../Lightswitch/lighting/VendorPrograms.hpp
+               ../Lightswitch/lighting/ClosePrograms.cpp
+               ../Lightswitch/lighting/ClosePrograms.hpp
+               closing-tests.cpp
                ../common/MemorySensors.h
                ../common/ScreenPortMemory.h)
 target_compile_definitions(lightswitch-tests PRIVATE UNICODE _UNICODE)
 target_include_directories(lightswitch-tests PRIVATE ../Lightswitch ../common ../ext ../ext/libusb/libusb)
-target_link_libraries(lightswitch-tests PRIVATE d3d11 dxgi ole32 oleaut32 shell32 bcrypt cfgmgr32 setupapi wtsapi32 tinyuz windowscodecs)
+target_link_libraries(lightswitch-tests PRIVATE advapi32 user32 d3d11 dxgi ole32 oleaut32 shell32 bcrypt cfgmgr32 setupapi wtsapi32 tinyuz windowscodecs)
 # (libusb-1.0.dll is loaded, as the Lian Li driver does before anything else, and never called:
 # usb-sim.cpp has the functions)
 add_dependencies(lightswitch-tests libusb)
