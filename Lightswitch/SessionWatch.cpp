@@ -19,6 +19,9 @@ namespace {
 /// several, and a session's state can lag behind them
 constexpr UINT kLookAgainMs = 500;
 constexpr unsigned kLooks = 6;
+/// Where Windows tells only of this session's changes: whether somebody else has signed in, or has
+/// left, while this session isn't the one in use
+constexpr UINT kSlowLookMs = 15000;
 
 /**
  * The PC-wide lock. Everybody who is signed in may wait for it, and no more than that. A program
@@ -48,7 +51,8 @@ Watch::Watch(Wiring wiring_)
     lock = OpenLock();
     // Every session's changes, as another's sign-in is what ends this one's turn; at least this
     // session's own where Windows refuses that
-    if (!WTSRegisterSessionNotification(wiring.window, NOTIFY_FOR_ALL_SESSIONS))
+    all_told = WTSRegisterSessionNotification(wiring.window, NOTIFY_FOR_ALL_SESSIONS) != FALSE;
+    if (!all_told)
         WTSRegisterSessionNotification(wiring.window, NOTIFY_FOR_THIS_SESSION);
     // (started in a session nobody uses yet, before the sign-in is through: it counts as in use
     // unless somebody else's is)
@@ -95,6 +99,19 @@ bool Watch::May() const
     return MayDrive(list, own, WTSGetActiveConsoleSessionId(), core.Drives() || !decided);
 }
 
+/// This session is the one connected to the PC's screen or to Remote Desktop
+bool Watch::InUse() const
+{
+    WTS_CONNECTSTATE_CLASS* state = nullptr;
+    DWORD bytes = 0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSConnectState,
+                                     reinterpret_cast<LPWSTR*>(&state), &bytes))
+        return true;
+    bool active = !state || *state == WTSActive;
+    WTSFreeMemory(state);
+    return active;
+}
+
 bool Watch::Locked()
 {
     WTSINFOEXW* info = nullptr;
@@ -110,6 +127,9 @@ bool Watch::Locked()
 
 void Watch::Look()
 {
+    if (busy) // (a message handled while the devices are handed back or taken)
+        return;
+    busy = true;
     Core::Do now = core.Step(May(), GetTickCount64(), [this] { return TryLock(); });
     switch (now) {
     case Core::Do::Nothing:
@@ -133,10 +153,13 @@ void Watch::Look()
         looks = kLooks;
         break;
     }
+    busy = false;
     if (looks > 0)
         looks--;
     if (looks > 0)
         SetTimer(wiring.window, wiring.timer, kLookAgainMs, nullptr);
+    else if (!all_told && !InUse())
+        SetTimer(wiring.window, wiring.timer, kSlowLookMs, nullptr);
     else
         KillTimer(wiring.window, wiring.timer);
 }

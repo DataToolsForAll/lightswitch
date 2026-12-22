@@ -503,8 +503,15 @@ std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait)
         if (i.found.kind == Kind::Service) {
             back = Running(ServiceStatus(table[i.program].services[i.found.index].name).dwCurrentState);
         } else {
-            for (const auto& p : processes)
-                back |= p.own_session && _wcsicmp(p.exe.c_str(), i.found.name.c_str()) == 0;
+            // (the program's own file: another program's of the same name was never closed)
+            for (const auto& p : processes) {
+                if (!p.own_session || _wcsicmp(p.exe.c_str(), i.found.name.c_str()) != 0)
+                    continue;
+                vendor_programs::Found again = i.found;
+                again.pid = p.pid;
+                Now now = Check(table[i.program], again);
+                back |= now == Now::Mine || now == Now::Elevated;
+            }
         }
         if (back) {
             hdrlog::Write("Close: %ls started again by itself", i.found.name.c_str());

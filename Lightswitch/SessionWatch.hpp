@@ -48,12 +48,14 @@ private:
     HANDLE lock = nullptr;
     bool locked_here = false; ///< the lock is this thread's
     bool decided = false;     ///< the first look is over
+    bool all_told = false;    ///< Windows tells of every session's changes, not only this one's
+    bool busy = false;        ///< in one of the two functions
     DWORD own = 0;
     unsigned looks = 0; ///< looks still to come after the last message
 
     bool TryLock();
     bool May() const;
-    Core::Do Step();
+    bool InUse() const;
     void Look();
 };
 
