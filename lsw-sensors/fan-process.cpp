@@ -422,8 +422,10 @@ void Lookout::Round(Host& host, sensors::Lpc* bus, const sensors::SuperIo* chip)
     if (!host.Notes().Load(note))
         return;
     const uint64_t now = GetTickCount64(), sign = host.LastSignOfLife();
-    if (sign && (sign > now || now - sign < host.timing.dead))
+    if (sign && (sign > now || now - sign < host.timing.dead)) {
+        given_back = false;
         return;
+    }
     if (!sign && note.AnyOurs() && now < host.timing.dead) // (Windows has only just started: the service comes first)
         return;
     const uint64_t boot = host.Notes().Boot();
