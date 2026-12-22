@@ -1,5 +1,75 @@
 # Changelog
 
+## 0.11.2 (beta) - not released yet
+
+Fixes only. Settings stay as they are, and nothing needs to be set up again.
+
+### Fixed
+
+**Sound**
+
+- **Starting Lightswitch no longer changes your default device.** With two devices connected, it
+  went back to the first one in the order at every start, whatever you had picked last. Now the
+  device you picked stays, or comes back if Windows moved on meanwhile.
+- **Changing one device order leaves the others alone.** Moving or forgetting an output device
+  could switch the microphone or the device for calls too.
+- **Microphone muted is only said when it is.** When Windows refused, the notice said "Microphone
+  muted" anyway. Lightswitch now tries again, and says how many microphones are still on. The
+  notice also appears when the icon is hidden behind the taskbar's ^ arrow, and the red dot and
+  the red lights show only when the microphone for calls is muted too.
+- **The red mute light waits for the hotkey.** After the update to 0.11 a microphone muted in Windows
+  long ago turned the keyboard red. It does so now only once the mute hotkey is set, or a
+  light is picked under **Light up when microphone is muted**.
+- When Windows' audio service restarts or starts late, devices, volumes and the mute hotkey work
+  again by themselves, without opening the Audio page.
+- A device that comes back gets its volume back even if it refuses at first.
+- **Nova Lite:** closing or updating it while the headset is off no longer moves the sound to the
+  silent headset, and scenes that wait for the headset run when it is switched on.
+
+**Lighting**
+
+- **OpenRGB devices on a slow bus** (memory and some motherboards) with several zones: animated
+  effects moved on the first zone only. All zones move now.
+- **Renaming a scene** no longer breaks the times and events that use it. A scene also keeps
+  whether a group follows the main look.
+- **Razer:** the brightness keys work right after an unlock, a level of 10% is no longer written to the
+  device again and again, and the mute light or Identify no longer changes a stored brightness.
+- **Heat** no longer turns cold for a moment after an unlock, and no longer flickers between two
+  colors at a steady temperature.
+- **Screen** follows a turned display the right way round, starts dark instead of white, and
+  follows the SDR brightness slider in HDR.
+- A light switched off, or at brightness 0, no longer turns red for a muted microphone.
+- One very large device in OpenRGB (over 4,096 LEDs) no longer hides all the others.
+- OpenRGB installed while Lightswitch runs is started by it, as the guide says.
+- Program rules in **Scenes by time and event** look only at your own Windows session, and a time
+  in the hour that repeats when summer time ends runs once.
+
+**Displays**
+
+- **HDR for programs:** HDR goes back off when the monitor was off as the program ended. Apps from
+  the Microsoft Store can be picked from the running programs. (An **ApplicationFrameHost.exe** added
+  before stands for every Store app: remove it and add the app again.)
+- When one of several displays refuses the HDR switch, the switch shows what is really on.
+- A laptop's brightness slider appears even when Windows wasn't ready for it at sign-in.
+- Duplicated displays say why their brightness can't be set, instead of asking for DDC/CI.
+
+**Using it**
+
+- **Keyboard:** the focus stays on its control when a slider or a device comes or goes, holding
+  Space or Enter presses once, and the menu key opens the Audio page's menus.
+- Lighting setup and its Split window fit on small and highly scaled displays.
+- The Audio page no longer jumps when the lighting changes.
+
+**Universal Screen and sensors**
+
+- Video memory in use on AMD and Intel graphics is the whole card's, not Lightswitch's own.
+- The sensor helper no longer gives up on a dropped screen because the PC slept meanwhile.
+
+**Installer**
+
+- An upgrade that stops half-way leaves **Memory temperatures and CPU fan** on. A silent upgrade that
+  can't replace a file in use now stops with an error instead of skipping the file.
+
 ## 0.11.1 (beta) - 2026-12-21
 
 ### Fixed

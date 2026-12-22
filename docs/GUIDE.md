@@ -252,6 +252,8 @@ device**. A newly connected Bluetooth device not yet in the list takes the role 
 Windows switches to it, and a Nova Lite headset that reports itself powered off is skipped for
 automatic switching (though you can still pick it yourself). A device that comes back at another
 volume than it had when it left (some reset to full when they connect) gets its volume back too.
+When Lightswitch starts, the device you picked last stays the default, or gets the role back;
+only when that one isn't there does the order decide.
 **Remember audio devices** in the Settings menu switches all of this off.
 
 Setting a default device, disabling or enabling one, and switching enhancements and spatial sound
@@ -366,7 +368,7 @@ In the order of the settings menu. **Lighting setup…** is described under
   (**Add a running program…**) or by its file (**Add a file…**). While one of them runs in
   your Windows session, HDR is switched on. When the last of them has ended, HDR goes back off,
   unless you switched HDR yourself in between or it was on already. With an empty list, nothing
-  is looked at.
+  is looked at. If Lightswitch quits while such a program runs, HDR stays on until you switch it.
 - **Scenes by time and event…** sets times of day at which a scene comes on, for example 07:00
   Day and 22:30 Night, with a sound device and a microphone to make the defaults then (**Sound**
   and **Mic**; either, both, or only those without a scene). Each comes on once when its time is

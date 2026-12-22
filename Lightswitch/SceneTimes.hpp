@@ -73,7 +73,24 @@ bool RenameScene(const std::wstring& from, const std::wstring& to);
 
 /// Whether the occurrence applied last ("2026-11-27 07:00 Day") is still ahead of `now` by up to
 /// three hours: the clock went back (summer time ended), and what came on must not come on again
-bool StillAhead(const std::wstring& applied, const SYSTEMTIME& now);
+inline bool StillAhead(const std::wstring& applied, const SYSTEMTIME& now)
+{
+    unsigned year = 0, month = 0, day = 0, hour = 0, minute = 0;
+    if (swscanf(applied.c_str(), L"%4u-%2u-%2u %2u:%2u", &year, &month, &day, &hour, &minute) != 5)
+        return false;
+    SYSTEMTIME then = {};
+    then.wYear = WORD(year);
+    then.wMonth = WORD(month);
+    then.wDay = WORD(day);
+    then.wHour = WORD(hour);
+    then.wMinute = WORD(minute);
+    FILETIME a, b;
+    if (!SystemTimeToFileTime(&then, &a) || !SystemTimeToFileTime(&now, &b))
+        return false;
+    ULONGLONG at = ULARGE_INTEGER { { a.dwLowDateTime, a.dwHighDateTime } }.QuadPart;
+    ULONGLONG is = ULARGE_INTEGER { { b.dwLowDateTime, b.dwHighDateTime } }.QuadPart;
+    return at > is && at - is <= 3ull * 60 * 60 * 10000000;
+}
 
 /**
  * Looks once a minute, while there are rules, whether another rule has come into force, and

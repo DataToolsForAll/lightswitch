@@ -1013,6 +1013,19 @@ static void HdrProgramTests()
     Check(!judge({ { false, false } }).Failed(), "everything there already isn't");
 }
 
+/// The hour that comes twice when summer time ends
+static void ClockBackTests()
+{
+    using scene_times::StillAhead;
+    auto at = [](WORD y, WORD m, WORD d, WORD h, WORD min) { return SYSTEMTIME { y, m, 0, d, h, min, 0, 0 }; };
+    Check(StillAhead(L"2026-10-25 02:30 Sleep", at(2026, 10, 25, 2, 0)), "02:30 came on, and it is 02:00 again");
+    Check(!StillAhead(L"2026-10-25 02:30 Sleep", at(2026, 10, 25, 2, 30)), "02:30 for the second time");
+    Check(!StillAhead(L"2026-10-25 02:30 Sleep", at(2026, 10, 25, 7, 0)), "later that day");
+    Check(StillAhead(L"2027-01-01 00:15 Night", at(2026, 12, 31, 23, 30)), "over the end of a year");
+    Check(!StillAhead(L"2026-10-25 22:30 Night", at(2026, 10, 25, 9, 0)), "the clock set back by half a day: rules start over");
+    Check(!StillAhead(L"", at(2026, 10, 25, 2, 0)) && !StillAhead(L"nonsense", at(2026, 10, 25, 2, 0)), "nothing applied yet");
+}
+
 static void DdcTests()
 {
     using namespace brightness;
@@ -1081,6 +1094,7 @@ int main()
     HeadsetPowerTests();
     HotkeyTests();
     HdrProgramTests();
+    ClockBackTests();
     DdcTests();
     BrightnessKeyTests();
     GpuCounterTests();
