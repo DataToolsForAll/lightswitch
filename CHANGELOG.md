@@ -10,6 +10,9 @@
 - **Ctrl+Tab** goes to the next tab of the flyout, and **Shift+F10** opens the menu of a saved
   color or an audio device, for keyboards without a menu key.
 
+- **Look for a new version** and **Full guide** in the menu. Each opens a page in your browser.
+  Lightswitch itself still connects to nothing.
+
 ### Changed
 
 - **HDR for programs** switches HDR off again even if Lightswitch or the PC was restarted while

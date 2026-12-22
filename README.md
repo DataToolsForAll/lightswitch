@@ -64,8 +64,9 @@ publisher, not that anything bad was found.
 To check a file, compare `Get-FileHash .\Lightswitch-<version>-Setup.exe` (in PowerShell) with
 `SHA256SUMS.txt` on the release page, or [build it yourself](docs/BUILDING.md).
 
-Lightswitch does not check for updates. To hear of one, choose **Watch** > **Custom** >
-**Releases** at the top of this page. [How to update](docs/GUIDE.md#install-and-update).
+Lightswitch does not check for updates by itself. **Look for a new version** in its menu, under
+**Help and troubleshooting**, opens the release page in your browser, or choose **Watch** >
+**Custom** > **Releases** at the top of this page to hear of one. [How to update](docs/GUIDE.md#install-and-update).
 
 ## First start
 

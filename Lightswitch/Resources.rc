@@ -47,6 +47,8 @@ BEGIN
         POPUP "Help and &troubleshooting"
         BEGIN
             MENUITEM "Quick &guide…",                 CMD_GUIDE
+            MENUITEM "&Full guide (opens your browser)", CMD_WEB_GUIDE
+            MENUITEM "Look for a new &version (opens your browser)", CMD_WEB_RELEASES
             MENUITEM "&Run the self-test",            CMD_SELFTEST
             MENUITEM "Open &diagnostics log",         CMD_OPEN_LOG
         END

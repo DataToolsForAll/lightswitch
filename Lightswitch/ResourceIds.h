@@ -38,6 +38,8 @@
 #define CMD_GUIDE                     0x4040
 #define CMD_OPEN_LOG                  0x4041
 #define CMD_SELFTEST                  0x4042
+#define CMD_WEB_GUIDE                 0x4043 /* the whole guide, in the browser */
+#define CMD_WEB_RELEASES              0x4044 /* the page with the newest version, in the browser */
 #define CMD_SIGN_IN_START             0x4050
 #define CMD_MEMORY_TEMPS              0x4051
 #define CMD_HOTKEYS                   0x4052

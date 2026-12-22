@@ -1684,6 +1684,13 @@ void Controller::Command(UINT id)
         hide_flyout();
         shell_run::OpenAsUser(hdrlog::Path());
         break;
+    // Only on this click, and only in the browser: this program itself connects to nothing
+    case CMD_WEB_GUIDE:
+    case CMD_WEB_RELEASES:
+        hide_flyout();
+        if (!shell_run::OpenAsUser(id == CMD_WEB_GUIDE ? app_ids::web_guide : app_ids::web_releases))
+            hdrlog::Write("Menu: the browser couldn't be opened");
+        break;
     case CMD_GUIDE: {
         hide_flyout();
         bool first_time = !settings::GetGuideShown();

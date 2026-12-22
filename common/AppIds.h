@@ -12,6 +12,9 @@ inline constexpr wchar_t product[] = L"Lightswitch";
 
 /// HKCU (the user's settings); "Lighting" below it holds the lighting setup
 inline constexpr wchar_t settings_key[] = L"Software\\Lightswitch";
+/// The two pages the Help menu opens in the browser
+inline constexpr wchar_t web_guide[] = L"https://github.com/DataToolsForAll/lightswitch/blob/main/docs/GUIDE.md";
+inline constexpr wchar_t web_releases[] = L"https://github.com/DataToolsForAll/lightswitch/releases";
 /// HKLM, written only by an administrator (the memory sensor helper's "MemorySensors" value)
 inline constexpr wchar_t machine_key[] = L"SOFTWARE\\Lightswitch";
 

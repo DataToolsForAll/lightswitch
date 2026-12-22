@@ -351,7 +351,8 @@ and help, one click away.
   Remember audio devices, Lighting in its own notification icon, Monitor backlight while HDR is on, Memory temperatures
   and CPU fan. See [Settings](#settings).
 - Export settings, Import settings.
-- Quick guide, Run the self-test, Open diagnostics log.
+- Quick guide, Full guide and Look for a new version (both open a page in your browser), Run the
+  self-test, Open diagnostics log.
 - Quit Lightswitch.
 
 A right-click on the tray icon opens the icon's menu: **Use HDR**, **Lighting…** (the flyout at
