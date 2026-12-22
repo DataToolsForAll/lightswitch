@@ -51,6 +51,10 @@ public:
     /// Reads the state again; true when it differs from what was known
     bool Refresh();
 
+    /// Nobody is looking (locked, displays off): the state is read less often until somebody is
+    /// back, and then at once. True when it differs from what was known.
+    bool SetAway(bool away);
+
     /// WM_DISPLAYCHANGE: reads the state now and, if it looks unchanged, a few times more
     /// (it can take Windows a moment to report the new state). True when it changed now.
     bool OnDisplayChange();
@@ -66,6 +70,10 @@ private:
     hdrctl::State state = hdrctl::State::Unavailable;
     std::atomic<bool> switching = false;
     unsigned settle_reads_left = 0;
+    bool away = false;
+    UINT pace = 0; ///< the poll timer's interval now
+
+    void Pace();
 
     void SettleFor(unsigned reads);
 };

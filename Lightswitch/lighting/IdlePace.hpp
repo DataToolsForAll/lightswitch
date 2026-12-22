@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Lightswitch contributors
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+
+/**
+ * How long the lighting threads rest between two passes when nothing asks for one. Changes (a
+ * color, a switch, a device that comes or goes) wake them at once; the passes in between only
+ * resend a still color every ten seconds, and notice what Windows and the device programs don't
+ * tell. A moving effect sets its own pace. Pure, for the unit tests.
+ */
+namespace idle_pace {
+
+/// A frame of a moving effect
+constexpr unsigned kFrameMs = 33;
+/// Somebody looks at the status, or something is still settling
+constexpr unsigned kBriskMs = 1000;
+/// Nothing has changed for kSettledMs, and no window of the program shows
+constexpr unsigned kCalmMs = 5000;
+constexpr uint64_t kSettledMs = 60000;
+/// The longest a driver's thread with nothing to do rests (it is woken for work before)
+constexpr unsigned kDriverIdleMs = 5 * 60 * 1000;
+/// How often USB is listed again although Windows tells when a device comes or goes: in case it
+/// didn't, and more often while something is there that can drop out by itself
+constexpr unsigned kUsbListMs = 60000;
+
+/// `changed_at`: when something last changed; `brisk`: something runs that needs every second
+inline unsigned Rest(bool animating, bool brisk, uint64_t now, uint64_t changed_at)
+{
+    if (animating)
+        return kFrameMs;
+    return brisk || now - changed_at < kSettledMs ? kBriskMs : kCalmMs;
+}
+
+/// The OpenRGB thread's while not connected: until the next try, which `next_connect` says
+inline unsigned RestUntil(uint64_t now, uint64_t next_connect)
+{
+    if (next_connect <= now)
+        return kBriskMs;
+    return unsigned(std::clamp<uint64_t>(next_connect - now, kBriskMs, kDriverIdleMs));
+}
+
+} // namespace idle_pace

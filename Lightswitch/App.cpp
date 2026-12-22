@@ -424,8 +424,12 @@ void Controller::AwayChanged()
         lighting->SetAway(auto_dark && (away || monitors_off));
     // Back, with the setting on or off: other programs set their devices up again then
     bool now_gone = away || monitors_off;
-    if (std::exchange(nobody_there, now_gone) && !now_gone && lighting)
+    bool returned = std::exchange(nobody_there, now_gone) && !now_gone;
+    if (returned && lighting)
         lighting->SomebodyBack();
+    if (hdr.SetAway(now_gone))
+        HdrChanged();
+    HdrWishDue();
 }
 
 /// The brightness service has looked at the displays: whether any of them is on has changed
@@ -1039,7 +1043,7 @@ void Controller::BuildAudioIcon()
     /* With the flyout closed only Windows' notifications move the icon, and where Windows' audio
      * service restarted they stop without a word: a check now and then finds that and reads the
      * devices again (see Service::Check) */
-    SetTimer(window, kTimerAudioCheck, kAudioCheckMs, nullptr);
+    SetCoalescableTimer(window, kTimerAudioCheck, kAudioCheckMs, nullptr, kAudioCheckMs / 4);
 }
 
 /* Audio moves to a notification icon of its own: the Lightswitch flyout closes (it loses its
@@ -2397,7 +2401,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         if (hdr.OnTimer(wparam, hdr_moved)) {
             if (hdr_moved)
                 HdrChanged();
-            HdrWishDue();
+            HdrWishDue(); // (after a screen saver, whose end nothing tells)
             // The regular read also brings the tooltip's brightness figures up to date
             if (wparam == kTimerHdrPoll && (!flyout || !flyout->IsVisible()))
                 RefreshTooltip();

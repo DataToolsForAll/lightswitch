@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lightswitch contributors
 /* What the program does as sessions, monitors and the desktop come and go: the pure decisions
- * (Lightswitch/HdrWish.hpp, HdrProgramsCore.hpp, SilentMonitors.hpp). Nothing on the PC is
+ * (Lightswitch/HdrWish.hpp, HdrProgramsCore.hpp, SilentMonitors.hpp, lighting/IdlePace.hpp). Nothing on the PC is
  * switched or asked. */
 
 #include "HdrProgramsCore.hpp"
 #include "HdrWish.hpp"
 #include "SilentMonitors.hpp"
+#include "lighting/IdlePace.hpp"
 
 #include <cstdio>
 #include <random>
@@ -146,8 +147,21 @@ static void SilentMonitorTests()
     }
 }
 
+static void IdlePaceTests()
+{
+    using namespace idle_pace;
+    Check(Rest(true, false, 1000000, 0) == kFrameMs, "a moving effect keeps its pace");
+    Check(Rest(false, false, 1000000, 990000) == kBriskMs, "just changed: every second");
+    Check(Rest(false, true, 1000000, 0) == kBriskMs, "looked at: every second");
+    Check(Rest(false, false, 1000000, 0) == kCalmMs, "settled and nobody looks: calm");
+    Check(kCalmMs * 2 <= 10000, "a still color is still resent every ten seconds");
+    Check(RestUntil(5000, 4000) == kBriskMs && RestUntil(5000, 5010) == kBriskMs, "a try that is due");
+    Check(RestUntil(5000, 9000) == 4000 && RestUntil(5000, 65000) == 60000, "asleep until the next try");
+}
+
 int SessionTests()
 {
+    IdlePaceTests();
     HdrWishTests();
     SilentMonitorTests();
     return failures;

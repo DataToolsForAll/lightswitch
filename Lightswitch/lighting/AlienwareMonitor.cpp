@@ -19,6 +19,7 @@
 
 #include "WinSdk.h"
 #include "Environment.hpp"
+#include "IdlePace.hpp"
 #include "Log.hpp"
 #include "NvidiaDdc.hpp"
 
@@ -775,8 +776,9 @@ struct Monitors::Impl
         std::unique_lock lock(mutex);
         while (!quit) {
             auto now = std::chrono::steady_clock::now();
-            // Rescan on request, and every 30 s while nothing was found
-            if (rescan || (devices.empty() && now - last_scan > std::chrono::seconds(30))) {
+            // Rescan on request (Windows tells of new devices), and now and then while nothing was found
+            constexpr auto scan_every = std::chrono::milliseconds(idle_pace::kUsbListMs);
+            if (rescan || (devices.empty() && now - last_scan >= scan_every)) {
                 rescan = false;
                 last_scan = now;
                 lock.unlock();
@@ -795,7 +797,8 @@ struct Monitors::Impl
                 Release(d);
                 lock.lock();
             }
-            auto next_retry = now + std::chrono::seconds(5);
+            // (a color, a switch or a device that comes wakes the thread)
+            auto next_retry = devices.empty() ? last_scan + scan_every : now + std::chrono::milliseconds(idle_pace::kDriverIdleMs);
             for (auto& [id, d] : devices) {
                 if (!NeedsSend(d))
                     continue;

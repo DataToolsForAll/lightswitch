@@ -4,6 +4,7 @@
 
 #include "WinSdk.h"
 #include "Environment.hpp"
+#include "IdlePace.hpp"
 #include "Log.hpp"
 #include "RazerDock.hpp"
 
@@ -626,7 +627,8 @@ struct Devices::Impl
                                   d.info.name.c_str(), d.info.vid, d.info.pid);
             }
             // Listed whether or not anything is driven (the scan only reads)
-            if (rescan || now - last_scan > std::chrono::seconds(10)) {
+            constexpr auto scan_every = std::chrono::milliseconds(idle_pace::kUsbListMs);
+            if (rescan || now - last_scan >= scan_every) {
                 rescan = false;
                 last_scan = now;
                 lock.unlock();
@@ -652,7 +654,8 @@ struct Devices::Impl
             // Every few seconds send the current frame again, in case something reset a device; and
             // its autonomous mode off again with it: a device reset on the same handle (USB power
             // cut in sleep, a KVM or hub) comes back with its own effects on, and ignores frames then
-            if (enabled && now - last_refresh > std::chrono::seconds(3)) {
+            constexpr auto refresh_every = std::chrono::seconds(3);
+            if (enabled && now - last_refresh >= refresh_every) {
                 last_refresh = now;
                 for (auto& [id, d] : devices) {
                     d.sent.clear();
@@ -660,7 +663,10 @@ struct Devices::Impl
                 }
                 dirty = true;
             }
-            auto next_wake = now + std::chrono::seconds(1);
+            // (new colors, a switch, a device that comes or goes: each wakes the thread)
+            auto next_wake = last_scan + scan_every;
+            if (enabled)
+                next_wake = std::min(next_wake, last_refresh + refresh_every);
             if (enabled && dirty) {
                 dirty = false;
                 for (auto& [id, d] : devices) {

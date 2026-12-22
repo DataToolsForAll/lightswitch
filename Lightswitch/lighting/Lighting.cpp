@@ -18,6 +18,7 @@
 #include "LookAdoption.hpp"
 #include "SceneKeys.hpp"
 #include "SlowBus.hpp"
+#include "IdlePace.hpp"
 #include "../Settings.hpp"
 #include "../ShellRun.hpp"
 
@@ -971,6 +972,10 @@ struct Engine::Impl
     std::thread orgb_thread;
     uint64_t last_connect_tick = 0;
     uint64_t next_connect = 0;
+    // The status: when it was made last, when somebody last read it, and whether one is waited for
+    std::atomic<uint64_t> status_at = 0;
+    uint64_t status_asked = 0;        // mutex
+    bool status_wanted = false;       // mutex
     int connect_failures = 0;
     bool orgb_missing = false;   // OpenRGB was not on this PC at an earlier try (OpenRGB thread, as the next)
     uint64_t orgb_found_at = 0;  // when it was first seen after that
@@ -2240,7 +2245,13 @@ struct Engine::Impl
                 // (with OpenRGB nowhere, not installed, a service or running, once a minute is enough;
                 // Rescan and switching Lighting on still try at once)
                 bool nowhere = FindOpenRGB().empty() && !OpenRGBServiceExists() && !ProcessRunning(L"OpenRGB.exe");
-                next_connect = now + (nowhere ? 60000 : 4000);
+                // (there but not running for a good while, and nobody looking: it may never be started)
+                bool calm = false;
+                if (!nowhere && connect_failures >= 30) {
+                    std::lock_guard lock(mutex);
+                    calm = !openrgb_restarting && !Watched(now);
+                }
+                next_connect = now + (nowhere ? 60000 : calm ? 15000 : 4000);
                 if (openrgb.Connect("127.0.0.1", openrgb_port, 300)) {
                     last_connect_tick = now;
                     hdrlog::Write("OpenRGB: connected (after %d failed attempts)", connect_failures);
@@ -2424,10 +2435,12 @@ struct Engine::Impl
     void RunOpenRGB()
     {
         SetThreadDescription(GetCurrentThread(), L"Lightswitch OpenRGB");
-        uint64_t next_full = 0, last_render = 0;
+        uint64_t next_full = 0, last_render = 0, changed_at = GetTickCount64();
         std::unique_lock lock(mutex);
         while (!quit) {
             bool was_dirty = std::exchange(dirty_orgb, false);
+            if (was_dirty)
+                changed_at = GetTickCount64();
             bool reassert = std::exchange(orgb_reassert, false);
             bool leave = leaving && !left_orgb;
             lock.unlock();
@@ -2507,7 +2520,19 @@ struct Engine::Impl
             }
             if (quit)
                 break;
-            cond.wait_for(lock, std::chrono::milliseconds(animating ? 33 : 1000), [this] { return quit || dirty_orgb; });
+            /* Still busy with something: a restart, a rescan or a new list to settle, devices
+             * missing, a server that doesn't answer. (`asked` is known already then: only one
+             * asked for during the wait ends it.) */
+            uint64_t tick = GetTickCount64();
+            auto asked = [this] { return reconnect || resize || rescan_due != 0; };
+            bool had = asked();
+            bool brisk = !animating
+                && (had || openrgb_restarting || orgb_settle_at || orgb_reassert_again || orgb_short_since || orgb_unresponsive_since
+                    || !orgb_owed.empty() || Watched(tick));
+            unsigned rest = idle_pace::Rest(animating, brisk, tick, changed_at);
+            if (!animating && !had && !openrgb_restarting && !openrgb.IsConnected())
+                rest = idle_pace::RestUntil(tick, next_connect);
+            cond.wait_for(lock, std::chrono::milliseconds(rest), [&] { return quit || dirty_orgb || (!had && asked()); });
         }
         bool leave = leaving;
         lock.unlock();
@@ -2877,11 +2902,12 @@ struct Engine::Impl
         static uint64_t next_razer = 0, next_lianli = 0;
         if (force || now >= next_razer) {
             razer_usb = razer_direct::List();
-            next_razer = now + 10000;
+            next_razer = now + idle_pace::kUsbListMs;
         }
         if (force || now >= next_lianli) {
             lianli_presence = lianli::Detect();
-            next_lianli = now + 5000;
+            // (the Universal Screen's parts drop off USB by themselves: looked at more often)
+            next_lianli = now + (screen_known || lianli_presence.ring || lianli_presence.lcd ? 5000 : idle_pace::kUsbListMs);
             {
                 // Looked for only where a Universal Screen is or was seen: the look walks every USB
                 // device Windows remembers, not only those plugged in
@@ -3587,6 +3613,27 @@ struct Engine::Impl
         }
     }
 
+    /// Somebody may be looking at the status: a window of the program shows, or this is the
+    /// self-test's engine, which waits for it
+    bool Watched(uint64_t tick) const
+    {
+        if (!notify_wnd || !drive_outputs)
+            return true;
+        if (tick - status_asked < 3000)
+            return true;
+        bool shows = false;
+        EnumThreadWindows(
+            GetWindowThreadProcessId(notify_wnd, nullptr),
+            [](HWND w, LPARAM param) -> BOOL {
+                if (!IsWindowVisible(w))
+                    return TRUE;
+                *reinterpret_cast<bool*>(param) = true;
+                return FALSE;
+            },
+            reinterpret_cast<LPARAM>(&shows));
+        return shows;
+    }
+
     void UpdateStatus(uint64_t now)
     {
         Status st;
@@ -3874,6 +3921,7 @@ struct Engine::Impl
             panel = std::make_unique<screen::Panel>(*lianli);
 
         uint64_t next_status = 0, next_full = 0, last_render = 0, next_discover = 0, next_hint = 0;
+        uint64_t changed_at = GetTickCount64();
         uint64_t next_wireless_screen = 0, last_wireless_screen_gen = 0;
         bool wireless_screen_sent = false;
         bool wireless_waiting = false;
@@ -3888,8 +3936,11 @@ struct Engine::Impl
             device_levels = false;
             bool switches = std::exchange(switches_changed, false);
             bool leave = leaving && !left_native;
+            bool show_status = std::exchange(status_wanted, false);
             lock.unlock();
             uint64_t now = GetTickCount64();
+            if (was_dirty || changed || reassert)
+                changed_at = now;
             if (reassert)
                 razer_direct_devs->Reassert();
             if (changed) {
@@ -4001,8 +4052,9 @@ struct Engine::Impl
             }
 
             UpdateHeat(now);
-            if (now >= next_status) {
+            if (now >= next_status || show_status) {
                 UpdateStatus(now);
+                status_at = GetTickCount64();
                 next_status = now + 1000;
             }
 
@@ -4011,7 +4063,15 @@ struct Engine::Impl
                 break;
             if (GetTickCount64() - look_changed_at >= 500)
                 SaveLooksLocked();
-            cond.wait_for(lock, std::chrono::milliseconds(animating ? 33 : 1000), [this] { return quit || dirty || razer_reassert || device_levels; });
+            uint64_t tick = GetTickCount64();
+            bool brisk = !animating
+                && (trouble || openrgb_restarting || look_unsaved || !group_looks_unsaved.empty() || !zone_looks_unsaved.empty()
+                    || (next_heat && !away) || tick < screen_reconnect_until || tick < screen_back_until
+                    || std::any_of(identify.begin(), identify.end(), [tick](const auto& i) { return i.second > tick; })
+                    || Watched(tick));
+            cond.wait_for(lock, std::chrono::milliseconds(idle_pace::Rest(animating, brisk, tick, changed_at)), [this] {
+                return quit || dirty || razer_reassert || device_levels || lianli_reconnect || status_wanted;
+            });
         }
         bool leave = leaving;
         lock.unlock();
@@ -4547,8 +4607,18 @@ void Engine::SetScreen(const screen::Settings& settings)
 
 Status Engine::GetStatus() const
 {
-    std::lock_guard lock(impl->mutex);
-    return impl->preview ? *impl->preview : impl->status;
+    bool old = false;
+    std::unique_lock lock(impl->mutex);
+    // (while no window shows it is looked at less often: brought up to date now, and told if it
+    // turns out to have changed)
+    impl->status_asked = GetTickCount64();
+    if (!impl->preview && impl->status_asked - impl->status_at > 1500)
+        old = impl->status_wanted = true;
+    Status status = impl->preview ? *impl->preview : impl->status;
+    lock.unlock();
+    if (old)
+        impl->cond.notify_all();
+    return status;
 }
 
 void Engine::SetPreviewStatus(const Status& status)

@@ -15,6 +15,7 @@
 
 #include "WinSdk.h"
 #include "Environment.hpp"
+#include "IdlePace.hpp"
 #include "Log.hpp"
 #include "Timing.hpp"
 #include "ScreenPortMemory.h"
@@ -1281,7 +1282,7 @@ struct Manager::Impl
                 status = "Connected";
             // Straight on to the next cable while uploads are in flight; otherwise a slow tick
             // for the 1 s polls (new colors wake the thread at once)
-            sig = Wait(lock, dongle_sig, !is_enabled ? 1000 : busy ? 10 : 250);
+            sig = Wait(lock, dongle_sig, !is_enabled ? idle_pace::kDriverIdleMs : busy ? 10 : 250);
         }
         lock.unlock();
         ReleaseDongle();
@@ -1555,7 +1556,7 @@ struct Manager::Impl
             }
             lock.lock();
             ring_open = ring.IsOpen();
-            sig = Wait(lock, ring_sig, is_enabled ? 250 : 1000);
+            sig = Wait(lock, ring_sig, is_enabled ? 250 : idle_pace::kDriverIdleMs);
         }
         lock.unlock();
         ring.Close();
@@ -1669,7 +1670,7 @@ struct Manager::Impl
             auto picture = wanted_picture;
             uint64_t wanted_at = picture_wanted_at;
             lock.unlock();
-            unsigned wait_ms = 1000;
+            unsigned wait_ms = idle_pace::kDriverIdleMs; // (switched on again, the thread is woken)
             if (!is_enabled || sig.reconnect) {
                 // Switched off: the backlight too (the panel would go on showing its last picture)
                 if (!is_enabled && screen.IsOpen() && screen_sent && *screen_sent > 0) {

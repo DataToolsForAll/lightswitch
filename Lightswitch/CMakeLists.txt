@@ -73,6 +73,7 @@ add_executable(Lightswitch
                lighting/GpuCounters.hpp
                lighting/SceneKeys.hpp
                lighting/SwitchOn.hpp
+               lighting/IdlePace.hpp
                lighting/Lighting.cpp
                lighting/Environment.hpp
                lighting/Environment.cpp

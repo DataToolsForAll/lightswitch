@@ -10,12 +10,17 @@
 #include <algorithm>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
 
 /// No notification covers every way HDR can change, so it is also read on a timer
 constexpr UINT kPollMs = 2000;
+/// ... less often while nobody sees it, and least where no display has HDR (one that comes, or
+/// has HDR switched on in its menu, is a display change, which Windows does tell)
+constexpr UINT kPollAwayMs = 15000;
+constexpr UINT kPollNoHdrMs = 30000;
 /// After a switch or a display change: read again this often, this many times
 constexpr UINT kSettleMs = 500;
 constexpr unsigned kSettleReadsAfterSwitch = 6;
@@ -105,7 +110,7 @@ HdrWatch::HdrWatch(const Wiring& wiring_)
     : wiring(wiring_)
 {
     state = hdrctl::SystemState();
-    SetTimer(wiring.window, wiring.poll_timer, kPollMs, nullptr);
+    Pace();
 }
 
 HdrWatch::~HdrWatch()
@@ -173,9 +178,29 @@ bool HdrWatch::FinishSwitch(WPARAM wparam, LPARAM lparam, bool* moved, bool* ref
     // When Windows refused one, the displays are asked what they are doing instead (the answer
     // leaves out those that refused)
     state = switched && wparam != kPartly ? Unpack(lparam) : hdrctl::SystemState();
+    Pace();
     // The state just reported may still be the one before the switch: look again shortly
     SettleFor(kSettleReadsAfterSwitch);
     return switched;
+}
+
+/// The poll timer at the pace that suits the state (Windows may put it off a little, to wake
+/// the processor for several timers at once)
+void HdrWatch::Pace()
+{
+    UINT ms = state == hdrctl::State::Unavailable ? kPollNoHdrMs : away ? kPollAwayMs : kPollMs;
+    if (ms != std::exchange(pace, ms))
+        SetCoalescableTimer(wiring.window, wiring.poll_timer, ms, nullptr, ms / 4);
+}
+
+bool HdrWatch::SetAway(bool now_away)
+{
+    if (away == now_away)
+        return false;
+    away = now_away;
+    bool changed = !away && !switching && Refresh();
+    Pace();
+    return changed;
 }
 
 bool HdrWatch::Refresh()
@@ -183,6 +208,7 @@ bool HdrWatch::Refresh()
     hdrctl::State now = hdrctl::SystemState();
     bool changed = now != state;
     state = now;
+    Pace();
     return changed;
 }
 
