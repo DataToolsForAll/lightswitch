@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace orgb {
 
@@ -57,6 +58,8 @@ static constexpr size_t max_listed_controllers = 128;
 static constexpr size_t max_listed_zones = 2048;
 static constexpr uint16_t max_segments = 256;         ///< per zone
 static constexpr uint16_t max_colors = 1024;          ///< per mode
+static constexpr size_t max_led_name = 48;            ///< bytes kept of one LED's name
+static constexpr size_t max_led_names = 64u << 10;    ///< ... of all of a controller's
 static constexpr uint64_t packet_deadline_ms = 10000; ///< to receive one whole packet
 static constexpr int max_drained = 256;               ///< packets read by one Drain
 
@@ -431,6 +434,30 @@ public:
             p += n;
     }
 };
+
+/// A zone's matrix map: height, width, then a LED number for each place. One that doesn't add up is
+/// left out; the zone is as good without.
+void ReadMatrix(Reader& r, uint16_t length, Zone& z)
+{
+    if (length < 8 || length % 4 != 0) {
+        r.Skip(length);
+        return;
+    }
+    uint32_t height = r.Get<uint32_t>(), width = r.Get<uint32_t>();
+    const size_t places = length / 4 - 2;
+    if (!r.ok || height == 0 || width == 0 || height > places || width > places || size_t(height) * width != places) {
+        r.Skip(length - 8);
+        return;
+    }
+    std::vector<uint32_t> map(places);
+    for (uint32_t& v : map)
+        v = r.Get<uint32_t>();
+    if (!r.ok)
+        return;
+    z.matrix_width = width;
+    z.matrix_height = height;
+    z.matrix = std::move(map);
+}
 } // anonymous namespace
 
 bool Client::ParseController(const std::vector<uint8_t>& data, Controller& c, bool* cap_exceeded) const
@@ -503,7 +530,7 @@ bool Client::ParseController(const std::vector<uint8_t>& data, Controller& c, bo
         if (z.leds_count > 0xFFFF)
             r.ok = false;
         uint16_t matrix_len = r.Get<uint16_t>();
-        r.Skip(matrix_len);
+        ReadMatrix(r, matrix_len, z);
         if (protocol >= 4) {
             uint16_t num_segments = r.Get<uint16_t>();
             if (num_segments > max_segments)
@@ -546,7 +573,44 @@ bool Client::ParseController(const std::vector<uint8_t>& data, Controller& c, bo
         if (sum != c.num_leds)
             return false;
     }
-    return r.ok;
+    if (!r.ok)
+        return false;
+    // The names only help the user find an LED: a list that can't be read costs nothing else
+    c.led_names.clear();
+    if (std::any_of(c.zones.begin(), c.zones.end(), [](const Zone& z) { return z.leds_count > 1; })) {
+        for (uint32_t i = 0; i < c.num_leds; i++) {
+            std::string name = r.String();
+            if (protocol < 6)
+                r.Get<uint32_t>(); // the LED's value, the driver's own business
+            if (!r.ok || c.led_names.size() + max_led_name + 1 > max_led_names)
+                break;
+            if (name.size() > max_led_name) {
+                size_t keep = max_led_name;
+                while (keep > 0 && (static_cast<unsigned char>(name[keep]) & 0xC0) == 0x80)
+                    keep--; // (not in the middle of a character)
+                name.resize(keep);
+            }
+            c.led_names += name;
+            c.led_names += '\0';
+        }
+        c.led_names.shrink_to_fit();
+    }
+    return true;
+}
+
+std::vector<std::string> Controller::LedNames(size_t first, size_t count) const
+{
+    std::vector<std::string> out;
+    size_t at = 0;
+    for (size_t i = 0; at < led_names.size() && out.size() < count; i++) {
+        size_t end = led_names.find('\0', at);
+        if (end == std::string::npos)
+            break;
+        if (i >= first)
+            out.push_back(led_names.substr(at, end - at));
+        at = end + 1;
+    }
+    return out;
 }
 
 bool Client::GetControllers(std::vector<Controller>& controllers)

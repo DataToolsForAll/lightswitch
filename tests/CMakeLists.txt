@@ -4,6 +4,7 @@
 # Run: out\lightswitch-tests.exe (exit code = number of failures)
 add_executable(lightswitch-tests
                lightswitch-tests.cpp
+               key-colors-tests.cpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
@@ -13,8 +14,14 @@ add_executable(lightswitch-tests
                ../Lightswitch/Scrub.hpp
                ../Lightswitch/SdrNotice.hpp
                ../Lightswitch/TrayTip.hpp
+               ../Lightswitch/lighting/KeyColors.hpp
+               ../Lightswitch/lighting/KeyEditor.hpp
+               ../Lightswitch/lighting/KeyLayout.cpp
+               ../Lightswitch/lighting/KeyLayout.hpp
                ../Lightswitch/lighting/Log.cpp
                ../Lightswitch/lighting/LookAdoption.hpp
+               ../Lightswitch/lighting/OpenRGBClient.cpp
+               ../Lightswitch/lighting/OpenRGBClient.hpp
                ../Lightswitch/lighting/ScreenColors.cpp
                ../Lightswitch/lighting/VendorPrograms.cpp
                ../Lightswitch/lighting/VendorPrograms.hpp
@@ -22,5 +29,5 @@ add_executable(lightswitch-tests
                ../common/ScreenPortMemory.h)
 target_compile_definitions(lightswitch-tests PRIVATE UNICODE _UNICODE)
 target_include_directories(lightswitch-tests PRIVATE ../Lightswitch ../common)
-target_link_libraries(lightswitch-tests PRIVATE d3d11 dxgi ole32 oleaut32 shell32)
+target_link_libraries(lightswitch-tests PRIVATE d3d11 dxgi ole32 oleaut32 shell32 ws2_32)
 set_target_properties(lightswitch-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
