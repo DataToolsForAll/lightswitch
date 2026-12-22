@@ -15,6 +15,7 @@
 #include <commctrl.h>
 
 #include <algorithm>
+#include <string>
 
 namespace window_parts {
 
@@ -144,6 +145,24 @@ inline int WidthFor(HWND parent, int id, int least)
     auto font = reinterpret_cast<HFONT>(SendMessageW(child, WM_GETFONT, 0, 0));
     int dpi = int(GetDpiForWindow(parent)), air = _wcsicmp(cls, WC_BUTTONW) == 0 ? 20 : 2;
     return std::max(least, TextWidth(parent, font, text) + MulDiv(air, dpi, 96));
+}
+
+/// The width of a drop-down list for its longest entry: `least`, or more where the language in use needs it
+inline int ListWidthFor(HWND parent, int id, int least)
+{
+    HWND child = GetDlgItem(parent, id);
+    auto font = reinterpret_cast<HFONT>(SendMessageW(child, WM_GETFONT, 0, 0));
+    int dpi = int(GetDpiForWindow(parent)), width = least;
+    for (LRESULT i = 0, n = SendMessageW(child, CB_GETCOUNT, 0, 0); i < n; i++) {
+        LRESULT length = SendMessageW(child, CB_GETLBTEXTLEN, WPARAM(i), 0);
+        if (length <= 0)
+            continue;
+        std::wstring text(size_t(length) + 1, L'\0');
+        SendMessageW(child, CB_GETLBTEXT, WPARAM(i), reinterpret_cast<LPARAM>(text.data()));
+        // (its arrow, and air)
+        width = std::max(width, TextWidth(parent, font, text.c_str()) + GetSystemMetricsForDpi(SM_CXVSCROLL, UINT(dpi)) + MulDiv(12, dpi, 96));
+    }
+    return width;
 }
 
 /// The height of a child of `parent` for its text wrapped to `width`: `least`, or more

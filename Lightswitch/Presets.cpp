@@ -189,8 +189,8 @@ bool AskName(HWND owner, const std::wstring& title, const std::wstring& text, st
     t.Item(ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 32, 224, 14, id_edit, 0x0081, L"");
     if (check_text)
         t.Item(BS_AUTOCHECKBOX | WS_TABSTOP, 8, 53, 224, 12, id_check, 0x0080, check_text);
-    t.Item(BS_DEFPUSHBUTTON | WS_TABSTOP, 128, short(56 + lower), 50, 14, IDOK, 0x0080, L"OK");
-    t.Item(BS_PUSHBUTTON | WS_TABSTOP, 182, short(56 + lower), 50, 14, IDCANCEL, 0x0080, L"Cancel");
+    t.Item(BS_DEFPUSHBUTTON | WS_TABSTOP, 128, short(56 + lower), 50, 14, IDOK, 0x0080, T(L"OK")); // lang: a button; max 10
+    t.Item(BS_PUSHBUTTON | WS_TABSTOP, 182, short(56 + lower), 50, 14, IDCANCEL, 0x0080, T(L"Cancel")); // lang: a button; max 12
     t.Align();
     Prompt p { text, value, check_text ? checked : nullptr };
     INT_PTR r;
@@ -208,7 +208,7 @@ bool AskName(HWND owner, const std::wstring& title, const std::wstring& text, st
 int Ask(HWND owner, const std::wstring& text, UINT flags)
 {
     modal::Scope scope;
-    return MessageBoxW(owner, text.c_str(), L"Lightswitch — Scenes", flags | MB_SETFOREGROUND);
+    return MessageBoxW(owner, text.c_str(), T(L"Lightswitch — Scenes"), flags | MB_SETFOREGROUND);
 }
 
 /// The name of an existing preset that matches without case, or empty
@@ -274,10 +274,10 @@ HMENU BuildMenu(lighting::Engine& engine, UINT dpi)
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(for_ready), T(L"Ready-made scenes (colors only)"));
     if (std::wstring scene = engine.UndoablePreset(); !scene.empty()) {
         separator();
-        AppendMenuW(menu, MF_STRING, undo, lang::Fill(T(L"U&ndo “%1” (back to the colors before)"), { label(scene) }).c_str());
+        AppendMenuW(menu, MF_STRING, undo, lang::Fill(T(L"U&ndo “%1” (back to the colors before)"), { label(scene) }).c_str()); // lang: menu scenes
     }
     separator();
-    AppendMenuW(menu, MF_STRING, save_new, L"&Save the current lighting as a scene…");
+    AppendMenuW(menu, MF_STRING, save_new, T(L"&Save the current lighting as a scene…")); // lang: menu scenes
     HMENU copy = CreatePopupMenu();
     if (!listed.empty()) {
         HMENU update = CreatePopupMenu(), rename = CreatePopupMenu(), remove = CreatePopupMenu();
@@ -288,10 +288,10 @@ HMENU BuildMenu(lighting::Engine& engine, UINT dpi)
             AppendMenuW(copy, MF_STRING, copy_base + UINT(i), label(listed[i]).c_str());
         }
         AppendMenuW(copy, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(update), L"&Update with the current lighting");
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(rename), L"&Rename");
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(copy), T(L"Save a &copy"));
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(remove), L"&Delete");
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(update), T(L"&Update with the current lighting")); // lang: behind it is the list of scenes; menu scenes
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(rename), T(L"&Rename")); // lang: behind it is the list of scenes; menu scenes
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(copy), T(L"Save a &copy")); // lang: menu scenes
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(remove), T(L"&Delete")); // lang: behind it is the list of scenes; menu scenes
     } else {
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(copy), T(L"Save a &copy"));
     }
@@ -316,7 +316,7 @@ static void SaveCopy(HWND owner, lighting::Engine& engine, const std::wstring& f
     if (!AskName(owner, T(L"Save a copy"), T(L"Name for the copy:"), name) || name == from)
         return;
     if (std::wstring old = Existing(engine, name); !old.empty()
-        && Ask(owner, L"A scene named “" + old + L"” already exists. Replace it?", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+        && Ask(owner, lang::Fill(T(L"A scene named “%1” already exists. Replace it?"), { old }), MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return;
     engine.CopyPreset(from, name);
 }
@@ -342,11 +342,11 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
     if (id == save_new) {
         std::wstring name;
         bool with_switches = true;
-        if (!AskName(owner, L"Save scene", T(L"Scene name (saves the current colors, effects and brightness):"), name,
+        if (!AskName(owner, T(L"Save scene"), T(L"Scene name (saves the current colors, effects and brightness):"), name,
                      T(L"Also &remember which devices are on"), &with_switches))
             return true;
         if (std::wstring old = Existing(engine, name); !old.empty()
-            && Ask(owner, L"Replace the scene “" + old + L"” with the current lighting?", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+            && Ask(owner, lang::Fill(T(L"Replace the scene “%1” with the current lighting?"), { old }), MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
             return true;
         engine.SavePreset(name, with_switches);
     } else if (id == undo) {
@@ -364,7 +364,7 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
         // (a copy of the name: a menu opened while the question is open lists the scenes anew)
         if (const auto* listed_name = pick(delete_base)) {
             const std::wstring name = *listed_name;
-            if (Ask(owner, L"Delete the scene “" + name + L"”? The current lighting won’t change.",
+            if (Ask(owner, lang::Fill(T(L"Delete the scene “%1”? The current lighting won’t change."), { name }),
                     MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
                 engine.DeletePreset(name);
         }
@@ -372,10 +372,10 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
         if (const auto* listed_name = pick(rename_base)) {
             const std::wstring name = *listed_name; // (a copy, as above)
             std::wstring to = name;
-            if (!AskName(owner, L"Rename scene", L"New name for “" + name + L"”:", to) || to == name)
+            if (!AskName(owner, T(L"Rename scene"), lang::Fill(T(L"New name for “%1”:"), { name }), to) || to == name)
                 return true;
             if (std::wstring other = Existing(engine, to); !other.empty() && _wcsicmp(other.c_str(), name.c_str()) != 0
-                && Ask(owner, L"A scene named “" + other + L"” already exists. Replace it?", MB_OKCANCEL | MB_ICONQUESTION)
+                && Ask(owner, lang::Fill(T(L"A scene named “%1” already exists. Replace it?"), { other }), MB_OKCANCEL | MB_ICONQUESTION)
                     != IDOK)
                 return true;
             if (!engine.RenamePreset(name, to))
