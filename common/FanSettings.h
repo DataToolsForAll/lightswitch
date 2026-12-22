@@ -15,7 +15,7 @@ inline constexpr wchar_t unlocked[] = L"Unlocked";
 inline constexpr wchar_t profile[] = L"Profile";
 /// DWORD 1: another program set the fans; left alone until the user chooses again
 inline constexpr wchar_t other_program[] = L"OtherProgram";
-/// What has to be given back to the board (fan-control.h's Note), while there is something
+/// What the fans' registers were (fan-control.h's Note), from the first fan taken until Windows starts again
 inline constexpr wchar_t note[] = L"Note";
 
 /// Below it, a key that is gone after a restart of Windows

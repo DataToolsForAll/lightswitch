@@ -525,7 +525,7 @@ public:
             else if (fan_status != memsensors::FanStatus::BusBusy)
                 PublishFans(fan_status, false); // a state, kept fresh so the tray can tell it from a stopped helper
             // Fans that nobody looks after any more go back to the board (fan-process.h)
-            fans::LookAfter(*fan_host, chip_found ? lpc.get() : nullptr, &chip);
+            fan_lookout.Round(*fan_host, chip_found ? lpc.get() : nullptr, &chip);
             // And the Universal Screen's USB port (screen-port.cpp)
             screen.Tick(GetTickCount64());
             Write();
@@ -559,6 +559,7 @@ private:
     uint64_t fan_tick = 0;
     uint64_t next_fan_init = 0, next_detect = 0;
     const std::unique_ptr<fans::Host> fan_host = fans::RealHost({});
+    fans::Lookout fan_lookout;
 
     // The CPU's own sensor, asked only where the mainboard's chip doesn't have the CPU's temperature
     std::unique_ptr<sensors::CpuSensor> cpu;

@@ -136,6 +136,8 @@ struct Reach
         Note note;
         if (!host.Notes().Load(note))
             return true;
+        if (!note.AnyOurs() && note.boot == host.Notes().Boot())
+            return true;
         if (Ready(host, true) && Recover(*bus, chip, host.Notes(), host.timing.patience))
             return true;
         bus.reset();
@@ -150,7 +152,7 @@ bool GiveBackAll(Host& host, Reach& reach, HANDLE stop, int tries)
     bool told = false;
     for (int failed = 0;; failed++) {
         Note note;
-        const bool any = host.Notes().Load(note);
+        const bool any = host.Notes().Load(note) && note.AnyOurs();
         if (reach.GiveBack(host)) {
             if (any)
                 host.Event(L"the board runs its fans again");
@@ -178,7 +180,7 @@ bool FindChip(Host& host, sensors::Lpc& bus, sensors::SuperIo& chip, bool regard
 bool GiveBackLeftovers(Host& host, int tries, HANDLE stop)
 {
     Note note;
-    if (!host.Notes().Load(note))
+    if (!host.Notes().Load(note) || !note.AnyOurs())
         return true;
     Reach reach;
     return GiveBackAll(host, reach, stop, tries);
@@ -360,8 +362,8 @@ int RunWorker(Host& host)
         if (guarded)
             driver.Round(GetTickCount64());
         shared->degrees = driver.degrees;
-        shared->count = LONG(driver.note.count);
-        for (unsigned i = 0; i < driver.note.count; i++) {
+        shared->count = LONG(driver.mine);
+        for (unsigned i = 0; i < driver.mine; i++) {
             shared->fan[i].index = driver.note.fan[i].index;
             shared->fan[i].percent = driver.percent[i];
             shared->fan[i].rpm = driver.rpm[i];
@@ -369,7 +371,7 @@ int RunWorker(Host& host)
         shared->reason = LONG(driver.reason);
         shared->state = LONG(driver.state);
         if (driver.state == Driver::State::Finished) {
-            given_back = !driver.note.count || driver.End(driver.reason);
+            given_back = driver.End(driver.reason);
             break;
         }
         HANDLE wait_for[] = { stop, guard };
@@ -399,7 +401,7 @@ int RunWorker(Host& host)
     return given_back ? 0 : 5;
 }
 
-void LookAfter(Host& host, sensors::Lpc* bus, const sensors::SuperIo* chip)
+void Lookout::Round(Host& host, sensors::Lpc* bus, const sensors::SuperIo* chip)
 {
     Note note;
     if (!host.Notes().Load(note))
@@ -407,8 +409,13 @@ void LookAfter(Host& host, sensors::Lpc* bus, const sensors::SuperIo* chip)
     const uint64_t now = GetTickCount64(), sign = host.LastSignOfLife();
     if (sign && (sign > now || now - sign < host.timing.dead))
         return;
-    if (!sign && now < host.timing.dead) // (Windows has only just started: the service comes first)
+    if (!sign && note.AnyOurs() && now < host.timing.dead) // (Windows has only just started: the service comes first)
         return;
+    const uint64_t boot = host.Notes().Boot();
+    if (!note.AnyOurs() && note.boot != boot) {
+        host.Notes().Clear();
+        return;
+    }
     Reach own;
     if (!bus || !chip || !chip->ite) {
         if (!own.Ready(host, true))
@@ -418,15 +425,20 @@ void LookAfter(Host& host, sensors::Lpc* bus, const sensors::SuperIo* chip)
     }
     HANDLE hand = host.OpenHand();
     const bool mine = TakeMutex(hand, 0);
-    if (mine) {
+    if (!note.AnyOurs()) {
+        sensors::Hold held(*bus, host.timing.bus);
+        if (mine && held && UndoLeft(*bus, *chip, note, seen, 3))
+            host.Event(L"another program had put back what it had found, Lightswitch's speeds: the board runs its fans again");
+    } else if (mine) {
         if (Recover(*bus, *chip, host.Notes(), host.timing.patience))
             host.Event(L"the sensor helper gave the fans back to the board: nothing else was looking after them");
-        ReleaseMutex(hand);
     } else {
         // Whoever holds the hand hangs. The note stays for whoever comes after it.
         sensors::Hold held(*bus, host.timing.patience);
-        GiveBack(*bus, *chip, note, host.Notes().Boot());
+        GiveBack(*bus, *chip, note, boot);
     }
+    if (mine)
+        ReleaseMutex(hand);
     if (hand)
         CloseHandle(hand);
 }

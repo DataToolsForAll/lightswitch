@@ -6,9 +6,14 @@
  * The rule everything follows: the mainboard's own control always gets its fans back. A fan is taken
  * only while the board's own automatic control runs it (bit 7 of its control register, ITE's
  * chips: superio.cpp says where the facts are from), and taking it clears that bit and changes the
- * fan's duty, nothing else: the board's curve stays in the chip's other registers, untouched. So giving
- * a fan back is one write, of the value its control register had. That value is stored as a note
- * outside the process before the first write, and the note goes only once every fan is seen back. */
+ * fan's duty, nothing else: the board's curve stays in the chip's other registers, untouched. Giving a
+ * fan back is two writes: the value its duty register had (Linux' it87 driver knows that register also as the
+ * start of the board's curve, so it isn't left changed), then the one its control register had. Both are
+ * stored as a note outside the process before the first write.
+ *
+ * The note outlives giving back, until Windows starts again: another fan program that was started
+ * meanwhile takes what it found, our values, for the board's, and puts them back when it ends, whenever
+ * that is. Exactly those are undone then (UndoLeft). */
 #pragma once
 
 #include "superio.h"
@@ -52,16 +57,21 @@ struct Note
     uint16_t port = 0;
     uint64_t boot = 0;          ///< which run of Windows
     uint32_t count = 0;
-    bool watching = false;      ///< another program took over: only our own last values are undone
     struct Fan
     {
         uint8_t index = 0;
+        bool ours = false;      ///< taken; false: given back, and only our own values coming back are undone
         uint8_t control = 0;    ///< the register as it was; bit 7 is always set
-        uint8_t duty[2] = {};   ///< ours, the last two written; used only while `watching`
+        uint8_t start = 0;      ///< the duty register as it was
+        uint8_t used[9] = {};   ///< which percentages it was given, a bit each from floor_percent up
         uint8_t curve[6] = {};  ///< the board's own curve for this fan, to recognize it by
-    } fan[max_controlled];
 
-    static constexpr size_t stored_size = 20 + max_controlled * 10 + 4;
+        void Use(int percent);
+        bool Used(uint8_t duty) const;
+    } fan[max_controlled];
+    bool AnyOurs() const;
+
+    static constexpr size_t stored_size = 20 + max_controlled * 19 + 4;
     std::vector<uint8_t> Store() const;
     /// False, and nothing in `out`, for anything Store didn't write: size, mark, checksum and every
     /// field are checked (a register number is never read from it, only which of six fans)
@@ -88,11 +98,19 @@ enum class Restored
 };
 
 /// Gives the note's fans back to the board, holding the bus (or not, when a holder hangs; every value
-/// is read back). Reads and writes nothing but the control registers of those fans.
+/// is read back). Writes nothing but the control and duty registers of those fans.
 Restored GiveBack(sensors::Lpc& bus, const sensors::SuperIo& chip, const Note& note, uint64_t boot);
 
+/// The fans the note has as given back that have exactly a state we left them in, `rounds` looks in a row: given
+/// back again, holding the bus. True when one was.
+struct Seen
+{
+    int rounds[max_controlled] = {}, undone[max_controlled] = {}; ///< by the fan's index
+};
+bool UndoLeft(sensors::Lpc& bus, const sensors::SuperIo& chip, const Note& note, Seen& seen, int rounds);
+
 /// The whole of it: takes the bus (after `patience` ms without it, goes on regardless), gives back, and
-/// clears the note once that worked. True when nothing is left to give back.
+/// notes that. True when nothing is left to give back.
 bool Recover(sensors::Lpc& bus, const sensors::SuperIo& chip, NoteStore& store, uint32_t patience);
 
 /// A fan that can be taken, or why it can't
@@ -159,7 +177,6 @@ public:
     {
         Resting,   ///< the board runs the fans; tried again in a while
         Driving,
-        Watching,  ///< another program has the fans; only our own values coming back are undone
         Finished,  ///< the board runs the fans, and that's that until the next start or choice
     };
 
@@ -169,23 +186,22 @@ public:
     }
 
     State Round(uint64_t now);
-    /// Gives everything back and clears the note; false: it has to be tried again
+    /// Gives everything back and notes that; false: it has to be tried again
     bool End(Reason why);
 
     State state = State::Resting;
     Reason reason = Reason::None;
     int degrees = -1;
-    Note note;                     ///< what was taken, while count isn't 0
+    Note note;                     ///< what was taken; the fans we run come first in it
+    unsigned mine = 0;             ///< how many those are
     int percent[max_controlled] = {};
     uint16_t rpm[max_controlled] = {};
 
 private:
     void Take(uint64_t now);
     void Drive(uint64_t now);
-    void Watch();
     void Rest(uint64_t now, Reason why);
-    void HandOver();
-    bool Set(const Note::Fan& fan, int percent);
+    bool Set(Note::Fan& fan, int percent);
 
     sensors::Lpc& bus;
     const sensors::SuperIo& chip;
@@ -193,10 +209,10 @@ private:
     const Profile profile;
     const Timing timing;
     Glide glide[max_controlled];
-    int before[max_controlled] = {}; ///< the percentage before the present one
     int standing[max_controlled] = {};
     uint64_t last_round = 0, last_seen = 0, last_change = 0, next_try = 0;
-    int rests = 0, undone = 0, ours_seen = 0;
+    int rests = 0;
+    Seen seen;
 };
 
 } // namespace fans

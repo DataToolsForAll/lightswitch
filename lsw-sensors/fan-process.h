@@ -10,7 +10,8 @@
  *   3. Windows' service manager starts the guard again at once when it dies, and the first thing a
  *      guard does is to give back what a note says was taken;
  *   4. the sensor helper's reader, a scheduled task's process, looks every 5 seconds for a note nobody
- *      looks after any more (LookAfter).
+ *      looks after any more (Lookout). It also undoes our own values that another fan program puts back
+ *      later, having taken them for the board's.
  *
  * Nothing here names the real chip, registry or service: Host does. The helper's is in fan-service.cpp, and
  * the proof (tests/fan-proof.cpp) runs these same processes with a simulated chip. */
@@ -91,9 +92,17 @@ void RunGuard(Host& host, const GuardEvents& events);
 /// The worker. Its standard handles are the section, the guard's process and the stop event.
 int RunWorker(Host& host);
 
-/// Layer 4, called by the reader every round, with the chip it reads; null while it has none (then one
-/// is opened for this, if a note asks for it)
-void LookAfter(Host& host, sensors::Lpc* bus, const sensors::SuperIo* chip);
+/// Layer 4, in the reader
+class Lookout
+{
+public:
+    /// Every round, with the chip the reader has; null while it has none (then one is opened for this, if a
+    /// note asks for it)
+    void Round(Host& host, sensors::Lpc* bus, const sensors::SuperIo* chip);
+
+private:
+    Seen seen;
+};
 
 /// Gives back what a note says was taken, with a bus of its own, for up to `tries` seconds
 bool GiveBackLeftovers(Host& host, int tries, HANDLE stop = nullptr);

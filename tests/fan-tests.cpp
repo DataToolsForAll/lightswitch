@@ -48,7 +48,9 @@ struct World : NoteStore
     long until_death = -1; ///< calls left until the process dies, -1: it lives
     long calls = 0;
 
-    World() { sim::Reset(chip); }
+    /// The kind of chip every new world gets (sim-chip.hpp); all tests run with both
+    static inline bool duty_is_start = false;
+    World() { sim::Reset(chip, duty_is_start); }
     void Step()
     {
         calls++;
@@ -72,6 +74,7 @@ struct World : NoteStore
         Step();
     }
     uint64_t Boot() override { return boot; }
+    bool Settled() { return !Stored().AnyOurs(); }
     Note Stored()
     {
         Note n;
@@ -140,12 +143,15 @@ void NoteTests()
     n.port = 0xA40;
     n.boot = 0x1122334455667788;
     n.count = 2;
-    n.watching = true;
-    n.fan[0] = { 0, 0x82, { 90, 91 }, { 1, 2, 3, 4, 5, 6 } };
-    n.fan[1] = { 3, 0x80, { 92, 93 }, { 6, 5, 4, 3, 2, 1 } };
+    n.fan[0] = { 0, true, 0x82, 90, {}, { 1, 2, 3, 4, 5, 6 } };
+    n.fan[1] = { 3, false, 0x80, 92, {}, { 6, 5, 4, 3, 2, 1 } };
+    n.fan[1].Use(30);
+    n.fan[1].Use(77);
+    n.fan[1].Use(100);
     std::vector<uint8_t> s = n.Store();
     Note back;
     Check(s.size() == Note::stored_size && Note::Load(s.data(), s.size(), back) && back.Store() == s, "a note reads back as it was");
+    Check(back.AnyOurs() && back.fan[1].Used(255) && back.fan[1].Used(77) && back.fan[1].Used(196) && !back.fan[1].Used(80) && !back.fan[0].Used(77), "with the speeds a fan was given");
     bool refused = true;
     for (size_t i = 0; i < s.size(); i++)
         for (int bit = 0; bit < 8; bit++) {
@@ -185,7 +191,7 @@ void DriveTests()
         Check(offers.size() == 5 && yes == 4 && pump == 1, "the CPU fan and three case fans are offered, the pump isn't");
     }
     Check(p.Rounds(1, now) == Driver::State::Driving && p.driver->note.count == 4, "taken");
-    Check(!sim::IsOriginal(w.chip) && w.Stored().count == 4 && !w.Stored().watching, "with the note kept");
+    Check(!sim::IsOriginal(w.chip) && w.Stored().count == 4 && w.Stored().AnyOurs(), "with the note kept");
     bool ok = true;
     for (int i = 0; i < 3000; i++) {
         ok &= p.Rounds(1, now) == Driver::State::Driving;
@@ -194,7 +200,7 @@ void DriveTests()
     }
     Check(ok && w.chip.hottest < limit_degrees, "an hour and a half of changing load");
     Check(sim::Automatic(w.chip, 4) && w.chip.reg[sim::control[5]] == 0, "the pump and the fixed fan are left alone");
-    Check(p.driver->End(Reason::Stopped) && sim::IsOriginal(w.chip) && w.stored.empty(), "given back when told to stop");
+    Check(p.driver->End(Reason::Stopped) && sim::IsOriginal(w.chip) && w.Settled(), "given back when told to stop");
     Check(!w.chip.wrong, "no other register written, nothing slower than the floor");
 
     // Cooler than quieter, under the same load
@@ -238,7 +244,7 @@ void AmissTests()
             p.Rounds(3, now);
             Check(p.driver->state == Driver::State::Resting && p.driver->reason == Reason::NoTemperature && sim::IsOriginal(w.chip), "no temperature: back");
             p.Rounds(400, now);
-            Check(p.driver->state == Driver::State::Finished && sim::IsOriginal(w.chip) && w.stored.empty(), "not tried for ever");
+            Check(p.driver->state == Driver::State::Finished && sim::IsOriginal(w.chip) && w.Settled(), "not tried for ever");
         });
     }
     {
@@ -306,42 +312,74 @@ void AmissTests()
 void RivalTests()
 {
     uint64_t now = 1000000;
-    World w;
-    Process p(w);
-    p.Rounds(20, now);
-    // It starts now: what it finds, and will put back when it ends, is ours
-    const uint8_t found_control = w.chip.reg[sim::control[1]], found_duty = w.chip.reg[sim::duty[1]];
-    auto rival = [&] {
-        w.chip.reg[sim::control[1]] = 0x00;
-        w.chip.reg[sim::duty[1]] = 200;
-    };
-    rival();
-    p.Rounds(1, now);
-    Check(p.driver->state == Driver::State::Watching && p.driver->reason == Reason::OtherProgram && sim::IsOriginal(w.chip), "another program: everything back first");
-    for (int i = 0; i < 20; i++) {
+    // It starts while the fans are ours: what it finds, and will put back when it ends, is ours. When it first
+    // sets one, ours may have changed many times since.
+    for (int then = 0; then < 3; then++) {
+        World w;
+        Process p(w);
+        p.Rounds(20, now);
+        const uint8_t found_control = w.chip.reg[sim::control[1]], found_duty = w.chip.reg[sim::duty[1]];
+        w.chip.celsius += 15;
+        p.Rounds(10, now);
+        Check(w.chip.reg[sim::duty[1]] != found_duty, "ours have changed since");
+        auto rival = [&] {
+            w.chip.reg[sim::control[1]] = 0x00;
+            w.chip.reg[sim::duty[1]] = 200;
+        };
         rival();
-        p.Rounds(1, now);
-        Check(w.chip.reg[sim::duty[1]] == 200, "it keeps its fan");
+        if (then == 0) {
+            p.Rounds(1, now);
+            Check(p.driver->state == Driver::State::Finished && p.driver->reason == Reason::OtherProgram, "another program: left at that");
+        } else if (then == 1) {
+            Heal(w); // we died before we saw it
+        } else {
+            p.driver->End(Reason::Stopped); // or were switched off
+        }
+        Check(sim::IsOriginal(w.chip) && w.Settled(), "everything back first");
+        // The reader's looks from now on
+        TestBus bus(w);
+        sensors::SuperIo chip;
+        chip.Detect(bus, sim::maker, sim::product, true);
+        Seen seen;
+        bool undone = false;
+        for (int i = 0; i < 20; i++) {
+            rival();
+            undone |= UndoLeft(bus, chip, w.Stored(), seen, 3);
+        }
+        Check(!undone && w.chip.reg[sim::duty[1]] == 200, "it keeps its fan");
+        w.chip.reg[sim::control[1]] = found_control;
+        w.chip.reg[sim::duty[1]] = found_duty;
+        Check(!UndoLeft(bus, chip, w.Stored(), seen, 3) && !UndoLeft(bus, chip, w.Stored(), seen, 3) && !sim::IsOriginal(w.chip), "two looks to be sure");
+        Check(UndoLeft(bus, chip, w.Stored(), seen, 3) && sim::IsOriginal(w.chip), "what it put back was ours: undone");
+        int times = 1;
+        for (int i = 0; i < 60; i++) {
+            w.chip.reg[sim::control[1]] = found_control;
+            w.chip.reg[sim::duty[1]] = found_duty;
+            times += UndoLeft(bus, chip, w.Stored(), seen, 3);
+        }
+        Check(times == 3, "but not for ever: then it is meant");
+        Check(!w.chip.wrong, "no other register written");
     }
+    // Run again meanwhile, without the fan it has: the note still knows that one, and the rounds undo it too
+    World w;
+    uint8_t found_control, found_duty;
+    {
+        Process p(w);
+        p.Rounds(20, now);
+        found_control = w.chip.reg[sim::control[1]];
+        found_duty = w.chip.reg[sim::duty[1]];
+        p.driver->End(Reason::Stopped);
+    }
+    w.chip.reg[sim::control[1]] = 0x00;
+    w.chip.reg[sim::duty[1]] = 200;
+    Process p(w);
+    p.Rounds(5, now);
+    Check(p.driver->state == Driver::State::Driving && p.driver->mine == 3 && w.Stored().count == 4 && w.chip.reg[sim::duty[1]] == 200, "three taken, the fourth remembered");
     w.chip.reg[sim::control[1]] = found_control;
     w.chip.reg[sim::duty[1]] = found_duty;
-    p.Rounds(2, now);
-    Check(!sim::IsOriginal(w.chip), "a moment to be sure");
-    p.Rounds(1, now);
-    Check(sim::IsOriginal(w.chip), "what it put back was ours: undone");
-    // The same, found by a later process instead
-    w.chip.reg[sim::control[1]] = found_control;
-    w.chip.reg[sim::duty[1]] = found_duty;
-    Check(w.Stored().watching && Heal(w) && sim::IsOriginal(w.chip) && w.stored.empty(), "also after a crash");
-    // A fan it still runs isn't touched then
-    World v;
-    Process q(v);
-    q.Rounds(20, now);
-    v.chip.reg[sim::duty[1]] = 200;
-    q.Rounds(1, now);
-    v.chip.reg[sim::control[1]] = 0x00;
-    v.chip.reg[sim::duty[1]] = 200;
-    Check(Heal(v) && v.chip.reg[sim::control[1]] == 0x00 && v.chip.reg[sim::duty[1]] == 200, "nor is one it still runs");
+    p.Rounds(3, now);
+    Check(sim::Automatic(w.chip, 1) && p.driver->state == Driver::State::Driving, "undone while the others run");
+    Check(p.driver->End(Reason::Stopped) && sim::IsOriginal(w.chip) && !w.chip.wrong, "and all back");
 }
 
 void BootTests()
@@ -364,7 +402,8 @@ void BootTests()
     sim::PowerOn(changed.chip);
     changed.chip.reg[sim::control[0]] = 0x00; // set to a fixed speed in the firmware since
     changed.chip.reg[sim::duty[0]] = 140;
-    Check(Heal(changed) && changed.chip.reg[sim::control[0]] == 0x00 && changed.stored.empty(), "the firmware's new choice stands");
+    const uint8_t fixed = changed.chip.reg[sim::duty[0]];
+    Check(Heal(changed) && changed.chip.reg[sim::control[0]] == 0x00 && changed.chip.reg[sim::duty[0]] == fixed && changed.stored.empty(), "the firmware's new choice stands");
 }
 
 /// Dies at every single call to the chip or the note, then at every call of whoever comes after it
@@ -391,14 +430,14 @@ void DeathTests()
         }
         w.until_death = -1;
         if (!died) {
-            Check(sim::IsOriginal(w.chip) && w.stored.empty(), "without a death too");
+            Check(sim::IsOriginal(w.chip) && w.Settled(), "without a death too");
             break;
         }
         points++;
         const World snapshot = w;
         const long before = w.calls;
         left_ours += !sim::IsOriginal(w.chip);
-        all_back &= Heal(w) && sim::IsOriginal(w.chip) && w.stored.empty();
+        all_back &= Heal(w) && sim::IsOriginal(w.chip) && w.Settled();
         nothing_wrong &= !w.chip.wrong;
         if (sim::IsOriginal(snapshot.chip) && at % 16)
             continue;
@@ -412,7 +451,7 @@ void DeathTests()
             }
             v.until_death = -1;
             twice++;
-            all_back_twice &= Heal(v) && sim::IsOriginal(v.chip) && v.stored.empty();
+            all_back_twice &= Heal(v) && sim::IsOriginal(v.chip) && v.Settled();
             nothing_wrong &= !v.chip.wrong;
         }
     }
@@ -428,10 +467,13 @@ int FanTests()
 {
     CurveTests();
     NoteTests();
-    DriveTests();
-    AmissTests();
-    RivalTests();
-    BootTests();
-    DeathTests();
+    for (bool kind : { false, true }) {
+        World::duty_is_start = kind;
+        DriveTests();
+        AmissTests();
+        RivalTests();
+        BootTests();
+        DeathTests();
+    }
     return failures;
 }

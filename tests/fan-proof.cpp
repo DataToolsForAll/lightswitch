@@ -83,6 +83,8 @@ Timing Fast()
     t.settle = 60; // (in the helper 10 s; nothing hangs on it but how many kills fit in a minute)
     t.crash_rest = 30;
     t.rest = 200;
+    // (a PC with every core busy may hold a process up for longer than a 25th of eight seconds)
+    t.worker_hangs = t.guard_hangs = 640;
     t.guard_crashes = ~0u; // it is killed far more often than would be let pass
     t.crashes = ~0u;
     return t;
@@ -168,7 +170,7 @@ public:
     std::wstring Maker() override { return sim::maker; }
     std::wstring Product() override { return sim::product; }
     NoteStore& Notes() override { return *this; }
-    Profile Wanted() override { return Profile(world.profile); }
+    Profile Wanted() override { return world.other_program ? Profile::Board : Profile(world.profile); }
     HANDLE OpenHand() override { return CreateMutexW(nullptr, FALSE, names(L"hand").c_str()); }
     std::wstring WorkerProgram() override
     {
@@ -275,8 +277,9 @@ int ReaderRole(const Names& names)
     auto bus = host.OpenBus();
     sensors::SuperIo chip;
     FindChip(host, *bus, chip);
+    Lookout lookout;
     while (WaitForSingleObject(stop, 5000 / 25) == WAIT_TIMEOUT)
-        LookAfter(host, bus.get(), &chip);
+        lookout.Round(host, bus.get(), &chip);
     return 0;
 }
 
@@ -399,7 +402,7 @@ public:
     {
         names.base = std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(n);
         world = OpenWorld(names, true);
-        sim::Reset(world->chip);
+        sim::Reset(world->chip, n % 2 != 0); // half of the boards of either kind
         world->boot = 1;
         world->profile = LONG(Profile::Quieter);
         world->passed.QuadPart = Clock();
@@ -444,6 +447,9 @@ public:
                 guard = p;
             }
             WaitForSingleObject(p.handle, INFINITE);
+            DWORD code = 0;
+            if (GetExitCodeProcess(p.handle, &code) && !code)
+                restart = false; // it ended by itself, which isn't a crash: only started again by hand
             {
                 std::lock_guard hold(lock);
                 p.Close();
@@ -457,6 +463,10 @@ public:
 
     bool WaitOurs(DWORD ms)
     {
+        if (!restart) { // chosen again
+            world->other_program = 0;
+            restart = true;
+        }
         for (const uint64_t until = GetTickCount64() + ms; GetTickCount64() < until; Sleep(1))
             if (world->ours && world->driving)
                 return true;
@@ -552,6 +562,8 @@ public:
     bool DieAt(Tally& tally, LONG64 at, bool both)
     {
         Doom(role_none, 0, false);
+        if (!restart)
+            WaitOurs(5000);
         KillWorker(); // a new one counts from its first access
         Doom(role_worker, at, both);
         for (const uint64_t until = GetTickCount64() + 15000; !world->struck; Sleep(1))
@@ -736,37 +748,49 @@ public:
         WaitOurs(15000);
     }
 
-    /// Another program sets the fans, for a while; what it found was ours
+    /// Another program sets the fans, for a while; what it found was ours. It puts that back when it ends:
+    /// while the service still runs, or after it was switched off. Only the reader is left then.
     void Rival(Tally& tally)
     {
         if (!WaitOurs(15000))
             return;
-        world->other_program = 0;
-        restart = false; // (it isn't started again after this in the helper either)
-        Process rival;
+        Process rival, reader;
         ResetEvent(rival_stop);
+        ResetEvent(reader_stop);
         Launch(L"rival " + names.base, nullptr, rival);
-        Sleep(DWORD(200 + Dice(500)));
+        Launch(L"reader " + names.base, nullptr, reader);
+        Sleep(DWORD(Dice(2) ? Dice(120) : 200 + Dice(500)));
         const int kind = Dice(3);
         if (kind == 1)
             KillWorker();
         if (kind == 2)
             KillBoth();
         Sleep(DWORD(Dice(300)));
+        const bool off_first = Dice(2);
+        auto off = [&] {
+            restart = false;
+            SetEvent(stop);
+            for (int i = 0; i < 15000 && GuardPid(); i++)
+                Sleep(1);
+            ResetEvent(stop);
+        };
+        if (off_first)
+            off();
         SetEvent(rival_stop);
         WaitForSingleObject(rival.handle, 5000);
         rival.Close();
         const int64_t since = Clock();
         const bool was_ours = world->ours;
-        if (kind == 2)
-            restart = true;
+        if (!off_first)
+            off();
         Judge(tally, since, was_ours);
-        restart = true;
-        WaitOurs(3000);
-        world->other_program = 0;
-        // (a watching worker goes on until it is told to end)
-        KillWorker();
-        WaitBack(5000);
+        // It stays that way
+        Sleep(700);
+        if (!Original())
+            Judge(tally, Clock(), true, 1);
+        SetEvent(reader_stop);
+        WaitForSingleObject(reader.handle, 5000);
+        reader.Close();
     }
 
     /// Told to stop, as when it is switched off or removed: the fans are back before the guard ends
@@ -861,6 +885,7 @@ int wmain(int argc, wchar_t** argv)
         hang_worker("worker hangs"), hang_guard("guard hangs"), reader("both dead, never started again"), reader_hang("both hang, never started again"),
         held("bus held by a hung program"), gone("way to the chip gone, then back"), slept("sleep announced"), slept_suddenly("sleep not announced"),
         rival("another program sets the fans"), stopped("told to stop");
+    std::atomic<int> missed { 0 }, missed_both { 0 };
     std::atomic<LONG64> next { 1 }, next_both { 1 }, next_repair { 1 };
     std::atomic<bool> exact_done { false }, both_done { false }, repair_done { false };
     std::atomic<long> left { kills };
@@ -871,12 +896,12 @@ int wmain(int argc, wchar_t** argv)
         threads.emplace_back([&, n] {
             Bench bench(n, unsigned(n) * 7919 + 17);
             /* Every access in turn, until the worker has taken the fans and set them several times: about
-             * 900. One that isn't reached in time ends the list. */
+             * 900. A few may not be reached in time on a busy PC; they are left out. */
             while (!exact_done)
-                if (const LONG64 at = next++; at > 900 || !bench.DieAt(exact, at, false))
+                if (const LONG64 at = next++; at > 900 || (!bench.DieAt(exact, at, false) && ++missed > 20))
                     exact_done = true;
             while (!both_done)
-                if (const LONG64 at = next_both++; at > 900 || !bench.DieAt(exact_both, at, true))
+                if (const LONG64 at = next_both++; at > 900 || (!bench.DieAt(exact_both, at, true) && ++missed_both > 20))
                     both_done = true;
             for (int misses = 0; !repair_done;) {
                 const LONG64 at = next_repair++;

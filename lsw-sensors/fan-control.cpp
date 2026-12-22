@@ -72,6 +72,32 @@ uint32_t Crc(const uint8_t* data, size_t size)
 
 constexpr uint32_t note_mark = 0x31544E46; // "FNT1"
 
+/* One fan of ours. Its duty first, while its control is still manual and the chip takes one; then its
+ * control, which is what counts: it is given back even if the duty register shows something else. */
+bool RestoreFan(Lpc& bus, const SuperIo& chip, const Note::Fan& f)
+{
+    uint8_t now = 0;
+    for (int attempt = 0; attempt < 3; attempt++)
+        if (SetDuty(bus, chip, f.index, f.start) && In(bus, chip, ite_duty[f.index], now) && now == f.start)
+            break;
+    for (int attempt = 0; attempt < 3; attempt++)
+        if (SetControl(bus, chip, f.index, f.control) && In(bus, chip, IteControl(*chip.ite, f.index), now) && now == f.control)
+            return true;
+    return false;
+}
+
+/// The note once everything in it is given back. After a death nobody knows which percentages were set: any
+void Given(NoteStore& store, Note note, bool any)
+{
+    for (unsigned i = 0; i < note.count; i++) {
+        if (any && note.fan[i].ours)
+            memset(note.fan[i].used, 0xFF, sizeof(note.fan[i].used));
+        note.fan[i].ours = false;
+    }
+    if (!store.Save(note))
+        store.Clear();
+}
+
 } // namespace
 
 // ---- The curves ----
@@ -122,13 +148,14 @@ std::vector<uint8_t> Note::Store() const
     put(chip, 2);
     put(port, 2);
     put(boot, 8);
-    put(count, 2);
-    put(watching, 2);
+    put(count, 4);
     for (const Fan& f : fan) {
         put(f.index, 1);
+        put(f.ours, 1);
         put(f.control, 1);
-        put(f.duty[0], 1);
-        put(f.duty[1], 1);
+        put(f.start, 1);
+        for (uint8_t u : f.used)
+            put(u, 1);
         for (uint8_t c : f.curve)
             put(c, 1);
     }
@@ -152,26 +179,45 @@ bool Note::Load(const uint8_t* data, size_t size, Note& out)
     n.chip = uint16_t(get(4, 2));
     n.port = uint16_t(get(6, 2));
     n.boot = get(8, 8);
-    n.count = uint32_t(get(16, 2));
-    n.watching = get(18, 2) != 0;
+    n.count = uint32_t(get(16, 4));
     if (!n.count || n.count > max_controlled)
         return false;
     unsigned seen = 0;
     for (unsigned i = 0; i < max_controlled; i++) {
-        const uint8_t* f = data + 20 + i * 10;
+        const uint8_t* f = data + 20 + i * 19;
         n.fan[i].index = f[0];
-        n.fan[i].control = f[1];
-        n.fan[i].duty[0] = f[2];
-        n.fan[i].duty[1] = f[3];
-        memcpy(n.fan[i].curve, f + 4, 6);
+        n.fan[i].ours = f[1] == 1;
+        n.fan[i].control = f[2];
+        n.fan[i].start = f[3];
+        memcpy(n.fan[i].used, f + 4, 9);
+        memcpy(n.fan[i].curve, f + 13, 6);
         if (i >= n.count)
             continue;
-        if (f[0] >= max_controlled || (seen & 1u << f[0]) || !(f[1] & automatic))
+        if (f[0] >= max_controlled || (seen & 1u << f[0]) || f[1] > 1 || !(f[2] & automatic))
             return false;
         seen |= 1u << f[0];
     }
     out = n;
     return true;
+}
+
+void Note::Fan::Use(int percent)
+{
+    const int bit = std::clamp(percent, floor_percent, 100) - floor_percent;
+    used[bit / 8] |= uint8_t(1 << bit % 8);
+}
+
+bool Note::Fan::Used(uint8_t duty) const
+{
+    for (int bit = 0; bit <= 100 - floor_percent; bit++)
+        if ((used[bit / 8] & 1 << bit % 8) && DutyOf(bit + floor_percent) == duty)
+            return true;
+    return false;
+}
+
+bool Note::AnyOurs() const
+{
+    return std::any_of(fan, fan + std::min(count, max_controlled), [](const Fan& f) { return f.ours; });
 }
 
 // ---- Giving back ----
@@ -191,32 +237,59 @@ Restored GiveBack(Lpc& bus, const SuperIo& chip, const Note& note, uint64_t boot
     bool all = true;
     for (unsigned i = 0; i < note.count; i++) {
         const Note::Fan& f = note.fan[i];
-        const unsigned reg = IteControl(*chip.ite, f.index);
-        bool back = false;
-        for (int attempt = 0; attempt < 3 && !back; attempt++) {
-            uint8_t control = 0;
-            if (!In(bus, chip, reg, control))
+        if (!f.ours)
+            continue;
+        uint8_t control = 0, duty = 0;
+        bool read = false;
+        for (int attempt = 0; attempt < 3 && !read; attempt++)
+            read = In(bus, chip, IteControl(*chip.ite, f.index), control) && In(bus, chip, ite_duty[f.index], duty);
+        if (!read) {
+            all = false;
+            continue;
+        }
+        const uint8_t ours = OursOf(*chip.ite, f.control);
+        if (control & automatic) {
+            /* The board's own control runs it. Where the duty register is part of the board's curve it may still
+             * hold ours (something else switched the control back): then once more, the whole way. */
+            if (note.boot != boot || control != f.control || duty == f.start)
                 continue;
-            if (control & automatic) { // the board's own control runs it
-                back = true;
-                break;
+            if (!SetControl(bus, chip, f.index, ours)) {
+                all = false;
+                continue;
             }
+        } else if (note.boot != boot && !(control == ours && SameCurve(bus, chip, f))) {
             /* Not automatic. In the run of Windows the note is from, that is our doing. In a later one the
              * firmware set the chip up anew, and a fan it runs at a fixed speed is its choice: only
-             * exactly the state we would have left is undone. So too after another program took over. */
-            uint8_t duty = 0;
-            const bool ours = control == OursOf(*chip.ite, f.control)
-                && (note.watching ? In(bus, chip, ite_duty[f.index], duty) && (duty == f.duty[0] || duty == f.duty[1]) : SameCurve(bus, chip, f));
-            if ((note.watching || note.boot != boot) && !ours) {
-                back = true;
-                break;
-            }
-            uint8_t now = 0;
-            back = SetControl(bus, chip, f.index, f.control) && In(bus, chip, reg, now) && now == f.control;
+             * exactly the state we would have left is undone. */
+            continue;
         }
-        all = all && back;
+        all = RestoreFan(bus, chip, f) && all;
     }
     return all ? Restored::Yes : Restored::No;
+}
+
+bool UndoLeft(Lpc& bus, const SuperIo& chip, const Note& note, Seen& seen, int rounds)
+{
+    bool any = false;
+    if (!chip.ite || chip.id != note.chip)
+        return false;
+    for (unsigned i = 0; i < note.count; i++) {
+        const Note::Fan& f = note.fan[i];
+        // (three times at most: a program that sets exactly this again and again wants it so)
+        if (f.ours || seen.undone[f.index] >= 3)
+            continue;
+        uint8_t control = 0, duty = 0;
+        const bool left = In(bus, chip, IteControl(*chip.ite, f.index), control) && control == OursOf(*chip.ite, f.control)
+            && In(bus, chip, ite_duty[f.index], duty) && (duty == f.start || f.Used(duty));
+        // (a value it only passes through is its own business)
+        seen.rounds[f.index] = left ? seen.rounds[f.index] + 1 : 0;
+        if (seen.rounds[f.index] < rounds)
+            continue;
+        seen.rounds[f.index] = 0;
+        seen.undone[f.index]++;
+        any = RestoreFan(bus, chip, f) || any;
+    }
+    return any;
 }
 
 bool Recover(Lpc& bus, const SuperIo& chip, NoteStore& store, uint32_t patience)
@@ -224,15 +297,22 @@ bool Recover(Lpc& bus, const SuperIo& chip, NoteStore& store, uint32_t patience)
     Note note;
     if (!store.Load(note))
         return true;
-    Restored done;
-    {
-        // A program that holds the bus this long hangs: the fans come first, and every value is read back
-        Hold held(bus, patience);
-        done = GiveBack(bus, chip, note, store.Boot());
+    const uint64_t boot = store.Boot();
+    if (note.AnyOurs()) {
+        {
+            // A program that holds the bus this long hangs: the fans come first, and every value is read back
+            Hold held(bus, patience);
+            if (GiveBack(bus, chip, note, boot) != Restored::Yes)
+                return false;
+        }
+        if (note.boot == boot) {
+            Given(store, note, true);
+            return true;
+        }
     }
-    if (done == Restored::Yes)
-        store.Clear();
-    return done == Restored::Yes;
+    if (note.boot != boot)
+        store.Clear(); // (whoever took our values for the board's ended with that run of Windows)
+    return true;
 }
 
 // ---- Which fans ----
@@ -307,7 +387,7 @@ const char* ReasonText(Reason reason)
 bool Driver::End(Reason why)
 {
     reason = why;
-    if (!note.count)
+    if (!mine)
         return true;
     // From memory, whatever became of the stored one
     {
@@ -315,8 +395,9 @@ bool Driver::End(Reason why)
         if (GiveBack(bus, chip, note, note.boot) != Restored::Yes)
             return false;
     }
-    store.Clear();
+    Given(store, note, false);
     note = Note();
+    mine = 0;
     return true;
 }
 
@@ -328,9 +409,10 @@ void Driver::Rest(uint64_t now, Reason why)
     state = !back || ++rests > max_rests ? State::Finished : State::Resting;
 }
 
-bool Driver::Set(const Note::Fan& fan, int to)
+bool Driver::Set(Note::Fan& fan, int to)
 {
     uint8_t now = 0;
+    fan.Use(to);
     return SetDuty(bus, chip, fan.index, DutyOf(to)) && In(bus, chip, ite_duty[fan.index], now) && now == DutyOf(to);
 }
 
@@ -350,7 +432,6 @@ Driver::State Driver::Round(uint64_t now)
         else
             Drive(now);
         break;
-    case State::Watching: Watch(); break;
     case State::Finished: break;
     }
     return state;
@@ -359,7 +440,9 @@ Driver::State Driver::Round(uint64_t now)
 void Driver::Take(uint64_t now)
 {
     // What there is, and what it is set to
-    Note plan;
+    if (!Recover(bus, chip, store, timing.patience))
+        return;
+    Note plan, old;
     int start[max_controlled] = {};
     {
         Hold held(bus, timing.bus);
@@ -376,7 +459,9 @@ void Driver::Take(uint64_t now)
                 continue;
             Note::Fan& f = plan.fan[plan.count];
             f.index = o.index;
+            f.ours = true;
             f.control = o.control;
+            f.start = o.duty;
             bool ok = true;
             for (unsigned i = 0; i < std::size(f.curve); i++)
                 ok = ok && In(bus, chip, ite_curve[o.index] + curve_at[i], f.curve[i]);
@@ -400,6 +485,17 @@ void Driver::Take(uint64_t now)
     plan.chip = chip.id;
     plan.port = chip.port;
     plan.boot = store.Boot();
+    // What an earlier note of this run of Windows has to be remembered for
+    unsigned taken = plan.count;
+    if (store.Load(old) && old.boot == plan.boot && old.chip == plan.chip)
+        for (unsigned i = 0; i < old.count; i++) {
+            Note::Fan* same = std::find_if(plan.fan, plan.fan + plan.count, [&](const Note::Fan& f) { return f.index == old.fan[i].index; });
+            if (same == plan.fan + plan.count && plan.count < max_controlled)
+                plan.fan[plan.count++] = old.fan[i];
+            else if (same != plan.fan + plan.count)
+                for (unsigned b = 0; b < std::size(old.fan[i].used); b++)
+                    same->used[b] |= old.fan[i].used[b];
+        }
     // The note first, while nothing is held: writing it may take a while
     if (!store.Save(plan)) {
         state = State::Finished;
@@ -407,26 +503,29 @@ void Driver::Take(uint64_t now)
         return;
     }
     note = plan;
+    mine = taken;
     bool ok = true;
     {
         Hold held(bus, timing.bus);
-        if (!held) {
-            store.Clear(); // nothing was written yet
-            note = Note();
-            return;
-        }
-        for (unsigned i = 0; i < note.count && ok; i++) {
-            const Note::Fan& f = note.fan[i];
+        for (unsigned i = 0; i < mine && ok && held; i++) {
+            Note::Fan& f = note.fan[i];
             const unsigned reg = IteControl(*chip.ite, f.index);
             const uint8_t ours = OursOf(*chip.ite, f.control);
             uint8_t control = 0;
             // (still as it was when the note was written)
             ok = In(bus, chip, reg, control) && control == f.control;
             glide[i].Start(std::max(start[i], floor_percent));
-            percent[i] = before[i] = glide[i].Next(profile, degrees);
+            percent[i] = glide[i].Next(profile, degrees);
             standing[i] = 0;
             // Manual before the duty: the chip doesn't take a duty while its own control runs the fan
             ok = ok && SetControl(bus, chip, f.index, ours) && Set(f, percent[i]) && In(bus, chip, reg, control) && control == ours;
+        }
+        if (!held) {
+            // Nothing was written yet: the note as it was, and the next round tries again
+            Given(store, note, false);
+            note = Note();
+            mine = 0;
+            return;
         }
     }
     if (!ok) {
@@ -449,7 +548,7 @@ void Driver::Drive(uint64_t now)
                 amiss = Reason::BusBusy;
         } else {
             // Before anything is written: is everything as it was left?
-            for (unsigned i = 0; i < note.count && amiss == Reason::None; i++) {
+            for (unsigned i = 0; i < mine && amiss == Reason::None; i++) {
                 const Note::Fan& f = note.fan[i];
                 uint8_t control = 0, duty = 0;
                 bool same = false, read = false;
@@ -475,7 +574,7 @@ void Driver::Drive(uint64_t now)
                     amiss = Reason::TooHot;
                 else if (now - last_seen >= timing.blind || now - last_change >= timing.stuck)
                     amiss = Reason::NoTemperature;
-                for (unsigned i = 0; i < note.count && amiss == Reason::None; i++) {
+                for (unsigned i = 0; i < mine && amiss == Reason::None; i++) {
                     const uint8_t index = note.fan[i].index;
                     rpm[i] = r.rpm[index];
                     standing[i] = r.rpm[index] == 0 || r.rpm[index] == memsensors::no_rpm ? standing[i] + 1 : 0;
@@ -486,11 +585,12 @@ void Driver::Drive(uint64_t now)
                     const int want = glide[i].Next(profile, degrees);
                     if (want == percent[i])
                         continue;
-                    before[i] = percent[i];
                     percent[i] = want;
                     if (!Set(note.fan[i], want))
                         amiss = Reason::ChipRefused;
                 }
+                if (amiss == Reason::None)
+                    UndoLeft(bus, chip, note, seen, 3);
             }
         }
     }
@@ -500,66 +600,12 @@ void Driver::Drive(uint64_t now)
     case Reason::NoTemperature:
     case Reason::BusBusy:
     case Reason::BoardTookBack: Rest(now, amiss); return;
-    case Reason::OtherProgram: HandOver(); return;
-    default:
+    default: // (another program too: a program that runs the fans sets them again in a moment, and one that only
+             // meddled leaves no fan stuck)
         state = State::Finished;
         End(amiss);
         return;
     }
-}
-
-/* Another program set a fan. All of them go back to the board first, the changed one too: a program
- * that runs the fans sets them again in a moment, and one that only meddled leaves no fan stuck. What it
- * found when it started may have been our values, and it may put them back when it ends: the
- * note stays, marked, and only exactly our values are undone from then on. */
-void Driver::HandOver()
-{
-    reason = Reason::OtherProgram;
-    {
-        Hold held(bus, timing.patience);
-        if (GiveBack(bus, chip, note, note.boot) != Restored::Yes) {
-            state = State::Finished; // the note stays as it is; the guard goes on trying
-            return;
-        }
-    }
-    Note ours = note;
-    for (unsigned i = 0; i < ours.count; i++) {
-        ours.fan[i].duty[0] = DutyOf(percent[i]);
-        ours.fan[i].duty[1] = DutyOf(before[i]);
-    }
-    ours.watching = true;
-    if (!store.Save(ours)) {
-        state = State::Finished;
-        End(Reason::OtherProgram);
-        return;
-    }
-    note = ours;
-    state = State::Watching;
-}
-
-/// Our own values, left behind by another program that ended: undone, a few times at most
-void Driver::Watch()
-{
-    bool ours = false;
-    {
-        Hold held(bus, timing.bus);
-        if (!held)
-            return;
-        for (unsigned i = 0; i < note.count; i++) {
-            uint8_t control = 0, duty = 0;
-            ours = ours
-                || (In(bus, chip, IteControl(*chip.ite, note.fan[i].index), control) && In(bus, chip, ite_duty[note.fan[i].index], duty)
-                    && control == OursOf(*chip.ite, note.fan[i].control) && (duty == note.fan[i].duty[0] || duty == note.fan[i].duty[1]));
-        }
-        // (three rounds in a row: a value it only passes through is its own business)
-        ours_seen = ours ? ours_seen + 1 : 0;
-        if (ours_seen < 3)
-            return;
-        ours_seen = 0;
-        GiveBack(bus, chip, note, store.Boot());
-    }
-    if (++undone >= 3)
-        End(Reason::OtherProgram), state = State::Finished;
 }
 
 } // namespace fans

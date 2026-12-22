@@ -226,14 +226,14 @@ public:
     /// A number that is new with every start of Windows: kept in the key that goes with it
     uint64_t Boot() override
     {
-        const Key k = NowKey();
-        uint64_t boot = k.Number(L"Boot");
+        uint64_t boot = Key(fansettings::now_key, KEY_QUERY_VALUE).Number(L"Boot");
         if (!boot) {
+            const Key k = NowKey();
             FILETIME t;
             GetSystemTimePreciseAsFileTime(&t);
             boot = uint64_t(t.dwHighDateTime) << 32 | t.dwLowDateTime;
-            if (!k.SetLong(L"Boot", boot))
-                return 0;
+            k.SetLong(L"Boot", boot);
+            boot = k.Number(L"Boot"); // (whichever process was the last to look first)
         }
         return boot;
     }
@@ -481,6 +481,18 @@ Outcome Lock()
         Key(fansettings::key, KEY_SET_VALUE).SetNumber(fansettings::unlocked, 0);
         return removed;
     }
+    {
+        /* While another fan program may still put our values back, the note stays for the helper's reader. It
+         * goes at the next start of Windows, and with the key when Lightswitch is removed. */
+        Note note;
+        const Key k(fansettings::key, read_write);
+        if (RealHost({})->Notes().Load(note)) {
+            RegDeleteValueW(k.h, fansettings::profile);
+            RegDeleteValueW(k.h, fansettings::other_program);
+            const LSTATUS locked = RegDeleteValueW(k.h, fansettings::unlocked);
+            return locked == ERROR_SUCCESS || locked == ERROR_FILE_NOT_FOUND ? Outcome::Done : Outcome::NotSaved;
+        }
+    }
     const LSTATUS gone = RegDeleteTreeW(HKEY_LOCAL_MACHINE, fansettings::key);
     if (gone == ERROR_SUCCESS || gone == ERROR_FILE_NOT_FOUND)
         return Outcome::Done;
@@ -544,8 +556,8 @@ void Status(const Printer& print)
     const Key now(fansettings::now_key, KEY_QUERY_VALUE);
     const std::wstring state = now.Text(fansettings::state, REG_SZ), history = now.Text(fansettings::history, REG_MULTI_SZ);
     print(L"Now: " + (state.empty() ? std::wstring(L"the board runs its fans") : state));
-    if (DWORD size = 0; k.h && RegQueryValueExW(k.h, fansettings::note, nullptr, nullptr, nullptr, &size) == ERROR_SUCCESS)
-        print(L"A note of the board's settings is kept until every fan is given back.");
+    if (Note note; RealHost({})->Notes().Load(note) && note.AnyOurs())
+        print(L"The board's own settings are stored, to give the fans back from.");
     if (!history.empty())
         print(L"Since Windows started:");
     for (size_t at = 0; at < history.size();) {

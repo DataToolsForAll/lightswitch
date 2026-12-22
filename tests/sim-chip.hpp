@@ -6,8 +6,10 @@
  * them, as a real chip does.
  *
  * The behavior is the one lsw-sensors/superio.cpp names its sources for: bit 7 of a control register
- * hands the fan to the chip's own curve, and then the duty register shows what the chip does and takes
- * no value; cleared, the duty register is what the fan gets. All numbers are made up. */
+ * hands the fan to the chip's own curve; cleared, the duty register is what the fan gets. What that
+ * register is while the curve runs the fan, the sources see differently, so the chip here can be either:
+ * it shows what the chip does at the moment, or it holds the start of the curve (`duty_is_start`), and
+ * then a value left in it spoils the board's own control. All numbers are made up. */
 #pragma once
 
 #include "../lsw-sensors/fan-control.h"
@@ -25,6 +27,8 @@ struct Chip
     uint8_t original[256];
     uint32_t index;             ///< the monitoring part's index register: shared by everyone on the bus
     uint32_t config_index, key, config_mode, device;
+    uint32_t duty_is_start;
+    uint8_t out[6];             ///< what each fan really gets
     double celsius, rpm[6], load;
     double seconds;             ///< the chip's own clock
     double hottest;
@@ -52,18 +56,18 @@ inline void PowerOn(Chip& c)
     static constexpr uint8_t as_set[6] = { 0x82, 0x80, 0x81, 0x82, 0x83, 0x00 };
     for (int i = 0; i < 6; i++) {
         c.reg[control[i]] = as_set[i];
-        c.reg[duty[i]] = 0x80;
         for (int k = 0; k < 6; k++)
             c.reg[sensors::ite_curve[i] + k + (k >= 3 ? 1 : 0)] = uint8_t(0x20 + 7 * i + 3 * k); // (the duty is among them)
     }
     for (int i = 0; i < 6; i++)
-        c.reg[duty[i]] = 0x80;
+        c.reg[duty[i]] = c.duty_is_start && i < 5 ? 0x30 : 0x80; // (a start slower than Lightswitch's floor)
     memcpy(c.original, c.reg, sizeof(c.reg));
 }
 
-inline void Reset(Chip& c)
+inline void Reset(Chip& c, bool duty_is_start = false)
 {
     memset(&c, 0, sizeof(c));
+    c.duty_is_start = duty_is_start;
     c.celsius = 45;
     c.device = 0x07;
     PowerOn(c);
@@ -81,11 +85,14 @@ inline void Pass(Chip& c, double seconds)
     c.seconds += seconds;
     double air = 0;
     for (int i = 0; i < 6; i++) {
-        if (Automatic(c, i))
-            c.reg[duty[i]] = BoardDuty(c.celsius);
-        c.rpm[i] = i == int(c.standing) - 1 ? 0 : (i == 4 ? 11 : 6.5) * c.reg[duty[i]] + 100;
+        c.out[i] = !Automatic(c, i) ? c.reg[duty[i]]
+            : c.duty_is_start      ? uint8_t(std::min(255, BoardDuty(c.celsius) - 0x30 + c.reg[duty[i]]))
+                                   : BoardDuty(c.celsius);
+        if (!c.duty_is_start)
+            c.reg[duty[i]] = c.out[i];
+        c.rpm[i] = i == int(c.standing) - 1 ? 0 : (i == 4 ? 11 : 6.5) * c.out[i] + 100;
         if (i < 4)
-            air += c.reg[duty[i]] / 255.0 / 4;
+            air += c.out[i] / 255.0 / 4;
     }
     // Load comes and goes in steps; full load with fans at their slowest ends a little below the limit
     c.load = std::fmod(c.seconds, 90) < 45 ? 20 : 45 + 30 * std::fmod(c.seconds / 90, 1);
@@ -117,7 +124,7 @@ inline bool IsOriginal(const Chip& c)
     for (unsigned r = 0; r < 256; r++) {
         bool live = false;
         for (uint8_t d : duty)
-            live |= r == d; // (what the chip itself does at the moment)
+            live |= r == d && !c.duty_is_start; // (what the chip itself does at the moment)
         if (!live && c.reg[r] != c.original[r])
             return false;
     }
@@ -241,9 +248,11 @@ private:
             if (reg == duty[i]) {
                 if (i >= 4)
                     Wrong(reg);
-                else if (value < 76)
+                else if (value < 76 && value != chip.original[reg])
                     Wrong(reg); // slower than the floor
-                if (!Automatic(chip, i))
+                if (Automatic(chip, i))
+                    Wrong(reg); // nobody knows what that does
+                else
                     chip.reg[reg] = value;
                 return;
             }
