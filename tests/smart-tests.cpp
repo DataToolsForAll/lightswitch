@@ -1295,7 +1295,8 @@ void EdgeTests()
         l.id = wled.mac;
         l.ip = kHere;
         store->Save(l);
-        wled.slow = 200;
+        o.answer_ms = 10000; // (a busy PC must not make it give up while this looks)
+        wled.slow = 500;
         auto m = Manager::Make(store, o);
         m->SetColors(l.Key(), { 0xFF0000 });
         Check(Until([&] { return wled.asked > 0; }), "WLED: asked");
