@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lightswitch contributors
 /* What the program does as sessions, monitors and the desktop come and go: the pure decisions
- * (Lightswitch/HdrWish.hpp, HdrProgramsCore.hpp, SilentMonitors.hpp, lighting/IdlePace.hpp). Nothing on the PC is
+ * (Lightswitch/SessionCore.hpp, HdrWish.hpp, HdrProgramsCore.hpp, SilentMonitors.hpp, lighting/IdlePace.hpp). Nothing on the PC is
  * switched or asked. */
 
 #include "HdrProgramsCore.hpp"
 #include "HdrWish.hpp"
+#include "SessionCore.hpp"
 #include "SilentMonitors.hpp"
 #include "lighting/IdlePace.hpp"
 
 #include <cstdio>
 #include <random>
 #include <string>
+#include <vector>
 
 static int failures = 0;
 
@@ -159,8 +161,135 @@ static void IdlePaceTests()
     Check(RestUntil(5000, 9000) == 4000 && RestUntil(5000, 65000) == 60000, "asleep until the next try");
 }
 
+/// One PC, a lock, and the copies of several people signed in to it
+struct Pc
+{
+    struct Copy
+    {
+        sessions::Core core;
+        bool holding_devices = false; ///< until its hand-back is through
+        uint64_t handed_back_at = 0;
+        bool hangs = false;
+    };
+    std::vector<Copy> copies;
+    std::vector<sessions::Session> list;
+    uint32_t console = 0;
+    int lock_owner = -1;
+    uint64_t now = 1000;
+
+    explicit Pc(size_t n) : copies(n)
+    {
+        for (uint32_t i = 0; i < n; i++)
+            list.push_back({ i + 1, false });
+    }
+    void Uses(int who) ///< -1: the sign-in screen
+    {
+        for (size_t i = 0; i < list.size(); i++)
+            list[i].active = int(i) == who;
+        console = who < 0 ? 99 : uint32_t(who + 1);
+    }
+    void Step(size_t i)
+    {
+        Copy& c = copies[i];
+        if (c.holding_devices && !c.core.Drives() && now >= c.handed_back_at && !c.hangs) {
+            c.holding_devices = false;
+            if (lock_owner == int(i))
+                lock_owner = -1;
+        }
+        if (c.holding_devices && !c.core.Drives())
+            return; // (its thread is busy handing back)
+        bool may = sessions::MayDrive(list, uint32_t(i + 1), console, c.core.Drives());
+        auto now_does = c.core.Step(may, now, [&] {
+            if (lock_owner != -1 && lock_owner != int(i))
+                return false;
+            lock_owner = int(i);
+            return true;
+        });
+        if (now_does == sessions::Core::Do::Take)
+            c.holding_devices = true;
+        else if (now_does == sessions::Core::Do::LetGo)
+            c.handed_back_at = now + 1500;
+    }
+    int Holding() const
+    {
+        int n = 0;
+        for (const Copy& c : copies)
+            n += c.holding_devices;
+        return n;
+    }
+};
+
+static void SessionCoreTests()
+{
+    using sessions::MayDrive;
+    Check(MayDrive({ { 1, true } }, 1, 1, false), "the only one signed in");
+    Check(!MayDrive({ { 1, false }, { 2, true } }, 1, 2, true), "somebody else uses the PC");
+    Check(MayDrive({ { 1, false }, { 2, false } }, 1, 3, true), "the sign-in screen: as it was");
+    Check(!MayDrive({ { 1, false }, { 2, false } }, 1, 3, false), "... also for the one that had let go");
+    Check(MayDrive({ { 1, true }, { 2, false } }, 1, 7, true), "through Remote Desktop, nobody at the PC");
+    Check(!MayDrive({ { 1, true }, { 2, true } }, 1, 2, true), "through Remote Desktop, somebody else at the PC (a server)");
+    Check(MayDrive({ { 1, true }, { 2, true } }, 2, 2, false), "... who has them");
+    Check(MayDrive({}, 1, 1, true), "no list to be had: as it was");
+
+    {
+        Pc pc(1);
+        pc.Uses(0);
+        pc.Step(0);
+        Check(pc.copies[0].core.Drives() && !pc.copies[0].core.WithoutLock(), "one person: at once, and for good");
+        pc.Uses(-1);
+        pc.Step(0);
+        Check(pc.copies[0].core.Drives(), "locked to the sign-in screen: nothing is handed back");
+    }
+    {
+        // The other copy hangs while it hands back: waited for, but not for ever
+        Pc pc(2);
+        pc.Uses(0);
+        pc.Step(0);
+        pc.copies[0].hangs = true;
+        pc.Uses(1);
+        pc.Step(0);
+        uint64_t start = pc.now;
+        while (!pc.copies[1].core.Drives() && pc.now < start + 60000) {
+            pc.Step(1);
+            pc.now += 500;
+        }
+        Check(pc.copies[1].core.Drives() && pc.copies[1].core.WithoutLock(), "a copy that hangs doesn't keep the devices");
+        Check(pc.now - start >= sessions::Core::kPatienceMs && pc.now - start <= sessions::Core::kPatienceMs + 1500, "after ten seconds");
+    }
+    // Three people, switching at random moments, copies looking at random moments
+    std::mt19937 random(7);
+    int both = 0, wrong = 0;
+    for (int run = 0; run < 300; run++) {
+        Pc pc(3);
+        int user = int(random() % 3);
+        pc.Uses(user);
+        for (int sw = 0; sw < 20; sw++) {
+            uint64_t until = pc.now + 200 + random() % 9000;
+            while (pc.now < until) {
+                pc.Step(random() % 3);
+                pc.now += 1 + random() % 200;
+                both += pc.Holding() > 1;
+            }
+            user = int(random() % 4) - 1;
+            pc.Uses(user);
+        }
+        user = int(random() % 3);
+        pc.Uses(user);
+        for (int i = 0; i < 40; i++, pc.now += 500)
+            for (size_t c = 0; c < 3; c++) {
+                pc.Step(c);
+                both += pc.Holding() > 1;
+            }
+        for (int c = 0; c < 3; c++)
+            wrong += pc.copies[c].core.Drives() != (c == user);
+    }
+    Check(both == 0, "never two copies on the devices at a time");
+    Check(wrong == 0, "the one who uses the PC has them in the end");
+}
+
 int SessionTests()
 {
+    SessionCoreTests();
     IdlePaceTests();
     HdrWishTests();
     SilentMonitorTests();

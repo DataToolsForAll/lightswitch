@@ -904,6 +904,7 @@ struct Engine::Impl
     /// The master switch was switched off by hand: what is switched on is driven black, and
     /// nothing is handed back, until it is on again. False where the master was never on.
     std::atomic<bool> lights_out { false };
+    bool running = false;                   // mutex; the threads run (not: let go for another session)
     std::atomic<bool> away { false };       // nobody is looking: dark for the time being (SetAway)
     uint64_t dark_since = 0;                // when the lights last went from lit to dark (mutex)
     /* The Windows session ends with the lights out (EndSession; mutex): nothing is handed back
@@ -1448,7 +1449,7 @@ struct Engine::Impl
             return;
         uint64_t now = GetTickCount64();
         bool flashing = std::any_of(identify.begin(), identify.end(), [now](const auto& i) { return i.second > now; });
-        timing::Hold(master && (!away || flashing));
+        timing::Hold(running && master && (!away || flashing));
     }
 
     /* A header switched on gets its saved LED count now: one that was off when the count was set
@@ -2897,9 +2898,10 @@ struct Engine::Impl
             port_found_said = false; // over: the next outage is said afresh
     }
 
+    uint64_t next_razer = 0, next_lianli = 0, next_vendor_check = 0; // (lighting thread)
+
     void DiscoverNative(uint64_t now, bool force)
     {
-        static uint64_t next_razer = 0, next_lianli = 0;
         if (force || now >= next_razer) {
             razer_usb = razer_direct::List();
             next_razer = now + idle_pace::kUsbListMs;
@@ -3500,10 +3502,9 @@ struct Engine::Impl
 
     void CheckVendorApps(uint64_t now, bool force)
     {
-        static uint64_t next_check = 0;
-        if (!force && now < next_check)
+        if (!force && now < next_vendor_check)
             return;
-        next_check = now + (trouble ? 60000 : 300000);
+        next_vendor_check = now + (trouble ? 60000 : 300000);
         auto apps = environment::FindVendorApps();
         std::set<std::wstring> before;
         for (const auto& a : vendor_apps)
@@ -3900,6 +3901,17 @@ struct Engine::Impl
 
     //------------------------------------------------------------------
 
+    void Start()
+    {
+        {
+            std::lock_guard lock(mutex);
+            running = true;
+            HoldTimer(); // (before a thread runs)
+        }
+        thread = std::thread([this]() { Run(); });
+        orgb_thread = std::thread([this]() { RunOpenRGB(); });
+    }
+
     void Run()
     {
         SetThreadDescription(GetCurrentThread(), L"Lightswitch lighting");
@@ -4176,20 +4188,59 @@ struct Engine::Impl
 
 //---------------------------------------------------------------------------
 
-Engine::Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs, bool away)
+Engine::Engine(HWND notify_wnd, UINT notify_msg, bool drive_outputs, bool away, bool start)
     : impl(std::make_unique<Impl>(notify_wnd, notify_msg, drive_outputs))
 {
     // (set before the threads start, so no frame goes out lit first)
     if (away) {
         impl->away = true;
         hdrlog::Write("Lighting: nobody is looking from the start (no display on): dark for now");
-        impl->HoldTimer();
     }
-    impl->thread = std::thread([this]() { impl->Run(); });
-    impl->orgb_thread = std::thread([this]() { impl->RunOpenRGB(); });
+    if (start)
+        impl->Start();
+    else
+        impl->HoldTimer();
 }
 
 Engine::~Engine()
+{
+    End();
+}
+
+void Engine::LetGo()
+{
+    if (!impl->thread.joinable())
+        return;
+    HWND notify_wnd = impl->notify_wnd;
+    UINT notify_msg = impl->notify_msg;
+    bool drive_outputs = impl->drive_outputs, away = impl->away;
+    std::optional<Group> alert_group;
+    uint32_t alert_color;
+    Status status;
+    {
+        std::lock_guard lock(impl->mutex);
+        alert_group = impl->alert_group;
+        alert_color = impl->alert_color;
+        status = impl->status;
+    }
+    End();
+    // What the pages read and set in between: the settings as stored, and what was last known
+    impl = std::make_unique<Impl>(notify_wnd, notify_msg, drive_outputs);
+    impl->away = away;
+    impl->alert_group = alert_group;
+    impl->alert_color = alert_color;
+    impl->status = std::move(status);
+    impl->HoldTimer();
+}
+
+void Engine::TakeBack()
+{
+    if (!impl->thread.joinable())
+        impl->Start();
+}
+
+/// Ends the threads, which hand their devices back; one that hangs is left behind, and `impl` with it
+void Engine::End()
 {
     {
         std::lock_guard lock(impl->mutex);
@@ -4916,6 +4967,8 @@ std::string Engine::EndSession(DWORD ms)
     uint64_t start = GetTickCount64();
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     std::unique_lock lock(impl->mutex);
+    if (!impl->thread.joinable())
+        return "nothing was driven, as somebody else uses the PC";
     if (!impl->away && impl->master)
         impl->dark_since = start;
     impl->away = true;

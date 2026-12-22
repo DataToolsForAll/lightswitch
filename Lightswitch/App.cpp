@@ -22,6 +22,7 @@
 #include "SceneTimes.hpp"
 #include "SelfTest.hpp"
 #include "Settings.hpp"
+#include "SessionWatch.hpp"
 #include "SettingsFile.hpp"
 #include "ShellRun.hpp"
 #include "Tray.hpp"
@@ -84,6 +85,7 @@ enum : UINT_PTR
     kTimerAudioRetry,    ///< Windows Audio didn't answer: asked again
     kTimerMics,          ///< a microphone that connected is still to be muted: tried again
     kTimerScenePrograms, ///< while scenes wait for programs: a look at what runs
+    kTimerSessions,      ///< shortly after another session came or went: whose turn it is
 };
 
 /// The notification icons: the program's own (the sun), audio's and lighting's
@@ -150,6 +152,7 @@ private:
     bool stopped = false; ///< the session is ending or the program quits: nothing more is done
 
     Tray tray;
+    std::unique_ptr<sessions::Watch> sessions;
     HdrWatch hdr;
     hdr_programs::Watcher hdr_for_programs;
     scene_times::Scheduler scenes_by_time;
@@ -315,6 +318,12 @@ private:
     void SceneApplied();
     void SceneDevicesChanged();
 
+    /// Somebody else uses the PC now, or this copy's user is back (see SessionWatch.hpp)
+    void LetGo();
+    void TakeBack();
+    /// This copy's user is the one who uses the PC: only then is anything set or switched
+    bool Drives() const { return !sessions || sessions->Drives(); }
+
     void MemoryTemperaturesClicked();
     void SelfTestClicked();
     void MemoryTemperaturesDone(bool wanted, bool started, unsigned long exit_code);
@@ -338,19 +347,25 @@ Controller::Controller(HWND window_)
     settings::RepairSignInEntry();
     hdrlog::Write("%ls " VERSION_STR " starting, Windows build %lu", app_ids::product, winbuild::Current());
 
+    sessions = std::make_unique<sessions::Watch>(sessions::Watch::Wiring {
+        window, kTimerSessions, [this] { LetGo(); }, [this] { TakeBack(); } });
+    session_locked = sessions::Watch::Locked();
+    hdr_for_programs.SessionLocked(session_locked);
+
     monitor_list = brightness::MonitorList();
     brightness = std::make_unique<brightness::Service>(window, kMsgBrightness, true);
     brightness->SetBacklightInHdr(settings::GetBacklightInHdr());
     AwayChanged(); // (starts asking the monitors whether they are on, if the setting is on)
     // Dark from the start when Windows' list of displays already says nobody can see the lights
-    lighting = std::make_unique<lighting::Engine>(window, kMsgLighting, true, settings::GetAutoDark() && monitors_off);
+    lighting = std::make_unique<lighting::Engine>(window, kMsgLighting, true,
+                                                  settings::GetAutoDark() && (monitors_off || session_locked), Drives());
     AwayChanged(); // (with Lighting off, the monitors are not asked)
     audio = std::make_unique<audio::Service>(window, kMsgAudio);
     for (const std::wstring& id : settings::GetMicsMuted())
         mics_stored.insert(id);
     mic_held.own = mics_stored;
     // (what changed while the program wasn't running is put right now)
-    audio->Remember(settings::GetAudioRemember(), false);
+    audio->Remember(settings::GetAudioRemember() && Drives(), false);
     AudioRetryFollows();
     // (what is connected now: a scene on a device connecting waits for the next one)
     SceneDevicesChanged();
@@ -367,8 +382,7 @@ Controller::Controller(HWND window_)
     if (lighting && settings::GetLightingTray())
         BuildLightingIcon();
 
-    // Told when the session is locked and when the displays go off, for "lights out"
-    WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION);
+    // Told when the displays go off, for "lights out" (and when the session is locked, by `sessions`)
     display_state_notify = RegisterPowerSettingNotification(window, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
     /* At sign-out and shut-down, told before the other programs of the session: Windows goes
      * from the highest level down, 0x280 being every program's own, and 0x300-0x3FF is the
@@ -385,15 +399,15 @@ Controller::~Controller()
 {
     if (display_state_notify)
         UnregisterPowerSettingNotification(display_state_notify);
-    WTSUnRegisterSessionNotification(window);
     Stop();
+    sessions.reset(); // (the devices are handed back: another copy may have them)
 }
 
 /// Lights out while nobody can see them, if the user wants that
 void Controller::AwayChanged()
 {
     bool auto_dark = settings::GetAutoDark();
-    bool away = session_locked || suspending || displays_off || session_ending;
+    bool away = session_locked || suspending || displays_off || session_ending || !Drives();
     /* The monitors are only asked while that can change something: not with the setting off,
      * nor with Lighting off (before the lighting starts it counts as on), nor while the lights
      * are out for another reason. Then a "no display is on" ends, and is judged afresh once they
@@ -435,7 +449,7 @@ void Controller::AwayChanged()
 /// The brightness service has looked at the displays: whether any of them is on has changed
 void Controller::MonitorsChecked()
 {
-    if (!brightness || session_locked || suspending || displays_off || session_ending || !settings::GetAutoDark())
+    if (!brightness || !Drives() || session_locked || suspending || displays_off || session_ending || !settings::GetAutoDark())
         return;
     brightness::Presence presence = brightness->GetPresence();
     if (presence.none_on == monitors_off)
@@ -558,6 +572,40 @@ void Controller::SessionEnds(LPARAM how)
     Stop(true);
 }
 
+/// Every light goes back to its own software, and nothing is put right any more: neither sound
+/// devices nor HDR. What is shown and stored stays, for the way back.
+void Controller::LetGo()
+{
+    HideFlyouts();
+    if (lighting)
+        lighting->LetGo();
+    if (audio)
+        audio->Remember(false, false);
+    AwayChanged();
+}
+
+/// As a start of the program: what changed meanwhile is put right
+void Controller::TakeBack()
+{
+    session_locked = sessions::Watch::Locked();
+    hdr_for_programs.SessionLocked(session_locked);
+    if (lighting) {
+        lighting->SetAway(settings::GetAutoDark() && session_locked); // (before a thread runs)
+        lighting->TakeBack();
+    }
+    AwayChanged();
+    if (audio) {
+        audio->Refresh();
+        audio->Remember(settings::GetAudioRemember(), false);
+        AudioRetryFollows();
+        SceneDevicesChanged();
+        MicsFollow();
+        MicIndicatorFollows();
+    }
+    RedetectSoon(1000);
+    SceneTimeCheck();
+}
+
 //---------------------------------------------------------------------------------------------
 // HDR
 
@@ -580,7 +628,7 @@ bool Controller::ToggleHdr(const char* origin, bool by_user, std::optional<bool>
 /// Whether the desktop shows, and with it whether Windows switches HDR when asked
 bool Controller::DesktopShows() const
 {
-    return !session_locked && hdr_programs::DesktopShows();
+    return !session_locked && Drives() && hdr_programs::DesktopShows();
 }
 
 /// A switch the user asked for that Windows refused as the desktop didn't show: once it does
@@ -1253,7 +1301,7 @@ std::vector<mic_mute::Mic> Controller::Mics() const
 /// it is known for every one of them
 void Controller::MicsFollow(bool waited)
 {
-    if (!audio || !audio->Get().available)
+    if (!audio || !audio->Get().available || !Drives())
         return;
     mic_mute::Held::Answer answer = mic_held.Look(Mics(), waited, audio->TakeLeft());
     if (!answer.mute.empty()) {
@@ -1960,7 +2008,7 @@ void Controller::HotkeyPressed(hotkeys::Action action)
 /// Scenes by time: a rule that has come into force is applied, and what shows the lighting catches up
 void Controller::SceneTimeCheck()
 {
-    if (!lighting || !scenes_by_time.Check(*lighting, audio.get()))
+    if (!lighting || !Drives() || !scenes_by_time.Check(*lighting, audio.get()))
         return;
     SceneApplied();
 }
@@ -1988,7 +2036,7 @@ void Controller::SceneDevicesChanged()
         [this](const std::wstring& id) { return audio->NotSeenOn(id); });
     bool applied = false;
     for (const auto& id : arrived)
-        if (lighting)
+        if (lighting && Drives())
             applied |= scenes_by_time.Happened(scene_times::Trigger::DeviceConnects, id, *lighting, audio.get());
     if (applied)
         SceneApplied();
@@ -2351,11 +2399,12 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         return TRUE;
 
     case WM_WTSSESSION_CHANGE:
-        if (wparam == WTS_SESSION_LOCK || wparam == WTS_SESSION_UNLOCK) {
+        // (every session's changes come here; only this one's lock and unlock count below)
+        if (sessions && sessions->OnMessage(wparam, lparam)) {
             session_locked = wparam == WTS_SESSION_LOCK;
             hdr_for_programs.SessionLocked(session_locked);
             AwayChanged();
-            if (lighting
+            if (lighting && Drives()
                 && scenes_by_time.Happened(session_locked ? scene_times::Trigger::Locked : scene_times::Trigger::Unlocked, {},
                                            *lighting, audio.get()))
                 SceneApplied();
@@ -2408,7 +2457,13 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             return 0;
         }
         switch (wparam) {
+        case kTimerSessions:
+            if (sessions)
+                sessions->OnTimer();
+            break;
         case kTimerHdrPrograms:
+            if (!Drives())
+                break;
             // Switched the same way as the "Use HDR" command, so the flyout and tooltip follow, but
             // to the state wanted rather than a flip of one that may be a poll old
             if (std::optional<bool> to = hdr_for_programs.OnTimer(hdr.Current(), hdr.Switching());
@@ -2419,7 +2474,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             SceneTimeCheck();
             break;
         case kTimerScenePrograms:
-            if (lighting && scenes_by_time.LookAtPrograms(*lighting, audio.get()))
+            if (lighting && Drives() && scenes_by_time.LookAtPrograms(*lighting, audio.get()))
                 SceneApplied();
             break;
         case kTimerAudioMove:

@@ -25,6 +25,9 @@ inline constexpr wchar_t run_value[] = L"Lightswitch";
 inline constexpr wchar_t window_class[] = L"LightswitchWindow";
 /// Single instance, per session
 inline constexpr wchar_t instance_mutex[] = L"Local\\Lightswitch.SingleInstance.{6915CCF3-6AA5-433D-A7F5-7930861AC04A}";
+/// Held by the copy that drives the devices, one for the whole PC (see SessionWatch.hpp): with two
+/// people signed in, each has a copy of its own
+inline constexpr wchar_t devices_mutex[] = L"Global\\Lightswitch.Devices.{52B1E046-0A20-45FF-9AFA-FDDE9FFD1231}";
 /// Registered message: a second start asks the running copy to open its flyout
 inline constexpr wchar_t show_flyout_message[] = L"Lightswitch.ShowFlyout";
 

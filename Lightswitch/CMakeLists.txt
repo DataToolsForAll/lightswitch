@@ -56,6 +56,9 @@ add_executable(Lightswitch
                Scrub.hpp
                Scrub.cpp
                Settings.hpp
+               SessionCore.hpp
+               SessionWatch.hpp
+               SessionWatch.cpp
                Modal.hpp
                Lang.hpp
                Settings.cpp
