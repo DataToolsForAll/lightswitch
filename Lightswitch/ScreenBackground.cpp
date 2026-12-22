@@ -264,6 +264,8 @@ struct Picker
         if (rt)
             rt->Resize(D2D1::SizeU(rc.right, rc.bottom));
         int y = rc.bottom - S(52), bw = S(110), bh = S(30), gap = S(8), m = S(12);
+        for (int id : { ID_USE, ID_REMOVE, ID_CANCEL })
+            bw = window_parts::WidthFor(hwnd, id, bw);
         MoveWindow(GetDlgItem(hwnd, ID_HINT), m, y, rc.right - 3 * (bw + gap) - 2 * m, S(44), TRUE);
         int x = rc.right - m - bw;
         MoveWindow(GetDlgItem(hwnd, ID_CANCEL), x, y + S(6), bw, bh, TRUE);

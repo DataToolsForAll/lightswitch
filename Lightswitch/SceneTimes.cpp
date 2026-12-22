@@ -687,8 +687,11 @@ struct Window
         RECT rc;
         GetClientRect(hwnd, &rc);
         int w = rc.right, h = rc.bottom, m = Scale(12), row = Scale(26), gap = Scale(8), bw = Scale(90);
-        MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, Scale(36), TRUE);
-        int y = m + Scale(44);
+        for (int id : { ID_REMOVE, ID_ADD, ID_CLOSE })
+            bw = window_parts::WidthFor(hwnd, id, bw);
+        int intro_h = window_parts::HeightFor(hwnd, ID_INTRO, w - 2 * m, Scale(36));
+        MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, intro_h, TRUE);
+        int y = m + intro_h + Scale(8);
         int close_y = h - m - row, audio_y = close_y - 2 * gap - row, add_y = audio_y - gap - row, when_y = add_y - gap - row;
         int list_w = w - 3 * m - bw, list_h = when_y - gap - y;
         MoveWindow(list, m, y, list_w, list_h, TRUE);
@@ -699,11 +702,8 @@ struct Window
         // with Add beside it
         int x = m, label_w = Scale(44), time_w = Scale(80), when_w = Scale(170);
         // (the labels' column, wider where the language in use needs it)
-        for (int id : { ID_TIME_LABEL, ID_SCENE_LABEL, ID_OUTPUT_LABEL, ID_INPUT_LABEL }) {
-            wchar_t text[64] = {};
-            GetDlgItemTextW(hwnd, id, text, int(std::size(text)));
-            label_w = std::max(label_w, window_parts::TextWidth(hwnd, font, text) + Scale(4));
-        }
+        for (int id : { ID_TIME_LABEL, ID_SCENE_LABEL, ID_OUTPUT_LABEL, ID_INPUT_LABEL })
+            label_w = window_parts::WidthFor(hwnd, id, label_w);
         int what_right = w - 2 * m - bw;
         MoveWindow(GetDlgItem(hwnd, ID_TIME_LABEL), x, when_y, label_w, row, TRUE);
         x += label_w;

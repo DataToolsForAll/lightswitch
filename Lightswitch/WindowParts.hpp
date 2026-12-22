@@ -111,6 +111,34 @@ inline int ButtonWidth(HWND hwnd, HFONT font, const wchar_t* text, int least, UI
     return std::max(least, TextWidth(hwnd, font, text) + MulDiv(20, int(dpi), 96));
 }
 
+/// The width of a child of `parent` for its text in one line: `least`, or more where the language in
+/// use needs it. A label's is its text's; a button's has air beside it.
+inline int WidthFor(HWND parent, int id, int least)
+{
+    HWND child = GetDlgItem(parent, id);
+    wchar_t cls[16] = {}, text[256] = {};
+    GetClassNameW(child, cls, int(std::size(cls)));
+    GetWindowTextW(child, text, int(std::size(text)));
+    auto font = reinterpret_cast<HFONT>(SendMessageW(child, WM_GETFONT, 0, 0));
+    int dpi = int(GetDpiForWindow(parent)), air = _wcsicmp(cls, WC_BUTTONW) == 0 ? 20 : 2;
+    return std::max(least, TextWidth(parent, font, text) + MulDiv(air, dpi, 96));
+}
+
+/// The height of a child of `parent` for its text wrapped to `width`: `least`, or more
+inline int HeightFor(HWND parent, int id, int width, int least)
+{
+    HWND child = GetDlgItem(parent, id);
+    std::wstring text(size_t(GetWindowTextLengthW(child)) + 1, L'\0');
+    GetWindowTextW(child, text.data(), int(text.size()));
+    HDC dc = GetDC(parent);
+    HGDIOBJ old = SelectObject(dc, reinterpret_cast<HGDIOBJ>(SendMessageW(child, WM_GETFONT, 0, 0)));
+    RECT rc = { 0, 0, width, 0 };
+    DrawTextW(dc, text.c_str(), -1, &rc, DT_CALCRECT | DT_WORDBREAK | DT_EXPANDTABS);
+    SelectObject(dc, old);
+    ReleaseDC(parent, dc);
+    return std::max(least, int(rc.bottom));
+}
+
 /**
  * For a window moved to a monitor with another scale (WM_DPICHANGED): Windows' message font,
  * which the settings windows use, made again at `dpi` and given to every child of `parent`.
