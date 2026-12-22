@@ -991,7 +991,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPWSTR command_li
         return Install(trust.final_path);
     if (verb == L"fans-unlock")
         return ExitFor(fans::Unlock(Print));
-    if (verb == L"fans-quieter" || verb == L"fans-cooler")
-        return ExitFor(fans::Choose(verb == L"fans-cooler" ? fans::Profile::Cooler : fans::Profile::Quieter, trust.final_path));
+    if (verb == L"fans-quieter" || verb == L"fans-cooler") {
+        const fans::Outcome outcome = fans::Choose(verb == L"fans-cooler" ? fans::Profile::Cooler : fans::Profile::Quieter, trust.final_path);
+        if (outcome == fans::Outcome::NothingToTake)
+            Say(L"no fan can be taken now: close other fan programs and try again (fans-unlock says why, fan by fan)");
+        return ExitFor(outcome);
+    }
     return Run();
 }

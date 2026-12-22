@@ -287,6 +287,15 @@ bool StopService(SC_HANDLE service)
     return false;
 }
 
+/// Stopped, where there is one
+void StopNow()
+{
+    const ServiceHandle manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    const ServiceHandle service = manager ? OpenServiceW(manager, fansettings::service, SERVICE_STOP | SERVICE_QUERY_STATUS | SERVICE_CHANGE_CONFIG) : nullptr;
+    if (service)
+        StopService(service);
+}
+
 Outcome RemoveService()
 {
     const ServiceHandle manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
@@ -351,6 +360,36 @@ Outcome StartNow(const std::wstring& program)
         return Outcome::ServiceFailed;
     }
     return Outcome::Done;
+}
+
+/// What of this PC can be taken now
+struct Look
+{
+    bool found = false; ///< a chip whose fans can be set answered
+    bool read = false;  ///< and this time too
+    uint16_t chip = 0;
+    int degrees = -1;
+    std::vector<Offer> offers;
+};
+Look LookNow()
+{
+    Look l;
+    const auto host = RealHost({});
+    const auto bus = host->OpenBus();
+    sensors::SuperIo chip;
+    if (!bus || !FindChip(*host, *bus, chip))
+        return l;
+    l.found = true;
+    l.chip = chip.id;
+    sensors::Hold held(*bus, 1000);
+    sensors::Readings now;
+    if (held && chip.Read(*bus, now)) {
+        l.read = true;
+        l.offers = Offers(*bus, chip, now);
+        if (now.cpu_temp < now.temps)
+            l.degrees = now.temp[now.cpu_temp];
+    }
+    return l;
 }
 
 const wchar_t* WhyText(Offer::Why why)
@@ -428,36 +467,21 @@ std::unique_ptr<Host> RealHost(const std::wstring& program) { return std::make_u
 
 Outcome Unlock(const Printer& print)
 {
-    const auto host = RealHost({});
-    const auto bus = host->OpenBus();
-    sensors::SuperIo chip;
-    if (!bus || !FindChip(*host, *bus, chip)) {
+    const Look look = LookNow();
+    if (!look.found) {
         print(L"No chip whose fans can be set answered here (an ITE chip, through PawnIO and OpenRGB's LpcIO.bin). Fan control stays locked.");
         return Outcome::NothingToTake;
     }
-    std::vector<Offer> offers;
-    int degrees = -1;
-    bool read = false;
-    {
-        sensors::Hold held(*bus, 1000);
-        sensors::Readings now;
-        if (held && chip.Read(*bus, now)) {
-            read = true;
-            offers = Offers(*bus, chip, now);
-            if (now.cpu_temp < now.temps)
-                degrees = now.temp[now.cpu_temp];
-        }
-    }
-    if (!read) {
+    if (!look.read) {
         print(L"The chip didn't answer this time, or another program holds the bus. Run this again. Fan control stays locked.");
         return Outcome::NothingToTake;
     }
     wchar_t line[160];
-    swprintf(line, 160, L"Chip ITE IT%04X, CPU %d C. The fans it knows on this mainboard:", unsigned(chip.id), degrees);
+    swprintf(line, 160, L"Chip ITE IT%04X, CPU %d C. The fans it knows on this mainboard:", unsigned(look.chip), look.degrees);
     print(line);
     int yes = 0;
     bool board_known = false;
-    for (const Offer& o : offers) {
+    for (const Offer& o : look.offers) {
         yes += o.why == Offer::Why::Yes;
         board_known |= o.why != Offer::Why::BoardUnknown;
         swprintf(line, 160, L"  fan %u (%ls), %d RPM: %ls", o.index + 1u, o.cpu ? L"CPU" : o.why == Offer::Why::Pump ? L"pump" : L"case",
@@ -518,6 +542,15 @@ Outcome Choose(Profile profile, const std::wstring& program)
             return Outcome::Locked;
         if (!SensorsOn())
             return Outcome::SensorsOff;
+        // Ours back first. When none can be taken then (another fan program has them all), that is said now
+        // rather than promised and quietly not done, and the board stays chosen
+        StopNow();
+        if (const Outcome back = Leftovers(); back != Outcome::Done)
+            return back;
+        if (const Look look = LookNow(); look.read && !AnyFor(look.offers)) {
+            const Outcome board = Choose(Profile::Board, program);
+            return board == Outcome::Done ? Outcome::NothingToTake : board;
+        }
     }
     {
         const Key k(fansettings::key, read_write, profile != Profile::Board);
