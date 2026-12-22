@@ -27,7 +27,11 @@ build() {
   rm -rf "$obj"; mkdir -p "$obj"
   python "$(m "$here/patch.py")" "$(m "$src/Lightswitch")" "$(m "$obj")"
   for f in SetAudioTray SetAudioPicked; do grep -q "void $f(" "$src/Lightswitch/Settings.hpp" && flags+=("-DHAS_$f"); done
-  for f in SetHeatRange; do grep -q "void $f(" "$src/Lightswitch/lighting/Lighting.hpp" && flags+=("-DHAS_$f"); done
+  for f in SetLanguage SetTellVersions SetSkippedVersion SetVersionNote SetHdrOwed SetMicsMuted; do
+    grep -q "void $f(" "$src/Lightswitch/Settings.hpp" && flags+=("-DHAS_$f"); done
+  [ -f "$src/Lightswitch/lighting/ReadyScenes.hpp" ] && flags+=(-DHAS_ReadyScenes)
+  [ -f "$src/Lightswitch/lighting/net/SmartStore.hpp" ] && flags+=(-DHAS_SmartStore)
+  for f in SetHeatRange SetKeyColors; do grep -q "void $f(" "$src/Lightswitch/lighting/Lighting.hpp" && flags+=("-DHAS_$f"); done
   grep -q "enum class Trigger" "$src/Lightswitch/SceneTimes.hpp" && flags+=(-DHAS_Trigger)
   for f in "$here/main.cpp" "$obj/Settings.cpp" "$obj/Lighting.cpp" "$obj/SettingsFile.cpp"; do
     x86_64-w64-mingw32-clang++ -O1 -std=gnu++23 -DUNICODE -D_UNICODE "-DVERSION_STR=\"test\"" "${flags[@]}" \

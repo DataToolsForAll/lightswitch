@@ -38,12 +38,22 @@ t = once(t, a, a + '''        { wchar_t file[MAX_PATH] = {}; HKEY key = nullptr;
 write('Settings.cpp', t)
 
 t = read('lighting/Lighting.cpp')
-start = t.index('\nEngine::Engine(HWND')
+# (up to 0.11.1 the constructor starts them; since then the last of two does, with Impl::Start)
+start = t.rindex('\nEngine::Engine(HWND')
 end = t.index('\n}\n', start)
+threads = 0
+if '\n    void Start()\n' in t[:start]:
+    t, threads = re.subn(r'\n        (?:orgb_)?thread = std::thread\(\[this\]\(\) \{ [^\n]*\}\);', '', t)
+    start = t.rindex('\nEngine::Engine(HWND')
+    end = t.index('\n}\n', start)
 body = t[start:end]
-body, threads = re.subn(r'\n    impl->\w*thread\w* = std::thread\(\[this\]\(\) \{ [^\n]*\}\);', '', body)
-if threads < 2 or 'std::thread' in body:
+body, more = re.subn(r'\n    impl->\w*thread\w* = std::thread\(\[this\]\(\) \{ [^\n]*\}\);', '', body)
+if threads + more != 2 or 'std::thread' in body:
     sys.exit("patch.py: the engine's threads are started in another way now")
+if 'options.look_only = !drive;' in t: # nothing may go to a smart light, whatever is stored
+    t = once(t, 'options.look_only = !drive;', 'options.look_only = true;')
+    start, end = t.rindex('\nEngine::Engine(HWND'), 0
+    end = t.index('\n}\n', start)
 body += '''
     auto see = [](auto* m) {
         test_list = [m](const DeviceView& d) {
@@ -78,6 +88,20 @@ body += '''
                     t += Narrow(p.name) + ":" + std::to_string(p.leds) + ":" + std::to_string(int(p.group)) + " ";
                 return t;
             });
+            if constexpr (requires { m->key_colors; }) {
+                map("key-colors", m->key_colors, [](const auto& colors) {
+                    std::string t;
+                    for (uint32_t c : colors)
+                        t += std::to_string(c) + " ";
+                    return t;
+                });
+            }
+            if constexpr (requires { m->group_adopted; }) {
+                s.has.push_back("adopted");
+                for (int g = 0; g < GroupCount; g++)
+                    if (m->group_adopted[g])
+                        s.values["adopted/" + Narrow(GroupId(Group(g)))] = "1";
+            }
             for (int i = 0; i < custom_color_count; i++)
                 s.values["color/" + std::to_string(i)] = m->custom_colors[i] ? std::to_string(*m->custom_colors[i]) : "none";
             s.values["palette/row"] = std::to_string(m->color_palette);
