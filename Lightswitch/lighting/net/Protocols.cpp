@@ -218,9 +218,13 @@ uint32_t Pick(const std::vector<uint32_t>& colors, size_t index, size_t count)
 /// A number for JSON, whatever the program's locale
 static std::string Num(double v, int decimals = 4)
 {
-    char buf[48];
-    auto [end, error] = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::fixed, decimals);
-    return error == std::errc() ? std::string(buf, end) : "0";
+    // (whole numbers put together: see json::Reader::ReadNumber)
+    long long scale = 1;
+    for (int i = 0; i < decimals; i++)
+        scale *= 10;
+    long long n = std::isfinite(v) && std::abs(v) < 1e9 ? std::llround(v * double(scale)) : 0;
+    std::string part = std::to_string(std::abs(n) % scale);
+    return (n < 0 ? "-" : "") + std::to_string(std::abs(n) / scale) + "." + std::string(size_t(decimals) - part.size(), '0') + part;
 }
 
 static std::string XyText(Xy p) { return "{\"x\":" + Num(p.x) + ",\"y\":" + Num(p.y) + "}"; }

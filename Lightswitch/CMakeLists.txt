@@ -127,6 +127,12 @@ add_executable(Lightswitch
                lighting/net/SmartStore.cpp
                lighting/net/Udp.hpp
                lighting/net/Udp.cpp)
+# Smart lights: a few messages a second at most, so small counts for more than fast
+if(NOT MSVC)
+    set_source_files_properties(SmartLightsWindow.cpp lighting/net/Discovery.cpp lighting/net/Drivers.cpp lighting/net/Http.cpp
+                                lighting/net/Json.cpp lighting/net/Protocols.cpp lighting/net/Secret.cpp lighting/net/SmartLights.cpp
+                                lighting/net/SmartStore.cpp lighting/net/Udp.cpp PROPERTIES COMPILE_OPTIONS -Os)
+endif()
 # The resource compiler's output depends on the icon files too (a new icon alone rebuilds it)
 set_source_files_properties(Resources.rc PROPERTIES OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/icons/app.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-on-dark.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-on-light.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-off-dark.ico;${CMAKE_CURRENT_SOURCE_DIR}/icons/tray-hdr-off-light.ico")

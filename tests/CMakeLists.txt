@@ -21,6 +21,7 @@ add_executable(lightswitch-tests
                ../Lightswitch/lighting/net/Protocols.cpp
                ../Lightswitch/lighting/net/Secret.cpp
                ../Lightswitch/lighting/net/SmartLights.cpp
+               ../Lightswitch/lighting/net/SmartStore.cpp
                ../Lightswitch/lighting/net/Udp.cpp
                ../Lightswitch/lighting/Log.cpp
                ../Lightswitch/lighting/LookAdoption.hpp

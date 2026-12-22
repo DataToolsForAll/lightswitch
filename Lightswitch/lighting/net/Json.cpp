@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 
 namespace net::json {
 
@@ -267,8 +268,12 @@ private:
                 return false;
         }
         v.type = Value::Type::Number;
-        auto [end, error] = std::from_chars(s.data() + from, s.data() + at, v.number);
-        return error == std::errc() && end == s.data() + at && std::isfinite(v.number);
+        // (Windows' own function, and the program never sets a locale: the standard library's one
+        // for doubles would bring tables of 200 KB into the program)
+        std::string number(s.substr(from, at - from));
+        char* end = nullptr;
+        v.number = std::strtod(number.c_str(), &end);
+        return end == number.c_str() + number.size() && std::isfinite(v.number);
     }
 };
 

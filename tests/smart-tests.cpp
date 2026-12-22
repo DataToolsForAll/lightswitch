@@ -10,6 +10,8 @@
 #include "lighting/net/Json.hpp"
 #include "lighting/net/Protocols.hpp"
 #include "lighting/net/SmartLights.hpp"
+#include "lighting/net/SmartStore.hpp"
+#include "Settings.hpp"
 #include "lighting/net/Udp.hpp"
 
 #include <winsock2.h>
@@ -1243,8 +1245,73 @@ void SecretTests()
 
 } // namespace
 
+/// (the tests' own registry: a file loaded for this process alone, never HKEY_CURRENT_USER)
+static HKEY test_hive = nullptr;
+HKEY settings::UserHive() { return test_hive; }
+
+static void StoreTests()
+{
+    wchar_t folder[MAX_PATH] = {}, file[MAX_PATH] = {};
+    if (!GetTempPathW(MAX_PATH, folder) || !GetTempFileNameW(folder, L"lsw", 0, file))
+        return Check(false, "a file for the test's registry");
+    DeleteFileW(file);
+    if (RegLoadAppKeyW(file, &test_hive, KEY_ALL_ACCESS, REG_PROCESS_APPKEY, 0) != ERROR_SUCCESS)
+        return Check(false, "the test's registry");
+    {
+        auto store = RegistryStore(true), looking = RegistryStore(false);
+        Stored lamp;
+        lamp.kind = Kind::Hue;
+        lamp.bridge = "001788fffe000001";
+        lamp.id = "00000000-0000-4000-8000-000000000001";
+        lamp.name = L"Zo\u00EB's \"lamp\" \U0001F4A1";
+        lamp.ip = 0xC0A80114;
+        lamp.leds = 5;
+        lamp.dark_with_pc = true;
+        looking->Save(lamp);
+        Check(store->Load().empty(), "registry: nothing at first, and a look only writes nothing");
+        store->Save(lamp);
+        auto read = looking->Load();
+        Check(read.size() == 1 && read[0] == lamp, "registry: a light comes back as it was stored");
+        Check(!looking->SaveSecret(lamp.Owner(), { "abcdefgh12345678", "00ff" }) && !store->LoadSecret(lamp.Owner()), "registry: no key yet");
+        Check(store->SaveSecret(lamp.Owner(), { "abcdefgh12345678", "00ff" }), "registry: a key is stored");
+        auto secret = store->LoadSecret(lamp.Owner());
+        Check(secret && secret->key == "abcdefgh12345678" && secret->pin == "00ff", "registry: and read");
+        uint8_t raw[4096];
+        DWORD size = sizeof(raw), type = 0;
+        const wchar_t* path = L"Software\\Lightswitch\\Lighting\\SmartKeys";
+        bool there = RegGetValueW(test_hive, path, L"net|hue|001788fffe000001", RRF_RT_ANY, &type, raw, &size) == ERROR_SUCCESS;
+        static const char plain[] = "abcdefgh";
+        Check(there && type == REG_BINARY && std::search(raw, raw + size, plain, plain + 8) == raw + size, "registry: not readable as it lies there");
+        raw[size / 2] ^= 1;
+        RegSetKeyValueW(test_hive, path, L"net|hue|001788fffe000001", REG_BINARY, raw, size);
+        Check(!store->LoadSecret(lamp.Owner()), "registry: a damaged key is none");
+        Kept kept;
+        kept.before.on = false;
+        kept.before.level = 40;
+        kept.when = 1000;
+        store->SaveKept(lamp.Key(), kept);
+        auto back = store->LoadKept(lamp.Key());
+        Check(back && !back->before.on && back->before.level == 40 && back->when == 1000, "registry: how a light was");
+        // What an imported or edited settings file could hold
+        const wchar_t* lights = L"Software\\Lightswitch\\Lighting\\SmartLights";
+        RegSetKeyValueW(test_hive, lights, L"net|wled|a0b1c2000001", REG_SZ, L"{\"address\":\"8.8.8.8\"}", 48);
+        RegSetKeyValueW(test_hive, lights, L"net|wled|a0b1c2000002", REG_DWORD, raw, 4);
+        RegSetKeyValueW(test_hive, lights, L"net|lamp|a0b1c2000003", REG_SZ, L"{\"address\":\"10.0.0.8\"}", 50);
+        RegSetKeyValueW(test_hive, lights, L"rubbish", REG_SZ, L"{", 4);
+        Check(store->Load().size() == 1, "registry: what isn't a light at home is left out");
+        store->Remove(lamp.Key());
+        store->RemoveSecret(lamp.Owner());
+        store->RemoveKept(lamp.Key());
+        Check(store->Load().empty() && !store->LoadKept(lamp.Key()), "registry: forgotten");
+    }
+    RegCloseKey(std::exchange(test_hive, nullptr));
+    for (const wchar_t* more : { L"", L".LOG1", L".LOG2" })
+        DeleteFileW((std::wstring(file) + more).c_str());
+}
+
 int SmartTests()
 {
+    StoreTests();
     JsonTests();
     AddressTests();
     TextTests();
