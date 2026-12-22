@@ -178,6 +178,17 @@ Scenario 'the helper can not be put back' {
     Confirm 'no task is left behind' (-not (Test-Path -LiteralPath "$room\task.txt"))
 }
 
+Scenario 'a file in use, and the helper can not be put back' {
+    [void](Install $olds[-1])
+    [void](Start-InRoom "$folderIn\lsw-sensors.exe" 'install').WaitForExit(5000)
+    Set-Behavior 'helper-install-code' '9'
+    $scan = Lock-File "$folderIn\README.txt"
+    try { $code = Install $new } finally { $scan.Dispose() }
+    Confirm "exit code 8 (it is $code)" ($code -eq 8)
+    Confirm-Installed $olds[-1]
+    Confirm 'no task is left behind' (-not (Test-Path -LiteralPath "$room\task.txt"))
+}
+
 Scenario 'a full disk' {
     [void](Install $olds[-1])
     Start-Program
@@ -210,6 +221,63 @@ Scenario 'the PC goes off half-way' {
     Clear-Behavior
     foreach ($name in $names) { Confirm "$name is still there" (Test-Path -LiteralPath (Join-Path $folderIn $name)) }
     Confirm 'again: 0' ((Install $new) -eq 0)
+    Confirm-Installed $new
+    Confirm 'the helper is on' ((Value $machineKey 'MemorySensors') -eq 1 -and (Test-Path -LiteralPath "$room\task.txt"))
+}
+
+Scenario 'the PC goes off when the helper has been taken away' {
+    # Its setting is gone then: only the installer knows that it was on
+    [void](Install $olds[-1])
+    [void](Start-InRoom "$folderIn\lsw-sensors.exe" 'install').WaitForExit(5000)
+    Set-Behavior 'helper-uninstall-ends-late'
+    $p = Start-InRoom (Join-Path $build "Setup-$new.exe") '/S'
+    for ($i = 0; $i -lt 100 -and -not (Logged 'lsw-sensors.exe: all removed'); $i++) { Start-Sleep -Milliseconds 100 }
+    $p.Kill()
+    [void]$p.WaitForExit(5000)
+    Stop-Leftovers
+    Clear-Behavior
+    Confirm 'the helper is off now' ($null -eq (Value $machineKey 'MemorySensors'))
+    Confirm 'again: 0' ((Install $new) -eq 0)
+    Confirm-Installed $new
+    Confirm 'the helper is on again' ((Value $machineKey 'MemorySensors') -eq 1 -and (Test-Path -LiteralPath "$room\task.txt"))
+    # Switched off by the user afterwards, it stays off
+    [void](Start-InRoom "$folderIn\lsw-sensors.exe" 'uninstall').WaitForExit(5000)
+    Confirm 'once more: 0' ((Install $new) -eq 0)
+    Confirm 'what the user switched off stays off' ($null -eq (Value $machineKey 'MemorySensors'))
+}
+
+Scenario 'the PC goes off while the old files are deleted' {
+    # All are replaced, some of the old ones are gone already: there is no old version to go back to
+    [void](Install $olds[-1])
+    $all = $names + 'Uninstall.exe'
+    New-Item -ItemType Directory -Path "$folderIn\update" | Out-Null
+    foreach ($name in $all) { Move-Item -LiteralPath "$folderIn\$name" -Destination "$folderIn\update\$name.old" }
+    foreach ($name in $names) { Copy-Item -LiteralPath (Join-Path $build "stage-$new\$name") -Destination $folderIn }
+    Copy-Item -LiteralPath "$folderIn\update\Uninstall.exe.old" -Destination "$folderIn\Uninstall.exe"
+    [IO.File]::WriteAllText("$folderIn\update\all-replaced", '')
+    foreach ($name in $programs) { Remove-Item -LiteralPath "$folderIn\update\$name.old" }
+    $scan = Lock-File "$folderIn\README.txt"
+    try { $code = Install $new } finally { $scan.Dispose() }
+    Confirm "exit code 8 (it is $code)" ($code -eq 8)
+    Confirm-Files $new
+    Confirm 'again: 0' ((Install $new) -eq 0)
+    Confirm-Installed $new
+}
+
+Scenario 'two installers at once' {
+    [void](Install $new)
+    [void](Start-InRoom "$folderIn\lsw-sensors.exe" 'install').WaitForExit(5000)
+    Set-Behavior 'helper-uninstall-hangs'
+    $first = Start-InRoom (Join-Path $build "Setup-$new.exe") '/S'
+    for ($i = 0; $i -lt 100 -and -not (Logged 'lsw-sensors.exe uninstall'); $i++) { Start-Sleep -Milliseconds 100 }
+    $second = Start-InRoom (Join-Path $build "Setup-$new.exe") '/S'
+    $ended = $second.WaitForExit(15000)
+    Confirm 'the second one ends at once, with 4' ($ended -and $second.ExitCode -eq 4)
+    Confirm 'the uninstaller does nothing meanwhile either: 4' ($ended -and (Uninstall -Wait) -eq 4)
+    Clear-Behavior
+    [void]$first.WaitForExit(60000)
+    [void]$second.WaitForExit(60000)
+    Confirm "the first one goes on: 0 (it is $($first.ExitCode))" ($first.ExitCode -eq 0)
     Confirm-Installed $new
     Confirm 'the helper is on' ((Value $machineKey 'MemorySensors') -eq 1 -and (Test-Path -LiteralPath "$room\task.txt"))
 }
@@ -251,10 +319,13 @@ Scenario 'the command-line tool runs meanwhile' {
     $tool = Start-InRoom "$folderIn\lsw.exe" 'hdr status'
     Confirm 'exit code 0' ((Install $new) -eq 0)
     $left = @(Get-ChildItem -LiteralPath "$folderIn\update" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
-    Confirm "only the running old one is left over ($left)" ("$left" -eq 'lsw.exe.gone')
+    Confirm "only the running old one is left over ($left)" ("$left" -eq 'lsw.exe.1.gone')
+    # The next one runs too when it is replaced: neither may come back later
+    $tool2 = Start-InRoom "$folderIn\lsw.exe" 'hdr status'
     Confirm 'once more: 0' ((Install $new) -eq 0)
-    $tool.Kill()
-    [void]$tool.WaitForExit(5000)
+    $left = @(Get-ChildItem -LiteralPath "$folderIn\update" -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    Confirm "no old one is left over to go back to ($left)" (@($left | Where-Object { $_ -notlike '*.gone' }).Count -eq 0)
+    foreach ($t in $tool, $tool2) { $t.Kill(); [void]$t.WaitForExit(5000) }
     Confirm 'after it has ended: 0' ((Install $new) -eq 0)
     Confirm-Installed $new
 }
@@ -368,6 +439,20 @@ Scenario 'pages: a first install, then "Start now"' {
     Confirm 'nothing is asked' (-not (Logged 'msgbox*'))
 }
 
+Scenario 'pages: "Start now" while the portable copy does not quit' {
+    New-Item -ItemType Directory -Path "$room\portable" | Out-Null
+    Copy-Item -LiteralPath (Join-Path $build "stage-$($olds[-1])\Lightswitch.exe") -Destination "$room\portable"
+    [void](Install $new)
+    $env:LSTEST_ROOT = $room
+    try { [void]$desk.Start("`"$room\portable\Lightswitch.exe`"", $room) } finally { $env:LSTEST_ROOT = $null }
+    Confirm 'the portable copy runs' (Running "$room\portable\Lightswitch.exe" -Soon)
+    Set-Behavior 'program-stays'
+    $wait = New-Object Diagnostics.Stopwatch
+    [void](Use-Pages "`"$build\Setup-$new.exe`"" @(
+            @('Welcome to', 'Next >'), @('Choose Components', 'Install'), @('Start Lightswitch now', 'Finish', { $wait.Start() })))
+    Confirm "the last page closes after 10 s ($([int]$wait.Elapsed.TotalSeconds) s)" ($wait.Elapsed.TotalSeconds -lt 15)
+}
+
 Scenario 'pages: an upgrade of a running copy' {
     [void](Install $olds[-1])
     $env:LSTEST_ROOT = $room
@@ -378,7 +463,11 @@ Scenario 'pages: an upgrade of a running copy' {
     $scan = Lock-File "$folderIn\README.txt"
     try {
         [void](Use-Pages "`"$build\Setup-$new.exe`"" @(
-                @("version $($olds[-1])", 'Next >'), @('Choose Components', 'Install'), @('Aborted', 'Cancel')))
+                @("version $($olds[-1])", 'Next >'), @('Choose Components', 'Install'), @('Nothing was installed', 'Cancel', {
+                        # Put back at once, not only when the window is closed (it may stay open for hours)
+                        Confirm-Installed $olds[-1]
+                        Confirm 'the old copy runs again before the window is closed' (Running -Soon)
+                    })))
     } finally { $scan.Dispose() }
     Confirm-Installed $olds[-1]
     Confirm 'the old copy runs again' (Running -Soon)
@@ -399,7 +488,7 @@ Scenario 'pages: the upgrade is called off' {
     Confirm 'the old copy runs' (Running -Soon)
     Set-Behavior 'answers' "2`n"
     [void](Use-Pages "`"$build\Setup-$new.exe`"" @(
-            @('Welcome to', 'Next >'), @('Choose Components', 'Install'), @('Aborted', 'Cancel')))
+            @('Welcome to', 'Next >'), @('Choose Components', 'Install'), @('Nothing was installed', 'Cancel')))
     Confirm-Installed $olds[-1]
     Confirm 'the old copy was left running' ((Running) -and -not (Logged '*asked to quit*'))
 }

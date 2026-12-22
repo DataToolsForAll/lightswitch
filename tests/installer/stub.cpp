@@ -16,7 +16,8 @@
 //   program-stays           Lightswitch.exe ignores Quit
 //   program-slow            ... takes 2 s to end
 //   helper-install-code     what "install" returns (and nothing is installed)
-//   helper-uninstall-hangs  "uninstall" waits until it is ended
+//   helper-uninstall-hangs  "uninstall" waits, as long as the file is there, before it does anything
+//   helper-uninstall-ends-late  ... after it has done everything
 //   helper-lingers          the running helper's file stays in use 2 s after "uninstall"
 //   icacls-code             what icacls returns
 //   task-stays              neither the helper nor schtasks can delete the task
@@ -72,6 +73,13 @@ static bool Exists(const std::wstring& path)
 }
 
 static std::wstring Behavior(const wchar_t* name) { return g_root + L"\\behavior\\" + name; }
+
+/// Waits as long as the behavior is asked for, two minutes at most
+static void WaitWhile(const wchar_t* behavior)
+{
+    for (int i = 0; i < 1200 && Exists(Behavior(behavior)); i++)
+        Sleep(100);
+}
 
 static int NumberIn(const wchar_t* behavior, int otherwise)
 {
@@ -167,8 +175,7 @@ static int Helper(const std::wstring& path, const std::wstring& verb)
         return Start(path, L"run") ? 0 : 3;
     }
     if (verb == L"uninstall") {
-        if (Exists(Behavior(L"helper-uninstall-hangs")))
-            Sleep(120000);
+        WaitWhile(L"helper-uninstall-hangs");
         if (HANDLE stop = OpenEventW(EVENT_MODIFY_STATE, FALSE, kStopHelper)) {
             SetEvent(stop);
             Sleep(200);
@@ -178,6 +185,9 @@ static int Helper(const std::wstring& path, const std::wstring& verb)
             return 4;
         DeleteFileW(task.c_str());
         RegDeleteKeyValueW(HKEY_CURRENT_USER, kMachineKey, L"MemorySensors");
+        if (Exists(Behavior(L"helper-uninstall-ends-late")))
+            Log(L"lsw-sensors.exe: all removed");
+        WaitWhile(L"helper-uninstall-ends-late");
         return 0;
     }
     return 2;

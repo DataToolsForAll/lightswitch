@@ -28,12 +28,13 @@
 ;    Users and app packages read and run; owner Administrators.
 ;
 ; Exit codes (a silent run has no other way to say what happened): 0 installed, 1 cancelled, 2
-; the folder was refused, 3 this Windows is too old or 32-bit, 5 Lightswitch was still running
-; and could not be closed, 6 installed, but the sensor helper that was on before could not be
-; installed again (Memory temperatures and CPU fan stay off until it is switched on again in the
-; menu), 8 a file was in use or could not be written (what was there before is there again,
-; whole), 9 not enough room on the drive (nothing was changed). The uninstaller: 0 removed, 1
-; cancelled, 2 it is not the registered installation's (nothing was done), 5 as above, 7 the
+; the folder was refused, 3 this Windows is too old or 32-bit, 4 another installer or uninstaller
+; of Lightswitch is open (nothing was done), 5 Lightswitch was still running and could not be
+; closed, 6 installed, but the sensor helper that was on before could not be installed again
+; (Memory temperatures and CPU fan stay off until it is switched on again in the menu), 8 a file
+; was in use or could not be written (what was there before is there again, whole), 9 not enough
+; room on the drive (nothing was changed). The uninstaller: 0 removed, 1
+; cancelled, 2 it is not the registered installation's (nothing was done), 4 and 5 as above, 7 the
 ; sensor helper's task could not be removed (nothing was removed; it can be run again). These
 ; reach only a caller that runs it as "Uninstall.exe /S _?=<install folder>", which waits:
 ; started without _?= (as Settings > Apps and QuietUninstallString do), it starts a copy of
@@ -62,6 +63,8 @@ RequestExecutionLevel admin
 !define STARTUP_KEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 ; What comes before an account's key in HKEY_USERS (nothing)
 !define USERS_KEY ""
+; Held while an installer or uninstaller of Lightswitch is open, in any session
+!define SETUP_MUTEX "Global\LightswitchSetup"
 ; The first build of Windows 10 version 1803 (winbuild::Minimum in common/WinBuild.h)
 !define WINDOWS_BUILD 17134
 ; The tray program's Quit command (CMD_QUIT in Lightswitch/ResourceIds.h)
@@ -119,11 +122,32 @@ Var WelcomeText
 ; Not shown on an upgrade (see SkipDirOnUpgrade)
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipDirOnUpgrade
 !insertmacro MUI_PAGE_DIRECTORY
+!define MUI_INSTFILESPAGE_ABORTHEADER_TEXT "Nothing was installed"
+!define MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT "Everything is as it was before. You can run this installer again."
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
+
+; Only one installer or uninstaller at a time: a second one (a double click too many, or winget's
+; while this one waits for an answer) would take the files the first is replacing for those of an
+; install that was cut off. Windows ends the hold with the process.
+!macro OnlyOne un
+Function ${un}OnlyOne
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "${SETUP_MUTEX}") p .r1 ?e'
+  Pop $0
+  ; ERROR_ALREADY_EXISTS; ERROR_ACCESS_DENIED: another account's
+  ${If} $0 = 183
+  ${OrIf} $0 = 5
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Another installer or uninstaller of ${NAME} is open. Finish or close that one first." /SD IDOK
+    SetErrorLevel 4
+    Abort
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro OnlyOne ""
+!insertmacro OnlyOne "un."
 
 ; Sets $0 to 1 when the installed Lightswitch.exe is running, in any session: an executable
 ; that is running cannot be opened for writing. (Decided by the file itself, so no other
@@ -356,6 +380,19 @@ FunctionEnd
 ; holds one stops the install before anything was touched. Then each old file is moved there
 ; (<name>.old) and the new one takes its place; when one can't be, all are moved back.
 !define UPDATE "$INSTDIR\update"
+; A file there from the moment all are replaced until the old ones are deleted: an install that is
+; cut off in between must not bring back those of the old ones that are left
+!define ALL_REPLACED "${UPDATE}\all-replaced"
+
+; The new file named is on the disk, not only in Windows' cache: when the PC goes off a moment
+; later, the old one is gone already
+!macro FlushOne NAME
+  System::Call 'kernel32::CreateFileW(w "${UPDATE}\${NAME}", i 0x40000000, i 7, p 0, i 3, i 0x80, p 0) p.r1'
+  ${If} $1 P<> -1
+    System::Call 'kernel32::FlushFileBuffers(p r1)'
+    System::Call 'kernel32::CloseHandle(p r1)'
+  ${EndIf}
+!macroend
 
 ; $0 = 1 when the file named $R1 is in its place now. One another program holds is tried for 10 s.
 Function PutInPlace
@@ -404,30 +441,42 @@ Function PutBack
       ${EndIf}
   ${EndIf}
   Delete "${UPDATE}\$R1"
-  Delete "${UPDATE}\$R1.gone"
 FunctionEnd
 
 ; The old file named $R1 goes for good. One still in use (${CLI} running in a console, say) goes
-; at the next restart; it has another name until then, so that nothing puts it back.
+; at the next restart; it has another name until then, so that nothing puts it back (a number of
+; its own: the one of the update before may be in use still).
 Function DropOld
   Delete "${UPDATE}\$R1.old"
-  ${If} ${FileExists} "${UPDATE}\$R1.old"
-    Delete "${UPDATE}\$R1.gone"
-    Rename "${UPDATE}\$R1.old" "${UPDATE}\$R1.gone"
-    Delete /REBOOTOK "${UPDATE}\$R1.gone"
-  ${EndIf}
+  StrCpy $4 0
+  ${DoWhile} ${FileExists} "${UPDATE}\$R1.old"
+    IntOp $4 $4 + 1
+    ClearErrors
+    Rename "${UPDATE}\$R1.old" "${UPDATE}\$R1.$4.gone"
+    ${IfNot} ${Errors}
+      Delete /REBOOTOK "${UPDATE}\$R1.$4.gone"
+      ${ExitDo}
+    ${EndIf}
+    ; (a number that is taken, or a scanner that holds the file: at most 10 s)
+    ${If} $4 = 40
+      ${ExitDo}
+    ${EndIf}
+    Sleep 250
+  ${Loop}
 FunctionEnd
 
 !macro PutBackOne NAME
   StrCpy $R1 "${NAME}"
   Call PutBack
 !macroend
-; (used in a section: a file that can't be put in its place ends the install)
+; (used in a section: a file that can't be put in its place ends the install. What was there is
+; brought back now: with pages, .onInstFailed runs only when the user closes the window.)
 !macro PutInPlaceOne NAME
   StrCpy $R1 "${NAME}"
   Call PutInPlace
   ${If} $0 = 0
-    Abort "$R1 could not be replaced. Everything is as it was before."
+    Call TakeBack
+    Abort "${NAME} could not be replaced. Everything is as it was before."
   ${EndIf}
 !macroend
 !macro DropOldOne NAME
@@ -438,14 +487,27 @@ FunctionEnd
 !macro DeleteUpdateOne NAME
   Delete /REBOOTOK "${UPDATE}\${NAME}"
   Delete /REBOOTOK "${UPDATE}\${NAME}.old"
-  Delete /REBOOTOK "${UPDATE}\${NAME}.gone"
 !macroend
 
 ; Back to what was there before this install, or before one that was cut off (the PC went off)
 Function UndoUpdate
   SetOutPath "$INSTDIR"
   !insertmacro EachFile PutBackOne
+  Delete "${UPDATE}\*.gone"
   RMDir "${UPDATE}"
+FunctionEnd
+
+; The new files are all in their places: the old ones go
+Function DropAllOld
+  !insertmacro EachFile DropOldOne
+  ; (one that couldn't even be renamed is still none to go back to)
+  ${IfNot} ${FileExists} "${UPDATE}\*.old"
+    Delete "${ALL_REPLACED}"
+  ${EndIf}
+  Delete "${UPDATE}\*.gone"
+  RMDir /REBOOTOK "${UPDATE}"
+  ; (what waits for a restart is an old file under another name: no reason to ask for one)
+  SetRebootFlag false
 FunctionEnd
 
 ; On an upgrade the next page is the installing itself, so the button says so
@@ -467,8 +529,9 @@ Var Replacing
 ; The install stopped in between, at a file another program holds or one that can't be written:
 ; the old files are put back; the helper that is there goes on, rather than being off without a
 ; word (and off for the next upgrade too); and the copy that was closed starts again. Of a first
-; install nothing stays, so the next one finds a new folder again.
-Function .onInstFailed
+; install nothing stays, so the next one finds a new folder again. (May run twice: the second time
+; it only tries again what didn't work.)
+Function TakeBack
   ${If} $Replacing = 1
     SetErrorLevel 8
     Call UndoUpdate
@@ -483,6 +546,12 @@ Function .onInstFailed
   ${If} $HelperWasOn = 1
   ${AndIf} ${FileExists} "$INSTDIR\${HELPER}"
     ExecWait '"$INSTDIR\${HELPER}" install' $0
+    ${If} $0 == 9 ; (as in the section below: no task is left while the menu says "off")
+      nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "Lightswitch memory sensors" /F'
+      Pop $0
+    ${EndIf}
+    StrCpy $HelperWasOn 0
+    DeleteRegValue HKLM "${UNINST_KEY}" "SensorsWereOn"
   ${EndIf}
   ${If} $AskedToQuit == 1
   ${AndIf} ${FileExists} "$INSTDIR\${EXE}"
@@ -498,7 +567,12 @@ Function .onInstFailed
         ${ExitDo}
       ${EndIf}
     ${LoopUntil} $7 == "$INSTDIR\${EXE}"
+    StrCpy $AskedToQuit 0
   ${EndIf}
+FunctionEnd
+
+Function .onInstFailed
+  Call TakeBack
 FunctionEnd
 
 ; The first page: what this is, or what an upgrade does. Files that are not signed yet (see
@@ -526,6 +600,7 @@ Function .onInit
     SetErrorLevel 3
     Abort
   ${EndIf}
+  Call OnlyOne
   SetShellVarContext all
   SetRegView 64
   ; Upgrade in place: the folder of the installed version
@@ -588,6 +663,7 @@ Var Registered
 ; With no record (lost, or an install that stopped before writing it), only a folder directly
 ; inside Program Files, as the installer itself requires.
 Function un.onInit
+  Call un.OnlyOne
   SetShellVarContext all
   SetRegView 64
   StrCpy $Registered 0
@@ -635,8 +711,11 @@ Function StartNow
       System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i r6) p.r5'
       System::Call 'user32::PostMessageW(p r3, i 0x111, p ${CMD_QUIT}, p 0)'
       ${If} $5 P<> 0
-        System::Call 'kernel32::WaitForSingleObject(p r5, i 10000)'
+        System::Call 'kernel32::WaitForSingleObject(p r5, i 10000) i.r4'
         System::Call 'kernel32::CloseHandle(p r5)'
+        ${If} $4 <> 0
+          StrCpy $R2 5 ; (it doesn't quit: this window has stood still long enough)
+        ${EndIf}
       ${EndIf}
       ; (its window is gone: the search starts again)
       StrCpy $3 0
@@ -722,11 +801,17 @@ Section "${NAME} (required)" SEC_MAIN
   ${OrIf} $1 <> 0
     DetailPrint "The install folder's access list could not be set ($0, $1); Memory temperatures and CPU fan will refuse to install"
   ${EndIf}
-  StrCpy $Replacing 1
   ; An install that was cut off may have left files between two places
-  ${If} ${FileExists} "${UPDATE}\*.*"
+  ${If} ${FileExists} "${ALL_REPLACED}"
+    Call DropAllOld
+    ${If} ${FileExists} "${ALL_REPLACED}"
+      SetErrorLevel 8
+      Abort "Another program is using a file in ${UPDATE}. Close it, then run this installer again."
+    ${EndIf}
+  ${ElseIf} ${FileExists} "${UPDATE}\*.*"
     Call UndoUpdate
   ${EndIf}
+  StrCpy $Replacing 1
   SetOverwrite on
   ; A file that can't be written stops the install: a silent one would otherwise go on without it
   AllowSkipFiles off
@@ -740,14 +825,19 @@ Section "${NAME} (required)" SEC_MAIN
   File "${STAGE}\CREDITS.md"
   File "${STAGE}\README.txt"
   WriteUninstaller "${UPDATE}\Uninstall.exe"
+  !insertmacro EachFile FlushOne
   SetOutPath "$INSTDIR"
   ; All are there: from here on it takes a moment
   ; The helper, when it is installed (the machine-wide opt-in in HKLM): stopped and its task
   ; removed while its file is replaced, then installed again below. Only from the installed
   ; version's folder, which an earlier install has already made administrators-only; a
   ; helper found anywhere else is never run.
+  ; ("SensorsWereOn": an install was cut off after it had taken the helper away)
   StrCpy $8 0
   ReadRegDWORD $9 HKLM "${MACHINE_KEY}" "MemorySensors"
+  ${If} $9 <> 1
+    ReadRegDWORD $9 HKLM "${UNINST_KEY}" "SensorsWereOn"
+  ${EndIf}
   ReadRegStr $R0 HKLM "${UNINST_KEY}" "InstallLocation"
   ${If} $9 = 1
   ${AndIf} $R0 != ""
@@ -755,16 +845,16 @@ Section "${NAME} (required)" SEC_MAIN
   ${AndIf} ${FileExists} "$INSTDIR\${HELPER}"
     StrCpy $8 1
     StrCpy $HelperWasOn 1
+    WriteRegDWORD HKLM "${UNINST_KEY}" "SensorsWereOn" 1
     ExecWait '"$INSTDIR\${HELPER}" uninstall' $0
     StrCpy $R1 "$INSTDIR\${HELPER}"
     Call WaitWritable
   ${EndIf}
   !insertmacro EachFile PutInPlaceOne
+  FileOpen $0 "${ALL_REPLACED}" w
+  FileClose $0
   StrCpy $Replacing 0
-  !insertmacro EachFile DropOldOne
-  RMDir /REBOOTOK "${UPDATE}"
-  ; (what waits for a restart is an old file under another name: no reason to ask for one)
-  SetRebootFlag false
+  Call DropAllOld
 
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${NAME}"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
@@ -800,6 +890,7 @@ Section "${NAME} (required)" SEC_MAIN
       DetailPrint "Sensor helper (Memory temperatures and CPU fan) installed again"
     ${EndIf}
     StrCpy $HelperWasOn 0
+    DeleteRegValue HKLM "${UNINST_KEY}" "SensorsWereOn"
   ${EndIf}
 
   ; A silent upgrade (winget's) that closed a running copy starts it again, as the signed-in
@@ -974,6 +1065,8 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\Uninstall.exe"
   ; What an update that was cut off, or that found an old file in use, left behind
   !insertmacro EachFile DeleteUpdateOne
+  Delete /REBOOTOK "${UPDATE}\*.gone"
+  Delete /REBOOTOK "${ALL_REPLACED}"
   RMDir /REBOOTOK "${UPDATE}"
   RMDir /REBOOTOK "$INSTDIR"
   Delete "$SMPROGRAMS\${NAME}.lnk"

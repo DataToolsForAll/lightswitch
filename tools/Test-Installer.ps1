@@ -149,6 +149,7 @@ function Convert-Script([string]$Text) {
         ' HKLM '                                            = ' HKCU '
         ' HKU '                                             = ' HKCU '
         '"LightswitchWindow"'                               = '"LightswitchInstallerTestWindow"'
+        '"Global\LightswitchSetup"'                         = '"Local\LightswitchInstallerTestSetup"'
     }
     foreach ($from in $replace.Keys) { $Text = $Text.Replace($from, $replace[$from]) }
     $boxes = 0
@@ -181,7 +182,7 @@ function Convert-Script([string]$Text) {
             $_ -match 'HKLM|HKU\b|HKCR|SHCTX|SHELL_CONTEXT|RequestExecutionLevel admin|^\s*MessageBox\b' -and $_ -notmatch [regex]::Escape($branch) -or
             $_ -cmatch '\$(PROGRAMFILES|COMMONFILES|SYSDIR|WINDIR|DESKTOP|SMPROGRAMS|SMSTARTUP|STARTMENU|QUICKLAUNCH|APPDATA|LOCALAPPDATA|PROFILE|DOCUMENTS|EXEDIR)' -or
             ($_ -match '\bHKCU\b' -and $_ -notmatch [regex]::Escape($branch) -and $_ -notmatch 'HKCU "\$\{(UNINST|MACHINE)_KEY\}|HKCU "\$\{USERS_KEY\}') -or
-            $_ -match '"LightswitchWindow"'
+            $_ -match '"LightswitchWindow"|"Global\\'
         })
     if ($real.Count) { throw "The test variant would touch this PC:`n$($real -join "`n")" }
     if ($boxes -lt 5 -or -not $Text.Contains($programFiles) -or -not $Text.Contains('LightswitchInstallerTestWindow')) {
@@ -313,8 +314,8 @@ function Start-Program([string]$Path = "$folderIn\Lightswitch.exe") {
     if (-not (Running $Path)) { throw 'The stand-in program did not start' }
 }
 
-# The installed version is this one, whole: every file, its entry, nothing besides
-function Confirm-Installed([string]$Version, [string]$In = $folderIn) {
+# The files in the folder are those of this version, all of them, and nothing besides
+function Confirm-Files([string]$Version, [string]$In = $folderIn) {
     foreach ($name in $names) {
         $file = Join-Path $In $name
         if (-not (Test-Path -LiteralPath $file)) { Confirm "$name is there" $false; continue }
@@ -328,6 +329,11 @@ function Confirm-Installed([string]$Version, [string]$In = $folderIn) {
     Confirm 'the uninstaller is there' (Test-Path -LiteralPath (Join-Path $In 'Uninstall.exe'))
     $extra = @(Get-ChildItem -LiteralPath $In -Force | Where-Object { $_.Name -notin ($names + 'Uninstall.exe') } | ForEach-Object { $_.Name })
     Confirm "nothing else is in the folder ($($extra -join ', '))" ($extra.Count -eq 0)
+}
+
+# The installed version is this one, whole: its files and its entry
+function Confirm-Installed([string]$Version, [string]$In = $folderIn) {
+    Confirm-Files $Version $In
     Confirm 'the entry in Settings > Apps has this version' ((Value $uninstallKey 'DisplayVersion') -eq $Version)
     Confirm 'the entry has the folder' ((Value $uninstallKey 'InstallLocation') -eq $In)
     Confirm 'the entry has the uninstall command' ((Value $uninstallKey 'QuietUninstallString') -eq "`"$In\Uninstall.exe`" /S")
@@ -356,8 +362,8 @@ function Set-RunEntry([string]$Exe, [string]$User = 'HKCU') {
 }
 
 # Runs an installer or uninstaller with its pages, on the test's own desktop. $Steps are the
-# buttons to press, one after another, each on the page that has this text: @('text', button).
-# Gives what every page said.
+# buttons to press, one after another, each on the page that has this text: @('text', button), or
+# @('text', button, { what is looked at before it is pressed }). Gives what every page said.
 function Use-Pages([string]$Line, [object[]]$Steps) {
     $saved = $env:LSTEST_ROOT, $env:TEMP, $env:TMP
     $env:LSTEST_ROOT = $room; $env:TEMP = "$room\temp"; $env:TMP = "$room\temp"
@@ -372,6 +378,7 @@ function Use-Pages([string]$Line, [object[]]$Steps) {
         }
         if ($page -notlike "*$($step[0])*") { Confirm "a page with '$($step[0])' (it is: $page)" $false; Stop-Leftovers; return $said }
         $said += $page
+        if ($step.Count -gt 2) { & $step[2] }
         $pressed = $false
         for ($i = 0; $i -lt 100 -and -not $pressed; $i++) {
             $pressed = $desk.Press(0, $step[1])
