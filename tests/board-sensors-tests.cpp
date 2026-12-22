@@ -186,6 +186,13 @@ void NuvotonTests()
         chip.enabled = true;
         chip.id = 0xB472;
         Check(io.Detect(chip, L"", L"", true) == FanStatus::UnknownChip && io.id == 0xB472, "a chip that isn't read");
+        // Two boards that share a place in LibreHardwareMonitor's source, but not their fans' order
+        chip = NuvotonBoard(0xD806);
+        chip.held = true;
+        Check(io.Detect(chip, L"ASUSTEK COMPUTER INC.", L"TUF GAMING X870-PRO WIFI7 W NEO", true) == FanStatus::Ok && io.Read(chip, r) && r.cpu == 1 && r.pump == 6,
+              "a board whose CPU fan is its second");
+        Check(io.Detect(chip, L"ASUSTEK COMPUTER INC.", L"TUF GAMING B850-BTF WIFI W", true) == FanStatus::Ok && io.Read(chip, r) && r.cpu == 0 && r.pump == 1,
+              "and one whose CPU fan is its first");
         // Some firmware leaves the low three bits of the ports' base set (Linux's nct6775.c masks them too)
         chip = NuvotonBoard(0xD802);
         chip.held = true;
