@@ -110,7 +110,7 @@ bool AskName(HWND owner, const std::wstring& title, const std::wstring& text, st
     t.Word(0); // default class
     t.String(title.c_str());
     t.Word(9);
-    t.String(L"Segoe UI");
+    t.String(lang::DialogFace());
     t.Item(SS_LEFT, 8, 8, 224, 20, id_text, 0x0082, L"");
     t.Item(ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 32, 224, 14, id_edit, 0x0081, L"");
     t.Item(BS_DEFPUSHBUTTON | WS_TABSTOP, 128, 56, 50, 14, IDOK, 0x0080, L"OK");

@@ -222,7 +222,7 @@ INT_PTR RunDialog(HWND owner, const wchar_t* title, DLGPROC proc, void* param)
     t.push_back(0); // default class
     string(title);
     t.push_back(9);
-    string(L"Segoe UI");
+    string(lang::DialogFace());
     modal::Scope scope;
     return DialogBoxIndirectParamW(g_module, reinterpret_cast<LPCDLGTEMPLATEW>(t.data()), owner, proc,
                                    reinterpret_cast<LPARAM>(param));
@@ -260,7 +260,7 @@ struct Frame
         NONCLIENTMETRICSW ncm {};
         ncm.cbSize = sizeof(ncm);
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
-        font = CreateFontIndirectW(&ncm.lfMessageFont);
+        font = lang::UiFont(ncm.lfMessageFont);
         RECT rc = { 0, 0, Scale(width), Scale(height) };
         AdjustWindowRectExForDpi(&rc, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE, DWORD(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)),
                                  dpi);

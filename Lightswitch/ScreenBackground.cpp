@@ -279,7 +279,7 @@ struct Picker
         dpi = GetDpiForWindow(hwnd);
         NONCLIENTMETRICSW ncm = { sizeof(ncm) };
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
-        font = CreateFontIndirectW(&ncm.lfMessageFont);
+        font = lang::UiFont(ncm.lfMessageFont);
         auto child = [&](const wchar_t* cls, const wchar_t* text, DWORD style, int id) {
             HWND h = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, 0, 0, 10, 10, hwnd,
                                      reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), hinst, nullptr);

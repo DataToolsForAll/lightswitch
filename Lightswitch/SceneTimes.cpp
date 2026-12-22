@@ -485,7 +485,7 @@ INT_PTR RunDialog(HWND owner, const wchar_t* title, DLGPROC proc, void* param)
     t.push_back(0); // default class
     string(title);
     t.push_back(9);
-    string(L"Segoe UI");
+    string(lang::DialogFace());
     modal::Scope scope;
     return DialogBoxIndirectParamW(g_module, reinterpret_cast<LPCDLGTEMPLATEW>(t.data()), owner, proc,
                                    reinterpret_cast<LPARAM>(param));
@@ -576,7 +576,7 @@ struct Window
         NONCLIENTMETRICSW ncm {};
         ncm.cbSize = sizeof(ncm);
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
-        font = CreateFontIndirectW(&ncm.lfMessageFont);
+        font = lang::UiFont(ncm.lfMessageFont);
         RECT rc = { 0, 0, Scale(width), Scale(height) };
         AdjustWindowRectExForDpi(&rc, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE, DWORD(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)),
                                  dpi);
@@ -698,6 +698,12 @@ struct Window
         // The rows to add from: when (and the time, the program or the device), then the scene
         // with Add beside it
         int x = m, label_w = Scale(44), time_w = Scale(80), when_w = Scale(170);
+        // (the labels' column, wider where the language in use needs it)
+        for (int id : { ID_TIME_LABEL, ID_SCENE_LABEL, ID_OUTPUT_LABEL, ID_INPUT_LABEL }) {
+            wchar_t text[64] = {};
+            GetDlgItemTextW(hwnd, id, text, int(std::size(text)));
+            label_w = std::max(label_w, window_parts::TextWidth(hwnd, font, text) + Scale(4));
+        }
         int what_right = w - 2 * m - bw;
         MoveWindow(GetDlgItem(hwnd, ID_TIME_LABEL), x, when_y, label_w, row, TRUE);
         x += label_w;

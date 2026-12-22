@@ -173,7 +173,7 @@ struct Window
         dpi = GetDpiForWindow(hwnd);
         NONCLIENTMETRICSW ncm = { sizeof(ncm) };
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
-        font = CreateFontIndirectW(&ncm.lfMessageFont);
+        font = lang::UiFont(ncm.lfMessageFont);
         Child(L"STATIC",
               L"Tick the items to show on the Universal Screen’s stats page and set their order (left to right, or "
               L"top to bottom on a vertical screen). Changes apply immediately.",
@@ -620,7 +620,7 @@ struct Window
         dpi = GetDpiForWindow(hwnd);
         NONCLIENTMETRICSW ncm = { sizeof(ncm) };
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
-        font = CreateFontIndirectW(&ncm.lfMessageFont);
+        font = lang::UiFont(ncm.lfMessageFont);
         std::wstring intro = name + L" has " + std::to_wstring(leds)
             + L" LEDs. Split them into parts in chain order, starting from the first LED. Each part gets its own row, "
               L"switch and color under the group you choose. Identify lights each part in a different color so you "
@@ -1238,7 +1238,7 @@ struct Window
         dpi = GetDpiForWindow(hwnd);
         NONCLIENTMETRICSW ncm = { sizeof(ncm) };
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
-        font = CreateFontIndirectW(&ncm.lfMessageFont);
+        font = lang::UiFont(ncm.lfMessageFont);
 
         Child(L"STATIC", IntroText(engine->GetStatus()).c_str(), 0, ID_INTRO);
         field = window_parts::Measure(hwnd, font);

@@ -9,6 +9,7 @@
 
 #include "WinSdk.h"
 
+#include "LangUse.hpp"
 #include "ResourceIds.h"
 
 #include <commctrl.h>
@@ -92,6 +93,24 @@ inline Row Measure(HWND parent, HFONT font)
     return row;
 }
 
+/// The width of `text` in one line, "&" for an access key left out (as labels and buttons show it)
+inline int TextWidth(HWND hwnd, HFONT font, const wchar_t* text)
+{
+    HDC dc = GetDC(hwnd);
+    HGDIOBJ old = SelectObject(dc, font);
+    RECT rc {};
+    DrawTextW(dc, text, -1, &rc, DT_CALCRECT | DT_SINGLELINE);
+    SelectObject(dc, old);
+    ReleaseDC(hwnd, dc);
+    return int(rc.right);
+}
+
+/// A push button's width: `least`, or what its text needs in the language in use
+inline int ButtonWidth(HWND hwnd, HFONT font, const wchar_t* text, int least, UINT dpi)
+{
+    return std::max(least, TextWidth(hwnd, font, text) + MulDiv(20, int(dpi), 96));
+}
+
 /**
  * For a window moved to a monitor with another scale (WM_DPICHANGED): Windows' message font,
  * which the settings windows use, made again at `dpi` and given to every child of `parent`.
@@ -102,7 +121,7 @@ inline HFONT Refont(HWND parent, HFONT old, UINT dpi)
     NONCLIENTMETRICSW ncm = { sizeof(ncm) };
     if (!SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi))
         return old;
-    HFONT font = CreateFontIndirectW(&ncm.lfMessageFont);
+    HFONT font = lang::UiFont(ncm.lfMessageFont);
     if (!font)
         return old;
     for (HWND child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
