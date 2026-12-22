@@ -498,8 +498,9 @@ bool Client::ParseController(const std::vector<uint8_t>& data, Controller& c, bo
         z.leds_min = r.Get<uint32_t>();
         z.leds_max = r.Get<uint32_t>();
         z.leds_count = r.Get<uint32_t>();
-        // The counts size buffers here: a server that sends nonsense is not believed
-        if (z.leds_count > 4096)
+        // The counts size buffers here: a server that sends nonsense is not believed. (A large
+        // panel is one zone of thousands; more than 16 bits can't be sent to a zone at all.)
+        if (z.leds_count > 0xFFFF)
             r.ok = false;
         uint16_t matrix_len = r.Get<uint16_t>();
         r.Skip(matrix_len);

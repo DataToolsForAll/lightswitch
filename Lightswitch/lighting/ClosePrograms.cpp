@@ -332,7 +332,8 @@ std::wstring ConfirmText(const Plan& plan)
         paragraphs.push_back(what
                              + (plan.admin_user ? std::wstring(L". Windows will ask once.")
                                                 : std::wstring(L". This account isn't an administrator, so Windows will ask for an "
-                                                               L"administrator's password. Without it, nothing is closed.")));
+                                                               L"administrator's password. Without it, what needs those rights "
+                                                               L"keeps running; the rest is closed all the same.")));
     }
 
     std::wstring back = L"Nothing is uninstalled or permanently disabled.";

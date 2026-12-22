@@ -669,8 +669,12 @@ struct Monitors::Impl
             if (old != devices.end()) {
                 d.wanted = old->second.wanted;
                 d.has_wanted = old->second.has_wanted;
-                d.failed_flushes = old->second.failed_flushes; // a reopened handle doesn't start the count over
-                d.retry_after = old->second.retry_after;
+                // A reopened handle doesn't start the count over; a monitor that left USB and is
+                // back does, or its lights would stay as they are for the rest of the pause
+                if (!left.count(id)) {
+                    d.failed_flushes = old->second.failed_flushes;
+                    d.retry_after = old->second.retry_after;
+                }
             } else if (d.handle != INVALID_HANDLE_VALUE) {
                 // Opened again after it left USB in this run (not a stale handle reopened)
                 if (auto p = presence.find(id); p != presence.end() && p->second.away) {

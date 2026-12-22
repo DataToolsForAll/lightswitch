@@ -16,6 +16,7 @@
 #include "NovaLiteProtocol.hpp"
 #include "lighting/LookAdoption.hpp"
 #include "lighting/ScreenColors.hpp"
+#include "lighting/SlowBus.hpp"
 #include "MemorySensors.h"
 #include "ScreenPortMemory.h"
 #include "Scrub.hpp"
@@ -802,6 +803,39 @@ static void LookAdoptionTests()
           "DropIfMatchesGlobal keeps user group look that differs from main look");
 }
 
+/// A controller on a slow bus: four updates a second, shared fairly by its zones
+static void SlowBusTests()
+{
+    lighting::SlowBus bus;
+    const std::string zones[] = { "a", "b", "c" };
+    int sent[3] = {};
+    std::vector<uint64_t> times;
+    for (uint64_t now = 1000; now < 61000; now += 40)
+        for (int z = 0; z < 3; z++)
+            if (bus.Turn(7, zones[z], now, false)) {
+                sent[z]++;
+                times.push_back(now);
+            }
+    Check(sent[0] > 60 && std::abs(sent[0] - sent[1]) <= 1 && std::abs(sent[1] - sent[2]) <= 1,
+          "three zones that always change take turns");
+    bool paced = true;
+    for (size_t i = 1; i < times.size(); i++)
+        paced &= times[i] - times[i - 1] >= lighting::SlowBus::gap_ms;
+    Check(paced, "never more than four updates a second on that controller");
+    Check(bus.Turn(8, "x", 61000, false), "another controller has turns of its own");
+    Check(bus.Turn(7, "a", 61000, true) && bus.Turn(7, "b", 61000, true), "the periodic resend goes out at once");
+
+    // One zone waits, then has nothing to send any more, or is gone: it holds nobody up
+    lighting::SlowBus one;
+    Check(one.Turn(1, "a", 1000, false), "the first update goes at once");
+    Check(!one.Turn(1, "b", 1010, false) && !one.Turn(1, "a", 1020, false), "then the pause");
+    Check(!one.Turn(1, "a", 1300, false), "b was first in line");
+    one.Leave(1, "b");
+    Check(one.Turn(1, "a", 1310, false), "b left the line");
+    Check(!one.Turn(1, "b", 1320, false) && !one.Turn(1, "a", 1330, false) && one.Turn(1, "a", 2400, false),
+          "a zone that stopped asking is passed over");
+}
+
 int main()
 {
     ScrubTests();
@@ -814,6 +848,7 @@ int main()
     NovaLiteTests();
     NovaLiteKeyStepTests();
     ScreenColorTests();
+    SlowBusTests();
     SensorTests();
     VendorTests();
     SdrNoticeTests();

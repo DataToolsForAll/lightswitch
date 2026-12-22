@@ -16,6 +16,7 @@
  * own built-in modes instead. */
 #include "Lighting.hpp"
 #include "LookAdoption.hpp"
+#include "SlowBus.hpp"
 #include "../Settings.hpp"
 #include "../ShellRun.hpp"
 
@@ -871,7 +872,7 @@ struct Engine::Impl
     size_t restart_expected = 0, orgb_count_peak = 0;
     uint64_t restart_count_since = 0;
     bool conflicts_wanted = true;   // look for vendor programs now
-    std::map<uint32_t, uint64_t> last_slow_send; // controller -> tick of last update (SMBus devices)
+    SlowBus slow_bus;                            // the turns of the zones on SMBus controllers (OpenRGB thread)
     std::set<std::string> orgb_owed;             // zones whose newest colors that pace held back (OpenRGB thread)
 
     // ---- Settings (mutex)
@@ -2236,12 +2237,13 @@ struct Engine::Impl
                     hdrlog::Write("OpenRGB: can't connect to 127.0.0.1:6742 (service %s, app %s)",
                                   OpenRGBServiceExists() ? "installed" : "not installed",
                                   FindOpenRGB().empty() ? "not found" : "found");
-                } else if (connect_failures >= 2 && !auto_started && Outputs()) {
+                } else if (connect_failures >= 2 && !auto_started && Outputs() && !FindOpenRGB().empty()
+                           && !OpenRGBServiceExists() && !ProcessRunning(L"OpenRGB.exe")) {
                     // Installed as an app (not a service) and not running: start its server in
-                    // the background, once the user has switched lighting on
+                    // the background, once the user has switched lighting on. Once a run, from
+                    // when it is there: it may be installed while Lightswitch runs.
                     auto_started = true;
-                    if (!OpenRGBServiceExists() && !ProcessRunning(L"OpenRGB.exe") && !FindOpenRGB().empty())
-                        LaunchOpenRGB();
+                    LaunchOpenRGB();
                 }
             }
         } else if (openrgb.CheckDeviceListChanged()) {
@@ -2320,6 +2322,7 @@ struct Engine::Impl
                 anim |= identifying;
                 if (!driven) {
                     orgb_owed.erase(zone_key);
+                    slow_bus.Leave(ci, zone_key);
                     // Switched off while the rest of its controller stays on: dark, once
                     if (held && orgb_lit.erase(zone_key)) {
                         last_zone_colors.erase(zone_key);
@@ -2355,20 +2358,19 @@ struct Engine::Impl
                 auto& last = last_zone_colors[zone_key];
                 if (!resend && last == colors) {
                     orgb_owed.erase(zone_key);
+                    slow_bus.Leave(ci, zone_key);
                     continue;
                 }
                 if (c.location.rfind("I2C", 0) == 0) {
-                    /* At most four updates a second. One that comes sooner is owed, not dropped:
+                    /* At most four updates a second, the zones taking turns. One that comes sooner is owed, not dropped:
                      * the passes that follow send it as soon as the pause is over. (Dropped, the
                      * last step of a change - the black of "off" right after a brightness
                      * change - waited for the periodic resend, up to ten seconds.) */
-                    auto& t_last = last_slow_send[ci];
-                    if (!resend && now - t_last < 250 && !identifying) {
+                    if (!slow_bus.Turn(ci, zone_key, now, resend || identifying)) {
                         orgb_owed.insert(zone_key);
                         animating = true;
                         continue;
                     }
-                    t_last = now;
                 }
                 orgb_owed.erase(zone_key);
                 last = colors;
