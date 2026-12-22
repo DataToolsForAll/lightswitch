@@ -21,8 +21,9 @@ constexpr UINT kSettleMs = 500;
 constexpr unsigned kSettleReadsAfterSwitch = 6;
 constexpr unsigned kSettleReadsAfterDisplayChange = 10;
 
-/// How the worker's result travels in the done message: wParam is one of these, lParam the
-/// state afterwards
+/// How the worker's result travels in the done message: wParam is one of these, with kWentOn
+/// added when the switch was to be on, lParam the state afterwards
+constexpr WPARAM kWentOn = 0x100;
 constexpr WPARAM kRefused = 0;      ///< Windows switched no display
 constexpr WPARAM kMoved = 1;        ///< a display changed
 constexpr WPARAM kAlreadyThere = 2; ///< every display with HDR was in that state already
@@ -151,15 +152,19 @@ bool HdrWatch::BeginSwitch(const char* origin, std::optional<bool> to)
         // for a moment: only "every display was there already" leaves nothing to undo later
         auto outcome = hdr_programs::Judge(steps);
         PostMessageW(window, done,
-                     !after || outcome.Failed() ? kRefused : !outcome.moved ? kAlreadyThere : outcome.refused ? kPartly : kMoved,
+                     (!after || outcome.Failed() ? kRefused : !outcome.moved ? kAlreadyThere : outcome.refused ? kPartly : kMoved)
+                         | (on ? kWentOn : 0),
                      Pack(after.value_or(hdrctl::State::Unavailable)));
     }).detach();
     return true;
 }
 
-bool HdrWatch::FinishSwitch(WPARAM wparam, LPARAM lparam, bool* moved, bool* refused)
+bool HdrWatch::FinishSwitch(WPARAM wparam, LPARAM lparam, bool* moved, bool* refused, bool* to)
 {
     switching = false;
+    if (to)
+        *to = (wparam & kWentOn) != 0;
+    wparam &= ~kWentOn;
     bool switched = wparam != kRefused;
     if (moved)
         *moved = wparam == kMoved || wparam == kPartly;

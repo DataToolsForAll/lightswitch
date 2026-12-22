@@ -6,6 +6,7 @@
 #include "lighting/NvidiaDdc.hpp"
 #include "lighting/Log.hpp"
 #include "SdrNotice.hpp"
+#include "SilentMonitors.hpp"
 #include "Theme.hpp"
 #include "WinBuild.h"
 
@@ -239,9 +240,6 @@ struct Service::Worker
         nvddc::Display nv;
         bool nv_valid = false; ///< `nv` is a handle of this run (a remembered monitor has none yet)
         bool this_run = false; ///< it answered in this run (else it is remembered from an earlier one)
-        // Looks at it silent while no display was on, and how many of them saw the PC in use
-        int silent_looks = 0, used_looks = 0;
-        clock::time_point silent_from;
     };
     std::map<std::wstring, Known> answered;
     /// Displays the NVIDIA route was refused for, as not on an NVIDIA adapter (said once a run)
@@ -350,6 +348,7 @@ struct Service::Worker
     int dark_rounds = 0;
     clock::time_point dark_since;
     bool none_on = false;
+    SilentMonitors silent_monitors;
     std::wstring why;
 
     static std::wstring KeyOf(const hdrctl::Screen& info)
@@ -1376,9 +1375,11 @@ struct Service::Worker
      * when asked this time; a monitor never seen answering always counts as on, as nothing can
      * be known about it. A list Windows could not give in full counts as "something is on".
      * "None on" only holds once it has been seen in two looks in a row, at least a few seconds
-     * apart, so one hiccup does nothing; one display counting as on ends it at once. */
+     * apart, so one hiccup does nothing; one display counting as on ends it at once. Where it
+     * rests on a monitor's silence, nobody may be using the PC meanwhile. */
     void Judge(bool complete)
     {
+        bool any_silent = false;
         std::wstring on_because;
         std::vector<std::wstring> off_because;
         bool dark = complete;
@@ -1396,6 +1397,7 @@ struct Service::Worker
                 continue;
             }
             if (d.silent) {
+                any_silent = true;
                 off_because.push_back(d.info.name + L" does not answer");
                 continue;
             }
@@ -1420,8 +1422,29 @@ struct Service::Worker
             return;
         }
         auto now = clock::now();
-        if (dark_rounds++ == 0)
+        uint64_t now_ms = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
+        if (dark_rounds++ == 0) {
             dark_since = now;
+            silent_monitors.Start(now_ms);
+        }
+        if (any_silent) {
+            LASTINPUTINFO input = { sizeof(input) };
+            uint64_t age = GetLastInputInfo(&input) ? GetTickCount() - input.dwTime : SilentMonitors::kQuiet;
+            switch (silent_monitors.Look(now_ms, age)) {
+            case SilentMonitors::Says::Off:
+                break;
+            case SilentMonitors::Says::Wait:
+                return;
+            case SilentMonitors::Says::InUse:
+                ForgetSilent();
+                dark_rounds = 0;
+                if (none_on) {
+                    none_on = false;
+                    why = L"the PC is being used, so a silent monitor counts as on";
+                }
+                return;
+            }
+        }
         if (!none_on && dark_rounds >= 2 && now - dark_since >= confirm_after) {
             none_on = true;
             why.clear();
@@ -1430,47 +1453,23 @@ struct Service::Worker
         }
     }
 
-    /* A monitor that stays silent for about two minutes while it is judged that no display is
-     * on, with keyboard or mouse input in the last few seconds at most of those looks, is not
-     * switched off: DDC/CI was switched off in its menu, or a KVM switch, dock or adapter does
-     * not pass it on. It is forgotten (and so is what was stored), so it counts as on from the
-     * next look, as one never seen answering does; it is remembered again when it answers. */
-    void ForgetSilentInUse()
+    /* Silent monitors while the PC is being used are not switched off: DDC/CI was switched off in
+     * their menu, or a KVM switch, dock or adapter does not pass it on (see SilentMonitors). They
+     * are forgotten (and so is what was stored), so they count as on from now on, as ones never
+     * seen answering do; each is remembered again when it answers. */
+    void ForgetSilent()
     {
-        static constexpr auto forget_after = std::chrono::minutes(2);
-        LASTINPUTINFO input = { sizeof(input) };
-        bool in_use = GetLastInputInfo(&input) && GetTickCount() - input.dwTime < 10000;
-        auto now = clock::now();
-        bool forgot = false;
         for (auto& d : displays) {
-            Known* known = FindKnown(d);
-            if (!known)
+            if (!d.silent)
                 continue;
-            if (!none_on || !d.silent) {
-                known->silent_looks = 0;
-                continue;
-            }
-            if (known->silent_looks++ == 0) {
-                known->silent_from = now;
-                known->used_looks = 0;
-            }
-            if (in_use)
-                known->used_looks++;
-            if (now - known->silent_from < forget_after)
-                continue;
-            if (known->used_looks * 2 > known->silent_looks) {
-                hdrlog::Write("Brightness: %ls has not answered DDC/CI for two minutes while the PC was in use; "
-                              "no longer counted as switched off",
+            d.silent = false;
+            if (const Known* known = FindKnown(d)) {
+                hdrlog::Write("Brightness: %ls does not answer DDC/CI while the PC is being used; no longer counted as switched off",
                               d.info.name.c_str());
                 std::erase_if(answered, [&](const auto& e) { return &e.second == known; });
-                d.silent = false;
-                forgot = true;
-            } else {
-                known->silent_looks = 0; // (not in use enough: the next two minutes are counted afresh)
             }
         }
-        if (forgot)
-            SaveKnown();
+        SaveKnown();
     }
 
     /// The judgement starts afresh (the watch was switched): every display counts as on again,
@@ -1480,8 +1479,6 @@ struct Service::Worker
         dark_rounds = 0;
         none_on = dark;
         why.clear();
-        for (auto& [key, known] : answered)
-            known.silent_looks = 0;
     }
 
     std::vector<DisplayState> BuildState() const
@@ -1819,10 +1816,8 @@ void Service::ThreadFunc()
                 retry_at.reset();
             }
         }
-        if (judged && seen_watch != Watch::Off) {
+        if (judged && seen_watch != Watch::Off)
             worker->Judge(worker->listing_complete);
-            worker->ForgetSilentInUse();
-        }
         if (seen_watch == Watch::Off)
             look_at.reset();
         else if (judged || !look_at) {
@@ -1830,8 +1825,11 @@ void Service::ThreadFunc()
             look_at = now + (seen_watch == Watch::Quick ? quick_look_interval : look_interval);
             // (a first "none on" is confirmed by the look due confirm_after after it, whatever
             // was detected in between)
-            if (worker->dark_rounds > 0 && !worker->none_on)
-                look_at = std::min(*look_at, std::max(now, worker->dark_since + Worker::confirm_after));
+            if (worker->dark_rounds > 0 && !worker->none_on) {
+                auto confirm = worker->dark_since + Worker::confirm_after;
+                // (past it already: somebody is using the PC, and the next looks tell more)
+                look_at = std::min(*look_at, now < confirm ? confirm : now + quick_look_interval);
+            }
         }
         bool presence_changed = false;
         if (judged && seen_watch != Watch::Off) {

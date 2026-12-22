@@ -75,6 +75,10 @@ private:
     void UpdateTimer();
 };
 
+/// The desktop shows on the displays: no screen saver, no lock screen and no administrator prompt.
+/// Windows refuses to switch HDR while one of them does.
+bool DesktopShows();
+
 /// The "HDR for programs" window, owned by `owner`. Every change is stored at once and then
 /// reported through `changed`. Returns when the window is closed.
 void Show(HWND owner, const std::function<void()>& changed);

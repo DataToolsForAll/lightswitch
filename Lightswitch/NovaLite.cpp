@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Lightswitch contributors
 #include "NovaLite.hpp"
 
+#include "PipeWatch.hpp"
 #include "lighting/Log.hpp"
 
 #include <mutex>
@@ -16,9 +17,12 @@ namespace nova
 namespace
 {
 
-constexpr wchar_t kPipe[] = L"\\\\.\\pipe\\NovaLite.Volume";
-/// How long to wait before trying the pipe again while it is missing
+/// How long to wait before trying the pipe again while it is there but not to be had
 constexpr DWORD kRetryMs = 2500;
+/// ... and while it is missing: Windows tells when it comes, so this is only in case
+constexpr DWORD kMissingMs = 5 * 60 * 1000;
+/// ... looked for this often at most while other programs make pipes all the time (see PipeWatch)
+constexpr DWORD kRestMs = 1500;
 /// The shortest gap between two volumes sent while a slider is dragged
 constexpr ULONGLONG kSetGapMs = 40;
 /// How long the volume set here is shown in place of Nova Lite's reports after the last Set
@@ -31,6 +35,7 @@ constexpr size_t kLongestLine = 64 * 1024;
 struct Client::Impl
 {
     std::function<void(bool)> changed;
+    std::wstring name; ///< the pipe's, without \\.\pipe\
 
     mutable std::mutex mutex;
     bool connected = false;
@@ -47,7 +52,7 @@ struct Client::Impl
     HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     std::thread thread;
 
-    explicit Impl(std::function<void(bool)> on_change) : changed(std::move(on_change))
+    Impl(std::function<void(bool)> on_change, const wchar_t* pipe_name) : changed(std::move(on_change)), name(pipe_name)
     {
         thread = std::thread([this] { Run(); });
     }
@@ -78,14 +83,19 @@ struct Client::Impl
     void Run()
     {
         bool foreign_logged = false;
+        PipeWatch watch(name); // (before the first try: a pipe made in between is told)
+        const std::wstring path = L"\\\\.\\pipe\\" + name;
         while (!Stopping()) {
             /* SECURITY_IDENTIFICATION: whatever owns the pipe can't act as this user (only see who
              * it is), in case something else took the name */
-            HANDLE pipe = CreateFileW(kPipe, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+            HANDLE pipe = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
                                       FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
             if (pipe == INVALID_HANDLE_VALUE) {
                 // Busy: Nova Lite is between two clients, so soon again; missing: not running
-                WaitForSingleObject(stop, GetLastError() == ERROR_PIPE_BUSY ? 250 : kRetryMs);
+                if (GetLastError() == ERROR_PIPE_BUSY)
+                    WaitForSingleObject(stop, 250);
+                else
+                    watch.Wait(stop, watch.Works() ? kMissingMs : kRetryMs, kRestMs);
                 continue;
             }
             if (!OwnSession(pipe)) {
@@ -116,7 +126,7 @@ struct Client::Impl
             changed(true);
             if (!Stopping()) {
                 hdrlog::Write("Nova Lite: its volume pipe closed");
-                WaitForSingleObject(stop, kRetryMs);
+                WaitForSingleObject(stop, kRestMs); // (one that closes at once doesn't make this spin)
             }
         }
     }
@@ -274,7 +284,7 @@ struct Client::Impl
     }
 };
 
-Client::Client(std::function<void(bool)> changed) : impl(std::make_unique<Impl>(std::move(changed))) {}
+Client::Client(std::function<void(bool)> changed, const wchar_t* pipe) : impl(std::make_unique<Impl>(std::move(changed), pipe)) {}
 
 Client::~Client() = default;
 

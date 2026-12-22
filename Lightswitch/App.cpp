@@ -12,6 +12,7 @@
 #include "Flyout.hpp"
 #include "HdrPrograms.hpp"
 #include "HdrWatch.hpp"
+#include "HdrWish.hpp"
 #include "Hotkeys.hpp"
 #include "LightingSetup.hpp"
 #include "MicMute.hpp"
@@ -226,6 +227,9 @@ private:
     /// with `to` the state it wants (else the switch flips)
     bool ToggleHdr(const char* origin, bool by_user = true, std::optional<bool> to = std::nullopt);
     void HdrChanged();
+    bool DesktopShows() const;
+    void HdrWishDue();
+    hdr_wish::Wish hdr_wish; ///< a switch to be done once the desktop is back
     void HdrSwitchDone(WPARAM wparam, LPARAM lparam);
 
     // Notification icon and flyout
@@ -558,11 +562,33 @@ bool Controller::ToggleHdr(const char* origin, bool by_user, std::optional<bool>
     if (!hdr.BeginSwitch(origin, to))
         return false;
     // A switch by hand while a listed program runs is the user's choice, not one to undo later
-    if (by_user)
+    if (by_user) {
         hdr_for_programs.UserSwitched();
+        hdr_wish.Asked(DesktopShows());
+    } else {
+        hdr_wish.OtherAsked();
+    }
     if (flyout)
         flyout->SetHdrState(hdr.Current(), true);
     return true;
+}
+
+/// Whether the desktop shows, and with it whether Windows switches HDR when asked
+bool Controller::DesktopShows() const
+{
+    return !session_locked && hdr_programs::DesktopShows();
+}
+
+/// A switch the user asked for that Windows refused as the desktop didn't show: once it does
+void Controller::HdrWishDue()
+{
+    if (!hdr_wish.Waits() || hdr.Switching())
+        return;
+    if (std::optional<bool> to = hdr_wish.Look(hdr.Current(), DesktopShows())) {
+        hdrlog::Write("HDR: the desktop is back; trying the switch %s once more", *to ? "on" : "off");
+        if (ToggleHdr("a switch refused before", true, *to))
+            hdr_wish.Again();
+    }
 }
 
 /// HDR is in a new state (switched here or elsewhere): everything that shows it, and the
@@ -579,11 +605,14 @@ void Controller::HdrChanged()
 
 void Controller::HdrSwitchDone(WPARAM wparam, LPARAM lparam)
 {
-    bool moved = false, refused = false;
-    bool switched = hdr.FinishSwitch(wparam, lparam, &moved, &refused);
+    bool moved = false, refused = false, to = false;
+    bool switched = hdr.FinishSwitch(wparam, lparam, &moved, &refused, &to);
+    bool later = hdr_wish.Finished(to, switched, DesktopShows());
+    if (later)
+        hdrlog::Write("HDR: Windows refused while the desktop didn't show; tried again when it is back");
     // A switch that found every display there already changed nothing that is to be undone later
     hdr_for_programs.SwitchFinished(moved, refused);
-    if (!switched)
+    if (!switched && !later)
         tray.Notify(ui_text::View(TXT_PRODUCT), ui_text::View(TXT_HDR_SWITCH_FAILED), NIIF_ERROR);
     // The state read after the switch is the one the later checks compare with: the icon
     // follows it here, as they would see no change to show
@@ -2368,6 +2397,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         if (hdr.OnTimer(wparam, hdr_moved)) {
             if (hdr_moved)
                 HdrChanged();
+            HdrWishDue();
             // The regular read also brings the tooltip's brightness figures up to date
             if (wparam == kTimerHdrPoll && (!flyout || !flyout->IsVisible()))
                 RefreshTooltip();

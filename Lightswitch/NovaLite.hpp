@@ -16,7 +16,8 @@ namespace nova
  * own. Some headsets (the Arctis Nova Pro Wireless base station) tell Windows their volume range
  * is 0 dB to 0 dB, so Windows' volume of that endpoint always reads 100% and setting it does
  * nothing; Nova Lite sets the real volume and reports it here. While the pipe is missing (Nova
- * Lite not running) the thread tries again every few seconds, and Current says nothing is known.
+ * Lite not running) the thread sleeps until Windows says that it was made (PipeWatch), and
+ * Current says nothing is known.
  *
  * `changed(headset)` is called on the client's thread whenever what Current or CurrentHeadset
  * returns may have changed (`headset` is true when the connection, active endpoint or headset
@@ -25,7 +26,8 @@ namespace nova
 class Client
 {
 public:
-    explicit Client(std::function<void(bool headset)> changed);
+    /// `pipe`: another name for the tests
+    explicit Client(std::function<void(bool headset)> changed, const wchar_t* pipe = L"NovaLite.Volume");
     ~Client();
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;

@@ -50,6 +50,9 @@
 #include <set>
 #include <string>
 
+int PipeWatchTests(); // pipe-watch-tests.cpp
+int SessionTests();   // session-tests.cpp
+
 static int failures = 0;
 
 static void Check(bool ok, const char* what, const std::string& detail = {})
@@ -1806,6 +1809,8 @@ int main()
     VendorTests();
     SdrNoticeTests();
     ScreenPortTests();
+    failures += PipeWatchTests();
+    failures += SessionTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }
