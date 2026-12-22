@@ -3,6 +3,7 @@
 #include "UpdateCore.hpp"
 
 #include "WinSdk.h"
+#include "lighting/net/Json.hpp"
 
 #include <algorithm>
 
@@ -148,260 +149,24 @@ std::string Version::Text() const
 }
 
 //---------------------------------------------------------------------------------------------
-// JSON: a small reader, for an answer of a size and form known beforehand
+// GitHub's answer, read with the same strict reader as what smart lights say (lighting/net/Json.hpp)
 
 namespace {
 
-struct Json
+/// The member's text; nothing when it is missing or something else
+std::optional<std::string> TextOf(const net::json::Value& object, std::string_view name)
 {
-    enum class Kind
-    {
-        Null,
-        Bool,
-        Number,
-        Text,
-        List,
-        Object,
-    } kind = Kind::Null;
-    bool yes = false;
-    std::string text; ///< a text's bytes (UTF-8), or a number as written
-    std::vector<std::pair<std::string, Json>> items; ///< an object's members; a list's have no name
-
-    const Json* Get(std::string_view name) const
-    {
-        for (const auto& [key, value] : items)
-            if (key == name)
-                return &value;
-        return nullptr;
-    }
-    /// The member's text; nothing when it is missing or something else
-    std::optional<std::string> TextOf(std::string_view name) const
-    {
-        const Json* v = Get(name);
-        return v && v->kind == Kind::Text ? std::optional(v->text) : std::nullopt;
-    }
-};
-
-class Reader
-{
-public:
-    explicit Reader(std::string_view text)
-        : rest(text)
-    {
-    }
-
-    bool Whole(Json& out)
-    {
-        if (!Value(out, 0))
-            return false;
-        Space();
-        return rest.empty();
-    }
-
-private:
-    std::string_view rest;
-    size_t values = 0;
-    static constexpr int deepest = 16;
-    static constexpr size_t most_values = 20000;
-
-    void Space()
-    {
-        while (!rest.empty() && (rest[0] == ' ' || rest[0] == '\t' || rest[0] == '\r' || rest[0] == '\n'))
-            rest.remove_prefix(1);
-    }
-    bool Take(char c)
-    {
-        Space();
-        if (rest.empty() || rest[0] != c)
-            return false;
-        rest.remove_prefix(1);
-        return true;
-    }
-    bool Word(std::string_view word)
-    {
-        if (rest.substr(0, word.size()) != word)
-            return false;
-        rest.remove_prefix(word.size());
-        return true;
-    }
-
-    bool Value(Json& out, int depth)
-    {
-        if (depth > deepest || ++values > most_values)
-            return false;
-        Space();
-        if (rest.empty())
-            return false;
-        switch (rest[0]) {
-        case '{':
-        case '[': {
-            bool object = rest[0] == '{';
-            char end = object ? '}' : ']';
-            out.kind = object ? Json::Kind::Object : Json::Kind::List;
-            rest.remove_prefix(1);
-            if (Take(end))
-                return true;
-            do {
-                std::string name;
-                if (object) {
-                    Space();
-                    if (!Text(name) || !Take(':'))
-                        return false;
-                }
-                Json item;
-                if (!Value(item, depth + 1))
-                    return false;
-                out.items.emplace_back(std::move(name), std::move(item));
-            } while (Take(','));
-            return Take(end);
-        }
-        case '"':
-            out.kind = Json::Kind::Text;
-            return Text(out.text);
-        case 't':
-            out.kind = Json::Kind::Bool;
-            out.yes = true;
-            return Word("true");
-        case 'f':
-            out.kind = Json::Kind::Bool;
-            return Word("false");
-        case 'n':
-            return Word("null");
-        default: {
-            size_t n = 0;
-            while (n < rest.size() && (Digit(rest[n]) || rest[n] == '-' || rest[n] == '+' || rest[n] == '.' || rest[n] == 'e' || rest[n] == 'E'))
-                n++;
-            if (n == 0 || n > 40)
-                return false;
-            out.kind = Json::Kind::Number;
-            out.text = rest.substr(0, n);
-            rest.remove_prefix(n);
-            return true;
-        }
-        }
-    }
-
-    std::optional<uint32_t> Hex4()
-    {
-        if (rest.size() < 4)
-            return std::nullopt;
-        uint32_t value = 0;
-        for (int i = 0; i < 4; i++) {
-            char c = rest[size_t(i)];
-            uint32_t digit = Digit(c) ? uint32_t(c - '0')
-                : c >= 'a' && c <= 'f' ? uint32_t(c - 'a' + 10)
-                : c >= 'A' && c <= 'F' ? uint32_t(c - 'A' + 10)
-                                       : 16u;
-            if (digit > 15)
-                return std::nullopt;
-            value = value * 16 + digit;
-        }
-        rest.remove_prefix(4);
-        return value;
-    }
-
-    static void AppendUtf8(std::string& out, uint32_t c)
-    {
-        if (c < 0x80) {
-            out += char(c);
-        } else if (c < 0x800) {
-            out += char(0xC0 | (c >> 6));
-            out += char(0x80 | (c & 63));
-        } else if (c < 0x10000) {
-            out += char(0xE0 | (c >> 12));
-            out += char(0x80 | ((c >> 6) & 63));
-            out += char(0x80 | (c & 63));
-        } else {
-            out += char(0xF0 | (c >> 18));
-            out += char(0x80 | ((c >> 12) & 63));
-            out += char(0x80 | ((c >> 6) & 63));
-            out += char(0x80 | (c & 63));
-        }
-    }
-
-    bool Text(std::string& out)
-    {
-        if (rest.empty() || rest[0] != '"')
-            return false;
-        rest.remove_prefix(1);
-        while (!rest.empty()) {
-            char c = rest[0];
-            rest.remove_prefix(1);
-            if (c == '"')
-                return true;
-            if (static_cast<unsigned char>(c) < 0x20)
-                return false;
-            if (c != '\\') {
-                out += c;
-                continue;
-            }
-            if (rest.empty())
-                return false;
-            c = rest[0];
-            rest.remove_prefix(1);
-            switch (c) {
-            case '"':
-            case '\\':
-            case '/':
-                out += c;
-                break;
-            case 'b':
-                out += '\b';
-                break;
-            case 'f':
-                out += '\f';
-                break;
-            case 'n':
-                out += '\n';
-                break;
-            case 'r':
-                out += '\r';
-                break;
-            case 't':
-                out += '\t';
-                break;
-            case 'u': {
-                std::optional<uint32_t> unit = Hex4();
-                if (!unit)
-                    return false;
-                uint32_t value = *unit;
-                if (value >= 0xD800 && value < 0xDC00) {
-                    std::string_view before = rest;
-                    std::optional<uint32_t> low;
-                    if (Word("\\u"))
-                        low = Hex4();
-                    if (low && *low >= 0xDC00 && *low < 0xE000) {
-                        value = 0x10000 + ((value - 0xD800) << 10) + (*low - 0xDC00);
-                    } else {
-                        rest = before;
-                        value = 0xFFFD; // half a character
-                    }
-                } else if (value >= 0xDC00 && value < 0xE000) {
-                    value = 0xFFFD;
-                }
-                AppendUtf8(out, value);
-                break;
-            }
-            default:
-                return false;
-            }
-        }
-        return false; // the text has no end
-    }
-};
+    const net::json::Value& v = object[name];
+    return v.IsString() ? std::optional(v.Text()) : std::nullopt;
+}
 
 /// A whole number of at most 15 digits
-std::optional<uint64_t> WholeNumber(const Json* v)
+std::optional<uint64_t> WholeNumber(const net::json::Value& v)
 {
-    if (!v || v->kind != Json::Kind::Number || v->text.empty() || v->text.size() > 15)
+    std::optional<double> n = v.Number();
+    if (!n || !(*n >= 0) || *n >= 1e15 || *n != double(uint64_t(*n)))
         return std::nullopt;
-    uint64_t n = 0;
-    for (char c : v->text) {
-        if (!Digit(c))
-            return std::nullopt;
-        n = n * 10 + uint64_t(c - '0');
-    }
-    return n;
+    return uint64_t(*n);
 }
 
 /// A file name that is safe to compare, show and look up: letters, digits, "." "-" "_"
@@ -432,37 +197,37 @@ std::string CleanDigest(std::string_view text)
 
 std::optional<Release> ParseRelease(std::string_view json)
 {
-    Json root;
-    if (json.size() > max_answer || !Reader(json).Whole(root) || root.kind != Json::Kind::Object)
+    std::optional<net::json::Value> read = json.size() > max_answer ? std::nullopt : net::json::Read(json);
+    if (!read || !read->IsObject())
         return std::nullopt;
+    const net::json::Value& root = *read;
     Release r;
-    std::optional<std::string> tag = root.TextOf("tag_name");
+    std::optional<std::string> tag = TextOf(root, "tag_name");
     std::optional<Version> version = tag ? Version::Parse(*tag) : std::nullopt;
-    const Json* draft = root.Get("draft");
-    const Json* beta = root.Get("prerelease");
-    const Json* assets = root.Get("assets");
+    std::optional<bool> draft = root["draft"].Bool(), beta = root["prerelease"].Bool();
+    const net::json::Value& assets = root["assets"];
     // (a tag of a build between two releases is no release)
-    if (!version || version->after || !draft || draft->kind != Json::Kind::Bool || !beta || beta->kind != Json::Kind::Bool || !assets
-        || assets->kind != Json::Kind::List)
+    if (!version || version->after || !draft || !beta || !assets.IsArray())
         return std::nullopt;
     r.version = *version;
     r.tag = *tag;
-    r.draft = draft->yes;
-    r.beta = beta->yes;
-    r.notes = PlainNotes(root.TextOf("body").value_or("")); // (null when the release has none)
-    for (const auto& [none, item] : assets->items) {
+    r.draft = *draft;
+    r.beta = *beta;
+    r.notes = PlainNotes(root["body"].Text()); // (null when the release has none)
+    for (size_t i = 0; i < assets.Size(); i++) {
+        const net::json::Value& item = assets.At(i);
         Asset a;
-        std::optional<std::string> name = item.TextOf("name"), url = item.TextOf("browser_download_url");
-        std::optional<uint64_t> size = WholeNumber(item.Get("size"));
-        if (item.kind != Json::Kind::Object || !name || !url || !size)
+        std::optional<std::string> name = TextOf(item, "name"), url = TextOf(item, "browser_download_url");
+        std::optional<uint64_t> size = WholeNumber(item["size"]);
+        if (!name || !url || !size)
             return std::nullopt;
         // A file still being uploaded is not there yet
-        if (item.TextOf("state").value_or("") != "uploaded" || !PlainName(*name))
+        if (item["state"].Text() != "uploaded" || !PlainName(*name))
             continue;
         a.name = *name;
         a.url = *url;
         a.size = *size;
-        std::string digest = item.TextOf("digest").value_or("");
+        const std::string& digest = item["digest"].Text();
         if (digest.rfind("sha256:", 0) == 0)
             a.sha256 = CleanDigest(std::string_view(digest).substr(7));
         r.assets.push_back(std::move(a));
@@ -752,10 +517,11 @@ bool WorthTelling(const Version& own, const Version& found, std::string_view ski
 {
     if (found.Compare(own) <= 0)
         return false;
-    for (std::string_view known : { skipped, told })
-        if (std::optional<Version> v = Version::Parse(known); v && found.Compare(*v) <= 0)
-            return false;
-    return true;
+    // (that one alone: a settings file from elsewhere that skips version 999999 must not hide every new one)
+    if (std::optional<Version> v = Version::Parse(skipped); v && found.SameRelease(*v))
+        return false;
+    std::optional<Version> v = Version::Parse(told);
+    return !v || found.Compare(*v) > 0;
 }
 
 std::wstring Wide(std::string_view utf8)
