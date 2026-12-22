@@ -104,6 +104,8 @@ add_dependencies(lightswitch-tests libusb)
 set_source_files_properties(language-tests.cpp PROPERTIES COMPILE_DEFINITIONS
                             "LANGUAGES_FOLDER=L\"${PROJECT_SOURCE_DIR}/Lightswitch/lang\"")
 set_target_properties(lightswitch-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+# (linked as the shipped files are, so that what the linker leaves out or folds is tested too)
+lightswitch_shipped(lightswitch-tests)
 
 # The proof that the mainboard always gets its fans back: the sensor helper's fan processes against a
 # simulated chip, killed at every access and at random moments. It takes minutes, so it isn't part of the
@@ -122,6 +124,7 @@ add_executable(lightswitch-fan-proof
 target_compile_definitions(lightswitch-fan-proof PRIVATE UNICODE _UNICODE)
 target_include_directories(lightswitch-fan-proof PRIVATE ../common)
 set_target_properties(lightswitch-fan-proof PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+lightswitch_shipped(lightswitch-fan-proof)
 if(MINGW)
     target_link_options(lightswitch-fan-proof PRIVATE -municode)
 endif()

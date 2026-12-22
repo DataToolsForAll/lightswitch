@@ -185,6 +185,14 @@ if(NOT MSVC)
     set_source_files_properties(SmartLightsWindow.cpp lighting/net/Discovery.cpp lighting/net/Drivers.cpp lighting/net/Http.cpp
                                 lighting/net/Json.cpp lighting/net/Protocols.cpp lighting/net/Secret.cpp lighting/net/SmartLights.cpp
                                 lighting/net/SmartStore.cpp lighting/net/Udp.cpp PROPERTIES COMPILE_OPTIONS -Os)
+    # So does it for windows opened now and then, reports, the settings file and updates: what they wait for is a person,
+    # the disk or the network. (Not what draws the flyout, runs the lights or listens to the sound.)
+    set_source_files_properties(FirstRun.cpp HdrPrograms.cpp Hotkeys.cpp InfoWindow.cpp KeyColorsWindow.cpp Lang.cpp
+                                LightingSetup.cpp LimitedStart.cpp Main.cpp Menus.cpp Presets.cpp Remote.cpp SceneTimes.cpp
+                                ScreenBackground.cpp SelfTest.cpp SessionWatch.cpp Settings.cpp SettingsFile.cpp ShellRun.cpp Theme.cpp
+                                TrayTip.cpp Update.cpp UpdateCore.cpp UpdateFiles.cpp UpdateNet.cpp UpdateWatch.cpp UpdateWindow.cpp
+                                lighting/ClosePrograms.cpp lighting/Environment.cpp lighting/VendorPrograms.cpp
+                                PROPERTIES COMPILE_OPTIONS -Os)
 endif()
 # The resource compiler's output depends on the icon files too (a new icon alone rebuilds it)
 set_source_files_properties(Resources.rc PROPERTIES OBJECT_DEPENDS

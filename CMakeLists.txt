@@ -30,10 +30,11 @@ if(MINGW)
 endif()
 
 # What makes a shipped file smaller and changes nothing in it: no table of its functions' names and no debugging data
-# of the compiler's own libraries (a quarter of the file), and no name reader for uncaught exceptions (NoDemangle.cpp)
+# of the compiler's own libraries (a quarter of the file), no name reader for uncaught exceptions (NoDemangle.cpp), no
+# functions nothing calls, and functions with the very same code once (only those whose address nobody asks for)
 function(lightswitch_shipped target)
     if(MINGW)
-        target_link_options(${target} PRIVATE $<$<CONFIG:Release>:-s>)
+        target_link_options(${target} PRIVATE "$<$<CONFIG:Release>:-s;-Wl,--gc-sections;-Wl,--icf=safe>")
         target_sources(${target} PRIVATE "${PROJECT_SOURCE_DIR}/common/NoDemangle.cpp")
         # (as plain code: the library that asks for it is not part of the optimization at link time)
         set_source_files_properties("${PROJECT_SOURCE_DIR}/common/NoDemangle.cpp" PROPERTIES COMPILE_OPTIONS -fno-lto)
