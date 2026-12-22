@@ -632,11 +632,9 @@ void Controller::LetGo()
 void Controller::TakeBack()
 {
     AskLocked();
-    if (lighting) {
-        lighting->SetAway(settings::GetAutoDark() && session_locked); // (before a thread runs)
+    AwayChanged(); // (before a thread runs: nothing lights up that nobody can see)
+    if (lighting)
         lighting->TakeBack();
-    }
-    AwayChanged();
     if (audio) {
         audio->Refresh();
         audio->Remember(settings::GetAudioRemember(), false);
@@ -2587,7 +2585,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             // Windows waits a moment for this to return: time for the black frames to go out.
             suspending = true;
             AwayChanged();
-            if (lighting && settings::GetAutoDark())
+            if (lighting && Drives() && settings::GetAutoDark())
                 Sleep(500);
             if (lighting)
                 lighting->WaitForSmartLights(1000);
