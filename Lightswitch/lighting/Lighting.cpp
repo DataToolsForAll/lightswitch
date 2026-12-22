@@ -5375,34 +5375,6 @@ bool Engine::SavePreset(const std::wstring& raw_name, bool with_switches)
 
 // (The Engine's Impl is private to it: these take it as it comes, with its mutex held)
 
-/// Every look set to these and stored
-static void SetLooksLocked(auto& m, const ready_scenes::Looks& to, const std::array<bool, GroupCount>& adopted)
-{
-    m.global = to.main;
-    m.SaveLook();
-    for (int g = 0; g < GroupCount; g++) {
-        if (m.group_look[g] != to.groups[g]) {
-            m.group_look[g] = to.groups[g];
-            m.SaveGroupLook(Group(g));
-        }
-    }
-    for (int g = 0; g < GroupCount; g++)
-        m.group_adopted[g] = adopted[g] && to.groups[g];
-    m.SaveAdoptedGroups();
-    std::vector<std::string> dropped;
-    for (const auto& [k, l] : m.zone_look)
-        if (!to.zones.count(k))
-            dropped.push_back(k);
-    for (const auto& k : dropped) {
-        m.zone_look.erase(k);
-        m.SaveZoneLook(k);
-    }
-    for (const auto& [k, l] : to.zones) {
-        m.zone_look[k] = l;
-        m.SaveZoneLook(k);
-    }
-}
-
 /// How many parts each split header has now, for scene_keys::Fit
 static std::map<std::string, size_t> SplitNowLocked(const auto& m)
 {
@@ -5411,6 +5383,19 @@ static std::map<std::string, size_t> SplitNowLocked(const auto& m)
         if (!parts.empty())
             split[key] = parts.size() + 1; // (+1: the part made of what is left over)
     return split;
+}
+
+/// Whether any device is switched on, by the stored switches: also before it has been found, or
+/// while it is unplugged
+static bool AnyOnLocked(const auto& m)
+{
+    return std::any_of(m.device_on.begin(), m.device_on.end(), [](const auto& d) { return d.second; });
+}
+
+bool Engine::AnyDeviceSwitchedOn() const
+{
+    std::lock_guard lock(impl->mutex);
+    return AnyOnLocked(*impl);
 }
 
 /* A scene that sets looks only (the mutex not held): no device's or zone's switch changes, whatever
@@ -5423,10 +5408,10 @@ static SceneResult ApplyLooks(auto& m, PresetData p, const std::wstring& name)
         std::lock_guard lock(m.mutex);
         scene_keys::Fit(SplitNowLocked(m), p.zone_on, p.zone_look);
         const ready_scenes::Looks to { p.global, p.groups, p.zone_look };
-        any_on = std::any_of(m.device_on.begin(), m.device_on.end(), [](const auto& d) { return d.second; });
+        any_on = AnyOnLocked(m);
         const bool turns_on = any_on && !m.master;
         m.undo = ready_scenes::Taken(m.undo, { m.global, m.group_look, m.zone_look }, m.group_adopted, name, to, turns_on);
-        SetLooksLocked(m, to, p.adopted);
+        ready_scenes::SetLooks(m, to, p.adopted);
         if (turns_on)
             m.MasterOnLocked();
         hdrlog::Write("Lighting: a scene of colors applied (master %s, %s)", m.master ? "on" : "off",
@@ -5487,7 +5472,7 @@ SceneResult Engine::ApplyPreset(const std::wstring& name)
         for (const auto& k : devices_stored) // (see SaveZoneSwitches)
             m.SaveZoneSwitches(k);
         m.ResizeOwedLocked();
-        SetLooksLocked(m, { p.global, p.groups, p.zone_look }, p.adopted);
+        ready_scenes::SetLooks(m, { p.global, p.groups, p.zone_look }, p.adopted);
         m.undo.reset(); // (the way back is for looks alone: this one changed the switches too)
         for (const auto& [k, mode] : p.device_mode) {
             m.device_mode[k] = mode;
@@ -5554,7 +5539,7 @@ bool Engine::UndoPreset()
         for (const auto& [k, l] : back.before.zones)
             named[k] = true;
         scene_keys::Fit(SplitNowLocked(m), named, back.before.zones);
-        SetLooksLocked(m, back.before, back.adopted);
+        ready_scenes::SetLooks(m, back.before, back.adopted);
         if (back.turned_on && m.master) {
             // Dark again, as by hand (see SetMaster)
             m.master = false;

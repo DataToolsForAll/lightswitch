@@ -11,6 +11,22 @@
 
 namespace {
 
+/// An engine with looks and nothing else. It has no switch of a device or zone, so SetLooks wouldn't
+/// even build if it touched one.
+struct LooksOnly
+{
+    lighting::Look global;
+    std::array<std::optional<lighting::Look>, lighting::GroupCount> group_look;
+    std::array<bool, lighting::GroupCount> group_adopted {};
+    std::map<std::string, lighting::Look> zone_look;
+    std::set<std::string> zones_stored;
+    int main_stored = 0, groups_stored = 0;
+    void SaveLook() { main_stored++; }
+    void SaveGroupLook(lighting::Group) { groups_stored++; }
+    void SaveAdoptedGroups() {}
+    void SaveZoneLook(const std::string& key) { zones_stored.insert(key); }
+};
+
 int failed = 0;
 
 void Check(bool ok, const char* what)
@@ -69,6 +85,25 @@ int ReadyScenesTests()
           "saved scenes compare without case");
     Check(ByName({ L"ocean" }, L"Ocean") == L"ocean" && ByName({}, L"OCEAN") == kMark + std::wstring(L"ready:ocean") && ByName({}, L"nothing").empty(),
           "by name: the user's own comes first");
+    // Another language's names, which T would give
+    std::vector<Scene> other = all;
+    for (Scene& s : other)
+        s.name = L"\u4E2D" + s.name;
+    for (size_t i = 0; i < all.size(); i++)
+        Check(ByName({}, other[i].name, other) == Reference(all[i]) && ByName({}, all[i].english, other) == Reference(all[i]),
+              "in another language, by its name there and by the English one a script has");
+
+    // The names offered for copies
+    const std::wstring ocean_ref = kMark + std::wstring(L"ready:ocean"), full(60, L'a');
+    Check(CopyName({}, ocean_ref) == L"Ocean", "a ready scene's own name while it is free");
+    Check(CopyName({ L"OCEAN" }, ocean_ref) == L"Ocean copy", "and not when a saved scene has it");
+    Check(CopyName({ L"Movie" }, L"Movie") == L"Movie copy" && CopyName({ L"Movie", L"movie COPY", L"Movie copy 2" }, L"Movie") == L"Movie copy 3", "never a taken one");
+    const std::wstring of_full = CopyName({ full }, full);
+    Check(of_full.size() <= 60 && Clean(of_full) == of_full && of_full.ends_with(L" copy"), "a longest name's copy isn't cut back to that name");
+    Check(CopyName({ full, of_full }, full).ends_with(L" copy 2") && CopyName({ full, of_full }, full).size() <= 60, "nor the second one's");
+    const std::wstring emoji = std::wstring(54, L'a') + L"\U0001F4A1" + L"aaaa", of_emoji = CopyName({ emoji }, emoji);
+    Check(of_emoji == std::wstring(54, L'a') + L" copy", "no half of an emoji is left");
+
     Check(Shown(L"Day") == L"Day", "a saved scene is shown as it is");
     Check(ForStepping({ L"Day" }).size() == 1 && ForStepping({}).size() == all.size() && IsReference(ForStepping({})[0]),
           "next and previous: the user's own, or the ready ones when there are none");
@@ -95,5 +130,18 @@ int ReadyScenesTests()
     edited.main.brightness = 20;
     u = Taken(u, edited, none, L"Ocean", ocean, false);
     Check(u.before == edited && !u.turned_on, "a look changed by hand in between is the one to go back to");
+
+    // Set and taken back, on an engine that has no switches to touch
+    LooksOnly engine;
+    engine.global = mine.main;
+    engine.group_look = mine.groups;
+    engine.zone_look = mine.zones;
+    engine.group_adopted = adopted;
+    SetLooks(engine, ocean, none);
+    Check(engine.global == ocean.main && !engine.group_look[2] && engine.zone_look.empty() && !engine.group_adopted[2], "a ready scene's look everywhere");
+    Check(engine.main_stored == 1 && engine.groups_stored == 1 && engine.zones_stored == std::set<std::string> { "a|0" }, "and what changed is stored");
+    SetLooks(engine, mine, adopted);
+    Check(engine.global == mine.main && engine.group_look == mine.groups && engine.zone_look == mine.zones && engine.group_adopted == adopted,
+          "Undo brings back every look there was");
     return failed;
 }

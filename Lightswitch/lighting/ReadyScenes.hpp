@@ -14,6 +14,7 @@
 #include "../Lang.hpp"
 #include "Lighting.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cwchar>
 #include <map>
@@ -30,7 +31,8 @@ constexpr wchar_t kWord[] = L"ready:";
 struct Scene
 {
     const wchar_t* id; ///< never changes: rules by time and event keep it
-    std::wstring name; ///< in the language in use
+    const wchar_t* english; ///< its name in English: scripts keep working in another language
+    std::wstring name;      ///< in the language in use
     Look look;
 };
 
@@ -47,15 +49,15 @@ inline std::vector<Scene> All()
         return l;
     };
     return {
-        { L"warm-white", T(L"Warm white"), look(85, 0xFFB066) },
-        { L"focus", T(L"Focus (cool white)"), look(100, 0xE6F0FF) },
-        { L"evening", T(L"Evening"), look(45, 0xFF7A1E) },
-        { L"night", T(L"Night (dim red)"), look(18, 0xFF0800) },
-        { L"ocean", T(L"Ocean"), look(75, 0x0038FF, Effect::Gradient, 0x00E6C8) },
-        { L"forest", T(L"Forest"), look(65, 0x0A9A28, Effect::Gradient, 0xB4DC00) },
-        { L"sunset", T(L"Sunset"), look(80, 0xFF6A00, Effect::Gradient, 0xC8006E) },
-        { L"neon", T(L"Neon"), look(100, 0xFF0096, Effect::Gradient, 0x00C8FF) },
-        { L"rainbow", T(L"Rainbow"), look(80, 0xFFFFFF, Effect::Rainbow, 0xFF0000, 35) },
+        { L"warm-white", L"Warm white", T(L"Warm white"), look(85, 0xFFB066) },
+        { L"focus", L"Focus (cool white)", T(L"Focus (cool white)"), look(100, 0xE6F0FF) },
+        { L"evening", L"Evening", T(L"Evening"), look(45, 0xFF7A1E) },
+        { L"night", L"Night (dim red)", T(L"Night (dim red)"), look(18, 0xFF0800) },
+        { L"ocean", L"Ocean", T(L"Ocean"), look(75, 0x0038FF, Effect::Gradient, 0x00E6C8) },
+        { L"forest", L"Forest", T(L"Forest"), look(65, 0x0A9A28, Effect::Gradient, 0xB4DC00) },
+        { L"sunset", L"Sunset", T(L"Sunset"), look(80, 0xFF6A00, Effect::Gradient, 0xC8006E) },
+        { L"neon", L"Neon", T(L"Neon"), look(100, 0xFF0096, Effect::Gradient, 0x00C8FF) },
+        { L"rainbow", L"Rainbow", T(L"Rainbow"), look(80, 0xFFFFFF, Effect::Rainbow, 0xFF0000, 35) },
     };
 }
 
@@ -108,15 +110,51 @@ inline std::wstring Resolve(const std::vector<std::wstring>& saved, const std::w
 
 /// The scene a person means by a name typed in: a saved one first, then a ready one by its name
 /// ("Ocean"), its id ("ocean") or its English name whatever the language in use
-inline std::wstring ByName(const std::vector<std::wstring>& saved, const std::wstring& typed)
+inline std::wstring ByName(const std::vector<std::wstring>& saved, const std::wstring& typed, const std::vector<Scene>& ready = All())
 {
     for (const auto& s : saved)
         if (_wcsicmp(s.c_str(), typed.c_str()) == 0)
             return s;
-    for (const Scene& s : All())
-        if (_wcsicmp(s.name.c_str(), typed.c_str()) == 0 || _wcsicmp(s.id, typed.c_str()) == 0)
+    for (const Scene& s : ready)
+        if (_wcsicmp(s.name.c_str(), typed.c_str()) == 0 || _wcsicmp(s.id, typed.c_str()) == 0 || _wcsicmp(s.english, typed.c_str()) == 0)
             return Reference(s);
     return {};
+}
+
+/// The name offered for a copy: a ready scene's own while no saved scene has it, else "… copy",
+/// "… copy 2" and so on, never one that is taken. A long name is cut so that the ending fits (a
+/// name has 60 characters at most; cut at its end it would be the first scene's name again).
+inline std::wstring CopyName(const std::vector<std::wstring>& saved, const std::wstring& from)
+{
+    constexpr size_t kLongest = 60;
+    auto taken = [&saved](const std::wstring& name) {
+        for (const auto& s : saved)
+            if (_wcsicmp(s.c_str(), name.c_str()) == 0)
+                return true;
+        return false;
+    };
+    const auto ready = Find(from);
+    if (ready && !taken(ready->name))
+        return ready->name;
+    const std::wstring whole = ready ? ready->name : from;
+    std::wstring name;
+    for (size_t n = 1; n <= saved.size() + 1; n++) {
+        auto of = [n](const std::wstring& base) {
+            return n == 1 ? lang::Fill(T(L"%1 copy"), { base }) : lang::Fill(T(L"%1 copy %2"), { base, std::to_wstring(n) });
+        };
+        std::wstring base = whole;
+        name = of(base);
+        if (name.size() > kLongest) {
+            base.resize(base.size() - std::min(base.size(), name.size() - kLongest));
+            // (not between the two halves of a character such as an emoji, nor after a space)
+            while (!base.empty() && ((base.back() >= 0xD800 && base.back() < 0xDC00) || base.back() == L' '))
+                base.pop_back();
+            name = of(base);
+        }
+        if (!taken(name))
+            break;
+    }
+    return name;
 }
 
 /// How a scene is written where saved and ready ones stand in one list
@@ -173,6 +211,35 @@ inline Undo Taken(const std::optional<Undo>& earlier, const Looks& now, const st
         return u;
     }
     return { scene, now, adopted, after, turns_on };
+}
+
+/// Every look of the engine `m` set to these and stored, with its mutex held. It takes the engine as
+/// it comes, and names no switch of a device or zone: a test applies it to one that has none.
+void SetLooks(auto& m, const Looks& to, const std::array<bool, GroupCount>& adopted)
+{
+    m.global = to.main;
+    m.SaveLook();
+    for (int g = 0; g < GroupCount; g++) {
+        if (m.group_look[g] != to.groups[g]) {
+            m.group_look[g] = to.groups[g];
+            m.SaveGroupLook(Group(g));
+        }
+    }
+    for (int g = 0; g < GroupCount; g++)
+        m.group_adopted[g] = adopted[g] && to.groups[g];
+    m.SaveAdoptedGroups();
+    std::vector<std::string> dropped;
+    for (const auto& [k, l] : m.zone_look)
+        if (!to.zones.count(k))
+            dropped.push_back(k);
+    for (const auto& k : dropped) {
+        m.zone_look.erase(k);
+        m.SaveZoneLook(k);
+    }
+    for (const auto& [k, l] : to.zones) {
+        m.zone_look[k] = l;
+        m.SaveZoneLook(k);
+    }
 }
 
 } // namespace lighting::ready_scenes

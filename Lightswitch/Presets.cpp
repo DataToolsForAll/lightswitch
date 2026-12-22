@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -40,14 +41,9 @@ std::vector<std::wstring> listed;
 //---------------------------------------------------------------------------
 // Swatches: a disc in a ready scene's colors, in the tick's column of its item
 
-std::vector<HBITMAP> swatches;
-
-void DropSwatches()
-{
-    for (HBITMAP b : swatches)
-        DeleteObject(b);
-    swatches.clear();
-}
+/// Kept once made, by their size (one for each scale the menu has opened at): a menu that is still
+/// open shows them
+std::map<int, std::vector<HBITMAP>> swatches;
 
 /// The scene's color at x (0-1 across the disc)
 uint32_t SwatchColor(const lighting::Look& look, float x)
@@ -237,7 +233,6 @@ HMENU BuildMenu(lighting::Engine& engine, UINT dpi)
     listed = engine.ListPresets();
     if (listed.size() > max_listed)
         listed.resize(max_listed);
-    DropSwatches();
     const auto ready = lighting::ready_scenes::All();
     static_assert(ready_copy_base - ready_base >= max_ready && ready_copy_base + max_ready <= copy_base);
     HMENU menu = CreatePopupMenu();
@@ -262,10 +257,12 @@ HMENU BuildMenu(lighting::Engine& engine, UINT dpi)
     if (for_ready == menu)
         heading(menu, T(L"Ready-made scenes (colors only)"));
     const int size = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+    std::vector<HBITMAP>& made = swatches[size];
+    for (size_t i = made.size(); i < ready.size(); i++)
+        made.push_back(Swatch(ready[i].look, size));
     for (size_t i = 0; i < ready.size() && i < max_ready; i++) {
         AppendMenuW(for_ready, MF_STRING, ready_base + UINT(i), label(ready[i].name).c_str());
-        if (HBITMAP swatch = Swatch(ready[i].look, size)) {
-            swatches.push_back(swatch);
+        if (HBITMAP swatch = made[i]) {
             MENUITEMINFOW item {};
             item.cbSize = sizeof(item);
             item.fMask = MIIM_BITMAP;
@@ -315,8 +312,7 @@ std::wstring NoticeFor(lighting::SceneResult result, const lighting::Engine& eng
 /// The scene `from` (a saved one's name or a ready one's reference) saved again under another name
 static void SaveCopy(HWND owner, lighting::Engine& engine, const std::wstring& from)
 {
-    const auto ready = lighting::ready_scenes::Find(from);
-    std::wstring name = ready ? ready->name : lang::Fill(T(L"%1 copy"), { from });
+    std::wstring name = lighting::ready_scenes::CopyName(engine.ListPresets(), from);
     if (!AskName(owner, T(L"Save a copy"), T(L"Name for the copy:"), name) || name == from)
         return;
     if (std::wstring old = Existing(engine, name); !old.empty()

@@ -353,6 +353,8 @@ public:
     /// Kept in memory: a whole preset applied, or the program ending, forgets it.
     std::wstring UndoablePreset() const;
     bool UndoPreset();
+    /// Whether any device's switch is on (as stored: a device may not have been found yet)
+    bool AnyDeviceSwitchedOn() const;
     bool RenamePreset(const std::wstring& from, const std::wstring& to);
     bool DeletePreset(const std::wstring& name);
     /// Control characters out, spaces trimmed, at most 60 characters

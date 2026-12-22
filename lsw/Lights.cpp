@@ -107,7 +107,7 @@ int Run(const remote::Request& request)
     came = nullptr;
     DestroyWindow(window);
     if (!sent)
-        return Say(kNotRunning, error == ERROR_ACCESS_DENIED ? "Windows doesn't let this program ask Lightswitch"
+        return Say(kNotRunning, error == ERROR_ACCESS_DENIED ? "Lightswitch runs with administrator rights. Run lsw from a prompt with them too"
                                                              : "Lightswitch is running but doesn't answer. Try again in a moment");
     if (int(result) & int(Answer::Status)) {
         const bool on = (int(result) & 0x100) != 0;
@@ -120,7 +120,7 @@ int Run(const remote::Request& request)
             PrintScenes(text);
         return 0;
     case Answer::NothingOn:
-        return Say(kNoDeviceOn, "done, but no lighting device is switched on. Switch one on on Lightswitch's Lighting page");
+        return Say(kNoDeviceOn, "done, but no lighting device is switched on. Choose one on Lightswitch's Lighting page");
     case Answer::NoSuchScene:
         return Say(kNoSuchScene, "there is no scene of that name. \"lsw scene list\" shows them");
     case Answer::NoLighting:

@@ -6,23 +6,15 @@
 #include "lighting/Log.hpp"
 #include "lighting/ReadyScenes.hpp"
 
-#include <algorithm>
-
 namespace remote {
 
 namespace {
-
-bool AnyDeviceOn(const lighting::Engine& engine)
-{
-    const auto status = engine.GetStatus();
-    return std::any_of(status.devices.begin(), status.devices.end(), [](const auto& d) { return d.on; });
-}
 
 Answer Lights(lighting::Engine& engine, bool on)
 {
     engine.SetMaster(on);
     hdrlog::Write("lsw: lights %s", on ? "on" : "off");
-    return on && !AnyDeviceOn(engine) ? Answer::NothingOn : Answer::Done;
+    return on && !engine.AnyDeviceSwitchedOn() ? Answer::NothingOn : Answer::Done;
 }
 
 /// The scenes' names to the asker's window, which waits for the answer to its own message and takes
@@ -39,11 +31,11 @@ Answer SendScenes(HWND to, const lighting::Engine& engine)
         text.resize(kMostText);
     COPYDATASTRUCT data { kTextMark, DWORD(text.size() * sizeof(wchar_t)), text.data() };
     DWORD_PTR taken = 0;
-    return SendMessageTimeoutW(to, WM_COPYDATA, WPARAM(0), reinterpret_cast<LPARAM>(&data),
-                               SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, &taken)
-            && taken
-        ? Answer::Done
-        : Answer::Refused;
+    if (SendMessageTimeoutW(to, WM_COPYDATA, WPARAM(0), reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, &taken)
+        && taken)
+        return Answer::Done;
+    hdrlog::Write("lsw: the list of scenes wasn't taken");
+    return Answer::Refused;
 }
 
 Answer Do(HWND from, const Request& request, lighting::Engine& engine, bool& moved)

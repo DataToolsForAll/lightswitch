@@ -19,7 +19,7 @@ constexpr UINT first_id = 0x6000;
 constexpr UINT last_id = 0x65FF;
 
 /// A new popup menu with the current presets (the caller destroys it; the swatches belong to this
-/// module and last until the next one is built). `dpi`: of the display it opens on.
+/// module). `dpi`: of the display it opens on.
 HMENU BuildMenu(lighting::Engine& engine, UINT dpi);
 /// Save, rename and delete ask something first (a name or a confirmation)
 bool OpensDialog(UINT id);
