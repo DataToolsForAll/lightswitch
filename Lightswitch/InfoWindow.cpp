@@ -33,7 +33,7 @@ enum
     ID_ICON,
 };
 
-constexpr int kMargin = 16, kGap = 12, kLongHeight = 190, kLongLeast = 60;
+constexpr int kMargin = 16, kGap = 12, kLongHeight = 190, kLongLeast = 60, kCompactLeast = 36;
 
 /// Tells screen readers to read a control's text by themselves ("live region"): what the window
 /// says changes while the focus is on a button
@@ -51,6 +51,19 @@ void MakeLive(HWND control)
     assertive.lVal = 2;
     properties->SetHwndProp(control, DWORD(OBJID_CLIENT), CHILDID_SELF, live_setting, assertive);
     properties->Release();
+}
+
+/// The page's texts as one, for the field that scrolls on a small screen
+std::wstring AllTexts(const Page& page)
+{
+    std::wstring all, out;
+    for (const std::wstring* part : { &page.text, &page.long_label, &page.long_text, &page.small_print })
+        if (!part->empty())
+            all += (all.empty() ? L"" : part == &page.long_text ? L"\n" : L"\n\n") + *part;
+    for (wchar_t c : all) // (an edit field's lines end with both)
+        if (c != L'\r')
+            out += c == L'\n' ? std::wstring(L"\r\n") : std::wstring(1, c);
+    return out;
 }
 
 } // namespace
@@ -141,9 +154,8 @@ int Window::TextWidth(const std::wstring& text) const
     return int(rc.right);
 }
 
-void Window::Build()
+void Window::Build(int had_focus)
 {
-    int had_focus = GetFocus() && IsChild(hwnd, GetFocus()) ? GetDlgCtrlID(GetFocus()) : 0;
     focus = nullptr;
     while (HWND child = GetWindow(hwnd, GW_CHILD))
         DestroyWindow(child);
@@ -154,20 +166,21 @@ void Window::Build()
         SendMessageW(icon, STM_SETICON, reinterpret_cast<WPARAM>(image), 0);
     }
     MakeLive(Child(L"STATIC", page.heading, SS_NOPREFIX, ID_HEADING));
-    if (!page.text.empty() || page.percent)
+    if (!compact && (!page.text.empty() || page.percent))
         MakeLive(Child(L"STATIC", page.text, SS_NOPREFIX, ID_TEXT));
     if (!page.command.empty())
         Child(L"EDIT", page.command, ES_READONLY | ES_AUTOHSCROLL | WS_TABSTOP, ID_COMMAND, WS_EX_CLIENTEDGE);
     if (page.percent)
         Child(PROGRESS_CLASSW, L"", *page.percent < 0 ? PBS_MARQUEE : 0u, ID_PROGRESS);
-    if (!page.long_text.empty()) {
-        Child(L"STATIC", page.long_label, 0, ID_LONG_LABEL);
+    if (compact || !page.long_text.empty()) {
+        if (!compact) // (else the heading names it)
+            Child(L"STATIC", page.long_label, 0, ID_LONG_LABEL);
         HWND notes = Child(L"EDIT", L"", ES_READONLY | ES_MULTILINE | WS_VSCROLL | WS_TABSTOP, ID_LONG, WS_EX_CLIENTEDGE);
         SendMessageW(notes, EM_SETLIMITTEXT, 0, 0);
         SendMessageW(notes, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(Scale(6), Scale(6)));
-        SetWindowTextW(notes, page.long_text.c_str());
+        SetWindowTextW(notes, compact ? AllTexts(page).c_str() : page.long_text.c_str());
     }
-    if (!page.small_print.empty())
+    if (!compact && !page.small_print.empty())
         Child(L"STATIC", page.small_print, SS_NOPREFIX, ID_SMALL);
     for (const Page::Choice& c : page.choices) {
         HWND box = Child(L"BUTTON", c.text, BS_AUTOCHECKBOX | BS_MULTILINE | BS_TOP | WS_TABSTOP, c.id);
@@ -185,7 +198,7 @@ void Window::Build()
 
 int Window::Layout(int long_height)
 {
-    int m = Scale(kMargin), gap = Scale(kGap), w = Scale(width), x = m, y = m;
+    int m = Scale(kMargin), gap = Scale(kGap), w = wide, x = m, y = m;
     int line = TextHeight(L"X", font, w), row = line + Scale(11);
     auto place = [&](int id, int left, int top, int wide, int high) {
         SetWindowPos(GetDlgItem(hwnd, id), nullptr, left, top, wide, high, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -213,13 +226,15 @@ int Window::Layout(int long_height)
         place(ID_PROGRESS, x, y, inner, Scale(15));
         y += Scale(15) + gap;
     }
-    if (!page.long_text.empty()) {
-        place(ID_LONG_LABEL, x, y, inner, line);
-        y += line + Scale(4);
+    if (GetDlgItem(hwnd, ID_LONG)) {
+        if (GetDlgItem(hwnd, ID_LONG_LABEL)) {
+            place(ID_LONG_LABEL, x, y, inner, line);
+            y += line + Scale(4);
+        }
         place(ID_LONG, x, y, inner, long_height);
         y += long_height + gap;
     }
-    if (!page.small_print.empty()) {
+    if (GetDlgItem(hwnd, ID_SMALL)) {
         int high = TextHeight(page.small_print, font, inner);
         place(ID_SMALL, x, y, inner, high);
         y += high + gap;
@@ -238,7 +253,7 @@ int Window::Layout(int long_height)
     y += gap;
     int button_gap = Scale(8);
     for (size_t first = 0; first < page.buttons.size();) {
-        std::vector<int> wide;
+        std::vector<int> widths;
         int sum = 0;
         size_t next = first;
         for (; next < page.buttons.size(); next++) {
@@ -246,12 +261,12 @@ int Window::Layout(int long_height)
             if (next > first && sum + button_gap + one > w)
                 break;
             sum += one + (next > first ? button_gap : 0);
-            wide.push_back(one);
+            widths.push_back(one);
         }
         int left = m + w - sum;
         for (size_t i = first; i < next; i++) {
-            place(page.buttons[i].id, left, y, wide[i - first], row);
-            left += wide[i - first] + button_gap;
+            place(page.buttons[i].id, left, y, widths[i - first], row);
+            left += widths[i - first] + button_gap;
         }
         y += row + (next < page.buttons.size() ? button_gap : gap);
         first = next;
@@ -259,23 +274,32 @@ int Window::Layout(int long_height)
     return y;
 }
 
-void Window::Fit()
+bool Window::Fit()
 {
-    RECT work = window_parts::WorkArea(hwnd), frame = { 0, 0, Scale(width) + 2 * Scale(kMargin), 0 };
+    RECT work = window_parts::WorkArea(hwnd), frame {};
     AdjustWindowRectExForDpi(&frame, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE, 0, dpi);
     int around = int(frame.bottom - frame.top), room = int(work.bottom - work.top) - around;
-    int long_height = page.long_text.empty() ? 0 : Scale(kLongHeight);
-    int height = Layout(long_height);
-    if (height > room && long_height) {
-        long_height = std::max(long_height - (height - room), Scale(kLongLeast));
+    // Wider where the page would be too high: its texts then need fewer lines
+    int across = int(work.right - work.left) - int(frame.right - frame.left) - 2 * Scale(kMargin);
+    int widest = std::min(across, Scale(width) * 3 / 2), height = 0;
+    for (wide = std::min(across, Scale(width));; wide = std::min(wide + Scale(40), widest)) {
+        int long_height = GetDlgItem(hwnd, ID_LONG) ? Scale(kLongHeight) : 0;
         height = Layout(long_height);
+        if (height > room && long_height) {
+            long_height = std::max(long_height - (height - room), Scale(compact ? kCompactLeast : kLongLeast));
+            height = Layout(long_height);
+        }
+        if (height <= room || wide >= widest)
+            break;
     }
+    frame.right += wide + 2 * Scale(kMargin);
     RECT now;
     GetWindowRect(hwnd, &now);
     int w = int(frame.right - frame.left), h = height + around;
     RECT to = window_parts::FitInto(work, int(now.left + now.right - w) / 2, int(now.top + now.bottom - h) / 2, w, h);
     SetWindowPos(hwnd, nullptr, to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOZORDER | SWP_NOACTIVATE);
     InvalidateRect(hwnd, nullptr, TRUE);
+    return height <= room;
 }
 
 void Window::Set(const Page& next)
@@ -285,8 +309,14 @@ void Window::Set(const Page& next)
     bool shown = IsWindowVisible(hwnd) != 0, active = GetActiveWindow() == hwnd;
     if (shown)
         SendMessageW(hwnd, WM_SETREDRAW, FALSE, 0);
-    Build();
-    Fit();
+    int had_focus = GetFocus() && IsChild(hwnd, GetFocus()) ? GetDlgCtrlID(GetFocus()) : 0;
+    compact = false;
+    Build(had_focus);
+    if (!Fit() && !page.percent) {
+        compact = true;
+        Build(had_focus);
+        Fit();
+    }
     if (shown) {
         SendMessageW(hwnd, WM_SETREDRAW, TRUE, 0);
         RedrawWindow(hwnd, nullptr, nullptr, RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN);
@@ -318,12 +348,17 @@ void Window::SetProgress(int percent, const std::wstring& text)
 
 bool Window::Ticked(int id) const { return SendDlgItemMessageW(hwnd, id, BM_GETCHECK, 0, 0) == BST_CHECKED; }
 
+void Window::SetButtonText(int id, const std::wstring& text) { SetDlgItemTextW(hwnd, id, text.c_str()); }
+
 int Window::EnterButton() const { return page.enter || page.buttons.empty() ? page.enter : page.buttons[0].id; }
 
 void Window::Press(int id)
 {
-    if (on_press && on_press(id))
+    if (on_press && on_press(id)) {
         closing = true;
+        // At once, also when the loop of a window opened since has to end first
+        ShowWindow(hwnd, SW_HIDE);
+    }
 }
 
 void Window::Paint(HDC dc)
@@ -384,6 +419,14 @@ LRESULT Window::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             SetFocus(focus);
         }
         return 0;
+    case WM_NEXTDLGCTL: {
+        // A field of several lines takes Tab and Enter for itself and passes them on with this, as in
+        // a dialog: without an answer the keyboard would never get out of it
+        HWND to = lparam ? reinterpret_cast<HWND>(wparam) : GetNextDlgTabItem(hwnd, GetFocus(), wparam != 0);
+        if (to && IsChild(hwnd, to))
+            SetFocus(to);
+        return 0;
+    }
     case DM_GETDEFID:
         // Enter: the button that has the focus (IsDialogMessage sees to that), else the page's
         return page.buttons.empty() ? 0 : MAKELRESULT(EnterButton(), DC_HASDEFID);

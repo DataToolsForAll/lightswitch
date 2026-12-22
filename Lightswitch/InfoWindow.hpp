@@ -37,7 +37,7 @@ struct Page
     std::wstring command;                ///< a line to select and copy
     std::wstring long_label, long_text;  ///< scrolled; gives way first where the screen is small
     std::optional<int> percent;          ///< a progress bar; -1: busy, for how long is not known
-    std::wstring small_print;
+    std::wstring small_print;            ///< (on a screen too small for the page, all its texts go into one that scrolls)
     std::vector<Choice> choices;
     std::vector<Button> buttons;
     int enter = 0;                       ///< the button that Enter presses and that has the focus at first; 0: the first one
@@ -61,6 +61,8 @@ public:
     void SetProgress(int percent, const std::wstring& text);
     /// Whether a check box of the page is ticked now
     bool Ticked(int id) const;
+    /// Another text on a button, until the next page ("Copied"); a screen reader says it
+    void SetButtonText(int id, const std::wstring& text);
 
     /// A button was pressed or a check box changed; true closes the window
     std::function<bool(int id)> on_press;
@@ -77,7 +79,9 @@ private:
     int width = 0;
     HFONT font = nullptr, heading_font = nullptr;
     Page page;
-    int strip = 0; ///< where the buttons' grey strip begins
+    int strip = 0;        ///< where the buttons' grey strip begins
+    int wide = 0;         ///< of the contents, in pixels: `width`, or what the screen asks for
+    bool compact = false; ///< the screen is too small for the page: its texts scroll
     bool closing = false;
     HWND focus = nullptr;
 
@@ -86,10 +90,11 @@ private:
     HWND Child(const wchar_t* cls, const std::wstring& text, DWORD style, int id, DWORD ex_style = 0);
     int TextHeight(const std::wstring& text, HFONT with, int wide) const;
     int TextWidth(const std::wstring& text) const;
-    void Build();
+    void Build(int had_focus);
     /// Puts everything in its place; returns the height of the contents, with `long_height` for the long text
     int Layout(int long_height);
-    void Fit();
+    /// False when the page is higher than the screen
+    bool Fit();
     void Announce();
     int EnterButton() const;
     void Press(int id);

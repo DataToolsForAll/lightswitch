@@ -57,6 +57,9 @@ inline void RequestQuit()
 {
     detail::quit_pending = true;
     CloseTopmost();
+    // (a quit that was sent, not posted, wakes no loop by itself: Windows' own way to close programs)
+    if (detail::quit_target)
+        PostMessageW(detail::quit_target, WM_NULL, 0, 0);
 }
 
 /// A quit is held back: a loop of a window of our own (which CloseTopmost doesn't know) checks
