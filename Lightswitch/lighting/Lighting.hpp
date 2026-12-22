@@ -385,7 +385,8 @@ public:
     /// touched.
     void SetAway(bool away);
     /**
-     * The PC goes to sleep or the session ends (and false: it is back). Until then smart lights
+     * The PC goes to sleep or the session ends (and false: it is back, and somebody at it, see
+     * net::PcGone). Until then smart lights
      * stay as they are while nobody looks at the PC (they light the room, not the PC); now they
      * are given back, or switched off where the user wants them dark with the PC.
      */

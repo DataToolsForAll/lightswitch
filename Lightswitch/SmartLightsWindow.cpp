@@ -606,6 +606,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     case DM_GETDEFID: // Enter: what the keyboard is at (see TakesDialogKeys)
         if (w) {
             HWND focus = GetFocus();
+            // (a button that got the keyboard by a click: Enter presses that one, not the search)
+            if (focus && IsChild(hwnd, focus) && SendMessageW(focus, WM_GETDLGCODE, 0, 0) & (DLGC_UNDEFPUSHBUTTON | DLGC_DEFPUSHBUTTON))
+                return MAKELRESULT(GetDlgCtrlID(focus), DC_HASDEFID);
             int id = focus == w->Item(ID_ADDRESS) ? ID_BY_ADDRESS : focus == w->list && IsWindowEnabled(w->Item(ID_ADD)) ? ID_ADD : ID_FIND;
             return MAKELRESULT(id, DC_HASDEFID);
         }

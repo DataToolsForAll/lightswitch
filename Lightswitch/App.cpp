@@ -30,6 +30,7 @@
 #include "WinBuild.h"
 #include "lighting/Lighting.hpp"
 #include "lighting/Log.hpp"
+#include "lighting/net/PcGone.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -207,6 +208,7 @@ private:
     bool setup_split = false;  ///< ... and its Split dialog with it
     // Nobody is looking: the session is locked, the PC is going to sleep, the displays are off
     bool session_locked = false, suspending = false, displays_off = false;
+    net::PcGone pc_gone; ///< for the lights of the room
     // ... or no display is on: the monitors switched off with their own buttons, or Windows
     // drives none but virtual ones (the brightness service judges it, see brightness::Presence)
     bool monitors_off = false;
@@ -396,7 +398,7 @@ void Controller::AwayChanged()
      * are out for another reason. Then a "no display is on" ends, and is judged afresh once they
      * are asked again (until then every display counts as on). */
     if (lighting)
-        lighting->SetPcGone(suspending || session_ending); // (before the lights go dark: see there)
+        lighting->SetPcGone(pc_gone.Now(suspending || session_ending, !session_locked && !displays_off)); // (before the lights go dark: see there)
     bool lit = !lighting || lighting->OutputsEnabled();
     if (monitors_off && (!auto_dark || away || !lit)) {
         monitors_off = false;
@@ -1792,7 +1794,7 @@ void Controller::Command(UINT id)
         hide_flyout();
         shell_run::OpenAsUser(hdrlog::Path());
         break;
-    // Only on this click, and only in the browser: this program itself connects to nothing
+    // Only on this click, and only in the browser: this program itself doesn't go on the internet
     case CMD_WEB_GUIDE:
     case CMD_WEB_RELEASES:
         hide_flyout();
