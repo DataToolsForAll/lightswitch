@@ -912,6 +912,7 @@ struct Service::Impl
     std::wstring restoring[2][2];
     std::wstring manual_override[2][2];
     std::wstring stored_picks[2][2]; ///< manual_override as it was last stored
+    bool start_adopt = false;        ///< ... and what is in use then is the choice (Remember's `adopt`)
     bool start_pending = false;      ///< Remember came before Windows Audio answered: its look at the defaults is owed
     /// When each device became active while the program watched (see kArrivalSettleMs)
     std::map<std::wstring, ULONGLONG> arrived_at;
@@ -1118,7 +1119,7 @@ struct Service::Impl
         links = std::move(next_links);
         snapshot = std::move(next);
         if (remember && std::exchange(start_pending, false))
-            StartChoices(false);
+            StartChoices(std::exchange(start_adopt, false));
         else
             RestoreChoices({}, windows_moved, arrived);
         SavePicks();
@@ -1538,7 +1539,10 @@ struct Service::Impl
                 if (device.state != State::Active)
                     returning.erase(device.id);
                 else if (!ActiveIn(before, device.id) || departed.count(device.id))
+                {
                     returning[device.id] = { now + kReturnDeadlineMs, 0 };
+                    not_set_back.erase(device.id);
+                }
         }
     }
 
@@ -1590,8 +1594,10 @@ struct Service::Impl
                 if (device.state != State::Active || !device.has_volume || device.nova_lite || returning.count(device.id))
                     continue;
                 int* kept = KeptVolume(device.id);
-                if (kept && *kept == device.volume)
+                if (kept && *kept == device.volume) {
+                    not_set_back.erase(device.id);
                     continue;
+                }
                 // (still at what it came back with, and refused the kept one: that is not the user's volume)
                 if (auto n = not_set_back.find(device.id); n != not_set_back.end()) {
                     if (kept && n->second == device.volume)
@@ -2420,7 +2426,7 @@ void Service::Remember(bool on, bool adopt)
         for (auto& f : impl->manual_override)
             for (auto& r : f)
                 r.clear();
-        impl->start_pending = false;
+        impl->start_pending = impl->start_adopt = false;
         return;
     }
     impl->remember = true;
@@ -2434,6 +2440,7 @@ void Service::Remember(bool on, bool adopt)
             impl->chosen[f][r] = settings::GetAudioChoices(f, r);
     // (Windows Audio not up yet, as it can be right after signing in: at the first read that works)
     impl->start_pending = !impl->snapshot.available;
+    impl->start_adopt = impl->start_pending && adopt;
     if (!impl->start_pending)
         impl->StartChoices(adopt);
 }
@@ -2560,6 +2567,11 @@ bool Service::SwitchedOff(const std::wstring& id) const
     return impl->headset_power.off.count(id) != 0;
 }
 
+bool Service::NotSeenOn(const std::wstring& id) const
+{
+    return impl->headset_power.was_off.count(id) != 0;
+}
+
 bool Service::SetDefault(const std::wstring& id, Role role)
 {
     return impl->SetDefault(id, role);
@@ -2620,6 +2632,7 @@ bool Service::SetVolume(const std::wstring& id, int percent)
         impl->nova->Set(percent);
         device->volume = percent;
         impl->returning.erase(id);
+        impl->not_set_back.erase(id);
         return true;
     }
     // Read while the service was down: nothing to call, so ask for a read that finds a working one
@@ -2632,6 +2645,7 @@ bool Service::SetVolume(const std::wstring& id, int percent)
     device->has_volume = true;
     device->volume = percent;
     impl->returning.erase(id);
+    impl->not_set_back.erase(id); // (from here on its volume is the user's)
     return true;
 }
 

@@ -37,6 +37,7 @@ struct Core
     bool own_switch = false;  ///< a switch asked for here is under way
     bool undoing = false;     ///< that switch is the one back off
     bool retrying = false;    ///< ... tried once more
+    bool refused_off = false; ///< the owed switch back off was asked for before, and Windows refused
 
     /// HDR is on because of a program, and is to be switched off again some time
     bool Owes() const { return switched_on || off_owed; }
@@ -57,7 +58,7 @@ struct Core
             if (!appeared || hdr != State::Off)
                 return {};
             last = running;
-            off_owed = false;
+            off_owed = refused_off = false;
             switched_on = own_switch = true;
             return { true, Why::Started };
         }
@@ -67,7 +68,9 @@ struct Core
             off_owed = false;
             if (hdr != State::On)
                 return {};
-            own_switch = undoing = retrying = true;
+            own_switch = undoing = true;
+            // (owed because the monitor was away: this is the first try)
+            retrying = std::exchange(refused_off, false);
             return { false, Why::Owed };
         }
         last = std::move(running);
@@ -92,7 +95,7 @@ struct Core
         bool undo = std::exchange(undoing, false), retry = std::exchange(retrying, false);
         // The switch back off refused: tried again later, once more if the PC was in use already
         if (undo && (!moved || refused) && (!retry || !usable))
-            off_owed = true;
+            off_owed = refused_off = true;
         // Nothing was switched on, so there is nothing to undo
         if (!undo && !moved)
             switched_on = false;

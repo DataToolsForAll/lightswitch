@@ -232,7 +232,8 @@ int Report(std::wstring_view mode)
     hdrctl::State state = hdrctl::SystemState();
     if (state == hdrctl::State::Unavailable) {
         // (from a service, a task that runs without a sign-in, or SSH, Windows doesn't say)
-        if (hdrctl::ListScreens().empty())
+        // (not in the way of a script that only wants the exit code)
+        if (!as_exit_code && hdrctl::ListScreens().empty())
             std::fprintf(stderr, "lsw: Windows reports no display to this session, so this says nothing about HDR\n");
     }
     if (as_exit_code) {

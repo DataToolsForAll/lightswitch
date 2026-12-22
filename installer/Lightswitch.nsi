@@ -30,7 +30,8 @@
 ; Exit codes (a silent run has no other way to say what happened): 0 installed, 1 cancelled,
 ; 2 the folder was refused, 5 Lightswitch was still running and could not be closed, 6 installed,
 ; but the sensor helper that was on before could not be installed again (Memory temperatures and
-; CPU fan stay off until it is switched on again in the menu). The uninstaller: 0 removed, 1
+; CPU fan stay off until it is switched on again in the menu), 8 a file was in use and could not be
+; replaced (some files may be the new version's: run it again). The uninstaller: 0 removed, 1
 ; cancelled, 2 it is not the registered installation's (nothing was done), 5 as above, 7 the
 ; sensor helper's task could not be removed (nothing was removed; it can be run again). These
 ; reach only a caller that runs it as "Uninstall.exe /S _?=<install folder>", which waits:
@@ -310,17 +311,33 @@ FunctionEnd
 ; 1 while an upgrade has taken the sensor helper's task away and not put it back yet
 Var HelperWasOn
 
+; 1 while the files are being replaced
+Var Replacing
+
 ; The upgrade stopped in between, at a file another program holds: the helper that is there goes
-; on, rather than being off without a word (and off for the next upgrade too)
+; on, rather than being off without a word (and off for the next upgrade too), and a silent run
+; starts the copy it closed again, as at the end of a whole one
 Function .onInstFailed
+  ${If} $Replacing = 1
+    SetErrorLevel 8
+  ${EndIf}
   ${If} $HelperWasOn = 1
   ${AndIf} ${FileExists} "$INSTDIR\${HELPER}"
     ExecWait '"$INSTDIR\${HELPER}" install' $0
+  ${EndIf}
+  ${If} ${Silent}
+  ${AndIf} $AskedToQuit == 1
+  ${AndIf} ${FileExists} "$INSTDIR\${EXE}"
+    Call InServiceContext
+    ${If} $0 = 0
+      Call LaunchAsDesktopUser
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 
 Function .onInit
   StrCpy $HelperWasOn 0
+  StrCpy $Replacing 0
   ${IfNot} ${RunningX64}
     MessageBox MB_OK|MB_ICONSTOP "${NAME} needs 64-bit Windows."
     Abort
@@ -501,6 +518,7 @@ Section "${NAME} (required)" SEC_MAIN
   ; A file that can't be replaced stops the install: a silent one would otherwise leave the old
   ; file and still count as the new version
   AllowSkipFiles off
+  StrCpy $Replacing 1
   File "${STAGE}\${EXE}"
   File "${STAGE}\${CLI}"
   File "${STAGE}\${HELPER}"
@@ -509,6 +527,7 @@ Section "${NAME} (required)" SEC_MAIN
   File "${STAGE}\THIRD-PARTY-NOTICES.txt"
   File "${STAGE}\CREDITS.md"
   File "${STAGE}\README.txt"
+  StrCpy $Replacing 0
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${NAME}"

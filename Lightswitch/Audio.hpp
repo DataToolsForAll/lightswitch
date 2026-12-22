@@ -227,6 +227,8 @@ public:
     const Device* Find(const std::wstring& id) const;
     /// A headset Nova Lite says is switched off, though Windows still lists its devices as there
     bool SwitchedOff(const std::wstring& id) const;
+    /// ... or was when Nova Lite last said anything: nobody can say now whether it is on
+    bool NotSeenOn(const std::wstring& id) const;
 
     /// Makes the device Windows' default for that role in its direction
     bool SetDefault(const std::wstring& id, Role role);

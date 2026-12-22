@@ -746,8 +746,11 @@ float LightingPanel::Layout(float new_width)
      * "Close them" closes, the button closes it) */
     for (const auto& c : status.conflicts) {
         std::wstring text = c.app + L" " + c.running + L" and may control " + c.holds + L". " + c.advice;
-        if (!c.closable)
+        if (!c.closable) {
             AddNotice(y, text, true, Action::Rescan, L"Rescan");
+            // (several notices may have this button: the keyboard's place tells them apart by it)
+            elements.back().index = 1 + int(c.program);
+        }
         else {
             AddNotice(y, text, true, status.closing ? Action::None : Action::ClosePrograms,
                       c.advice.rfind(L"Close it ", 0) == 0 ? L"Close it" : L"Close them");
@@ -878,8 +881,9 @@ float LightingPanel::Layout(float new_width)
                 && e.field == focused.field && e.index == focused.index && e.action == focused.action)
                 focus_after = int(i);
         }
-        // A button that went away because it was pressed: the keyboard stays at its place
-        if (focus_after < 0 && key_press)
+        // A button that went away because it was pressed (at once, or when the engine has done
+        // what it asked for): the keyboard stays at its place
+        if (focus_after < 0 && (key_press || pressed_stop == focus))
             focus_after = kFocusUntracked;
     }
     int count = FocusCount();
@@ -1828,6 +1832,8 @@ void LightingPanel::SetFocus(int index, bool show)
 {
     if (focus == index && show_focus == show)
         return;
+    if (focus != index)
+        pressed_stop = -1;
     focus = index;
     show_focus = show;
 }
@@ -1849,6 +1855,7 @@ void LightingPanel::KeyActivate(int index)
     if (e.kind == Kind::Slider || e.kind == Kind::Hue || e.kind == Kind::Saturation)
         return;
     key_press = true;
+    pressed_stop = e.kind == Kind::Button ? index : -1;
     Activate(e);
     key_press = false;
 }

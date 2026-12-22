@@ -218,6 +218,7 @@ private:
     int focus = -1;
     int focus_after = kFocusUntracked; ///< see FocusAfterLayout
     bool key_press = false;            ///< the change under way is what a key on this page asked for
+    int pressed_stop = -1;             ///< the button the keyboard pressed last, while the focus is still on it
     bool show_focus = false;
 
     // For laying out wrapped notices: a text format of the panel's own

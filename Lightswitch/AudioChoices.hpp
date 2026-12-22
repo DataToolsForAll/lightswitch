@@ -184,6 +184,41 @@ struct HeadsetPower
     }
 };
 
+/**
+ * Which devices have just connected, for the scenes that wait for one: those usable now that
+ * weren't at the last look. A headset switched off doesn't count as usable though Windows lists
+ * it; when Nova Lite, which says so, is closed, the headset is back in the list without having
+ * connected.
+ */
+struct Arrivals
+{
+    std::set<std::wstring> there; ///< usable at the last look
+    std::set<std::wstring> quiet; ///< left out because it was switched off
+    bool known = false;           ///< the first look only learns what is there
+
+    /// `active`: Windows says usable. `off`: switched off; `unsure`: was, and nobody can say now.
+    template <typename Off, typename Unsure>
+    std::vector<std::wstring> Look(const std::set<std::wstring>& active, Off off, Unsure unsure)
+    {
+        std::vector<std::wstring> arrived;
+        std::set<std::wstring> now;
+        std::erase_if(quiet, [&](const std::wstring& id) { return !active.count(id); });
+        for (const auto& id : active) {
+            if (off(id)) {
+                quiet.insert(id);
+                continue;
+            }
+            now.insert(id);
+            bool silent = quiet.erase(id) != 0 && unsure(id);
+            if (known && !silent && !there.count(id))
+                arrived.push_back(id);
+        }
+        there = std::move(now);
+        known = true;
+        return arrived;
+    }
+};
+
 } // namespace audio::choices
 
 #endif

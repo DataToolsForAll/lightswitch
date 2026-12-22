@@ -5,6 +5,7 @@
 
 #include "AppIds.h"
 #include "Audio.hpp"
+#include "AudioChoices.hpp"
 #include "AudioPanel.hpp"
 #include "Brightness.hpp"
 #include "FirstRun.hpp"
@@ -149,8 +150,7 @@ private:
     HdrWatch hdr;
     hdr_programs::Watcher hdr_for_programs;
     scene_times::Scheduler scenes_by_time;
-    std::set<std::wstring> scene_devices; ///< the audio devices usable at the last look (scenes on a device connecting)
-    bool scene_devices_known = false;
+    audio::choices::Arrivals scene_devices; ///< the audio devices usable at the last look (scenes on a device connecting)
     std::unique_ptr<brightness::Service> brightness;
     std::unique_ptr<lighting::Engine> lighting;
     std::wstring monitor_list; ///< the monitors Windows listed at the last detection (brightness::MonitorList)
@@ -1842,18 +1842,14 @@ void Controller::SceneDevicesChanged()
     std::set<std::wstring> now;
     for (const auto* list : { &audio->Get().outputs, &audio->Get().inputs })
         for (const auto& d : *list)
-            if (d.state == audio::State::Active && !audio->SwitchedOff(d.id))
+            if (d.state == audio::State::Active)
                 now.insert(d.id);
     // (the first look only learns what is there; Windows Audio not answering is no look)
     if (!audio->Get().available)
         return;
-    bool first = !scene_devices_known;
-    scene_devices_known = true;
-    std::vector<std::wstring> arrived;
-    for (const auto& id : now)
-        if (!first && !scene_devices.count(id))
-            arrived.push_back(id);
-    scene_devices = std::move(now);
+    std::vector<std::wstring> arrived = scene_devices.Look(
+        now, [this](const std::wstring& id) { return audio->SwitchedOff(id); },
+        [this](const std::wstring& id) { return audio->NotSeenOn(id); });
     bool applied = false;
     for (const auto& id : arrived)
         if (lighting)

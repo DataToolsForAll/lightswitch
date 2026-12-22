@@ -966,6 +966,14 @@ static void HdrProgramTests()
         c.Finished(true, false, true);
         Check(!c.Look(none, State::Unavailable, true).to && c.Owes(), "the monitor went off first: owed");
         Check(!c.Look(none, State::Unavailable, true).to && c.Owes(), "for as long as it is away");
+        {
+            Core back = c;
+            Check(back.Look(none, State::On, true).to == false, "it is back: off");
+            back.Finished(false, true, true);
+            Check(back.Look(none, State::On, true).to == false, "refused at once, as a display just back may: once more");
+            back.Finished(false, true, true);
+            Check(!back.Look(none, State::On, true).to && !back.Owes(), "refused again: that was it");
+        }
         Check(c.Look(none, State::On, true).to == false, "and done when it is back");
     }
     {
@@ -1011,6 +1019,39 @@ static void HdrProgramTests()
           "one of two switched is not a failure");
     Check(judge({ { false, false }, { true, false } }).Failed(), "one there already and one refused is");
     Check(!judge({ { false, false } }).Failed(), "everything there already isn't");
+}
+
+/// Scenes that wait for a device: what counts as connecting
+static void ArrivalTests()
+{
+    using Set = std::set<std::wstring>;
+    using List = std::vector<std::wstring>;
+    audio::choices::Arrivals a;
+    audio::choices::HeadsetPower power;
+    using audio::choices::Power;
+    auto look = [&](const Set& active) {
+        return a.Look(active, [&](const std::wstring& id) { return power.off.count(id) != 0; },
+                      [&](const std::wstring& id) { return power.was_off.count(id) != 0; });
+    };
+    Check(look({ L"speakers", L"headset" }).empty(), "the first look only learns what is there");
+    Check(look({ L"speakers", L"headset", L"usb" }) == List { L"usb" }, "a device plugged in");
+    power.Report(true, Power::Off, { L"headset" });
+    Check(look({ L"speakers", L"headset" }).empty(), "the headset switched off");
+    power.Report(true, Power::On);
+    Check(look({ L"speakers", L"headset" }) == List { L"headset" }, "switched on: it has connected");
+    power.Report(true, Power::Off, { L"headset" });
+    look({ L"speakers", L"headset" });
+    power.Report(false, Power::Unknown);
+    Check(look({ L"speakers", L"headset" }).empty(), "Nova Lite closed while it is off: nothing has connected");
+    power.Report(true, Power::Off, { L"headset" });
+    look({ L"speakers", L"headset" });
+    power.Report(true, Power::On);
+    Check(look({ L"speakers", L"headset" }) == List { L"headset" }, "Nova Lite is back, and it is switched on");
+    power.Report(true, Power::Off, { L"headset" });
+    look({ L"speakers", L"headset" });
+    power.Report(false, Power::Unknown);
+    look({ L"speakers" });
+    Check(look({ L"speakers", L"headset" }) == List { L"headset" }, "without Nova Lite, its station plugged in again counts");
 }
 
 /// The hour that comes twice when summer time ends
@@ -1094,6 +1135,7 @@ int main()
     HeadsetPowerTests();
     HotkeyTests();
     HdrProgramTests();
+    ArrivalTests();
     ClockBackTests();
     DdcTests();
     BrightnessKeyTests();

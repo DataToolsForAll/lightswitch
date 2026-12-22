@@ -2108,6 +2108,10 @@ struct Flyout::Impl
             for (size_t i = 0; i < items.size(); i++)
                 if (items[i].key == mark.key && items[i].all == mark.all && items[i].kind == mark.kind)
                     want.index = int(i);
+            // (HDR switched: the same display's brightness is another kind of slider now)
+            for (size_t i = 0; want.index < 0 && i < items.size(); i++)
+                if (items[i].key == mark.key && items[i].all == mark.all && items[i].enabled)
+                    want.index = int(i);
         }
         focus = -1;
         tab_hover = -1; // (a place on the bar: the pointer finds it again when it moves)

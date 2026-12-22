@@ -3511,6 +3511,27 @@ struct Engine::Impl
         }
     }
 
+    /// How many rows a zone split into these parts has on the page: the parts that fit in its
+    /// LEDs, and the Rest where some are left over; 0 while the zone isn't there. (under the lock)
+    size_t SplitRows(const std::string& zone_key, const std::vector<SplitPart>& parts) const
+    {
+        size_t rows = 0;
+        for (const auto& [device, zones] : orgb_whole)
+            for (const auto& z : zones)
+                if (z.key == zone_key && z.splittable) {
+                    unsigned at = 0;
+                    for (const auto& part : parts) {
+                        if (at >= z.leds)
+                            break;
+                        at += std::min(part.leds, z.leds - at);
+                        rows++;
+                    }
+                    if (at < z.leds)
+                        rows++;
+                }
+        return rows;
+    }
+
     /// (lighting thread)
     void UpdateHeat(uint64_t now)
     {
@@ -3854,6 +3875,7 @@ struct Engine::Impl
         uint64_t next_status = 0, next_full = 0, last_render = 0, next_discover = 0, next_hint = 0;
         uint64_t next_wireless_screen = 0, last_wireless_screen_gen = 0;
         bool wireless_screen_sent = false;
+        bool wireless_waiting = false;
         int last_screen = -1;
         std::string last_wireless;
         std::unique_lock lock(mutex);
@@ -3931,7 +3953,10 @@ struct Engine::Impl
                 bool wireless_changed = was_dirty || wireless != last_wireless;
                 bool screen_refresh = wireless_screen && s.screen_grid
                     && (!wireless_screen_sent || (screen_gen != last_wireless_screen_gen && now >= next_wireless_screen));
+                // (sent dark while the first picture was awaited, and there won't be one: the look's color)
+                screen_refresh |= wireless_screen && wireless_waiting && !s.screen_waiting && !s.screen_grid;
                 if (wireless_changed || screen_refresh) {
+                    wireless_waiting = wireless_screen && s.screen_waiting;
                     UpdateWirelessContent(s, !wireless_changed);
                     last_wireless = wireless;
                     if (wireless_screen && s.screen_grid) {
@@ -4595,20 +4620,7 @@ void Engine::SetZoneSplit(const std::string& zone_key, std::vector<SplitPart> pa
             /* Only the parts listed as rows count: parts past the zone's end, and a Rest that
              * nothing is left over for, keep a switch nobody sees (counted only when the zone
              * isn't listed now) */
-            size_t rows = 0;
-            for (const auto& [device, zones] : impl->orgb_whole)
-                for (const auto& z : zones)
-                    if (z.key == zone_key && z.splittable) {
-                        unsigned at = 0;
-                        for (const auto& part : old->second) {
-                            if (at >= z.leds)
-                                break;
-                            at += std::min(part.leds, z.leds - at);
-                            rows++;
-                        }
-                        if (at < z.leds)
-                            rows++;
-                    }
+            size_t rows = impl->SplitRows(zone_key, old->second);
             any_on = false;
             for (size_t n = 1; n <= (rows ? rows : max_split_parts + 1); n++)
                 any_on |= is_on(PartKey(zone_key, n));
@@ -5319,6 +5331,13 @@ bool Engine::SavePreset(const std::wstring& raw_name)
         p.device_on = impl->device_on;
         p.zone_on = impl->zone_on;
         p.device_mode = impl->device_mode;
+        // (a part nobody sees isn't in the scene: it would light the zone once that is whole again)
+        for (const auto& [zone, parts] : impl->zone_split)
+            if (size_t rows = impl->SplitRows(zone, parts))
+                for (size_t n = rows + 1; n <= max_split_parts + 1; n++) {
+                    p.zone_on.erase(PartKey(zone, n));
+                    p.zone_look.erase(PartKey(zone, n));
+                }
     }
     reg::WriteString(SubPath(key_presets), Narrow(name), p.Encode());
     hdrlog::Write("Lighting: preset saved (%zu devices, %zu on)", p.device_on.size(),
