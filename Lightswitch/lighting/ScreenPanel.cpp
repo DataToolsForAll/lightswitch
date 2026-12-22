@@ -1488,8 +1488,8 @@ struct MemorySensorReader
             std::string line;
             char buf[256];
             if (st == memsensors::FanStatus::Ok) {
-                snprintf(buf, sizeof(buf), "Screen: CPU fan from the sensor helper: ITE chip %04X at port 0x%04X, %u tachometers:", f.chip,
-                         f.port, unsigned(f.count));
+                snprintf(buf, sizeof(buf), "Screen: CPU fan from the sensor helper: %s chip %04X at port 0x%04X, %u tachometers:", f.chip >> 8 == 0x86 || f.chip >> 8 == 0x87 ? "ITE" : "Nuvoton",
+                         f.chip, f.port, unsigned(f.count));
                 line = buf;
                 for (uint32_t i = 0; i < f.count; i++) {
                     if (f.rpm[i] == memsensors::no_rpm)
@@ -1553,14 +1553,18 @@ struct MemorySensorReader
             case memsensors::FanStatus::ModuleRefused: why = "PawnIO refused to load LpcIO.bin"; break;
             case memsensors::FanStatus::NoMutex: why = "the ISA bus mutex couldn't be made or opened"; break;
             case memsensors::FanStatus::BusBusy: why = "another program held the ISA bus"; break;
-            case memsensors::FanStatus::NoChip: why = "no ITE chip answered at port 0x2E"; break;
-            case memsensors::FanStatus::UnknownChip: why = "the chip at port 0x2E isn't an ITE chip this helper reads"; break;
-            case memsensors::FanStatus::NoController: why = "the ITE chip's environment controller didn't check out"; break;
+            case memsensors::FanStatus::NoChip: why = "no ITE or Nuvoton chip answered at port 0x2E or 0x4E"; break;
+            case memsensors::FanStatus::UnknownChip: why = "the mainboard's sensor chip isn't one this helper reads"; break;
+            case memsensors::FanStatus::NoController: why = "the mainboard's sensor chip didn't identify itself, or its monitoring is off"; break;
             default: break;
             }
             snprintf(buf, sizeof(buf), "Screen: CPU fan: no reading from the sensor helper: %s (status %u, chip id %04X, port 0x%04X)", why,
                      unsigned(f.status), f.chip, f.port);
             line = buf;
+            if (f.CpuTemperature() >= 0) {
+                snprintf(buf, sizeof(buf), "; the CPU's own sensor says %d C", f.CpuTemperature());
+                line += buf;
+            }
             return line;
         });
     }

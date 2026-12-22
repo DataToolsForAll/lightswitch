@@ -5,9 +5,18 @@
 # uninstall verbs) is loaded at run time from System32.
 add_executable(lsw-sensors
                lsw-sensors.cpp
+               cpu-temp.h
+               memory-temps.cpp
+               memory-temps.h
+               pawnio.cpp
+               pawnio.h
+               ports.h
                screen-port.cpp
                screen-port.h
+               superio.cpp
+               superio.h
                boards.inc
+               nuvoton-boards.inc
                lsw-sensors.rc
                lsw-sensors.manifest
                ../common/MemorySensors.h

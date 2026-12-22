@@ -4,6 +4,8 @@
 # Run: out\lightswitch-tests.exe (exit code = number of failures)
 add_executable(lightswitch-tests
                lightswitch-tests.cpp
+               board-sensors-tests.cpp
+               fake-buses.hpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
@@ -18,6 +20,8 @@ add_executable(lightswitch-tests
                ../Lightswitch/lighting/ScreenColors.cpp
                ../Lightswitch/lighting/VendorPrograms.cpp
                ../Lightswitch/lighting/VendorPrograms.hpp
+               ../lsw-sensors/memory-temps.cpp
+               ../lsw-sensors/superio.cpp
                ../common/MemorySensors.h
                ../common/ScreenPortMemory.h)
 target_compile_definitions(lightswitch-tests PRIVATE UNICODE _UNICODE)
