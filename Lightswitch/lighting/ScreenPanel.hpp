@@ -80,7 +80,7 @@ enum class StatsTile : int
     Network,
     Count
 };
-const wchar_t* StatsTileName(StatsTile t); ///< "Clock and date", "CPU", ...
+const wchar_t* StatsTileName(StatsTile t); ///< "Clock and date", "CPU", ... (the options; the page itself is English)
 
 enum class ClockFormat : int
 {

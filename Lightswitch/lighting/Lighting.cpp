@@ -123,21 +123,22 @@ static std::atomic<bool> razer_via_openrgb { true };
 
 const wchar_t* GroupName(Group group)
 {
+    // lang: the names of the groups on the Lighting page; max 30
     switch (group) {
-    case Group::Motherboard: return L"Motherboard";
-    case Group::Memory: return L"Memory";
-    case Group::Graphics: return L"Graphics card";
-    case Group::Cooling: return L"Cooling";
-    case Group::FansStrips: return L"Fans and strips";
-    case Group::Case: return L"Case";
-    case Group::Keyboard: return L"Keyboard";
-    case Group::Mouse: return L"Mouse";
-    case Group::Mousemat: return L"Mouse mat";
-    case Group::Headset: return L"Headset";
-    case Group::Monitor: return L"Monitor";
-    case Group::Screen: return L"Screen";
-    case Group::Other: return L"Other";
-    case Group::Smart: return T(L"Smart lights");
+    case Group::Motherboard: return TLater(L"Motherboard");
+    case Group::Memory: return TLater(L"Memory"); // lang: the memory modules (RAM)
+    case Group::Graphics: return TLater(L"Graphics card");
+    case Group::Cooling: return TLater(L"Cooling"); // lang: coolers and pumps
+    case Group::FansStrips: return TLater(L"Fans and strips");
+    case Group::Case: return TLater(L"Case"); // lang: the PC's case
+    case Group::Keyboard: return TLater(L"Keyboard");
+    case Group::Mouse: return TLater(L"Mouse");
+    case Group::Mousemat: return TLater(L"Mouse mat");
+    case Group::Headset: return TLater(L"Headset");
+    case Group::Monitor: return TLater(L"Monitor");
+    case Group::Screen: return TLater(L"Screen"); // lang: the group of small USB screens (Universal Screen)
+    case Group::Other: return TLater(L"Other"); // lang: devices of no other group
+    case Group::Smart: return TLater(L"Smart lights");
     default: return L"";
     }
 }
@@ -183,14 +184,14 @@ const wchar_t* EffectName(Effect effect)
 const wchar_t* EffectShortName(Effect effect)
 {
     switch (effect) {
-    case Effect::Off: return L"Off";
-    case Effect::Static: return L"Static";
-    case Effect::Breathing: return L"Breathe";
-    case Effect::ColorCycle: return L"Cycle";
-    case Effect::Rainbow: return L"Rainbow";
-    case Effect::Gradient: return L"Gradient";
-    case Effect::Heat: return L"Heat";
-    case Effect::Screen: return L"Screen";
+    case Effect::Off: return T(L"Off"); // lang: an effect: no light; max 14
+    case Effect::Static: return T(L"Static"); // lang: an effect: one color that stays; max 14
+    case Effect::Breathing: return T(L"Breathe"); // lang: an effect: gets brighter and darker; max 14
+    case Effect::ColorCycle: return T(L"Cycle"); // lang: an effect: one color after the other; max 14
+    case Effect::Rainbow: return T(L"Rainbow"); // lang: an effect: the colors of the rainbow run along; max 14
+    case Effect::Gradient: return T(L"Gradient"); // lang: an effect: from one color to another; max 14
+    case Effect::Heat: return T(L"Heat"); // lang: an effect: the color follows a temperature; max 14
+    case Effect::Screen: return TC(L"effect", L"Screen"); // lang: an effect: the colors on the display; max 14
     case Effect::Beat: return T(L"Beat");
     case Effect::Spectrum: return T(L"Spectrum");
     default: return L"";
@@ -203,10 +204,10 @@ const wchar_t* BackendName(Backend backend)
     case Backend::OpenRGB: return L"OpenRGB";
     case Backend::Razer: return L"Razer";
     case Backend::RazerSdk: return L"Razer Synapse";
-    case Backend::LampArray: return L"Windows Dynamic Lighting device";
+    case Backend::LampArray: return TLater(L"Windows Dynamic Lighting device");
     case Backend::LianLi: return L"Lian Li";
     case Backend::Alienware: return L"Alienware";
-    case Backend::Network: return T(L"Home network");
+    case Backend::Network: return TLater(L"Home network");
     }
     return L"";
 }
@@ -519,12 +520,20 @@ static Group OpenRGBGroup(const orgb::Controller& c, const orgb::Zone& z)
     }
 }
 
+/// (the kinds: compared and logged, so in English here)
 static const wchar_t* OpenRGBTypeName(int type)
 {
-    static const wchar_t* names[] = { L"Motherboard", L"DRAM", L"GPU", L"Cooler", L"LED strip", L"Keyboard", L"Mouse",
-                                      L"Mouse mat", L"Headset", L"Headset stand", L"Gamepad", L"Light", L"Speaker",
-                                      L"Virtual", L"Storage", L"Case", L"Microphone", L"Accessory", L"Keypad", L"Laptop",
-                                      L"Monitor", L"Unknown" };
+    // lang: kinds of devices, in the list of Lighting setup
+    static const wchar_t* names[] = { TLater(L"Motherboard"), TLater(L"DRAM"), TLater(L"GPU"), TLater(L"Cooler"), TLater(L"LED strip"),
+                                      TLater(L"Keyboard"), TLater(L"Mouse"), TLater(L"Mouse mat"), TLater(L"Headset"),
+                                      TLater(L"Headset stand"), TLater(L"Gamepad"),
+                                      TLater(L"Light"), // lang: a lamp; a kind of device
+                                      TLater(L"Speaker"),
+                                      TLater(L"Virtual"), // lang: a kind of device: one that only exists in software
+                                      TLater(L"Storage"), // lang: a kind of device: a drive
+                                      TLater(L"Case"), TLater(L"Microphone"), TLater(L"Accessory"), TLater(L"Keypad"),
+                                      TLater(L"Laptop"), TLater(L"Monitor"),
+                                      TLater(L"Unknown") }; // lang: a kind of device
     return type >= 0 && type < int(std::size(names)) ? names[type] : L"Unknown";
 }
 
@@ -567,10 +576,10 @@ static unsigned RazerChromaCategories(razer_direct::Kind kind, const std::wstrin
 static const wchar_t* RazerKindName(razer_direct::Kind kind)
 {
     switch (kind) {
-    case razer_direct::Kind::Keyboard: return L"Keyboard";
-    case razer_direct::Kind::Mouse: return L"Mouse";
-    case razer_direct::Kind::Mousepad: return L"Mouse mat";
-    default: return L"Accessory";
+    case razer_direct::Kind::Keyboard: return TLater(L"Keyboard");
+    case razer_direct::Kind::Mouse: return TLater(L"Mouse");
+    case razer_direct::Kind::Mousepad: return TLater(L"Mouse mat");
+    default: return TLater(L"Accessory");
     }
 }
 
@@ -584,15 +593,75 @@ static Group LampArrayGroup(lamparray::Kind kind)
     }
 }
 
+/// How LEDs lie, in rows and columns
+static std::wstring MatrixText(unsigned rows, unsigned cols)
+{
+    return lang::Fill(T(L"matrix %1 x %2"), { std::to_wstring(rows), std::to_wstring(cols) }); // lang: how LEDs lie: rows x columns
+}
+
 static std::wstring LayoutText(unsigned rows, unsigned cols)
 {
     if (rows > 1 && cols > 1)
-        return L"matrix " + std::to_wstring(rows) + L" x " + std::to_wstring(cols);
+        return MatrixText(rows, cols);
     if (rows * cols > 1)
-        return L"linear";
+        return TLater(L"linear"); // lang: how LEDs lie: in a line
     if (rows * cols == 1)
-        return L"single";
+        return TLater(L"single"); // lang: how LEDs lie: only one
     return L"";
+}
+
+/// The names we give to devices of ours, in English (every other name is the device's own):
+/// T() where they are listed, as they are in the log
+static const wchar_t* OwnName(const std::string& key)
+{
+    if (key == "razersdk|synapse")
+        return TLater(L"Razer devices (through Synapse)");
+    if (key == "lianli|dongle")
+        return TLater(L"Lian Li wireless receiver");
+    if (key == "lianli|fans")
+        return TLater(L"Lian Li wireless fans and coolers");
+    if (key == "lianli|vision")
+        return TLater(L"Lian Li Vision 9.2 screen");
+    return nullptr;
+}
+
+/// A device's name for the log. (A smart light's is the user's own, "Anna's room": not for a log
+/// that is passed on.)
+static std::wstring LoggedName(const DeviceView& d)
+{
+    const wchar_t* own = OwnName(d.key);
+    return own ? std::wstring(own) : d.backend == Backend::Network ? d.kind : d.name;
+}
+
+/// A kind of LampArray device, as the list has it
+static const wchar_t* LampKindName(lamparray::Kind kind)
+{
+    using lamparray::Kind;
+    switch (kind) {
+    case Kind::Keyboard: return TLater(L"Keyboard");
+    case Kind::Mouse: return TLater(L"Mouse");
+    case Kind::GameController: return TLater(L"Game controller");
+    case Kind::Peripheral: return TLater(L"Peripheral");
+    case Kind::Scene: return TLater(L"Scene"); // lang: a kind of device: lights for a room or a desk
+    case Kind::Notification: return TLater(L"Notification light");
+    case Kind::Chassis: return TLater(L"Chassis"); // lang: a kind of device: lights in a PC's case
+    case Kind::Wearable: return TLater(L"Wearable"); // lang: a kind of device: clothes, a watch
+    case Kind::Furniture: return TLater(L"Furniture");
+    case Kind::Art: return TLater(L"Art"); // lang: a kind of device: a lit picture
+    default: return TLater(L"Device");
+    }
+}
+
+/// How the Lian Li receiver is, in the language in use (GetStatus is in English: it is compared)
+static std::wstring LianLiStatusText(const std::string& status)
+{
+    for (const wchar_t* text : { TLater(L"Starting"), TLater(L"Released"), // lang: Released: Lightswitch has let go of the device
+                                 TLater(L"Connected"), TLater(L"USB unavailable"),
+                                 TLater(L"Wireless dongle busy or missing (close L-Connect)"),
+                                 TLater(L"Wireless dongle error, reconnecting") })
+        if (Widen(status) == text)
+            return T(text);
+    return Widen(status);
 }
 
 /// The USB vendor and product id in a Windows device path ("...VID_048D&PID_5711..."), as
@@ -756,11 +825,12 @@ public:
             hdrlog::Write("Razer: a Chroma SDK call has been blocked for 5 s; other devices carry on without it");
         return stuck;
     }
-    std::string Status() const
+    std::wstring Status() const
     {
         bool blocked = IsStuck();
         std::lock_guard lock(mutex);
-        return blocked ? "Synapse's Chroma SDK stopped responding. Restart Synapse, or drive Razer devices directly." : status;
+        return blocked ? T(L"Synapse's Chroma SDK stopped responding. Restart Synapse, or drive Razer devices directly.")
+                       : status.Text();
     }
     long LastResult(int c) const { return results[c]; }
 
@@ -771,7 +841,7 @@ private:
     std::array<std::array<uint32_t, Samples>, Categories> wanted {};
     unsigned wanted_categories = RazerChroma::AllCategories;
     bool pending = false, shutdown_wanted = false, quit = false;
-    std::string status;
+    RazerChroma::Said status;
     std::atomic<bool> active { false };
     // When the SDK call under way began (0: none), and whether it counts as blocked
     mutable std::mutex stuck_mutex;
@@ -981,6 +1051,7 @@ struct Engine::Impl
     // ---- What was found (mutex)
     std::vector<DeviceView> orgb_devices;    // OpenRGB thread
     std::map<std::string, std::vector<ZoneView>> orgb_whole; // device -> its zones before any split
+    const lang::Table* orgb_language = nullptr; // the language of the names in orgb_devices (mutex)
     /// Where a zone's LEDs are, for the zones OpenRGB says it of
     struct Grid
     {
@@ -1647,9 +1718,8 @@ struct Engine::Impl
             dev = device_on.find(d.key);
         if (dev == device_on.end()) {
             dev = device_on.emplace(d.key, false).first;
-            // (a smart light's name is the user's own, "Anna's room": not for a log that is passed on)
             hdrlog::Write("Lighting: new device %ls (%ls, %s): off until switched on",
-                          d.backend == Backend::Network ? d.kind.c_str() : d.name.c_str(), BackendName(d.backend), d.id_hash.c_str());
+                          LoggedName(d).c_str(), BackendName(d.backend), d.id_hash.c_str());
         }
         d.on = dev->second && d.supported;
         for (auto& z : d.zones) {
@@ -1702,7 +1772,7 @@ struct Engine::Impl
                         MoveKeyInPresets(k, d.key);
                     dropped++;
                 }
-        hdrlog::Write("Lighting: %ls (%s) is on USB under a new number; its switches carried over (%s)%s", d.name.c_str(),
+        hdrlog::Write("Lighting: %ls (%s) is on USB under a new number; its switches carried over (%s)%s", LoggedName(d).c_str(),
                       d.id_hash.c_str(), on ? "on" : "off", dropped ? ", older numbers of it forgotten" : "");
         return true;
     }
@@ -1782,6 +1852,8 @@ struct Engine::Impl
             auto sp = zone_split.find(z.key);
             if (sp == zone_split.end() || sp->second.empty() || !z.splittable) {
                 out.push_back(z);
+                if (z.name.empty())
+                    out.back().name = T(L"Whole device"); // lang: the only row of a device that has no zones
                 continue;
             }
             unsigned at = 0;
@@ -1790,10 +1862,12 @@ struct Engine::Impl
                 number++;
                 ZoneView p;
                 p.key = PartKey(z.key, number);
-                p.name = name.empty() ? L"Part " + std::to_wstring(number) : name;
+                // lang: a part of a zone, by its number
+                p.name = name.empty() ? lang::Fill(T(L"Part %1"), { std::to_wstring(number) }) : name;
                 p.group = group;
                 p.leds = leds;
-                p.layout = std::to_wstring(at + 1) + L"–" + std::to_wstring(at + leds) + L" of " + z.name;
+                // lang: which LEDs of a zone: "13–24 of Channel 1"
+                p.layout = lang::Fill(T(L"%1–%2 of %3"), { std::to_wstring(at + 1), std::to_wstring(at + leds), z.name });
                 p.index = z.index;
                 p.whole = z.key;
                 p.whole_name = z.name;
@@ -1808,7 +1882,7 @@ struct Engine::Impl
                 add(part.name, std::min(part.leds, z.leds - at), part.group);
             }
             if (at < z.leds)
-                add(L"Rest", z.leds - at, z.group);
+                add(T(L"Rest"), z.leds - at, z.group); // lang: the LEDs that are in no part
         }
         return out;
     }
@@ -2019,7 +2093,7 @@ struct Engine::Impl
                     d.modes.push_back(Widen(m.name));
             if (ContainsI(c.vendor, "razer") || ContainsI(c.name, "razer") || ContainsI(c.name, "lian li")
                 || ContainsI(c.vendor, "lian li") || ContainsI(c.vendor, "alienware") || ContainsI(c.name, "alienware"))
-                d.note = L"Lightswitch can also control this device directly. Turn on only one of the two.";
+                d.note = TLater(L"Lightswitch can also control this device directly. Turn on only one of the two.");
             std::set<std::string> zone_names;
             size_t first_led = 0;
             Group first = Group::Other;
@@ -2033,7 +2107,7 @@ struct Engine::Impl
                 v.name = Widen(zname);
                 v.group = OpenRGBGroup(c, z);
                 v.leds = z.leds_count;
-                v.layout = z.type == 0 ? L"single" : z.type == 2 ? L"matrix" : L"linear";
+                v.layout = z.type == 0 ? TLater(L"single") : z.type == 2 ? TLater(L"matrix") : TLater(L"linear"); // lang: how LEDs lie
                 v.resizable = z.IsResizable();
                 v.leds_min = z.leds_min;
                 v.leds_max = z.leds_max;
@@ -2057,14 +2131,14 @@ struct Engine::Impl
                 // No zone at all (some controllers have only modes): one for the whole device
                 ZoneView v;
                 v.key = d.key + "|device";
-                v.name = L"Whole device";
+                v.name.clear(); // (see SplitZonesLocked)
                 v.group = OpenRGBGroup(c, orgb::Zone {});
                 v.leds = c.num_leds;
                 d.group = v.group;
                 d.zones.push_back(std::move(v));
             }
             if (!d.direct)
-                d.state = L"Built-in modes only";
+                d.state = TLater(L"Built-in modes only"); // lang: max 40
             vendors[d.key] = c.vendor + " " + c.name;
             keys.push_back(d.key);
             list.push_back(std::move(d));
@@ -3212,16 +3286,16 @@ struct Engine::Impl
                 d.can_identify = true;
                 ZoneView z;
                 z.key = d.key + "|led";
-                z.name = L"Lighting";
+                z.name = T(L"Lighting");
                 z.group = d.group;
                 z.leds = u.rows * u.cols;
                 z.rows = u.rows;
                 z.layout = LayoutText(u.rows, u.cols);
                 if (u.probe_needed)
-                    d.state = L"LED layout is read when turned on";
+                    d.state = T(L"LED layout is read when turned on"); // lang: max 44
                 if (u.no_protocol_interface) {
-                    d.state = L"Can’t be reached on this USB connection";
-                    d.note = L"Windows lists the device but not its lighting interface. Plug it into another USB port, then Rescan.";
+                    d.state = T(L"Can’t be reached on this USB connection"); // lang: max 44
+                    d.note = T(L"Windows lists the device but not its lighting interface. Plug it into another USB port, then Rescan.");
                 }
                 // (A dock opened only for its mouse is not probed until it is switched on itself:
                 // its layout is then still what the USB listing knows)
@@ -3246,10 +3320,10 @@ struct Engine::Impl
                     s.group = RazerGroup(p.kind, p.name);
                     s.id_hash = environment::ShortHash(p.id);
                     s.can_identify = true;
-                    s.note = L"Connected through the Razer " + u.name;
+                    s.note = lang::Fill(T(L"Connected through the Razer %1"), { u.name }); // lang: a wireless mouse through its dock
                     ZoneView sz;
                     sz.key = s.key + "|led";
-                    sz.name = L"Lighting";
+                    sz.name = T(L"Lighting");
                     sz.group = s.group;
                     sz.leds = p.rows * p.cols;
                     sz.rows = p.rows;
@@ -3263,14 +3337,14 @@ struct Engine::Impl
             DeviceView d;
             d.key = "razersdk|synapse";
             d.backend = Backend::RazerSdk;
-            d.name = L"Razer devices (through Synapse)";
+            d.name = T(OwnName(d.key));
             d.kind = L"Chroma SDK";
             d.group = Group::Other;
             d.can_identify = true;
-            d.note = L"Synapse decides which devices show the lighting";
+            d.note = T(L"Synapse decides which devices show the lighting");
             ZoneView z;
             z.key = d.key + "|all";
-            z.name = L"All Razer devices";
+            z.name = T(L"All Razer devices");
             z.group = d.group;
             d.zones.push_back(z);
             razer_list.push_back(std::move(d));
@@ -3321,31 +3395,31 @@ struct Engine::Impl
             d.name = l.name;
             while (!d.name.empty() && iswspace(d.name.back()))
                 d.name.pop_back();
-            d.kind = lamparray::KindName(l.kind);
+            d.kind = LampKindName(l.kind);
             if (l.kind == lamparray::Kind::Chassis || l.kind == lamparray::Kind::Scene)
-                d.note = L"Often the same lighting as a motherboard in OpenRGB. Turn on only one of the two.";
-            if (!d.kind.empty())
-                d.kind[0] = wchar_t(towupper(d.kind[0]));
+                d.note = T(L"Often the same lighting as a motherboard in OpenRGB. Turn on only one of the two.");
             d.group = LampArrayGroup(l.kind);
             d.id_hash = environment::ShortHash(l.id);
             d.can_identify = true;
             ZoneView z;
             z.key = d.key + "|lamps";
-            z.name = L"Lamps";
+            z.name = T(L"Lamps"); // lang: the only zone of a device: its LEDs
             z.group = d.group;
             z.leds = l.lamps;
-            z.layout = L"lamps, left to right";
+            z.layout = TLater(L"lamps, left to right");
             z.placed = l.layout != nullptr;
             d.zones.push_back(z);
             Resolve(d);
             if (dl_on) {
-                d.state = L"Windows Dynamic Lighting controls it";
-                d.note = L"Windows controls this device. To control it from here, turn off "
-                         L"“Use Dynamic Lighting on my devices” in Settings > Personalization > Dynamic Lighting.";
+                d.state = T(L"Windows Dynamic Lighting controls it"); // lang: max 44
+                // lang: the names of Windows' own settings, as Windows has them in the language
+                d.note = T(L"Windows controls this device. To control it from here, turn off "
+                           L"“Use Dynamic Lighting on my devices” in Settings > Personalization > Dynamic Lighting.");
                 for (auto& z2 : d.zones)
                     z2.driven = false;
             } else if (dynamic_lighting == environment::DynamicLighting::Unknown) {
-                d.note = L"If its colors flicker, turn Dynamic Lighting off for it in Settings > Personalization > Dynamic Lighting.";
+                // lang: the names of Windows' own settings, as Windows has them in the language
+                d.note = T(L"If its colors flicker, turn Dynamic Lighting off for it in Settings > Personalization > Dynamic Lighting.");
             }
             list.push_back(std::move(d));
         }
@@ -3354,23 +3428,24 @@ struct Engine::Impl
             d.key = "aw|" + m.id;
             d.backend = Backend::Alienware;
             d.name = L"Alienware " + m.name;
-            d.kind = L"Monitor";
+            d.kind = TLater(L"Monitor");
             d.group = Group::Monitor;
             d.id_hash = environment::ShortHash(m.id);
             d.supported = m.supported;
             d.can_identify = m.supported;
             if (m.needs_key) {
-                d.state = L"Needs Alienware Command Center’s key file";
-                d.note = (m.key_problem.empty() ? std::wstring() : m.key_problem + L". ")
-                    + L"Install Alienware Command Center, or copy its AW2725QF_ODMKey.bin to " + alienware::UserKeyPath()
-                    + L", then Rescan.";
+                d.state = T(L"Needs Alienware Command Center’s key file"); // lang: max 44
+                d.note = (m.key_problem.empty() ? std::wstring() : m.key_problem + L" ")
+                    // lang: %1: a file's path
+                    + lang::Fill(T(L"Install Alienware Command Center, or copy its AW2725QF_ODMKey.bin to %1, then Rescan."),
+                                 { alienware::UserKeyPath() });
             } else if (!m.supported) {
-                d.state = L"Not supported in this version";
-                d.note = L"Its lighting needs an authentication step this version doesn't support";
+                d.state = T(L"Not supported in this version"); // lang: max 44
+                d.note = T(L"Its lighting needs an authentication step this version doesn't support");
             }
             ZoneView z;
             z.key = d.key + "|leds";
-            z.name = L"Logo, number and power button";
+            z.name = T(L"Logo, number and power button"); // lang: the parts of a monitor that are lit
             z.group = d.group;
             z.leds = alienware::LedCount;
             d.zones.push_back(z);
@@ -3381,8 +3456,8 @@ struct Engine::Impl
             DeviceView d;
             d.key = "lianli|dongle";
             d.backend = Backend::LianLi;
-            d.name = L"Lian Li wireless receiver";
-            d.kind = L"Wireless receiver";
+            d.name = T(OwnName(d.key));
+            d.kind = TLater(L"Wireless receiver");
             d.group = Group::FansStrips;
             d.id_hash = environment::ShortHash("dongle");
             bool others = false;
@@ -3399,15 +3474,17 @@ struct Engine::Impl
                 z.group = WirelessGroup(w);
                 z.leds = w.LedCount();
                 z.rows = w.lanes;
-                z.layout = w.lanes > 1 ? std::to_wstring(w.lanes) + L" rows of " + std::to_wstring(w.leds_per_lane) : L"linear";
+                // lang: how LEDs lie: "6 rows of 22"
+                z.layout = w.lanes > 1 ? lang::Fill(T(L"%1 rows of %2"), { std::to_wstring(w.lanes), std::to_wstring(w.leds_per_lane) })
+                                       : TLater(L"linear");
                 if (!w.verified)
-                    z.layout += L", LED count unverified"; // in the device report; too long for the row's name
+                    z.layout = lang::Fill(T(L"%1, LED count unverified"), { T(z.layout.c_str()) }); // in the device report; too long for the row's name
                 d.zones.push_back(z);
             }
             if (d.zones.empty())
-                d.state = others ? T(L"Only fans and coolers are paired") : L"Paired devices appear when turned on";
+                d.state = others ? T(L"Only fans and coolers are paired") : T(L"Paired devices appear when turned on"); // lang: max 44
             if (lianli_status.find("busy") != std::string::npos)
-                d.state = L"Busy: close L-Connect";
+                d.state = T(L"Busy: close L-Connect"); // lang: max 44
             Resolve(d);
             // A dongle switched on with nothing paired known yet is still "driven": it is opened
             // to find out what is paired
@@ -3418,16 +3495,16 @@ struct Engine::Impl
             DeviceView d;
             d.key = "lianli|vision";
             d.backend = Backend::LianLi;
-            d.name = L"Lian Li Vision 9.2 screen";
-            d.kind = L"Screen";
+            d.name = T(OwnName(d.key));
+            d.kind = TLater(L"Screen");
             d.group = Group::Screen;
             d.id_hash = environment::ShortHash("vision");
             d.untested = true;
             ZoneView z;
             z.key = d.key + "|lcd";
-            z.name = L"LCD";
+            z.name = T(L"LCD");
             z.group = Group::Screen;
-            z.layout = L"backlight";
+            z.layout = TLater(L"backlight"); // lang: of a small screen
             z.backlight = true;
             d.zones.push_back(z);
             Resolve(d);
@@ -3439,25 +3516,25 @@ struct Engine::Impl
             d.key = "lianli|screen";
             d.backend = Backend::LianLi;
             d.name = L"Lian Li Universal Screen";
-            d.kind = L"Screen";
+            d.kind = TLater(L"Screen");
             d.group = Group::Screen;
             d.id_hash = environment::ShortHash("screen");
             for (unsigned i = 0; lianli_presence.ring && i < std::clamp(lianli_presence.screens, 1u, lianli::screen_count); i++) {
                 ZoneView z;
                 z.key = d.key + ScreenZone("|ring", i);
-                z.name = i ? T(L"LED ring 2") : L"LED ring";
+                z.name = i ? T(L"LED ring 2") : T(L"LED ring");
                 z.group = Group::Screen;
                 z.leds = 60;
-                z.layout = L"ring";
+                z.layout = TLater(L"ring"); // lang: how LEDs lie: in a ring
                 d.zones.push_back(z);
                 d.can_identify = true;
             }
             for (unsigned i = 0; lianli_presence.lcd && i < std::clamp(lianli_presence.screens, 1u, lianli::screen_count); i++) {
                 ZoneView z;
                 z.key = d.key + ScreenZone("|lcd", i);
-                z.name = i ? T(L"LCD 2") : L"LCD";
+                z.name = i ? T(L"LCD 2") : T(L"LCD");
                 z.group = Group::Screen;
-                z.layout = L"backlight";
+                z.layout = TLater(L"backlight"); // lang: of a small screen
                 z.backlight = true;
                 d.zones.push_back(z);
             }
@@ -3478,10 +3555,10 @@ struct Engine::Impl
             z.name = T(L"Light");
             z.group = d.group;
             z.leds = l.leds * l.rows;
-            z.layout = l.kind == net::Kind::Nanoleaf ? L"panels, left to right"
-                : l.rows > 1                         ? L"matrix " + std::to_wstring(l.rows) + L" x " + std::to_wstring(l.leds)
-                : l.leds > 1                         ? L"linear"
-                                                     : L"single";
+            z.layout = l.kind == net::Kind::Nanoleaf ? std::wstring(TLater(L"panels, left to right"))
+                : l.rows > 1                         ? MatrixText(l.rows, l.leds)
+                : l.leds > 1                         ? std::wstring(TLater(L"linear"))
+                                                     : std::wstring(TLater(L"single"));
             d.zones.push_back(z);
             SayCondition(d, condition);
             Resolve(d);
@@ -3523,8 +3600,8 @@ struct Engine::Impl
         DeviceView d;
         d.key = "lianli|fans";
         d.backend = Backend::LianLi;
-        d.name = T(L"Lian Li wireless fans and coolers");
-        d.kind = L"Wireless fans";
+        d.name = T(OwnName(d.key));
+        d.kind = TLater(L"Wireless fans");
         d.group = Group::FansStrips;
         d.id_hash = environment::ShortHash("fans");
         d.untested = true;
@@ -3539,7 +3616,7 @@ struct Engine::Impl
             z.name = Widen(w.model) + (nth > 1 ? L" " + std::to_wstring(nth) : L"");
             z.group = WirelessGroup(w);
             z.leds = w.LedCount();
-            z.layout = w.fans > 1 ? lang::Fill(T(L"%1 fans of %2"), { std::to_wstring(w.fans), std::to_wstring(w.leds_per_lane) }) : L"linear";
+            z.layout = w.fans > 1 ? lang::Fill(T(L"%1 fans of %2"), { std::to_wstring(w.fans), std::to_wstring(w.leds_per_lane) }) : TLater(L"linear");
             following += w.follows_board;
             d.zones.push_back(z);
         }
@@ -4166,31 +4243,31 @@ struct Engine::Impl
         }
         st.openrgb_restarting = restarting;
         bool just_ended = ended && GetTickCount64() - ended < shown_ms;
-        std::wstring devices = std::to_wstring(count) + (count == 1 ? L" device" : L" devices");
         if (restarting)
-            st.openrgb_status = !saw_down               ? L"Restarting: closing OpenRGB…"
-                : !process                              ? L"Restarting: OpenRGB is closed, starting it again…"
-                : !st.openrgb_connected                 ? L"Restarting: OpenRGB is starting…"
-                : count == 0                            ? L"Restarting: OpenRGB is back, looking for its devices…"
-                                                        : L"Initializing: " + devices + L" so far…";
+            st.openrgb_status = !saw_down               ? std::wstring(T(L"Restarting: closing OpenRGB…"))
+                : !process                              ? std::wstring(T(L"Restarting: OpenRGB is closed, starting it again…"))
+                : !st.openrgb_connected                 ? std::wstring(T(L"Restarting: OpenRGB is starting…"))
+                : count == 0                            ? std::wstring(T(L"Restarting: OpenRGB is back, looking for its devices…"))
+                                                        : TN(L"Initializing: %1 device so far…|Initializing: %1 devices so far…",
+                                                             static_cast<long long>(count));
         else if (just_ended && failed)
-            st.openrgb_status = L"OpenRGB did not come back. Start it yourself, or try again.";
+            st.openrgb_status = T(L"OpenRGB did not come back. Start it yourself, or try again.");
         else if (just_ended && st.openrgb_connected)
-            st.openrgb_status = L"Restart complete: " + devices;
+            st.openrgb_status = TN(L"Restart complete: %1 device|Restart complete: %1 devices", static_cast<long long>(count));
         else if (st.openrgb_unresponsive)
-            st.openrgb_status = L"OpenRGB stopped responding";
+            st.openrgb_status = T(L"OpenRGB stopped responding");
         else if (st.openrgb_connected)
-            st.openrgb_status = devices;
+            st.openrgb_status = TN(L"%1 device|%1 devices", static_cast<long long>(count));
         else
-            st.openrgb_status = !st.openrgb_installed ? L"OpenRGB isn't installed"
-                : st.openrgb_too_old                  ? L"OpenRGB isn't running. This version can't be limited to this PC. Update it."
-                                                      : L"OpenRGB isn't running";
+            st.openrgb_status = !st.openrgb_installed ? T(L"OpenRGB isn't installed")
+                : st.openrgb_too_old                  ? T(L"OpenRGB isn't running. This version can't be limited to this PC. Update it.")
+                                                      : T(L"OpenRGB isn't running");
         st.razer_active = razer->IsActive();
-        st.razer_status = drive_outputs ? Widen(razer->Status()) : L"(not started in diagnostics mode)";
+        st.razer_status = drive_outputs ? razer->Status() : L"(not started in diagnostics mode)";
         st.outputs_enabled = drive_outputs && master;
         st.master = master;
         if (razer_via_openrgb)
-            st.razer_status = L"controlled directly by Lightswitch";
+            st.razer_status = T(L"controlled directly by Lightswitch"); // lang: follows "Razer: "
         if (razer_via_openrgb) {
             // (Synapse's lock is not in the way of the devices driven directly)
             razer_lock_busy_count = 0;
@@ -4204,12 +4281,14 @@ struct Engine::Impl
             razer_lock_was_stuck = razer_lock_busy_count >= 3;
         }
         if (razer_lock_was_stuck)
-            st.razer_status = L"Razer devices are locked by another program";
-        st.lianli_status = Widen(lianli->GetStatus());
+            st.razer_status = T(L"Razer devices are locked by another program");
+        const std::string lianli_said = lianli->GetStatus();
+        st.lianli_status = LianLiStatusText(lianli_said);
         st.screen_status = panel ? panel->Status() : L"";
         st.screen_known = screen_known;
         if (lcd_dropped_said)
-            st.screen_status = screen_port_reset == 1 ? L"Not on USB: resetting its port" : L"Not on USB: try Reconnect";
+            // lang: how the small USB screen is, beside its name; max 28
+            st.screen_status = screen_port_reset == 1 ? T(L"Not on USB: resetting its port") : T(L"Not on USB: try Reconnect");
         st.screen_port_reset = screen_port_reset;
         uint64_t tick = GetTickCount64();
         st.screen_reconnecting = tick < screen_reconnect_until || tick < screen_back_until;
@@ -4217,7 +4296,7 @@ struct Engine::Impl
          * it retries for hours while the screen is unplugged, and then the tab goes */
         st.screen_port_returning = screen_port_reset == 1 && screen_seen_at && tick - screen_seen_at < 30000;
         if (st.screen_reconnecting)
-            st.screen_status = L"Reconnecting…";
+            st.screen_status = T(L"Reconnecting…"); // lang: the small USB screen; max 28
         {
             std::lock_guard lock(mutex);
             st.screen_can_reconnect = !screen_hub.empty();
@@ -4225,7 +4304,7 @@ struct Engine::Impl
         st.dynamic_lighting = dynamic_lighting == environment::DynamicLighting::On;
 
         // Trouble: a device refusing or control being lost (the vendor programs are looked for again)
-        bool now_trouble = st.lianli_status.find(L"busy") != std::wstring::npos || razer_lock_was_stuck || st.openrgb_unresponsive
+        bool now_trouble = lianli_said.find("busy") != std::string::npos || razer_lock_was_stuck || st.openrgb_unresponsive
             || orgb_losing;
         if (now_trouble && !trouble)
             hdrlog::Write("Lighting: a device refuses or lost control; looking for vendor programs");
@@ -4238,6 +4317,15 @@ struct Engine::Impl
         CheckVendorApps(now, force_check);
 
         std::lock_guard lock(mutex);
+        // The names we give in OpenRGB's list, which is otherwise only made when OpenRGB's changes
+        if (const lang::Table* table = lang::current.load(); table != orgb_language) {
+            orgb_language = table;
+            for (auto& d : orgb_devices)
+                if (auto whole = orgb_whole.find(d.key); whole != orgb_whole.end()) {
+                    d.zones = SplitZonesLocked(whole->second);
+                    Resolve(d);
+                }
+        }
         st.devices = orgb_devices;
         st.devices.insert(st.devices.end(), native_devices.begin(), native_devices.end());
         // The switches as they are now (the lists were made up to a second ago)
@@ -4269,26 +4357,29 @@ struct Engine::Impl
             c.app = app.name;
             c.holds = app.holds;
             c.advice = app.advice;
-            c.running = app.has_window ? L"is running" : L"runs as background services (no window to quit)";
+            c.running = app.has_window ? L"is running" : L"runs as background services (no window to quit)"; // (for the report)
+            c.windowless = !app.has_window;
             c.closable = app.closable;
             c.program = app.program;
             if (app.closable) {
                 bool several = app.names.size() > 1, services = false;
                 for (const auto& f : app.found)
                     services |= f.kind == vendor_programs::Kind::Service;
-                c.advice = std::wstring(several ? L"Close them here. " : L"Close it here. ")
-                    + (services ? L"The background services start again when Windows restarts."
-                       : several ? L"They stay closed until you open them again."
-                                 : L"It stays closed until you open it again.");
+                c.several = several;
+                // lang: here: with the button below
+                c.advice = std::wstring(several ? T(L"Close them here.") : T(L"Close it here.")) + L" "
+                    + (services ? T(L"The background services start again when Windows restarts.")
+                       : several ? T(L"They stay closed until you open them again.")
+                                 : T(L"It stays closed until you open it again."));
             } else if (!app.has_window) {
-                c.advice = L"Open " + app.name + L", turn off its control of those devices, then press Rescan.";
+                c.advice = lang::Fill(T(L"Open %1, turn off its control of those devices, then press Rescan."), { app.name });
             }
             /* Synapse is expected next to Lightswitch's own Razer driver, and is the way in through
              * its Chroma SDK: only said when the devices' lock is stuck (in the notice and on the rows) */
             bool synapse = app.name == L"Razer Synapse";
             bool quiet = synapse && !razer_lock_was_stuck;
             for (auto& d : st.devices) {
-                std::wstring text = Lower(d.name + L" " + Widen(vendor_of.count(d.key) ? vendor_of.at(d.key) : std::string()));
+                std::wstring text = Lower(LoggedName(d) + L" " + d.name + L" " + Widen(vendor_of.count(d.key) ? vendor_of.at(d.key) : std::string()));
                 bool match = app.everything;
                 for (const auto& b : app.brands)
                     match |= text.find(b) != std::wstring::npos;
@@ -4302,8 +4393,8 @@ struct Engine::Impl
                 }
             }
             if (synapse && !razer_via_openrgb)
-                c.advice = L"The Razer devices have been locked for over 10 seconds. Restart Synapse, or turn on "
-                           L"“Drive Razer devices directly” in Lighting setup.";
+                c.advice = T(L"The Razer devices have been locked for over 10 seconds. Restart Synapse, or turn on "
+                             L"“Drive Razer devices directly” in Lighting setup.");
             if (c.relevant && !quiet) {
                 st.can_close |= c.closable;
                 st.conflicts.push_back(std::move(c));
@@ -4321,7 +4412,7 @@ struct Engine::Impl
         st.razer_present |= !razer_usb.empty();
         st.screen_on_usb = lianli_presence.ring || lianli_presence.lcd || lianli_presence.vision;
         if (lianli_presence.vision && !lianli_presence.ring && !lianli_presence.lcd && !st.screen_reconnecting && !st.screen_port_returning)
-            st.screen_name = L"Vision 9.2 screen";
+            st.screen_name = T(L"Vision 9.2 screen"); // lang: a small USB screen from Lian Li; max 24
         st.lianli_present |= lianli_presence.dongle || st.screen_on_usb || !lianli_seen.empty()
             || st.screen_known;
         // Hardware only OpenRGB reaches, and no OpenRGB
@@ -5822,7 +5913,7 @@ bool Engine::ClosePrograms(close_programs::Plan plan)
     if (plan.items.empty()) {
         {
             std::lock_guard lock(impl->mutex);
-            impl->close_result = L"Nothing was left to close.";
+            impl->close_result = T(L"Nothing was left to close.");
             impl->close_result_at = GetTickCount64();
         }
         RescanDevices();
@@ -5840,7 +5931,7 @@ bool Engine::ClosePrograms(close_programs::Plan plan)
         impl->dirty = true;
     }
     impl->cond.notify_all();
-    hdrlog::Write("Close: closing %ls (%zu windows and services)", plan.Programs().c_str(), plan.items.size());
+    hdrlog::Write("Close: closing %ls (%zu windows and services)", plan.Programs(true).c_str(), plan.items.size());
     Impl* p = impl.get();
     impl->close_thread = std::thread([p, plan = std::move(plan)]() {
         SetThreadDescription(GetCurrentThread(), L"Lightswitch close programs");
@@ -5848,8 +5939,7 @@ bool Engine::ClosePrograms(close_programs::Plan plan)
             std::unique_lock lock(p->mutex);
             return !p->cond.wait_for(lock, std::chrono::milliseconds(ms), [p] { return p->quit; });
         };
-        std::wstring result = close_programs::Run(plan, wait);
-        hdrlog::Write("Close: %ls", result.c_str());
+        std::wstring result = close_programs::Run(plan, wait); // (logs it)
         {
             std::lock_guard lock(p->mutex);
             p->close_result = result;

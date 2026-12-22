@@ -120,7 +120,7 @@ bool RazerChroma::Init()
             module = LoadLibraryExW((paths::ProgramFiles() + L"\\Razer Chroma SDK\\bin\\RzChromaSDK64.dll").c_str(), nullptr,
                                     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!module) {
-            status = "Chroma SDK not installed. Install or update Razer Synapse.";
+            status = { TLater(L"Chroma SDK not installed. Install or update Razer Synapse.") };
             hdrlog::Write("Razer: RzChromaSDK64.dll not found (error %lu)", GetLastError());
             return false;
         }
@@ -164,7 +164,7 @@ bool RazerChroma::Init()
         result = api->Init();
     }
     if (result != 0) {
-        status = "Chroma SDK failed to start (error " + std::to_string(result) + "). Is Synapse running?";
+        status = { TLater(L"Chroma SDK failed to start (error %1). Is Synapse running?"), static_cast<long>(result) };
         hdrlog::Write("Razer: InitSDK failed: %ld", static_cast<long>(result));
         return false;
     }
@@ -172,7 +172,7 @@ bool RazerChroma::Init()
     // The session is set up asynchronously; effects sent right away can get lost
     Sleep(300);
     initialized = true;
-    status = "Connected";
+    status = { TLater(L"Connected") };
     return true;
 }
 
@@ -359,7 +359,7 @@ bool RazerChroma::Apply(const std::function<uint32_t(int category, float x)>& ca
         // Lost the session (Synapse restarted?), re-init next time
         Shutdown();
         last_init_attempt = GetTickCount64();
-        status = "No Razer devices accepted the effect";
+        status = { TLater(L"No Razer devices accepted the effect") };
     }
     return any_ok;
 }

@@ -46,6 +46,12 @@ static bool HasSpeed(Effect e)
     return lighting::IsAnimated(e) && e != Effect::Screen;
 }
 
+/// "40 °C"
+static std::wstring Celsius(int degrees)
+{
+    return lang::Fill(T(L"%1 °C"), { std::to_wstring(degrees) });
+}
+
 static std::string EditorId(int scope, int group, const std::string& key)
 {
     return std::to_string(scope) + "|" + std::to_string(group) + "|" + key;
@@ -219,6 +225,20 @@ float LightingPanel::NoticeHeight(const std::wstring& text, float w)
     return h;
 }
 
+/// `text` on one line, in the size of the notices and captions
+float LightingPanel::LineWidth(const std::wstring& text)
+{
+    IDWriteTextLayout* layout = nullptr;
+    float w = 0.f;
+    if (dwrite && fmt_wrap && SUCCEEDED(dwrite->CreateTextLayout(text.c_str(), UINT32(text.size()), fmt_wrap, 2000.f, 1000.f, &layout))) {
+        DWRITE_TEXT_METRICS m = {};
+        layout->GetMetrics(&m);
+        w = std::ceil(m.width);
+        layout->Release();
+    }
+    return w;
+}
+
 void LightingPanel::AddNotice(float& y, const std::wstring& text, bool warning, Action action, const std::wstring& button)
 {
     float right = width - pad_x;
@@ -234,7 +254,7 @@ void LightingPanel::AddNotice(float& y, const std::wstring& text, bool warning, 
     elements.push_back(e);
     y += h + 6.f;
     if (action != Action::None && !button.empty()) {
-        float bw = std::min(right - text_left, 22.f + 7.f * float(button.size()));
+        float bw = std::min(right - text_left, 22.f + std::max(7.f * float(button.size()), LineWidth(button)));
         Element b { Kind::Button, D2D1::RectF(text_left, y, text_left + bw, y + 28.f) };
         b.text = button;
         b.action = action;
@@ -255,7 +275,7 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
         for (int i = 0; i < 2; i++) {
             Element e { Kind::ColorPick, D2D1::RectF(left + i * half, y, left + (i + 1) * half, y + 28.f), scope, group, key };
             e.index = i;
-            e.text = i == 0 ? L"First color" : L"Second color";
+            e.text = i == 0 ? T(L"First color") : T(L"Second color"); // lang: max 22
             e.interactive = true;
             elements.push_back(e);
         }
@@ -277,7 +297,7 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     {
         float line = 20.f, cy = y + line / 2;
         Element name { Kind::PaletteName, D2D1::RectF(left, y, right - 52.f, y + line), scope, group, key };
-        name.text = palette == 0 ? L"My colors" : palettes[palette - 1].name;
+        name.text = palette == 0 ? T(L"My colors") : T(palettes[palette - 1].name);
         name.interactive = true;
         elements.push_back(name);
         Element prev { Kind::PalettePrev, D2D1::RectF(right - 48.f, cy - 10.f, right - 24.f, cy + 10.f), scope, group, key };
@@ -323,7 +343,7 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     if (look.effect == Effect::Heat) {
         // What Heat follows (two chips, as the effects), then the range and the reading now
         float source_w = (right - left) / 2;
-        const wchar_t* source_names[] = { L"GPU", L"CPU" };
+        const wchar_t* source_names[] = { T(L"GPU"), T(L"CPU") }; // lang: what the lights follow; max 20
         for (int i = 0; i < 2; i++) {
             Element e { Kind::HeatSource, D2D1::RectF(left + source_w * i, y, left + source_w * (i + 1), y + 28.f), scope, group, key };
             e.index = i;
@@ -333,24 +353,27 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
         }
         y += 28.f + 4.f;
         // The two temperatures, each a slider with its value
+        const float heat_w = std::clamp(std::max(LineWidth(T(L"First color at")), LineWidth(T(L"Second color at"))) + 2.f, 96.f, 140.f);
         auto heat_row = [&](Field field, const wchar_t* label) {
-            elements.push_back({ Kind::Caption, D2D1::RectF(left, y, left + 96.f, y + 32.f), scope, group, key, field, 0, Action::None,
+            elements.push_back({ Kind::Caption, D2D1::RectF(left, y, left + heat_w, y + 32.f), scope, group, key, field, 0, Action::None,
                                  label });
-            Element s { Kind::Slider, D2D1::RectF(left + 100.f + thumb_outer, y, right - 52.f - thumb_outer, y + 32.f), scope, group,
+            Element s { Kind::Slider, D2D1::RectF(left + heat_w + 4.f + thumb_outer, y, right - 52.f - thumb_outer, y + 32.f), scope, group,
                         key, field };
             s.interactive = true;
             elements.push_back(s);
             elements.push_back({ Kind::Value, D2D1::RectF(right - 48.f, y, right, y + 32.f), scope, group, key, field });
             y += 32.f;
         };
-        heat_row(Field::HeatCool, L"First color at");
-        heat_row(Field::HeatHot, L"Second color at");
-        const wchar_t* what = heat_source == lighting::HeatSource::Cpu ? L"CPU" : L"GPU";
-        std::wstring text = status.heat_celsius >= 0 ? std::wstring(what) + L" now: " + std::to_wstring(status.heat_celsius) + L" °C"
-            : status.heat_celsius == lighting::heat_not_read ? std::wstring(what) + L" now: –" // (its first reading, or the lights with it are off)
+        heat_row(Field::HeatCool, T(L"First color at")); // lang: a temperature follows, "40 °C"; max 22
+        heat_row(Field::HeatHot, T(L"Second color at")); // lang: a temperature follows, "70 °C"; max 22
+        const wchar_t* what = heat_source == lighting::HeatSource::Cpu ? T(L"CPU") : T(L"GPU");
+        // lang: %1: CPU or GPU; %2: a temperature with its unit
+        const wchar_t* now = T(L"%1 now: %2");
+        std::wstring text = status.heat_celsius >= 0 ? lang::Fill(now, { what, Celsius(status.heat_celsius) })
+            : status.heat_celsius == lighting::heat_not_read ? lang::Fill(now, { what, L"–" }) // (its first reading, or the lights with it are off)
             : heat_source == lighting::HeatSource::Cpu
-                ? std::wstring(L"No CPU temperature available. It needs the sensor helper, MSI Afterburner or LibreHardwareMonitor.")
-                : std::wstring(L"No GPU temperature available.");
+                ? std::wstring(T(L"No CPU temperature available. It needs the sensor helper, MSI Afterburner or LibreHardwareMonitor."))
+                : std::wstring(T(L"No GPU temperature available."));
         float h = NoticeHeight(text, right - left);
         Element note { Kind::Notice, D2D1::RectF(left, y + 2.f, right, y + 2.f + h), scope, group, key };
         note.text = text;
@@ -361,8 +384,8 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
 
     // Screen with no picture to follow: said, since the lights show one plain color then
     if (look.effect == Effect::Screen && status.screen_colors_failed) {
-        const std::wstring text = L"Windows gives no picture of the main display now, so the lights show this look's color. It is tried again every "
-                                  L"two seconds.";
+        const std::wstring text = T(L"Windows gives no picture of the main display now, so the lights show this look's color. It is tried again every "
+                                    L"two seconds.");
         float h = NoticeHeight(text, right - left);
         Element note { Kind::Notice, D2D1::RectF(left, y + 2.f, right, y + 2.f + h), scope, group, key };
         note.text = text;
@@ -383,7 +406,10 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
         y += h + 8.f;
     }
 
-    const float label_w = lighting::IsMusic(look.effect) ? 66.f : 50.f; // ("Reaction" is longer than "Speed")
+    // lang: Reaction: how fast lights that follow the sound change; both: beside a slider; max 16
+    const wchar_t* speed_label = lighting::IsMusic(look.effect) ? T(L"Reaction") : T(L"Speed");
+    // ("Reaction" is longer than "Speed")
+    const float label_w = std::clamp(LineWidth(speed_label) + 2.f, lighting::IsMusic(look.effect) ? 66.f : 50.f, 110.f);
     auto slider_row = [&](Field field, const wchar_t* label, const wchar_t* icon) {
         if (icon)
             elements.push_back({ Kind::Icon, D2D1::RectF(left, y, left + 20.f, y + 32.f), scope, group, key, field, 0, Action::None, icon });
@@ -399,10 +425,10 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
         y += 32.f;
     };
     if (with_brightness)
-        slider_row(Field::Brightness, L"Brightness", glyph_brightness);
+        slider_row(Field::Brightness, T(L"Brightness"), glyph_brightness);
     // (Screen follows the display: no speed of its own)
     if (HasSpeed(look.effect))
-        slider_row(Field::Speed, lighting::IsMusic(look.effect) ? T(L"Reaction") : L"Speed", nullptr);
+        slider_row(Field::Speed, speed_label, nullptr);
 
     // Back to the parent's look
     bool own = scope == Scope::Group ? group_looks[int(group)].has_value()
@@ -411,7 +437,7 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     if (own) {
         Element link { Kind::Link, D2D1::RectF(left, y, right, y + 22.f), scope, group, key };
         link.action = Action::UseParent;
-        link.text = scope == Scope::Group ? L"Use the main colors" : L"Use the group's colors";
+        link.text = scope == Scope::Group ? T(L"Use the main colors") : T(L"Use the group's colors");
         link.interactive = true;
         elements.push_back(link);
         y += 26.f;
@@ -464,16 +490,17 @@ void LightingPanel::AddGroup(float& y, Group g)
     float tog_left = right - toggle_w;
     float dot_left = tog_left - 36.f;
     Element name { Kind::Name, D2D1::RectF(name_left, top + 2.f, dot_left - 4.f, top + 22.f), Scope::Group, g };
-    name.text = lighting::GroupName(g);
+    name.text = T(lighting::GroupName(g));
     elements.push_back(name);
-    wchar_t caption[96];
-    size_t n = members.size();
+    std::wstring caption;
+    const auto n = static_cast<long long>(members.size());
     if (on == 0)
-        swprintf(caption, 96, L"%zu device%s · not controlled", n, n == 1 ? L"" : L"s");
-    else if (size_t(on) == n)
-        swprintf(caption, 96, L"%zu device%s · %s", n, n == 1 ? L"" : L"s", status.master ? L"on" : L"on (lighting off)");
+        caption = TN(L"%1 device · not controlled|%1 devices · not controlled", n); // lang: max 42
+    else if (on == n)
+        caption = status.master ? TN(L"%1 device · on|%1 devices · on", n) // lang: max 42
+                                : TN(L"%1 device · on (lighting off)|%1 devices · on (lighting off)", n); // lang: max 42
     else
-        swprintf(caption, 96, L"%zu devices · %d on", n, on);
+        caption = TN(L"%1 device · %2 on|%1 devices · %2 on", n, std::to_wstring(on)); // lang: %2: how many of them are on; max 42
     Element cap { Kind::Caption, D2D1::RectF(name_left, top + 21.f, dot_left - 4.f, top + 37.f), Scope::Group, g };
     cap.text = caption;
     cap.secondary = true;
@@ -500,18 +527,18 @@ void LightingPanel::AddGroup(float& y, Group g)
         const DeviceView& d = *m.device;
         bool single = d.zones.size() == 1 && !m.zones.empty() && !m.zones[0]->backlight;
         // The second line: why it isn't driven, or what it is
-        std::wstring line = d.state;
+        std::wstring line = T(d.state.c_str());
         if (line.empty() && single) {
             const ZoneView& z = *m.zones[0];
             if (z.leds)
-                line = std::to_wstring(z.leds) + (z.leds == 1 ? L" LED" : L" LEDs") + (z.layout.empty() ? L"" : L" · " + z.layout);
+                line = TN(L"%1 LED|%1 LEDs", z.leds) + (z.layout.empty() ? std::wstring() : std::wstring(L" · ") + T(z.layout.c_str()));
             else if (z.resizable)
-                line = L"Set its LED count with the … button";
+                line = T(L"Set its LED count with the … button"); // lang: … is what the button shows; max 44
         }
         if (line.empty() && !single && !m.zones.empty())
-            line = std::to_wstring(m.zones.size()) + (m.zones.size() == 1 ? L" zone" : L" zones");
+            line = TN(L"%1 zone|%1 zones", static_cast<long long>(m.zones.size())); // lang: a part of a device with lights of its own
         if (!d.vendor_app.empty() && d.state.empty())
-            line += L" · " + d.vendor_app + L" is running";
+            line = lang::Fill(T(L"%1 · %2 is running"), { line, d.vendor_app }); // lang: %1: "24 LEDs"; %2: a program's name
         float left = pad_x + 24.f;
         float drow = 42.f;
         float dcy = y + drow / 2;
@@ -553,12 +580,15 @@ void LightingPanel::AddGroup(float& y, Group g)
         if (!d.direct && !d.modes.empty()) {
             int mode = std::clamp(d.mode, 0, int(d.modes.size()) - 1);
             float mrow = 30.f, mcy = y + mrow / 2;
-            elements.push_back({ Kind::Caption, D2D1::RectF(left, y, left + 84.f, y + mrow), Scope::Device, g, d.key, Field::None, 0,
-                                 Action::None, L"Built-in mode", true, false, false, true });
-            Element prev { Kind::ModePrev, D2D1::RectF(left + 90.f, mcy - 12.f, left + 114.f, mcy + 12.f), Scope::Device, g, d.key };
+            // (the arrows start where the label ends)
+            const wchar_t* mode_label = T(L"Built-in mode"); // lang: a label before the name of one of the device's own effects; max 20
+            float mode_w = std::clamp(LineWidth(mode_label) + 2.f, 84.f, 130.f);
+            elements.push_back({ Kind::Caption, D2D1::RectF(left, y, left + mode_w, y + mrow), Scope::Device, g, d.key, Field::None, 0,
+                                 Action::None, mode_label, true, false, false, true });
+            Element prev { Kind::ModePrev, D2D1::RectF(left + mode_w + 6.f, mcy - 12.f, left + mode_w + 30.f, mcy + 12.f), Scope::Device, g, d.key };
             prev.interactive = true;
             elements.push_back(prev);
-            Element mn { Kind::ModeName, D2D1::RectF(left + 116.f, y, right - 30.f, y + mrow), Scope::Device, g, d.key };
+            Element mn { Kind::ModeName, D2D1::RectF(left + mode_w + 32.f, y, right - 30.f, y + mrow), Scope::Device, g, d.key };
             mn.text = d.modes[mode];
             mn.interactive = true;
             elements.push_back(mn);
@@ -642,77 +672,83 @@ float LightingPanel::Layout(float new_width)
             lamp_devices++;
     }
     if (status.devices.empty())
-        AddNotice(y, L"No lighting devices found so far; any that turn up appear here. Display and Audio work without them.", false, Action::Rescan, L"Rescan");
+        AddNotice(y, T(L"No lighting devices found so far; any that turn up appear here. Display and Audio work without them."), false, Action::Rescan,
+                  T(L"Rescan")); // lang: a button: look for devices again
     if (status.openrgb_hint)
         AddNotice(y,
-                  L"OpenRGB isn't installed. It may be able to control the lighting on hardware found here: "
-                      + status.openrgb_hint_text + L".",
-                  false, Action::InstallOpenRGB, L"Install OpenRGB");
+                  // lang: %1: names: "ASUS, RGB memory"
+                  lang::Fill(T(L"OpenRGB isn't installed. It may be able to control the lighting on hardware found here: %1."),
+                             { status.openrgb_hint_text }),
+                  false, Action::InstallOpenRGB, T(L"Install OpenRGB"));
     else if (status.openrgb_restarting)
         AddNotice(y, status.openrgb_status, false); // (how far the restart is)
     else if (status.openrgb_unresponsive) {
         if (status.openrgb_service || status.openrgb_ours)
-            AddNotice(y, L"OpenRGB stopped responding. Restart it with the button below.", true, Action::StartOpenRGB,
-                      L"Restart OpenRGB");
+            AddNotice(y, T(L"OpenRGB stopped responding. Restart it with the button below."), true, Action::StartOpenRGB,
+                      T(L"Restart OpenRGB"));
         else
-            AddNotice(y, L"OpenRGB stopped responding. Restart it yourself.", true);
+            AddNotice(y, T(L"OpenRGB stopped responding. Restart it yourself."), true);
     }
     else if (status.openrgb_installed && !status.openrgb_connected && !status.openrgb_service && status.openrgb_too_old)
         AddNotice(y,
-                  L"This OpenRGB version can't be limited to this PC, so Lightswitch won't start it. "
-                  L"Update OpenRGB, or start its server yourself.",
+                  T(L"This OpenRGB version can't be limited to this PC, so Lightswitch won't start it. "
+                    L"Update OpenRGB, or start its server yourself."),
                   true);
     else if (status.openrgb_installed && !status.openrgb_connected && !status.openrgb_service)
     {
         // (Lightswitch starts it once; a copy that ended since is started with the button)
         bool starting = status.master && status.openrgb_autostarting;
-        AddNotice(y, starting ? L"Starting OpenRGB for motherboard, memory and other lighting…"
-                              : L"OpenRGB is installed but not running. Start it to control motherboard, memory and other lighting.",
-                  false, starting ? Action::None : Action::StartOpenRGB, L"Start OpenRGB");
+        AddNotice(y, starting ? T(L"Starting OpenRGB for motherboard, memory and other lighting…")
+                              : T(L"OpenRGB is installed but not running. Start it to control motherboard, memory and other lighting."),
+                  false, starting ? Action::None : Action::StartOpenRGB, T(L"Start OpenRGB"));
     }
     if (status.openrgb_all_networks)
         AddNotice(y,
-                  L"OpenRGB's server is open to your network, not just this PC, so other devices can connect to it "
-                  L"unless a firewall blocks port 6742. To change this, set the SDK server host in OpenRGB. "
-                  L"Lightswitch still uses it.",
+                  T(L"OpenRGB's server is open to your network, not just this PC, so other devices can connect to it "
+                    L"unless a firewall blocks port 6742. To change this, set the SDK server host in OpenRGB. "
+                    L"Lightswitch still uses it."),
                   true);
     /* (the advice ends in "then press Rescan": the button is right there; for a program
      * "Close them" closes, the button closes it) */
     for (const auto& c : status.conflicts) {
-        std::wstring text = c.app + L" " + c.running + L" and may control " + c.holds + L". " + c.advice;
+        // lang: %1: a program; %2: what it controls: "Corsair devices, and Corsair memory and coolers"; %3: whole sentences
+        const wchar_t* says = c.windowless ? T(L"%1 runs as background services (no window to quit) and may control %2. %3")
+                                           : T(L"%1 is running and may control %2. %3"); // lang: as the one before
+        std::wstring text = lang::Fill(says, { c.app, T(c.holds.c_str()), T(c.advice.c_str()) });
         if (!c.closable) {
-            AddNotice(y, text, true, Action::Rescan, L"Rescan");
+            AddNotice(y, text, true, Action::Rescan, T(L"Rescan"));
             // (several notices may have this button: the keyboard's place tells them apart by it)
             elements.back().index = 1 + int(c.program);
         }
         else {
             AddNotice(y, text, true, status.closing ? Action::None : Action::ClosePrograms,
-                      c.advice.rfind(L"Close it ", 0) == 0 ? L"Close it" : L"Close them");
+                      c.several ? T(L"Close them") : T(L"Close it")); // lang: a button; it: another lighting program
             // (the button closes this notice's program only)
             if (!status.closing && !elements.empty() && elements.back().action == Action::ClosePrograms)
                 elements.back().index = int(c.program);
         }
     }
     if (status.closing)
-        AddNotice(y, L"Closing the other lighting programs…", false);
+        AddNotice(y, T(L"Closing the other lighting programs…"), false);
     else if (!status.close_result.empty())
         AddNotice(y, status.close_result, false);
     if (status.dynamic_lighting && lamp_devices > 0)
         AddNotice(y,
-                  L"Windows Dynamic Lighting controls " + std::to_wstring(lamp_devices) + (lamp_devices == 1 ? L" device" : L" devices")
-                      + L", so Lightswitch leaves " + (lamp_devices == 1 ? L"it" : L"them") + L" alone.",
-                  false, Action::DynamicLightingSettings, L"Open Dynamic Lighting settings");
+                  TN(L"Windows Dynamic Lighting controls %1 device, so Lightswitch leaves it alone.|"
+                     L"Windows Dynamic Lighting controls %1 devices, so Lightswitch leaves them alone.",
+                     static_cast<long long>(lamp_devices)),
+                  false, Action::DynamicLightingSettings, T(L"Open Dynamic Lighting settings"));
     if (!status.devices.empty() && !any_on) {
         // All at once, where there are several and no other program is in the way
         size_t n = lighting::WhatSwitchesOn(status.devices).devices;
         bool all = n > 1 && status.conflicts.empty();
         AddNotice(y,
-                  all ? L"Each device keeps its own lighting until you switch it on: all at once here, or one by one below."
-                      : L"Switch on a device to control it. Until then, each device keeps its own lighting.",
-                  false, all ? Action::SwitchOnAll : Action::None, L"Switch on all");
+                  all ? T(L"Each device keeps its own lighting until you switch it on: all at once here, or one by one below.")
+                      : T(L"Switch on a device to control it. Until then, each device keeps its own lighting."),
+                  false, all ? Action::SwitchOnAll : Action::None, T(L"Switch on all")); // lang: a button: all devices
     }
     else if (any_on && !status.master)
-        AddNotice(y, L"Lighting is off, so switched-on devices are dark. Quitting Lightswitch hands them back to their own software.", false);
+        AddNotice(y, T(L"Lighting is off, so switched-on devices are dark. Quitting Lightswitch hands them back to their own software."), false);
 
     // ---- The master card: switch, brightness, the main look
     float card_top = y;
@@ -726,12 +762,14 @@ float LightingPanel::Layout(float new_width)
     elements.push_back(bulb);
     // Scenes (whole lighting set-ups: save, apply, rename, delete) next to the master switch
     float scenes_right = inner_right - toggle_w - 14.f;
-    Element name { Kind::Name, D2D1::RectF(inner_left + 26.f, y, scenes_right - 70.f, y + 26.f), Scope::Master };
-    name.text = L"Lighting";
+    const wchar_t* scenes_text = T(L"Scenes…"); // lang: opens the menu of saved lighting; max 16
+    float scenes_w = std::clamp(LineWidth(scenes_text) + 4.f, 66.f, 130.f);
+    Element name { Kind::Name, D2D1::RectF(inner_left + 26.f, y, scenes_right - scenes_w - 4.f, y + 26.f), Scope::Master };
+    name.text = T(L"Lighting");
     elements.push_back(name);
-    Element scenes { Kind::Link, D2D1::RectF(scenes_right - 66.f, y, scenes_right, y + 26.f) };
+    Element scenes { Kind::Link, D2D1::RectF(scenes_right - scenes_w, y, scenes_right, y + 26.f) };
     scenes.action = Action::Presets;
-    scenes.text = L"Scenes…";
+    scenes.text = scenes_text;
     scenes.interactive = true;
     scenes.secondary = true; // right-aligned
     elements.push_back(scenes);
@@ -780,13 +818,13 @@ float LightingPanel::Layout(float new_width)
     float half = callbacks.move_back ? (pad_x + right) / 2 : right;
     Element setup { Kind::Link, D2D1::RectF(pad_x, y, half, y + 24.f) };
     setup.action = Action::Setup;
-    setup.text = L"Lighting setup…";
+    setup.text = T(L"Lighting setup…"); // lang: max 28
     setup.interactive = true;
     elements.push_back(setup);
     if (callbacks.move_back) {
         Element back { Kind::Link, D2D1::RectF(half, y, right, y + 24.f) };
         back.action = Action::MoveBack;
-        back.text = L"Back to Lightswitch";
+        back.text = T(L"Back to Lightswitch"); // lang: puts the page back into the main window; max 28
         back.secondary = true; // (right-aligned)
         back.interactive = true;
         elements.push_back(back);
@@ -1000,7 +1038,7 @@ void LightingPanel::Draw(const UiContext& ui)
             break;
         case Kind::Value:
             if (e.field == Field::HeatCool || e.field == Field::HeatHot)
-                ui.Text(std::to_wstring(e.field == Field::HeatCool ? heat_range.cool : heat_range.hot) + L" °C", ui.fmt_value, e.rect,
+                ui.Text(Celsius(e.field == Field::HeatCool ? heat_range.cool : heat_range.hot), ui.fmt_value, e.rect,
                         c.text);
             else
                 ui.Text(std::to_wstring(e.field == Field::Backlight ? backlight : look.brightness), ui.fmt_value, e.rect, c.text);
@@ -1203,34 +1241,34 @@ std::wstring LightingPanel::TipAt(float x, float y) const
     case Kind::ColorDot:
         {
             bool own = e.scope == Scope::Group ? group_looks[int(e.group)].has_value() : (FindZone(e.key) && FindZone(e.key)->look.has_value());
-            const wchar_t* what = e.scope == Scope::Group ? L"group" : L"zone";
-            return own ? std::wstring(L"This ") + what + L" has its own color, shown by the small dot. Click to change it."
-                       : std::wstring(L"Give this ") + what + L" its own color";
+            if (e.scope == Scope::Group)
+                return own ? T(L"This group has its own color, shown by the small dot. Click to change it.") : T(L"Give this group its own color");
+            return own ? T(L"This zone has its own color, shown by the small dot. Click to change it.") : T(L"Give this zone its own color");
         }
     case Kind::CustomSlot:
         return custom_colors[e.index]
-            ? L"Saved color. Click to use it. Middle-click to replace it with the current color, or to clear it if they match. Right-click for more."
-            : L"Click to save the current color here";
+            ? T(L"Saved color. Click to use it. Middle-click to replace it with the current color, or to clear it if they match. Right-click for more.")
+            : T(L"Click to save the current color here");
     case Kind::PalettePrev:
     case Kind::PaletteNext:
     case Kind::PaletteName:
-        return L"Switch between your saved colors and the built-in palettes";
+        return T(L"Switch between your saved colors and the built-in palettes");
     case Kind::Hue:
-        return L"Hue";
+        return T(L"Hue");
     case Kind::Saturation:
-        return L"Saturation, from white to full color";
+        return T(L"Saturation, from white to full color");
     case Kind::More:
         if (e.index & 8)
             return e.index & 16 ? T(L"Identify, color single keys and more") : T(L"Identify, color single LEDs and more");
-        return L"Identify, set the LED count, or split into parts";
+        return T(L"Identify, set the LED count, or split into parts");
     case Kind::Effect:
         switch (lighting::effect_order[e.index]) {
         case Effect::Gradient:
-            return L"Blends from the first color to the second along the zone";
+            return T(L"Blends from the first color to the second along the zone");
         case Effect::Heat:
-            return L"Changes from the first color to the second as the GPU or CPU heats up";
+            return T(L"Changes from the first color to the second as the GPU or CPU heats up");
         case Effect::Screen:
-            return L"Matches the colors on the main display, left to right along the zone";
+            return T(L"Matches the colors on the main display, left to right along the zone");
         case Effect::Beat:
             return T(L"Pulses with the beat of whatever plays on this PC. Strong beats show the second color.");
         case Effect::Spectrum:
@@ -1239,23 +1277,23 @@ std::wstring LightingPanel::TipAt(float x, float y) const
             return {};
         }
     case Kind::Chevron:
-        return e.on ? L"Hide this group's devices" : L"Show this group's devices";
+        return e.on ? T(L"Hide this group's devices") : T(L"Show this group's devices");
     case Kind::Toggle:
-        return e.scope == Scope::Master ? L"Turn all lighting on or off" : L"";
+        return e.scope == Scope::Master ? T(L"Turn all lighting on or off") : L"";
     case Kind::Link:
         if (e.action == Action::Presets)
-            return L"Save the current lighting as a scene, or load a saved one";
+            return T(L"Save the current lighting as a scene, or load a saved one");
         if (e.action == Action::Setup)
-            return L"Set LED counts, split headers, restart OpenRGB, open the log or run the self-test";
+            return T(L"Set LED counts, split headers, restart OpenRGB, open the log or run the self-test");
         if (e.action == Action::SmartLights)
             return T(L"WLED, Philips Hue, Nanoleaf and Govee lights on your home network");
         if (e.action == Action::MoveBack)
-            return L"Move lighting back into the Lightswitch flyout";
+            return T(L"Move lighting back into the Lightswitch flyout");
         return {};
     case Kind::ModePrev:
     case Kind::ModeNext:
     case Kind::ModeName:
-        return L"This device has no per-LED control. Choose one of its built-in modes.";
+        return T(L"This device has no per-LED control. Choose one of its built-in modes.");
     default:
         return {};
     }
@@ -1858,13 +1896,13 @@ bool LightingPanel::KeyStep(int index, int delta)
 std::wstring LightingPanel::WhoFor(const Element& e) const
 {
     if (e.scope == Scope::Group)
-        return lighting::GroupName(e.group);
+        return T(lighting::GroupName(e.group));
     for (const auto& d : status.devices) {
         if (e.scope == Scope::Device && d.key == e.key)
             return d.name;
         for (const auto& z : d.zones)
             if (e.scope == Scope::Zone && z.key == e.key)
-                return d.zones.size() == 1 ? d.name : d.name + L", " + z.name;
+                return d.zones.size() == 1 ? d.name : lang::List({ d.name, z.name });
     }
     return {};
 }
@@ -1890,13 +1928,14 @@ std::vector<reader::Item> LightingPanel::Describe() const
             + std::wstring(e.key.begin(), e.key.end());
         const Look look = LookOf(e.scope, e.group, e.key);
         const std::wstring who = WhoFor(e);
-        const std::wstring of = who.empty() ? L"" : L", " + who;
+        // (what it is, and what it belongs to: "Speed, Keyboard")
+        auto of = [&who](const std::wstring& what) { return who.empty() ? what : lang::List({ what, who }); };
         // (the line under a group's or a device's name)
-        auto caption = [&] {
+        auto with_caption = [&](const std::wstring& name) {
             for (const auto& c : elements)
                 if (c.kind == Kind::Caption && c.scope == e.scope && c.group == e.group && c.key == e.key && !c.text.empty())
-                    return L", " + c.text;
-            return std::wstring();
+                    return lang::List({ name, c.text });
+            return name;
         };
         auto percent = [&](float fraction) { item.number = std::clamp(int(std::lround(fraction * 100.f)), 0, 100); };
         const uint32_t edited = Edited(e, look);
@@ -1904,7 +1943,7 @@ std::vector<reader::Item> LightingPanel::Describe() const
         case Kind::Name:
             item.role = Role::Text;
             item.enabled = true;
-            item.name = e.text + caption();
+            item.name = with_caption(e.text);
             break;
         case Kind::Notice:
             item.role = Role::Text;
@@ -1912,48 +1951,48 @@ std::vector<reader::Item> LightingPanel::Describe() const
             break;
         case Kind::Chevron:
             item.role = Role::Fold;
-            item.name = who + L" devices";
+            item.name = lang::Fill(T(L"%1 devices"), { who }); // lang: for screen readers: opens a group's list; %1: "Keyboard"
             item.on = e.on;
             break;
         case Kind::Toggle:
             item.role = Role::Switch;
-            item.name = e.scope == Scope::Master ? std::wstring(L"All lighting") : who + (e.scope == Scope::Zone ? L"" : caption());
+            item.name = e.scope == Scope::Master ? std::wstring(T(L"All lighting")) : e.scope == Scope::Zone ? who : with_caption(who);
             item.on = e.on;
             break;
         case Kind::Slider:
             item.role = Role::Slider;
             switch (e.field) {
             case Field::Speed:
-                item.name = (lighting::IsMusic(look.effect) ? T(L"Reaction") : L"Speed") + of;
+                item.name = of(lighting::IsMusic(look.effect) ? T(L"Reaction") : T(L"Speed"));
                 item.number = look.speed;
                 item.low = 1;
                 break;
             case Field::Backlight:
-                item.name = L"Backlight";
+                item.name = T(L"Backlight"); // lang: of the small USB screen
                 item.number = backlight;
                 break;
             case Field::HeatCool:
             case Field::HeatHot:
-                item.name = (e.field == Field::HeatCool ? L"First color at" : L"Second color at") + of;
+                item.name = of(e.field == Field::HeatCool ? T(L"First color at") : T(L"Second color at"));
                 item.number = e.field == Field::HeatCool ? heat_range.cool : heat_range.hot;
                 item.low = lighting::heat_min_celsius;
                 item.high = lighting::heat_max_celsius;
-                item.value = std::to_wstring(item.number) + L" °C";
+                item.value = Celsius(item.number);
                 break;
             default:
-                item.name = L"Brightness" + (of.empty() ? L", all lighting" : of);
+                item.name = who.empty() ? T(L"Brightness, all lighting") : of(T(L"Brightness"));
                 item.number = look.brightness;
                 break;
             }
             break;
         case Kind::ColorDot:
             item.role = Role::Fold;
-            item.name = L"Color and effect" + of;
+            item.name = of(T(L"Color and effect"));
             item.on = e.on;
             break;
         case Kind::ColorPick:
             item.role = Role::Choice;
-            item.name = e.text + of;
+            item.name = of(e.text);
             item.on = OnSecond(e, look) == (e.index == 1);
             break;
         case Kind::Swatch:
@@ -1966,52 +2005,52 @@ std::vector<reader::Item> LightingPanel::Describe() const
                 const std::wstring place = std::to_wstring(e.index + 1);
                 if (!color) {
                     item.role = Role::Button;
-                    item.name = L"Save the current color in slot " + place + of;
+                    item.name = of(lang::Fill(T(L"Save the current color in slot %1"), { place }));
                     break;
                 }
                 item.role = Role::Choice;
                 item.on = UsesColor(look.effect) && edited == *color;
-                item.name = (e.kind == Kind::Swatch ? L"Color " + reader::ColorName(*color)
-                             : e.kind == Kind::CustomSlot
-                                 ? L"Saved color " + place + L", " + reader::ColorName(*color)
-                                 : palettes[std::max(palette, 1) - 1].name + std::wstring(L" color ") + place + L", " + reader::ColorName(*color))
-                    + of;
+                item.name = of(e.kind == Kind::Swatch ? lang::Fill(T(L"Color %1"), { reader::ColorName(*color) }) // lang: %1: "red"
+                               : e.kind == Kind::CustomSlot
+                                   ? lang::Fill(T(L"Saved color %1, %2"), { place, reader::ColorName(*color) }) // lang: %1: its number; %2: "red"
+                                   : lang::Fill(T(L"%1 color %2, %3"), // lang: %1: a set of colors: "Pastel"; %2: a number; %3: "red"
+                                                { T(palettes[std::max(palette, 1) - 1].name), place, reader::ColorName(*color) }));
             }
             break;
         case Kind::PaletteName:
             item.role = Role::Button;
-            item.name = L"Color set" + of;
+            item.name = of(T(L"Color set"));
             item.value = e.text;
             break;
         case Kind::Hue:
             item.role = Role::Slider;
-            item.name = L"Hue" + of;
+            item.name = of(T(L"Hue"));
             percent(std::max(0.f, ColorHue(TintOf(e, edited).base)));
             item.value = reader::ColorName(edited);
             break;
         case Kind::Saturation:
             item.role = Role::Slider;
-            item.name = L"Saturation" + of;
+            item.name = of(T(L"Saturation")); // lang: from white to the full color
             percent(TintOf(e, edited).amount);
             break;
         case Kind::Effect:
             item.role = Role::Choice;
-            item.name = L"Effect " + e.text + of;
+            item.name = of(lang::Fill(T(L"Effect %1"), { e.text })); // lang: %1: "Rainbow"
             item.on = look.effect == lighting::effect_order[e.index];
             break;
         case Kind::HeatSource:
             item.role = Role::Choice;
-            item.name = L"Heat follows the " + e.text + of;
+            item.name = of(lang::Fill(T(L"Heat follows the %1"), { e.text })); // lang: %1: CPU or GPU; Heat: the effect
             item.on = (heat_source == lighting::HeatSource::Cpu) == (e.index == 1);
             break;
         case Kind::ModeName:
             item.role = Role::Button;
-            item.name = L"Built-in mode" + of;
+            item.name = of(T(L"Built-in mode"));
             item.value = e.text;
             break;
         case Kind::More:
             item.role = Role::Button;
-            item.name = L"More options" + of;
+            item.name = of(T(L"More options"));
             break;
         default:
             item.role = Role::Button;

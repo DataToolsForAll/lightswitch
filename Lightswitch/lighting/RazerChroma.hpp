@@ -3,6 +3,8 @@
 #ifndef LIGHTING_RAZERCHROMA_HPP_
 #define LIGHTING_RAZERCHROMA_HPP_
 
+#include "../Lang.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -24,8 +26,14 @@ public:
     bool Init();
     void Shutdown();
     bool IsActive() const { return initialized; }
-    /// Last status, for diagnostics
-    const std::string& Status() const { return status; }
+    /// How it went last: a text (English, "%1" is the error), put into the language in use when shown
+    struct Said
+    {
+        const wchar_t* text = L"";
+        long error = 0;
+        std::wstring Text() const { return lang::Fill(T(text), { std::to_wstring(error) }); }
+    };
+    const Said& Status() const { return status; }
 
     /// Chroma SDK device categories
     enum Category
@@ -70,7 +78,7 @@ private:
     void* library = nullptr;
     bool initialized = false;
     bool shutdown_hung = false; ///< the SDK's UnInit never returned: hands off from now on
-    std::string status;
+    Said status;
     unsigned long long last_init_attempt = 0;
     long last_results[CategoryCount] = { -1, -1, -1, -1, -1, -1 };
 

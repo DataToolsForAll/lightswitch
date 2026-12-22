@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lightswitch contributors
 #include "VendorPrograms.hpp"
+#include "../Lang.hpp"
 
 #include <cwctype>
 
@@ -20,73 +21,75 @@ static bool Same(const std::wstring& a, const wchar_t* b)
 
 /* The programs, with the file and service names they are known to run under. A program that
  * isn't found under any of these simply isn't mentioned: this only ever helps. A name is listed
- * only where it was seen or its maker documents it. */
+ * only where it was seen or its maker documents it. What is shown is marked with TLater: T() where
+ * it is shown. */
 const std::vector<Program>& Table()
 {
     static const std::vector<Program> table = {
-        { L"Corsair iCUE", L"Corsair devices, and Corsair memory and coolers",
-          L"Quit iCUE from its tray icon (or turn off its control of those devices), then press Rescan.",
+        { L"Corsair iCUE", TLater(L"Corsair devices, and Corsair memory and coolers"),
+          TLater(L"Quit iCUE from its tray icon (or turn off its control of those devices), then press Rescan."),
           { L"iCUE.exe", L"Corsair.Service.exe", L"iCUEDevicePluginHost.exe" },
           { { L"CorsairService", L"CorsairService", nullptr }, { L"CorsairLLAService", L"CorsairLLAService", nullptr } }, nullptr,
           { L"corsair" }, false, false, false, nullptr, Home::None, nullptr },
-        { L"ASUS Armoury Crate", L"ASUS motherboard, graphics card and memory lighting, and ROG devices",
-          L"Turn its lighting (Aura Sync) off, or quit Armoury Crate and its LightingService, then press Rescan.",
+        { L"ASUS Armoury Crate", TLater(L"ASUS motherboard, graphics card and memory lighting, and ROG devices"),
+          TLater(L"Turn its lighting (Aura Sync) off, or quit Armoury Crate and its LightingService, then press Rescan."),
           { L"ArmouryCrate.exe", L"ArmouryCrate.Service.exe", L"LightingService.exe", L"AuraWallpaperService.exe" },
           { { L"LightingService", L"LightingService", nullptr }, { L"ArmouryCrateService", L"ArmouryCrateService", nullptr } },
           nullptr, { L"asus", L"rog ", L"aura" }, true, false, false, nullptr, Home::None, nullptr },
-        { L"MSI Center / Mystic Light", L"MSI motherboard, graphics card and memory lighting",
-          L"Remove or turn off Mystic Light in MSI Center (or quit it), then press Rescan.",
+        { L"MSI Center / Mystic Light", TLater(L"MSI motherboard, graphics card and memory lighting"),
+          TLater(L"Remove or turn off Mystic Light in MSI Center (or quit it), then press Rescan."),
           { L"MSI Center.exe", L"MSI.CentralServer.exe", L"MysticLight.exe", L"MysticLight2.exe", L"LEDKeeper2.exe" },
           { { L"Mystic_Light_Service", L"Mystic_Light_Service", nullptr }, { L"MSI_Central_Service", L"MSI_Central_Service", nullptr },
             { L"MSI_Center_Service", L"MSI_Center_Service", nullptr } },
           nullptr, { L"msi", L"mystic" }, true, false, false, nullptr, Home::None, nullptr },
-        { L"GIGABYTE Control Center / RGB Fusion", L"GIGABYTE and AORUS motherboard, graphics card and memory lighting",
-          L"Turn off RGB Fusion in GIGABYTE Control Center (or quit it), then press Rescan.",
+        { L"GIGABYTE Control Center / RGB Fusion", TLater(L"GIGABYTE and AORUS motherboard, graphics card and memory lighting"),
+          TLater(L"Turn off RGB Fusion in GIGABYTE Control Center (or quit it), then press Rescan."),
           { L"GigabyteControlCenter.exe", L"RGBFusion.exe", L"RGBFusion2.exe", L"AorusEngine.exe" }, {}, nullptr,
           { L"gigabyte", L"aorus" }, true, false, false, nullptr, Home::None, nullptr },
         // (its file name isn't known for certain: any with "polychrome" in it)
-        { L"ASRock Polychrome RGB", L"ASRock motherboard lighting", L"Quit Polychrome RGB, then press Rescan.", {}, {},
+        { L"ASRock Polychrome RGB", TLater(L"ASRock motherboard lighting"), TLater(L"Quit Polychrome RGB, then press Rescan."), {}, {},
           L"polychrome", { L"asrock" }, true, false, false, nullptr, Home::None, nullptr },
-        { L"Razer Synapse", L"Razer keyboards, mice, mats and headsets",
-          L"Synapse also controls these devices. In Lighting setup, turn off “Drive Razer devices directly”, or quit Synapse.",
+        { L"Razer Synapse", TLater(L"Razer keyboards, mice, mats and headsets"),
+          TLater(L"Synapse also controls these devices. In Lighting setup, turn off “Drive Razer devices directly”, or quit Synapse."),
           { L"Razer Synapse 3.exe", L"Razer Synapse Service.exe", L"RazerAppEngine.exe", L"RzSynapse.exe", L"Razer Central.exe" },
           { { L"Razer Synapse Service", L"Razer Synapse Service", nullptr } }, nullptr, { L"razer" }, false, false, false, nullptr,
           Home::None, nullptr },
-        { L"Logitech G HUB", L"Logitech keyboards, mice and headsets",
-          L"Quit G HUB (or turn its lighting off for those devices), then press Rescan.",
+        { L"Logitech G HUB", TLater(L"Logitech keyboards, mice and headsets"),
+          TLater(L"Quit G HUB (or turn its lighting off for those devices), then press Rescan."),
           { L"lghub.exe", L"lghub_agent.exe", L"lghub_system_tray.exe" },
           { { L"LGHUBUpdaterService", L"LGHUBUpdaterService", nullptr } }, nullptr, { L"logitech" }, false, false, false, nullptr,
           Home::None, nullptr },
-        { L"SteelSeries GG", L"SteelSeries keyboards, mice and headsets",
-          L"Quit SteelSeries GG (or its Engine/Prism lighting), then press Rescan.",
+        { L"SteelSeries GG", TLater(L"SteelSeries keyboards, mice and headsets"),
+          TLater(L"Quit SteelSeries GG (or its Engine/Prism lighting), then press Rescan."),
           { L"SteelSeriesGG.exe", L"SteelSeriesGGClient.exe", L"SteelSeriesEngine.exe", L"SteelSeriesPrism.exe" }, {}, nullptr,
           { L"steelseries" }, false, false, false, nullptr, Home::None, nullptr },
-        { L"NZXT CAM", L"NZXT coolers, fans, hubs and cases", L"Quit NZXT CAM, then press Rescan.",
+        { L"NZXT CAM", TLater(L"NZXT coolers, fans, hubs and cases"), TLater(L"Quit NZXT CAM, then press Rescan."),
           { L"NZXT CAM.exe", L"NZXT.CAM.exe" }, {}, nullptr, { L"nzxt", L"kraken" }, false, false, false, nullptr, Home::None,
           nullptr },
         /* L-Connect 3: its window, and two services that run whether the window is open or not
          * (the watcher starts the other again when it stops: stopped first) */
-        { L"Lian Li L-Connect", L"Lian Li fans, Strimers and the Universal Screen", nullptr,
+        { L"Lian Li L-Connect", TLater(L"Lian Li fans, Strimers and the Universal Screen"), nullptr,
           { L"L-Connect 3.exe", L"L-Connect Editor.exe", L"L-Connect ScreenAnimationEditor.exe", L"L-Connect Smart Media Search.exe" },
           { { L"LConnectServiceWatcher", L"L-Connect Service Watcher", L"L-Connect-Service-Watcher.exe" },
             { L"LConnectService", L"L-Connect Service", L"L-Connect-Service.exe" } },
           nullptr, { L"lian li", L"strimer", L"universal screen", L"uni fan" }, false, false, true,
-          L"Closing L-Connect also stops its fan and pump curves until it runs again.", Home::ProgramFiles,
+          TLater(L"Closing L-Connect also stops its fan and pump curves until it runs again."), Home::ProgramFiles,
           L"Lian-Li\\L-Connect 3" },
         /* Other L-Connect versions, whose file names aren't known for certain: any with "l-connect "
          * in it, as advice only (never closed), and not next to L-Connect 3 found above */
-        { L"Lian Li L-Connect", L"Lian Li fans, Strimers and the Universal Screen", L"Quit L-Connect, then press Rescan.", {}, {},
+        { L"Lian Li L-Connect", TLater(L"Lian Li fans, Strimers and the Universal Screen"), TLater(L"Quit L-Connect, then press Rescan."), {}, {},
           L"l-connect ", { L"lian li", L"strimer", L"universal screen", L"uni fan" }, false, false, false, nullptr, Home::None,
           nullptr },
-        { L"Alienware Command Center", L"Alienware monitor and PC lighting",
-          L"Turn its lighting (AlienFX) off for those devices, or quit it, then press Rescan.",
+        { L"Alienware Command Center", TLater(L"Alienware monitor and PC lighting"),
+          TLater(L"Turn its lighting (AlienFX) off for those devices, or quit it, then press Rescan."),
           { L"AWCC.exe", L"AWCC.Background.Server.exe" }, { { L"AWCCService", L"AWCCService", nullptr } }, nullptr,
           { L"alienware", L"aw3", L"aw2" }, false, false, false, nullptr, Home::None, nullptr },
         /* SignalRGB: its window, and since its 2025 versions a background service that talks to the
          * devices (docs.signalrgb.com, "SignalRgbService"). The service's short name is written both
          * ways in what its maker publishes, so both are listed; only one that Windows really has, and
          * that starts this file from this folder, is ever stopped. */
-        { L"SignalRGB", L"any RGB device it supports", nullptr, { L"SignalRgb.exe", L"SignalRgbLauncher.exe" },
+        // lang: "any RGB device it supports" follows "SignalRGB is running and may control"
+        { L"SignalRGB", TLater(L"any RGB device it supports"), nullptr, { L"SignalRgb.exe", L"SignalRgbLauncher.exe" },
           { { L"SignalRgbService", L"SignalRGB service", L"SignalRgbService.exe", L"WhirlwindFX\\SignalRgb", true },
             { L"SignalRgb.Service", L"SignalRGB service", L"SignalRgbService.exe", L"WhirlwindFX\\SignalRgb", true } },
           nullptr, {}, false, true, true, nullptr, Home::LocalAppData, L"VortxEngine" },

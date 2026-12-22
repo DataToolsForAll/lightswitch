@@ -47,6 +47,7 @@ enum class Group : int
     Count
 };
 constexpr int GroupCount = static_cast<int>(Group::Count);
+/// In English, for the log and the report: T() where it is shown
 const wchar_t* GroupName(Group group);
 /// Stable name for the registry ("motherboard", "fans-strips", ...)
 const wchar_t* GroupId(Group group);
@@ -74,7 +75,7 @@ inline constexpr Effect effect_order[] = { Effect::Static,   Effect::Breathing, 
                                            Effect::Gradient, Effect::Heat,      Effect::Screen,     Effect::Beat,
                                            Effect::Spectrum };
 const wchar_t* EffectName(Effect effect);
-/// Short form for the flyout's effect chips
+/// Short form for the flyout's effect chips, in the language in use
 const wchar_t* EffectShortName(Effect effect);
 /// The effects that follow the sound the PC plays (see MusicMath.hpp)
 inline bool IsMusic(Effect e) { return e == Effect::Beat || e == Effect::Spectrum; }
@@ -141,6 +142,7 @@ enum class Backend
     Alienware,
     Network,    ///< WLED, Hue, Nanoleaf, Govee (lighting/net)
 };
+/// In English, as GroupName
 const wchar_t* BackendName(Backend backend);
 
 struct ZoneView
@@ -149,7 +151,7 @@ struct ZoneView
     std::wstring name;
     Group group = Group::Other;
     unsigned leds = 0;          ///< 0: not known yet
-    std::wstring layout;        ///< "single", "linear", "matrix 6 x 22", "backlight"
+    std::wstring layout;        ///< "single", "linear", "matrix 6 x 22", "backlight" (T() where it is shown)
     bool on = false;            ///< the zone's own switch
     bool driven = false;        ///< lit by Lightswitch right now (master, device and zone on)
     std::optional<Look> look;   ///< a color of its own (else the group's)
@@ -186,14 +188,16 @@ struct DeviceView
     std::string key;            ///< stable: backend, then controller name + serial/location, or VID/PID/serial
     std::wstring name;
     Backend backend = Backend::OpenRGB;
-    std::wstring kind;          ///< the type its protocol reports ("Keyboard", "DRAM", ...)
+    std::wstring kind;          ///< the type its protocol reports ("Keyboard", "DRAM", ...), in English: T() where it is shown
     Group group = Group::Other; ///< where the device's row is (its zones may be elsewhere too)
     bool on = false;            ///< the device's switch
     bool supported = true;      ///< false: listed only (no switch)
     bool direct = true;         ///< takes Lightswitch's effects; false: its own modes only
     std::vector<std::wstring> modes; ///< built-in modes (devices without direct control)
     int mode = -1;              ///< the built-in mode chosen (index into modes)
-    std::wstring state;         ///< one short line: "Connected", "Busy: close L-Connect", ...
+    /// One short line: "Connected", "Busy: close L-Connect", ... (this and the note: T() where they
+    /// are shown, as those of a list that is kept stay English)
+    std::wstring state;
     std::wstring note;          ///< a longer hint (Windows controls it, also reachable another way)
     std::wstring vendor_app;    ///< a running vendor program that may hold this device
     bool can_identify = false;
@@ -232,14 +236,16 @@ struct KeyZone
 struct Conflict
 {
     std::wstring app;           ///< "Corsair iCUE"
-    std::wstring holds;         ///< "Corsair devices, memory and coolers"
-    std::wstring advice;        ///< what to do, in plain words
+    std::wstring holds;         ///< "Corsair devices, memory and coolers" (English: T() where it is shown)
+    std::wstring advice;        ///< what to do, in plain words (the same)
     bool relevant = false;      ///< a device it may hold was found
     /// "is running", or "runs as background services (no window to quit)" when no window of
-    /// it is open in this session
+    /// it is open in this session (for the self-test's report: English)
     std::wstring running;
     bool closable = false;      ///< "Close them" closes it (Engine::ClosePrograms)
     size_t program = 0;         ///< its place in vendor_programs::Table()
+    bool windowless = false;    ///< it runs as background services only
+    bool several = false;       ///< "Close them" closes more than one program or service of it
     bool operator==(const Conflict&) const = default;
 };
 

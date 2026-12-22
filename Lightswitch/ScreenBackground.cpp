@@ -3,6 +3,7 @@
 
 #include "ScreenBackground.hpp"
 
+#include "Lang.hpp"
 #include "Modal.hpp"
 #include "WinSdk.h"
 #include "WindowParts.hpp"
@@ -21,9 +22,11 @@ namespace screen_background {
 namespace {
 
 const wchar_t class_name[] = L"LightswitchScreenBackground";
-const wchar_t default_hint[] =
-    L"Drag the picture to move it and scroll to zoom. The frame marks what the Universal Screen shows, "
-    L"with the readings on top.";
+const wchar_t* DefaultHint()
+{
+    return T(L"Drag the picture to move it and scroll to zoom. The frame marks what the Universal Screen shows, "
+             L"with the readings on top.");
+}
 
 enum
 {
@@ -57,6 +60,7 @@ struct Picker
     POINT drag_start {};
     double drag_ox = 0, drag_oy = 0;
     int dpi = 96;
+    int strip = 64;                 // the height of the buttons and the hint under the view (Layout)
 
     int S(int v) const { return MulDiv(v, dpi, 96); }
 
@@ -64,7 +68,7 @@ struct Picker
     {
         RECT rc;
         GetClientRect(hwnd, &rc);
-        rc.bottom -= S(64); // buttons and hint
+        rc.bottom -= strip;
         return rc;
     }
 
@@ -150,7 +154,7 @@ struct Picker
             return;
         preview_failed = failed;
         EnableWindow(GetDlgItem(hwnd, ID_USE), !failed);
-        SetDlgItemTextW(hwnd, ID_HINT, failed ? L"That picture couldn't be shown here." : default_hint);
+        SetDlgItemTextW(hwnd, ID_HINT, failed ? T(L"That picture couldn't be shown here.") : DefaultHint());
     }
 
     void EnsureTarget()
@@ -267,7 +271,14 @@ struct Picker
         int y = rc.bottom - S(52), bw = S(110), bh = S(30), gap = S(8), m = S(12);
         for (int id : { ID_USE, ID_REMOVE, ID_CANCEL })
             bw = window_parts::WidthFor(hwnd, id, bw);
-        MoveWindow(GetDlgItem(hwnd, ID_HINT), m, y, rc.right - 3 * (bw + gap) - 2 * m, S(44), TRUE);
+        // The hint beside the buttons, as tall as its text needs, or over them where that leaves too little room
+        int hint_w = rc.right - 3 * (bw + gap) - 2 * m;
+        const bool over = hint_w < S(200);
+        if (over)
+            hint_w = std::max(int(rc.right) - 2 * m, 1);
+        const int hint_h = window_parts::HeightFor(hwnd, ID_HINT, hint_w, over ? 0 : S(44));
+        strip = hint_h + S(over ? 66 : 20);
+        MoveWindow(GetDlgItem(hwnd, ID_HINT), m, rc.bottom - strip + S(12), hint_w, hint_h, TRUE);
         int x = rc.right - m - bw;
         MoveWindow(GetDlgItem(hwnd, ID_CANCEL), x, y + S(6), bw, bh, TRUE);
         x -= bw + gap;
@@ -289,11 +300,12 @@ struct Picker
             SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
             return h;
         };
-        child(L"STATIC", default_hint, 0, ID_HINT);
-        child(WC_BUTTONW, L"Use", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_USE);
-        child(WC_BUTTONW, L"No background", BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
-        child(WC_BUTTONW, L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, ID_CANCEL);
+        child(L"STATIC", DefaultHint(), 0, ID_HINT);
+        child(WC_BUTTONW, T(L"Use"), BS_DEFPUSHBUTTON | WS_TABSTOP, ID_USE); // lang: a button: use this picture
+        child(WC_BUTTONW, T(L"No background"), BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
+        child(WC_BUTTONW, T(L"Cancel"), BS_PUSHBUTTON | WS_TABSTOP, ID_CANCEL);
         D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d);
+        Layout(); // (the view is what the buttons and the hint leave)
         InitialView();
     }
 
@@ -459,9 +471,9 @@ Result Pick(HWND owner, const std::wstring& path, bool horizontal, screen::Crop&
     picker.crop = crop;
     if (!picker.Load(path)) {
         MessageBoxW(owner,
-                    picker.too_large ? L"That picture is too large. The maximum is 64 megapixels."
-                                     : L"That picture can't be opened.",
-                    L"Screen background", MB_ICONINFORMATION);
+                    picker.too_large ? T(L"That picture is too large. The maximum is 64 megapixels.")
+                                     : T(L"That picture can't be opened."),
+                    T(L"Screen background"), MB_ICONINFORMATION);
         picker.Release();
         return Result::Cancelled;
     }
@@ -490,7 +502,7 @@ Result Pick(HWND owner, const std::wstring& path, bool horizontal, screen::Crop&
     w = std::min(w, int(area.right - area.left)), h = std::min(h, int(area.bottom - area.top));
     int x = std::max(int(area.left + area.right - w) / 2, int(area.left));
     int y = std::max(int(area.top + area.bottom - h) / 2, int(area.top));
-    HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Screen background", WS_OVERLAPPEDWINDOW, x, y, w, h,
+    HWND hwnd = CreateWindowExW(0, class_name, T(L"Lightswitch — Screen background"), WS_OVERLAPPEDWINDOW, x, y, w, h,
                                 owner, nullptr, picker.hinst, nullptr);
     if (!hwnd) {
         current = nullptr;

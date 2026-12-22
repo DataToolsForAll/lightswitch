@@ -230,6 +230,7 @@ private:
     IDWriteTextFormat* fmt_wrap = nullptr;
 
     void Refresh();
+    float LineWidth(const std::wstring& text);
     float NoticeHeight(const std::wstring& text, float w);
     void AddNotice(float& y, const std::wstring& text, bool warning, Action action = Action::None,
                    const std::wstring& button = {});

@@ -37,7 +37,7 @@ struct Plan
     bool admin_user = true;
     bool NeedsAdmin() const;
     /// The programs' names, each once ("Lian Li L-Connect and SignalRGB")
-    std::wstring Programs() const;
+    std::wstring Programs(bool english = false) const;
 };
 
 /// A Windows service as it is now
@@ -75,7 +75,7 @@ std::wstring ConfirmText(const Plan& plan);
  * Closes what `plan` names (blocking: seconds, and as long as the UAC prompt is up). `wait(ms)`
  * waits that long and returns false when Lightswitch is quitting: a program asked to close is
  * then left as it is, not ended, and nothing asks for rights. Returns one line for the status:
- * what was closed, a refused prompt, a service that would not stop or came back.
+ * what was closed, a refused prompt, a service that would not stop or came back (which is logged too).
  */
 std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait, const Host& host = ThisPc());
 
