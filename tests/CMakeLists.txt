@@ -6,6 +6,8 @@ add_executable(lightswitch-tests
                lightswitch-tests.cpp
                board-sensors-tests.cpp
                fake-buses.hpp
+               fan-tests.cpp
+               sim-chip.hpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
@@ -20,6 +22,7 @@ add_executable(lightswitch-tests
                ../Lightswitch/lighting/ScreenColors.cpp
                ../Lightswitch/lighting/VendorPrograms.cpp
                ../Lightswitch/lighting/VendorPrograms.hpp
+               ../lsw-sensors/fan-control.cpp
                ../lsw-sensors/memory-temps.cpp
                ../lsw-sensors/superio.cpp
                ../common/MemorySensors.h

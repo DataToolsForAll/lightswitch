@@ -389,7 +389,7 @@ bool SuperIo::DetectNuvoton(Lpc& bus, unsigned at, FanStatus& status)
 }
 
 /// Opens or shuts the monitoring ports, on a chip whose firmware shuts them
-bool SuperIo::OpenPorts(Lpc& bus, bool open)
+bool SuperIo::OpenPorts(Lpc& bus, bool open) const
 {
     if (!locked)
         return true;
@@ -441,7 +441,7 @@ bool SuperIo::SetUpNct6775(Lpc& bus)
 }
 
 /// One register of an NCT668x, behind its page and index
-bool SuperIo::EcIn(Lpc& bus, unsigned reg, unsigned& value)
+bool SuperIo::EcIn(Lpc& bus, unsigned reg, unsigned& value) const
 {
     return bus.PortOut(port + 4u, 0xFF) && bus.PortOut(port + 4u, reg >> 8) && bus.PortOut(port + 5u, reg & 0xFF) && bus.PortIn(port + 6u, value);
 }
@@ -482,7 +482,7 @@ bool SuperIo::SetUpNct6683(Lpc& bus)
 
 // ---- Reading ----
 
-bool SuperIo::Read(Lpc& bus, Readings& out)
+bool SuperIo::Read(Lpc& bus, Readings& out) const
 {
     out = Readings();
     out.cpu = board.cpu_fan;
@@ -508,7 +508,7 @@ bool SuperIo::Read(Lpc& bus, Readings& out)
 
 /// A fan control's current value in percent, or no_percent: what LibreHardwareMonitor's
 /// IT87XX.Update reads for its Controls. Reads only.
-uint8_t SuperIo::ItePercent(Lpc& bus, uint32_t i)
+uint8_t SuperIo::ItePercent(Lpc& bus, uint32_t i) const
 {
     unsigned control = 0, duty = 0;
     if (!ControllerIn(bus, IteControl(*ite, i), control))
@@ -523,7 +523,7 @@ uint8_t SuperIo::ItePercent(Lpc& bus, uint32_t i)
 }
 
 /// Every tachometer, the fan controls' values and the temperature inputs: reads only
-void SuperIo::ReadIte(Lpc& bus, Readings& out)
+void SuperIo::ReadIte(Lpc& bus, Readings& out) const
 {
     out.fans = ite->fans;
     out.temps = ite->temps;
@@ -562,7 +562,7 @@ void SuperIo::ReadIte(Lpc& bus, Readings& out)
     }
 }
 
-bool SuperIo::ReadNct6775(Lpc& bus, Readings& out)
+bool SuperIo::ReadNct6775(Lpc& bus, Readings& out) const
 {
     Banked chip(bus, port);
     // Its mark on every reading: ports shut again, or a chip reset by a sleep, read as something else
@@ -596,7 +596,7 @@ bool SuperIo::ReadNct6775(Lpc& bus, Readings& out)
     return true;
 }
 
-bool SuperIo::ReadNct6683(Lpc& bus, Readings& out)
+bool SuperIo::ReadNct6683(Lpc& bus, Readings& out) const
 {
     unsigned running = 0;
     if (!EcIn(bus, 0x180, running) || running == 0xFF || !(running & 0x80))

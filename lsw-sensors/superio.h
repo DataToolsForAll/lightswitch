@@ -89,7 +89,7 @@ public:
     memsensors::FanStatus Detect(Lpc& bus, const std::wstring& maker, const std::wstring& product, bool amd);
 
     /// Reads everything, holding the bus. False: the chip didn't answer as itself this time
-    bool Read(Lpc& bus, Readings& out);
+    bool Read(Lpc& bus, Readings& out) const;
 
     /// One register of an ITE chip's environment controller, with the check that it answered
     bool ControllerIn(Lpc& bus, unsigned reg, unsigned& value) const;
@@ -122,12 +122,12 @@ private:
     bool DetectNuvoton(Lpc& bus, unsigned at, memsensors::FanStatus& status);
     bool SetUpNct6775(Lpc& bus);
     bool SetUpNct6683(Lpc& bus);
-    bool OpenPorts(Lpc& bus, bool open);
-    void ReadIte(Lpc& bus, Readings& out);
-    uint8_t ItePercent(Lpc& bus, uint32_t i);
-    bool ReadNct6775(Lpc& bus, Readings& out);
-    bool ReadNct6683(Lpc& bus, Readings& out);
-    bool EcIn(Lpc& bus, unsigned reg, unsigned& value);
+    bool OpenPorts(Lpc& bus, bool open) const;
+    void ReadIte(Lpc& bus, Readings& out) const;
+    uint8_t ItePercent(Lpc& bus, uint32_t i) const;
+    bool ReadNct6775(Lpc& bus, Readings& out) const;
+    bool ReadNct6683(Lpc& bus, Readings& out) const;
+    bool EcIn(Lpc& bus, unsigned reg, unsigned& value) const;
     bool locked = false; ///< the firmware shuts the chip's monitoring ports: opened for each reading
 };
 

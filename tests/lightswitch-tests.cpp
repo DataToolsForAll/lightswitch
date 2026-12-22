@@ -1773,6 +1773,7 @@ static void WindowSizeTests()
 }
 
 int BoardSensorTests(); // board-sensors-tests.cpp
+int FanTests(); // fan-tests.cpp
 
 int main()
 {
@@ -1809,6 +1810,7 @@ int main()
     SdrNoticeTests();
     ScreenPortTests();
     failures += BoardSensorTests();
+    failures += FanTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }
