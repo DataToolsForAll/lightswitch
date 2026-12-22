@@ -45,6 +45,7 @@ struct Lpc : sensors::Lpc
     Kind kind = Kind::None;
     unsigned at = 0;                    ///< the slot the chip answers in
     unsigned id = 0, base = 0x290;
+    unsigned base_low_bits = 0;         ///< what the firmware left in the base's low three bits
     unsigned device = 0x07;             ///< the logical device selected when nobody is looking
     std::map<unsigned, unsigned> regs;  ///< the monitoring part's registers (Nuvoton: bank or page in the high byte)
     unsigned lock = 0;                  ///< Nuvoton's configuration register 0x28
@@ -165,7 +166,7 @@ private:
         case 0x28: return lock;
         case 0x30: return monitor && enabled;
         case 0x60: return monitor ? base >> 8 : 0;
-        case 0x61: return monitor ? base & 0xFF : 0;
+        case 0x61: return monitor ? (base & 0xFF) | base_low_bits : 0;
         }
         return 0;
     }

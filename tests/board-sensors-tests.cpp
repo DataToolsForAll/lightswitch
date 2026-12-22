@@ -186,6 +186,12 @@ void NuvotonTests()
         chip.enabled = true;
         chip.id = 0xB472;
         Check(io.Detect(chip, L"", L"", true) == FanStatus::UnknownChip && io.id == 0xB472, "a chip that isn't read");
+        // Some firmware leaves the low three bits of the ports' base set (Linux's nct6775.c masks them too)
+        chip = NuvotonBoard(0xD802);
+        chip.held = true;
+        chip.base = 0x200;
+        chip.base_low_bits = 7;
+        Check(io.Detect(chip, L"", L"", true) == FanStatus::Ok && io.port == 0x200 && io.Read(chip, r) && r.rpm[1] == 1234, "a base with its low bits set");
         // NCT6776: counts of 13 bits
         chip = NuvotonBoard(0xC333);
         chip.held = true;

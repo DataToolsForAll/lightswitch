@@ -376,7 +376,9 @@ bool SuperIo::DetectNuvoton(Lpc& bus, unsigned at, FanStatus& status)
      * reading and shut again, so the chip is left as the firmware wants it. */
     locked = nuvoton == Nuvoton::Nct6775 && family->id >= 0xC800 && bus.ConfigIn(0x28, lock) && (lock & 0x10);
     ExitNuvoton(bus, at);
-    ok = ok && (enabled & 1) && base == verify && base >= 0x100 && (base & 0xF007) == 0;
+    // (the low three bits aren't part of the address, and some firmware leaves them set: masked as Linux does)
+    ok = ok && (enabled & 1) && base == verify && base >= 0x100 && (base & 0xF000) == 0;
+    base &= ~7u;
     port = ok ? uint16_t(base) : 0;
     if (ok && OpenPorts(bus, true)) {
         ok = nuvoton == Nuvoton::Nct6775 ? SetUpNct6775(bus) : SetUpNct6683(bus);
