@@ -12,6 +12,8 @@
   python tools/lang.py pseudo <folder>  writes xx.txt there: English with accents, 40% longer, to
                                         see on each page what a long language would do to it
 
+"check" and "update" do the installer's files too (installer/lang/<language>.nsh, from English.nsh).
+
 Texts come from T(L"..."), TC(L"context", L"..."), TN(L"one|many", n) and TLater(L"...") in the
 source and from Resources.rc's menus and strings. "// lang: ..." behind a text, or on the line
 before it, is a note for the translators and goes into the files. In such a note:
@@ -255,6 +257,116 @@ def all_texts(problems):
 
 
 # ---------------------------------------------------------------------------------------------
+# The installer's texts: ${Text} Name "...", as NSIS reads them. A file has every text, those not
+# translated yet in English and marked: NSIS has no other way back to English.
+
+SETUP = ROOT / "installer" / "lang"
+SETUP_TODO = "; not translated yet"
+SETUP_MOST = 1000  # NSIS' own limit is 1023, and names go in
+
+
+class SetupText:
+    def __init__(self, text, line, notes, done):
+        self.text, self.line, self.notes, self.done = text, line, notes, done
+        self.english = next((n[9:] for n in notes if n.startswith("English: ")), None)
+
+    def values(self):
+        """$0, $INSTDIR, ${NAME}, $(^InstallBtn) (but not $\\r, $\\n and $\\")"""
+        return sorted(re.findall(r"\$(?:\{\w+\}|\(\^?\w+\)|\w+)", self.text))
+
+
+def setup_file(path, problems):
+    """Name -> SetupText, and its sections: name of the first text in it -> heading"""
+    texts, sections, notes, heading = {}, {}, [], None
+    for number, line in enumerate(path.read_text(encoding="utf-8-sig").splitlines(), 1):
+        line = line.rstrip()
+        if m := re.fullmatch(r"; ---- (.*) ----", line):
+            heading, notes = m[1], []
+        elif line.startswith(";"):
+            notes.append(line[1:].strip())
+        elif m := re.fullmatch(r'\$\{Text\} (\w+) "(.*)"( *;.*)?', line):
+            if m[1] in texts:
+                problems.error(path, number, f"{m[1]} is there twice")
+            if '"' in m[2].replace('$\\"', ""):
+                problems.error(path, number, 'a quotation mark in a text is $\\"')
+            if heading:
+                sections[m[1]], heading = heading, None
+            texts[m[1]] = SetupText(m[2], number, notes, not m[3])
+            notes = []
+        elif line:
+            problems.error(path, number, 'not a comment, and not ${Text} Name "..."')
+        else:
+            notes = []
+    return texts, sections
+
+
+def setup_languages():
+    return [n for n in re.findall(r'^!insertmacro SetupLanguage "(\w+)"', (ROOT / "installer" / "Lightswitch.nsi").read_text(encoding="utf-8"), re.M)
+            if n != "English"]
+
+
+def check_setup(strict, problems):
+    english, _ = setup_file(SETUP / "English.nsh", problems)
+    for name_ in setup_languages():
+        path = SETUP / f"{name_}.nsh"
+        if not path.exists():
+            problems.error(path, 1, "missing: tools/lang.py update makes it")
+            continue
+        texts, _ = setup_file(path, problems)
+        for key in english:
+            if key not in texts:
+                problems.error(path, 1, f"lacks {key}: tools/lang.py update adds it")
+        for key, text in texts.items():
+            if key not in english:
+                problems.error(path, text.line, f"{key} isn't in English.nsh")
+                continue
+            if text.values() != english[key].values():
+                problems.error(path, text.line, f"{key}: its values ($0, ${{NAME}}...) differ from the English")
+            if len(text.text) > SETUP_MOST:
+                problems.error(path, text.line, f"{key} is too long: at most {SETUP_MOST} characters")
+            if not text.done and strict:
+                problems.error(path, text.line, f"{key} isn't translated")
+            if text.english not in (None, english[key].text) or (not text.done and text.text != english[key].text):
+                problems.warning(path, text.line, f"{key}: the English is another one now; tools/lang.py update")
+        done = sum(1 for k in english if k in texts and texts[k].done)
+        print(f"installer, {name_}: {done * 100 // max(len(english), 1)}%, {len(english) - done} missing")
+
+
+def update_setup(problems):
+    english, sections = setup_file(SETUP / "English.nsh", problems)
+    for name_ in setup_languages():
+        path = SETUP / f"{name_}.nsh"
+        old = setup_file(path, problems)[0] if path.exists() else {}
+        if problems.errors:
+            return
+        out = [
+            f"; The installer's own texts for {name_} (the rest of its windows is NSIS' own and translated there).",
+            f'; To translate one, change what is in quotes and take away "{SETUP_TODO}" behind it.',
+            "; What starts with $ or ${ stands for a name or a number and stays; $\\r$\\n is a new line, $\\\" a quotation mark.",
+            "; Lines with ; are written anew by tools/lang.py.",
+        ]
+        done = 0
+        for key, text in english.items():
+            if key in sections:
+                out += ["", f"; ---- {sections[key]} ----"]
+            out.append("")
+            out += [f"; {n}" for n in text.notes]
+            was = old.get(key)
+            if was and was.done and was.english in (None, text.text):
+                done += 1
+                out += [f"; English: {text.text}", f'${{Text}} {key} "{was.text}"']
+                continue
+            if was and was.done:
+                out += [f"; before: {was.english}", f"; before: {was.text}"]
+            elif was:
+                out += [f"; {n}" for n in was.notes if n.startswith("before: ")]
+            out.append(f'${{Text}} {key} "{text.text}" {SETUP_TODO}')
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(out) + "\n")
+        print(f"{name(path)}: {len(english)} texts, {len(english) - done} still to translate")
+
+
+# ---------------------------------------------------------------------------------------------
 # A language file
 
 
@@ -441,6 +553,7 @@ def check(strict):
                     problems.error(path, line, why)
         check_keys(path, menus, texts, lambda k: file.entries.get(k, ("",))[0] or shown(k), problems, lambda k: file.entries.get(k, ("", 1))[1])
         print(f"{file.code:8} {done * 100 // max(len(texts), 1):3}%  {missing} missing")
+    check_setup(strict, problems)
     print("no errors" if not problems.errors else f"{problems.errors} errors")
     return 1 if problems.errors else 0
 
@@ -502,7 +615,8 @@ def main(args):
             file.write(texts)
             done = sum(1 for k in texts if file.entries.get(k, ("",))[0])
             print(f"{name(path)}: {len(texts)} texts, {len(texts) - done} still to translate")
-        return 0
+        update_setup(problems)
+        return 1 if problems.errors else 0
     print(__doc__)
     return 2
 
