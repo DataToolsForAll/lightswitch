@@ -40,14 +40,16 @@ struct Traces
 {
     bool hdr_programs = false;       ///< programs listed under HDR for programs
     bool backlight_in_hdr = false;
+    bool hdr_hotkey = false;         ///< a shortcut for HDR on / off
     bool device_switches = false;    ///< a lighting device was found once
     bool screen_switch = false;      ///< the Universal Screen was
+    bool razer_answers = false;      ///< a Razer device was asked what it can do
 };
 
 constexpr unsigned Inferred(const Traces& t)
 {
-    return (t.hdr_programs || t.backlight_in_hdr ? unsigned(Hdr) : 0u) | (t.device_switches || t.screen_switch ? unsigned(Lights) : 0u)
-        | (t.screen_switch ? unsigned(Screen) : 0u);
+    return (t.hdr_programs || t.backlight_in_hdr || t.hdr_hotkey ? unsigned(Hdr) : 0u) | (t.device_switches || t.screen_switch ? unsigned(Lights) : 0u)
+        | (t.screen_switch ? unsigned(Screen) : 0u) | (t.razer_answers ? unsigned(Razer) : 0u);
 }
 
 /// What is there now and what was seen so far; new ones are stored as they turn up. A note about

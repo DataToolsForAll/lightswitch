@@ -1571,6 +1571,7 @@ menus::Shape Controller::MenuShape()
     const auto helper = settings::SensorHelperAvailability();
     shape.sensors_missing = helper != settings::SensorHelper::Available;
     shape.sensors_untrusted = helper == settings::SensorHelper::Untrusted;
+    shape.sensors_on = settings::MemorySensorsInstalled();
     shape.helper_busy = sensor_helper_busy;
     return shape;
 }

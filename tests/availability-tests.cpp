@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lightswitch contributors
-/* What is shown for things this PC has, had or never had (Lightswitch/Availability.hpp), and the
- * menus made from it (Lightswitch/Menus.cpp's list is checked by the pictures). */
+/* What is shown for things this PC has, had or never had (Lightswitch/Availability.hpp). The menus
+ * made from it: menus-tests.cpp. */
 
 #include "Availability.hpp"
 #include "Hotkeys.hpp"
@@ -32,6 +32,7 @@ int AvailabilityTests()
     // The first start after an update from a version that didn't remember
     Check(Inferred({}) == 0, "nothing set up says nothing");
     Check(Inferred({ .hdr_programs = true }) == Hdr && Inferred({ .backlight_in_hdr = true }) == Hdr, "set up for HDR: there was an HDR display");
+    Check(Inferred({ .hdr_hotkey = true }) == Hdr && Inferred({ .razer_answers = true }) == Razer, "a shortcut for HDR, a Razer device's answers");
     Check(Inferred({ .device_switches = true }) == Lights, "a device's switch is stored once it was found");
     Check(Inferred({ .device_switches = true, .screen_switch = true }) == (Lights | Screen), "the Universal Screen's too");
 

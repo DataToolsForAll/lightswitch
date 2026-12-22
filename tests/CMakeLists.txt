@@ -5,11 +5,14 @@
 add_executable(lightswitch-tests
                lightswitch-tests.cpp
                availability-tests.cpp
+               menus-tests.cpp
                ready-scenes-tests.cpp
                remote-tests.cpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
+               ../Lightswitch/Menus.cpp
+               ../Lightswitch/Menus.hpp
                ../Lightswitch/MicMute.hpp
                ../Lightswitch/NovaLiteProtocol.hpp
                ../Lightswitch/Scrub.cpp

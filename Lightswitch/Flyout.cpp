@@ -4121,6 +4121,7 @@ void Flyout::SetSeen(unsigned seen)
     impl->seen = seen;
     impl->hover = {};
     impl->Refocus(was);
+    impl->UpdateItems(); // (whether a display without HDR is marked so)
     impl->Relayout();
 }
 

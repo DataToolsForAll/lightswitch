@@ -30,6 +30,7 @@ struct Shape
     bool lighting_has_icon = false;   ///< (its item has to stay then: it is the way back)
     bool sensors_missing = false;     ///< no sensor helper that can be used beside this program
     bool sensors_untrusted = false;   ///< ... since others can change the program's folder
+    bool sensors_on = false;          ///< the helper has been switched on: its item is the way to remove it
     bool helper_busy = false;         ///< it is being installed or removed
 };
 

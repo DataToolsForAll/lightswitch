@@ -113,7 +113,7 @@ void Fit(HMENU menu, const Shape& shape)
             drop(CMD_LIGHTING_TRAY);
     }
     // The sensor helper's readings are for the lighting (Heat) and the Universal Screen
-    if (shape.sensors_missing || (shape.lights == State::Never && shape.screen == State::Never))
+    if (shape.sensors_missing || (shape.lights == State::Never && shape.screen == State::Never && !shape.sensors_on))
         drop(CMD_MEMORY_TEMPS);
 
     tray_menu::FillSettings(menu, shape.helper_busy, shape.lights != State::Never);

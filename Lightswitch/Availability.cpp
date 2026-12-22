@@ -20,16 +20,16 @@ std::wstring Key(const wchar_t* sub)
     return std::wstring(app_ids::settings_key) + L"\\" + sub;
 }
 
-/// Whether a key has any value
+/// Whether a key has any value or key in it
 bool HasValues(const std::wstring& path)
 {
     HKEY key = nullptr;
     if (RegOpenKeyExW(settings::UserHive(), path.c_str(), 0, KEY_READ, &key) != ERROR_SUCCESS)
         return false;
-    DWORD values = 0;
-    bool any = RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &values, nullptr, nullptr, nullptr, nullptr)
+    DWORD keys = 0, values = 0;
+    bool any = RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, &keys, nullptr, nullptr, &values, nullptr, nullptr, nullptr, nullptr)
             == ERROR_SUCCESS
-        && values > 0;
+        && (values > 0 || keys > 0);
     RegCloseKey(key);
     return any;
 }
@@ -53,8 +53,10 @@ Memory::Memory()
     const std::wstring devices = Key(L"Lighting\\DeviceSwitches");
     seen = Inferred({ .hdr_programs = HasValue(app_ids::settings_key, L"HdrPrograms"),
                       .backlight_in_hdr = settings::GetBacklightInHdr(),
+                      .hdr_hotkey = HasValue(app_ids::settings_key, L"HotkeyHdrOnOff"),
                       .device_switches = HasValues(devices),
-                      .screen_switch = HasValue(devices.c_str(), L"lianli|screen") });
+                      .screen_switch = HasValue(devices.c_str(), L"lianli|screen"),
+                      .razer_answers = HasValues(Key(L"Lighting\\Razer")) });
 }
 
 bool Memory::Note(Feature feature, bool is_here)
