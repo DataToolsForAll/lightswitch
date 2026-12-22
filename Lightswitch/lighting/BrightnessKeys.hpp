@@ -201,7 +201,8 @@ public:
                 key = keys;
             else if (dark == Dark::Doubtful && raw == before)
                 key = false; // (back as it was before it went dark)
-            else if ((away || (back && (dimmed || coarse)) || from == 0 || (off_at >= 0 && now.ms - off_at < back_ms)) && synapse())
+            // (`theirs`: somebody came back in the very moment it went dark, and that 0 was never read)
+            else if ((away || (back && (dimmed || coarse || theirs)) || from == 0 || (off_at >= 0 && now.ms - off_at < back_ms)) && synapse())
                 key = keys;
             else
                 key = true;
@@ -237,9 +238,10 @@ public:
     /// Action::Set was carried out: whether the device took it, and what it read after that (-1: nothing)
     void Wrote(bool ok, int want, int reads, int level, int64_t ms)
     {
+        const bool was_refused = last == refused;
         if (reads >= 0)
             last = reads;
-        if (last != refused)
+        if (was_refused && last != refused)
             refused_at = ms; // (undone only now: from here on it may be pressed again)
         if (ok && reads == want)
             return;

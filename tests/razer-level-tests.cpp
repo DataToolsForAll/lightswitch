@@ -164,6 +164,22 @@ void Readings()
         Hand none(-1);
         Check(Is(none.At(250, 40), Action::Nothing), "no level given");
     }
+    {
+        Hand h(33);
+        h.Quiet(300000, 28, false);
+        Check(Is(h.At(250, 255), Action::Set, 28), "off and on again between two readings, as somebody comes back");
+        Hand set_up(39, 32);
+        set_up.now.settling = true;
+        set_up.At(250, 32); // Synapse's level, undone
+        set_up.watch.Wrote(true, 39, 39, 39, set_up.now.ms);
+        set_up.Quiet(600000, 39, true);
+        Check(Is(set_up.At(250, 0), Action::Set, 39), "much later it is set up anew, by way of 0");
+        set_up.watch.Wrote(true, 39, 39, 39, set_up.now.ms);
+        Check(Is(set_up.At(2000, 32), Action::Set, 39), "and Synapse's level again isn't a key pressed again");
+        Hand key(33);
+        key.Quiet(300000, 28, false);
+        Check(Is(key.At(250, 41), Action::Adopt, 40), "a key as somebody comes back");
+    }
     Check(IsSynapse(L"razerappengine.exe") && !IsSynapse(L"RzSDKService.exe") && !IsSynapse(L""), "Synapse's programs");
     Check(KeyReach(250) == 30 && KeyReach(1050) > 100 - 2 && KeyReach(100000) == 99, "how far keys get");
 }
@@ -497,7 +513,9 @@ void Days(bool with_synapse, uint32_t seeds)
 int RazerLevelTests()
 {
     Readings();
-    // (tried with 9,000 of them; these take about a second)
+    /* (tried with 17,000 of them, which take two minutes. One fails, and has to: two minutes after
+     * the last input, three presses between two readings took a dim keyboard from 39 to 0, which
+     * looks just like Synapse's idle switch-off. It is lit again when somebody is back.) */
     Days(true, 60);
     Days(false, 25);
     return failures;
