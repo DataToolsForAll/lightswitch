@@ -4622,6 +4622,11 @@ struct Engine::Impl
             (void)razer.release();
         else
             razer.reset();
+        /* Here and not with this object: the window's thread, which destroys it, must not wait for
+         * a graphics driver that hangs, and an object that is left behind for another thread's sake
+         * must not go on copying the display and listening */
+        screen_sampler.Run(false);
+        music_sampler.Run(false);
     }
 
     /**

@@ -207,7 +207,8 @@ void Write(const char* format, ...)
     // Users are asked to attach this log to public issues: every line goes through the same
     // filter as the self-test report (account SID, MACs, serials, user, PC and profile paths),
     // so nothing has to be remembered at each Write
-    static const scrub::Context context = scrub::FromSystem();
+    // (never destroyed: a thread left behind may still write while the program ends)
+    static const scrub::Context& context = *new scrub::Context(scrub::FromSystem());
     std::string clean = scrub::Line(line, context);
     // A tray program runs for weeks: the size is checked as it goes, not only at the start.
     // Only the tray starts the file over: another copy could cut it while the tray writes.
