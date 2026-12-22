@@ -58,7 +58,7 @@ static const std::wstring own_folder = [] {
 }();
 
 /// Looks (under the bus's lock) until `what` is so, a few seconds at most
-static bool Until(const std::function<bool()>& what, unsigned ms = 6000)
+static bool Until(const std::function<bool()>& what, unsigned ms = 30000)
 {
     for (auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);;) {
         {

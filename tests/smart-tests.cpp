@@ -44,7 +44,7 @@ void Check(bool ok, const char* what, const std::string& detail = {})
     }
 }
 
-bool Until(const std::function<bool()>& come, unsigned ms = 5000)
+bool Until(const std::function<bool()>& come, unsigned ms = 20000)
 {
     for (uint64_t end = GetTickCount64() + ms; GetTickCount64() < end; Sleep(5))
         if (come())

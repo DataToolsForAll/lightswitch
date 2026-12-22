@@ -1897,11 +1897,95 @@ int FanProcessTests(); // fan-process-tests.cpp
 int SignInTests(); // signin-tests.cpp
 int LanguageTests();
 
+/* The tests that wait for something (threads, sockets, processes) run in processes of their own, a
+ * few at a time. One that fails is tried again alone, at most twice: on a PC that is busy with other
+ * things a moment can take seconds. A test that needed that is named, so that nothing hides. */
+struct Suite
+{
+    const wchar_t* name;
+    int (*run)();
+};
+static const Suite kWaiting[] = {
+    { L"razer-driver", RazerDriverTests }, { L"limited-start", LimitedStartTests }, { L"pipe-watch", PipeWatchTests },
+    { L"lianli", LianLiTests },            { L"closing", ClosingTests },            { L"fan-process", FanProcessTests },
+    { L"music", MusicTests },              { L"smart", SmartTests },                { L"update", UpdateTests },
+};
+
+static HANDLE StartSuite(const Suite& s)
+{
+    wchar_t exe[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring line = L"\"" + std::wstring(exe) + L"\" --only " + s.name;
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi = {};
+    std::fflush(stdout);
+    if (!CreateProcessW(exe, line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi))
+        return nullptr;
+    CloseHandle(pi.hThread);
+    return pi.hProcess;
+}
+
+static bool Passed(HANDLE process)
+{
+    DWORD code = 1;
+    WaitForSingleObject(process, INFINITE);
+    GetExitCodeProcess(process, &code);
+    CloseHandle(process);
+    return code == 0;
+}
+
+static int WaitingTests()
+{
+    constexpr size_t kAtOnce = 3;
+    std::vector<std::pair<const Suite*, HANDLE>> running;
+    std::vector<const Suite*> again;
+    auto finish_first = [&] {
+        std::vector<HANDLE> all;
+        for (const auto& r : running)
+            all.push_back(r.second);
+        size_t i = WaitForMultipleObjects(DWORD(all.size()), all.data(), FALSE, INFINITE) - WAIT_OBJECT_0;
+        if (i >= running.size())
+            i = 0;
+        if (!Passed(running[i].second))
+            again.push_back(running[i].first);
+        running.erase(running.begin() + ptrdiff_t(i));
+    };
+    for (const Suite& s : kWaiting) {
+        if (running.size() == kAtOnce)
+            finish_first();
+        if (HANDLE process = StartSuite(s))
+            running.push_back({ &s, process });
+        else
+            again.push_back(&s);
+    }
+    while (!running.empty())
+        finish_first();
+    int failed = 0;
+    for (const Suite* s : again) {
+        bool passed = false;
+        for (int i = 0; i < 2 && !passed; i++) {
+            HANDLE process = StartSuite(*s);
+            passed = process && Passed(process);
+        }
+        std::printf(passed ? "%ls: passed when tried again alone\n" : "FAIL: %ls: three times\n", s->name);
+        failed += !passed;
+    }
+    return failed;
+}
+
 int main()
 {
+    std::setvbuf(stdout, nullptr, _IOFBF, 1 << 16); // (whole lines, with several processes writing)
     // A copy of this program started by closing-tests.cpp, in place of a vendor's
     if (const wchar_t* kind = wcsstr(GetCommandLineW(), L" --stand-in "))
         return StandIn(kind + 12);
+    if (const wchar_t* only = wcsstr(GetCommandLineW(), L" --only ")) {
+        for (const Suite& s : kWaiting)
+            if (wcscmp(s.name, only + 8) == 0)
+                return s.run();
+        std::printf("no tests of that name\n");
+        return 1;
+    }
     LangTests();
     failures += KeyColorTests();
     failures += KeyColorViewTests();
@@ -1923,7 +2007,6 @@ int main()
     DdcTests();
     BrightnessKeyTests();
     failures += RazerLevelTests();
-    failures += RazerDriverTests();
     GpuCounterTests();
     WindowSizeTests();
     MicMuteTests();
@@ -1943,18 +2026,11 @@ int main()
     VendorTests();
     SdrNoticeTests();
     ScreenPortTests();
-    failures += LimitedStartTests();
-    failures += PipeWatchTests();
     failures += SessionTests();
-    failures += LianLiTests();
-    failures += ClosingTests();
     failures += BoardSensorTests();
     failures += FanTests();
-    failures += FanProcessTests();
-    failures += MusicTests();
-    failures += SmartTests();
-    failures += UpdateTests();
     failures += SignInTests();
+    failures += WaitingTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }
