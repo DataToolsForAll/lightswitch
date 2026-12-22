@@ -175,6 +175,8 @@ public:
      * restarted and the interfaces kept here are dead, it asks for a full re-read through `message`.
      */
     void Check();
+    /// Windows Audio didn't answer and is to be asked again in a moment: Check does that
+    bool RereadWanted() const;
 
     /**
      * Windows measures a microphone only while something records from it. While on, the service

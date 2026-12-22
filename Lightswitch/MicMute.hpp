@@ -29,4 +29,13 @@ inline std::wstring Notice(bool mute, size_t inputs, size_t done, size_t unreada
     return std::to_wstring(left) + (left == 1 ? L" microphone is still on" : L" microphones are still on");
 }
 
+/// Whether the microphone shows as muted (the red dot, the red lights): only when the default
+/// one and the one for calls, where there is another, are both muted. Null: there is none.
+inline bool ShownMuted(const bool* default_muted, const bool* calls_muted)
+{
+    if (!default_muted && !calls_muted)
+        return false;
+    return (!default_muted || *default_muted) && (!calls_muted || *calls_muted);
+}
+
 } // namespace mic_mute

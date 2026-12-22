@@ -79,6 +79,7 @@ enum : UINT_PTR
     kTimerLightingMove, ///< lighting's move to or from its own icon, held back as audio's is
     kTimerIconWheel,    ///< while the wheel is watched over an icon: whether the pointer is still on it
     kTimerNotice,       ///< a short notice by an icon (the microphone muted by the hotkey) goes
+    kTimerAudioRetry,    ///< Windows Audio didn't answer: asked again
     kTimerScenePrograms, ///< while scenes wait for programs: a look at what runs
 };
 
@@ -109,6 +110,8 @@ constexpr int kWheelLightingStep = 10;
 
 /// How often the audio icon checks the audio service while its flyout is closed (kTimerAudioCheck)
 constexpr UINT kAudioCheckMs = 5000;
+/// ... and how soon Windows Audio is asked again when it didn't answer (kTimerAudioRetry)
+constexpr UINT kAudioRetryMs = 2500;
 
 /// Two events closer than this are one gesture (a click that closed the flyout, a double Enter)
 constexpr ULONGLONG kSameGestureMs = 300;
@@ -250,6 +253,13 @@ private:
     void OpenAudioFlyout(std::optional<POINT> click = std::nullopt);
     void AudioIconMenu(POINT at);
     void AudioChanged();
+    /// While Windows Audio doesn't answer it is asked again every few seconds, whether or not
+    /// anything shows audio: the remembered devices and the mute hotkey need it too
+    void AudioRetryFollows()
+    {
+        if (audio && audio->RereadWanted())
+            SetTimer(window, kTimerAudioRetry, kAudioRetryMs, nullptr);
+    }
     void AudioShown();
     void AudioIconFollows();
     wchar_t AudioGlyph() const;
@@ -258,7 +268,7 @@ private:
     void ToggleOutputMute();
     /// The hotkey: every active microphone muted, or (all of them muted already) on again
     void ToggleMicMute();
-    /// Whether the default microphone is muted
+    /// Whether the default microphone is muted, and the one for calls with it
     bool MicMuted() const;
     /// The lights and the audio icon's badge as the default microphone's mute is now
     void MicIndicatorFollows();
@@ -320,6 +330,7 @@ Controller::Controller(HWND window_)
     audio = std::make_unique<audio::Service>(window, kMsgAudio);
     // (what changed while the program wasn't running is put right now)
     audio->Remember(settings::GetAudioRemember(), false);
+    AudioRetryFollows();
     // (what is connected now: a scene on a device connecting waits for the next one)
     SceneDevicesChanged();
     MicIndicatorFollows();
@@ -1071,6 +1082,7 @@ void Controller::AudioChanged()
      * A page on screen is only drawn again: the new values are in the service already, so its own
      * reads about 30 times a second see no change and would not redraw it. */
     unsigned bits = audio->Update();
+    AudioRetryFollows();
     if (bits & audio::kDevices)
         SceneDevicesChanged();
     if (bits & (audio::kDevices | audio::kHeadset)) {
@@ -1164,8 +1176,12 @@ std::wstring Controller::AudioTooltip() const
 
 bool Controller::MicMuted() const
 {
-    const audio::Device* input = audio ? audio->Default(audio::Flow::Input) : nullptr;
-    return input && input->has_volume && input->muted;
+    const audio::Device* input = audio ? audio->Default(audio::Flow::Input, audio::Role::Audio) : nullptr;
+    const audio::Device* calls = audio ? audio->Default(audio::Flow::Input, audio::Role::Communications) : nullptr;
+    // (one whose mute can't be read isn't known to be muted)
+    bool input_muted = input && input->has_volume && input->muted;
+    bool calls_muted = calls && calls->has_volume && calls->muted;
+    return mic_mute::ShownMuted(input ? &input_muted : nullptr, calls ? &calls_muted : nullptr);
 }
 
 void Controller::MicIndicatorFollows()
@@ -1193,28 +1209,31 @@ void Controller::ToggleMicMute()
 {
     if (!audio)
         return;
-    const audio::Snapshot& now = audio->Get();
     std::vector<std::wstring> active;
-    size_t unreadable = 0;
-    bool all_muted = true;
-    for (const audio::Device& d : now.inputs) {
-        if (d.state != audio::State::Active)
-            continue;
-        if (!d.has_volume) {
-            unreadable++;
-            continue;
+    size_t unreadable = 0, done = 0;
+    bool mute = true;
+    /* Twice at most: after Windows Audio has restarted (a driver update does that) every call
+     * fails until the devices are read again */
+    for (int attempt = 0; attempt < 2 && done == 0; attempt++) {
+        if (attempt)
+            audio->Refresh();
+        active.clear();
+        unreadable = 0;
+        bool all_muted = true;
+        for (const audio::Device& d : audio->Get().inputs) {
+            if (d.state != audio::State::Active)
+                continue;
+            if (!d.has_volume) {
+                unreadable++;
+                continue;
+            }
+            active.push_back(d.id);
+            all_muted &= d.muted;
         }
-        active.push_back(d.id);
-        all_muted &= d.muted;
+        mute = active.empty() || !all_muted;
+        for (const std::wstring& id : active)
+            done += audio->SetMute(id, mute) ? 1 : 0;
     }
-    if (active.empty()) {
-        ShowNotice(mic_mute::Notice(true, 0, 0, unreadable));
-        return;
-    }
-    bool mute = !all_muted;
-    size_t done = 0;
-    for (const std::wstring& id : active)
-        done += audio->SetMute(id, mute) ? 1 : 0;
     hdrlog::Write("Hotkeys: microphone mute, %zu of %zu inputs now %s", done, active.size() + unreadable, mute ? "muted" : "on");
     // (Windows reports the change as well; the lights and the badge follow at once)
     MicIndicatorFollows();
@@ -2268,6 +2287,13 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
                 WheelTipFollows(); // (a value read back since, such as a display's brightness)
             break;
         }
+        case kTimerAudioRetry:
+            KillTimer(window, kTimerAudioRetry);
+            if (audio) {
+                audio->Check();
+                AudioRetryFollows();
+            }
+            break;
         case kTimerAudioCheck:
             // (an open Audio page reads the devices itself, far more often)
             if (audio && audio_tray && !(audio_flyout && audio_flyout->IsVisible()))

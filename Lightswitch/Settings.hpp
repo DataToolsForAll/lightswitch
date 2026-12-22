@@ -55,6 +55,10 @@ std::vector<std::wstring> GetAudioChoices(int flow, int role);
 void SetAudioChoices(int flow, int role, const std::vector<std::wstring>& ids);
 /// The last volume (0-100) of each audio device, most recently changed first (at most 32)
 std::vector<std::pair<std::wstring, int>> GetAudioVolumes();
+/// The devices picked by hand and still in use, by flow and role (empty: the order decides);
+/// false when nothing was stored yet, by an earlier version
+bool GetAudioPicked(std::wstring (&picked)[2][2]);
+void SetAudioPicked(const std::wstring (&picked)[2][2]);
 void SetAudioVolumes(const std::vector<std::pair<std::wstring, int>>& volumes);
 /// The Audio page's sections folded to their heading: 1 output, 2 input, 4 the volume mixer
 unsigned GetAudioFolded();

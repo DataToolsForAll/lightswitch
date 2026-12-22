@@ -228,6 +228,35 @@ void SetAudioVolumes(const std::vector<std::pair<std::wstring, int>>& volumes)
     WriteList(L"AudioVolumes", lines);
 }
 
+/// Each line of AudioPicked starts with one of these and a tab
+static const wchar_t* const kPickedRoles[2][2] = { { L"output", L"output calls" }, { L"input", L"input calls" } };
+
+bool GetAudioPicked(std::wstring (&picked)[2][2])
+{
+    if (RegGetValueW(UserHive(), kSettingsKey, L"AudioPicked", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+        return false;
+    for (const auto& line : ReadList(L"AudioPicked", 4)) {
+        size_t tab = line.find(L'\t');
+        if (tab == std::wstring::npos)
+            continue;
+        for (int f = 0; f < 2; ++f)
+            for (int r = 0; r < 2; ++r)
+                if (line.compare(0, tab, kPickedRoles[f][r]) == 0)
+                    picked[f][r] = line.substr(tab + 1);
+    }
+    return true;
+}
+
+void SetAudioPicked(const std::wstring (&picked)[2][2])
+{
+    std::vector<std::wstring> lines;
+    for (int f = 0; f < 2; ++f)
+        for (int r = 0; r < 2; ++r)
+            if (!picked[f][r].empty())
+                lines.push_back(std::wstring(kPickedRoles[f][r]) + L'\t' + picked[f][r]);
+    WriteList(L"AudioPicked", lines);
+}
+
 unsigned GetAudioFolded()
 {
     return ReadDword(L"AudioFolded", 0) & 7u;

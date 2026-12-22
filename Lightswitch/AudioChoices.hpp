@@ -128,6 +128,18 @@ inline std::wstring DecideRestore(const RestoreInput& in)
     return {};
 }
 
+/**
+ * At the start of the program: whether the device in use stays, though one ahead of it in the
+ * order is there too. It does when it is the one last picked by hand (`picked`; null when an
+ * earlier version stored none): starting again is no reason to undo that. Otherwise Windows
+ * may have moved the role while the program wasn't there to see it, and the order decides.
+ */
+inline bool KeepAtStart(const std::vector<std::wstring>& list, const std::wstring& current, const std::wstring* picked,
+                        const std::function<bool(const std::wstring&)>& usable)
+{
+    return RankOf(list, current) < list.size() && usable(current) && (!picked || *picked == current);
+}
+
 /// What Nova Lite says of its headset's power switch
 enum class Power
 {

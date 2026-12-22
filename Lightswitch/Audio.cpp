@@ -846,6 +846,9 @@ bool InterfaceLost(HRESULT hr)
 /// The least time between two fresh reads asked for because of dead interfaces: should the new
 /// ones be dead too, Poll's thirty calls a second don't turn into thirty reads
 constexpr ULONGLONG kReconnectGapMs = 2000;
+/// For this long after a device arrives, the default moving to it is Windows' doing: Windows
+/// gives a new device the role a little after it reports the device itself
+constexpr ULONGLONG kArrivalSettleMs = 2000;
 /// How long a returning device keeps retrying its saved volume before giving up
 constexpr ULONGLONG kReturnDeadlineMs = 5000;
 /// Shortest gap between failed volume-restore tries on a returning device (paced against 30 Hz Poll)
@@ -865,7 +868,7 @@ struct Service::Impl
     bool device_watch_registered = false;
     ComPtr<VolumeWatcher> volume_watcher;
     /// The default output's and input's volume, on which volume_watcher is registered
-    ComPtr<IAudioEndpointVolume> watched[2];
+    std::map<std::wstring, ComPtr<IAudioEndpointVolume>> watched; ///< by device id
 
     ComPtr<IPolicyConfig> policy;
     bool policy_tried = false;
@@ -908,6 +911,10 @@ struct Service::Impl
     std::vector<std::wstring> chosen[2][2];
     std::wstring restoring[2][2];
     std::wstring manual_override[2][2];
+    std::wstring stored_picks[2][2]; ///< manual_override as it was last stored
+    bool start_pending = false;      ///< Remember came before Windows Audio answered: its look at the defaults is owed
+    /// When each device became active while the program watched (see kArrivalSettleMs)
+    std::map<std::wstring, ULONGLONG> arrived_at;
     /// Devices Nova Lite reports as powered off (output + matching-adapter input) at the last read
     choices::HeadsetPower headset_power;
     /// While Remember is on: each device's last volume, most recently changed first, and
@@ -1090,6 +1097,11 @@ struct Service::Impl
                     res.clear();
             }
         }
+        ULONGLONG read_at = GetTickCount64();
+        std::erase_if(arrived_at, [&](const auto& a) { return read_at - a.second >= kArrivalSettleMs; });
+        for (const auto& ids : arrived)
+            for (const auto& id : ids)
+                arrived_at[id] = read_at;
         bool windows_moved[2][2] = {};
         ReadDefaults(Flow::Output, next.outputs, departed, windows_moved[0]);
         ReadDefaults(Flow::Input, next.inputs, departed, windows_moved[1]);
@@ -1098,7 +1110,11 @@ struct Service::Impl
         MarkReturning(next, departed);
         links = std::move(next_links);
         snapshot = std::move(next);
-        RestoreChoices(false, windows_moved, arrived);
+        if (remember && std::exchange(start_pending, false))
+            StartChoices(false);
+        else
+            RestoreChoices({}, windows_moved, arrived);
+        SavePicks();
         NoteVolumes();
         SaveVolumes();
         Watch();
@@ -1464,7 +1480,8 @@ struct Service::Impl
             return;
         const auto& before = f == 0 ? snapshot.outputs : snapshot.inputs;
         bool was_still = ActiveIn(list, was) && !departed.count(was);
-        bool now_was = ActiveIn(before, now) && !departed.count(now);
+        // (a device that came a moment ago: Windows gives it the role a little after it arrives)
+        bool now_was = ActiveIn(before, now) && !departed.count(now) && !arrived_at.count(now);
         if (choices::WasChosen(was_still, now_was)) {
             Chose(f, r, now);
             manual_override[f][r] = now;
@@ -1583,15 +1600,78 @@ struct Service::Impl
         settings::SetAudioVolumes(volumes);
     }
 
-    void RestoreChoicesForced()
+    /// The roles that go to the first device there in their order, whatever has them now
+    struct Forced
+    {
+        bool role[2][2] = {};
+    };
+
+    void RestoreChoicesForced(const Forced& forced)
     {
         bool empty_wm[2][2] = {};
         std::set<std::wstring> empty_arr[2];
-        RestoreChoices(true, empty_wm, empty_arr);
+        RestoreChoices(forced, empty_wm, empty_arr);
+    }
+
+    /// The order of one role was changed: its first device there gets it now. The other roles
+    /// stay as they are.
+    void ForceOrder(int f, int r)
+    {
+        manual_override[f][r].clear();
+        restoring[f][r].clear();
+        Forced forced;
+        forced.role[f][r] = true;
+        RestoreChoicesForced(forced);
+        SavePicks();
+    }
+
+    void SavePicks()
+    {
+        if (!remember || !snapshot.available)
+            return;
+        bool same = true;
+        for (int f = 0; f < 2; ++f)
+            for (int r = 0; r < 2; ++r)
+                same &= std::exchange(stored_picks[f][r], manual_override[f][r]) == manual_override[f][r];
+        if (!same)
+            settings::SetAudioPicked(stored_picks);
+    }
+
+    /// Remember was switched on (`adopt`: what is in use now is the choice) or the program has
+    /// started: each role as it was left, or by its order
+    void StartChoices(bool adopt)
+    {
+        bool known = settings::GetAudioPicked(stored_picks);
+        Forced forced;
+        for (int f = 0; f < 2; ++f) {
+            const auto& list = f == 0 ? snapshot.outputs : snapshot.inputs;
+            auto usable = [&](const std::wstring& id) { return UsableIn(list, headset_power.off, id); };
+            for (int r = 0; r < 2; ++r) {
+                manual_override[f][r].clear();
+                // (with nothing kept yet, what is in use now is what was chosen)
+                const std::wstring& now = current[f][r];
+                if ((adopt || chosen[f][r].empty()) && ActiveIn(list, now)) {
+                    Chose(f, r, now);
+                    if (adopt)
+                        manual_override[f][r] = now;
+                }
+                if (adopt)
+                    continue;
+                if (choices::KeepAtStart(chosen[f][r], now, known ? &stored_picks[f][r] : nullptr, usable))
+                    manual_override[f][r] = now;
+                else
+                    forced.role[f][r] = true;
+            }
+        }
+        if (!adopt)
+            RestoreChoicesForced(forced);
+        if (!known)
+            settings::SetAudioPicked(stored_picks);
+        SavePicks();
     }
 
     /// Each role to the ranked usable device DecideRestore picks (after a read, headset change, or reorder)
-    void RestoreChoices(bool force, const bool windows_moved[2][2], const std::set<std::wstring> arrived[2])
+    void RestoreChoices(const Forced& forced, const bool windows_moved[2][2], const std::set<std::wstring> arrived[2])
     {
         if (!remember || !snapshot.available)
             return;
@@ -1600,6 +1680,7 @@ struct Service::Impl
             auto usable = [&](const std::wstring& id) { return UsableIn(list, headset_power.off, id); };
             auto is_arrived = [&](const std::wstring& id) { return arrived[f].count(id) != 0; };
             for (int r = 0; r < 2; ++r) {
+                bool force = forced.role[f][r];
                 choices::RestoreInput in { chosen[f][r], current[f][r], manual_override[f][r],
                                            windows_moved[f][r], force, usable, is_arrived };
                 std::wstring want = choices::DecideRestore(in);
@@ -1664,7 +1745,8 @@ struct Service::Impl
                 }
         }
         bool empty_wm[2][2] = {};
-        RestoreChoices(false, empty_wm, arrived);
+        RestoreChoices({}, empty_wm, arrived);
+        SavePicks();
     }
 
     /// Active, then unplugged, then disabled, each by name. A default moving doesn't reorder
@@ -1808,15 +1890,15 @@ struct Service::Impl
             }
     }
 
-    // ---- Watching the default devices' volume
+    // ---- Watching the devices' volume and mute: every active one's, since a microphone muted
+    // or a volume changed elsewhere counts whether or not the device is a default one
 
     void Unwatch()
     {
-        for (auto& volume : watched) {
+        for (auto& [id, volume] : watched)
             if (volume && volume_watcher)
                 volume->UnregisterControlChangeNotify(volume_watcher.Get());
-            volume.Reset();
-        }
+        watched.clear();
     }
 
     /// The interfaces are new after every read, so the watch moves to them each time
@@ -1825,16 +1907,9 @@ struct Service::Impl
         Unwatch();
         if (!volume_watcher)
             volume_watcher.Attach(new VolumeWatcher(signal));
-        for (Flow flow : { Flow::Output, Flow::Input }) {
-            const Device* device = Default(flow, Role::Audio);
-            if (!device)
-                continue;
-            auto link = links.find(device->id);
-            if (link == links.end() || !link->second.volume)
-                continue;
-            if (SUCCEEDED(link->second.volume->RegisterControlChangeNotify(volume_watcher.Get())))
-                watched[FlowIndex(flow)] = link->second.volume;
-        }
+        for (const auto& [id, link] : links)
+            if (link.volume && SUCCEEDED(link.volume->RegisterControlChangeNotify(volume_watcher.Get())))
+                watched[id] = link.volume;
     }
 
     /// Service::Check: one call on a kept interface, so that a dead one is found (through Note)
@@ -1846,12 +1921,14 @@ struct Service::Impl
             return;
         // A default output read while the service was down has no volume interface (or no watch
         // on it), so no call below can find it dead: that counts as lost too
+        IAudioEndpointVolume* volume = nullptr;
         if (const Device* output = Default(Flow::Output, Role::Audio); output && output->state == State::Active) {
-            auto link = links.find(output->id);
-            if (link == links.end() || !link->second.volume || !watched[FlowIndex(Flow::Output)])
+            auto watch = watched.find(output->id);
+            if (watch == watched.end())
                 AskReread();
+            else
+                volume = watch->second.Get();
         }
-        IAudioEndpointVolume* volume = watched[FlowIndex(Flow::Output)].Get();
         if (!volume)
             for (const auto& device : snapshot.outputs) {
                 auto link = links.find(device.id);
@@ -2326,6 +2403,7 @@ void Service::Remember(bool on, bool adopt)
         for (auto& f : impl->manual_override)
             for (auto& r : f)
                 r.clear();
+        impl->start_pending = false;
         return;
     }
     impl->remember = true;
@@ -2334,22 +2412,18 @@ void Service::Remember(bool on, bool adopt)
     impl->NoteVolumes();
     impl->SaveVolumes();
     impl->ReadHeadsetPower(impl->snapshot);
-    for (int f = 0; f < 2; ++f) {
-        const auto& list = f == 0 ? impl->snapshot.outputs : impl->snapshot.inputs;
-        for (int r = 0; r < 2; ++r) {
+    for (int f = 0; f < 2; ++f)
+        for (int r = 0; r < 2; ++r)
             impl->chosen[f][r] = settings::GetAudioChoices(f, r);
-            impl->manual_override[f][r].clear();
-            // (with nothing kept yet, what is in use now is what was chosen)
-            const std::wstring& now = impl->current[f][r];
-            if ((adopt || impl->chosen[f][r].empty()) && Impl::ActiveIn(list, now)) {
-                impl->Chose(f, r, now);
-                if (adopt)
-                    impl->manual_override[f][r] = now;
-            }
-        }
-    }
-    if (!adopt)
-        impl->RestoreChoicesForced();
+    // (Windows Audio not up yet, as it can be right after signing in: at the first read that works)
+    impl->start_pending = !impl->snapshot.available;
+    if (!impl->start_pending)
+        impl->StartChoices(adopt);
+}
+
+bool Service::RereadWanted() const
+{
+    return impl->reread_wanted;
 }
 
 bool Service::Remembering() const
@@ -2369,9 +2443,7 @@ bool Service::MoveChoice(Flow flow, Role role, const std::wstring& id, int by)
         return false;
     impl->SaveChoices(f, r);
     // (the order is which device has the role: the first usable one there gets it now)
-    impl->manual_override[f][r].clear();
-    impl->restoring[f][r].clear();
-    impl->RestoreChoicesForced();
+    impl->ForceOrder(f, r);
     return true;
 }
 
@@ -2381,9 +2453,7 @@ bool Service::ForgetChoice(Flow flow, Role role, const std::wstring& id)
     if (!impl->remember || !choices::Forget(impl->chosen[f][r], id))
         return false;
     impl->SaveChoices(f, r);
-    impl->manual_override[f][r].clear();
-    impl->restoring[f][r].clear();
-    impl->RestoreChoicesForced();
+    impl->ForceOrder(f, r);
     return true;
 }
 

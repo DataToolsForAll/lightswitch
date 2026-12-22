@@ -610,6 +610,22 @@ static void AudioChoiceTests()
           "forced restore does nothing when already on best usable device");
 }
 
+/// Starting again keeps the device picked by hand, though another is ahead of it in the order
+static void StartTests()
+{
+    using namespace audio::choices;
+    const std::vector<std::wstring> order { L"headset", L"speakers" };
+    auto all = [](const std::wstring&) { return true; };
+    const std::wstring speakers = L"speakers", headset = L"headset", none;
+    Check(KeepAtStart(order, speakers, &speakers, all), "the device last picked stays at the start");
+    Check(!KeepAtStart(order, speakers, &headset, all), "another than the one picked: the order decides");
+    Check(!KeepAtStart(order, speakers, &none, all), "nothing was picked by hand: the order decides");
+    Check(KeepAtStart(order, speakers, nullptr, all), "after an update nothing is known: what is in use stays");
+    Check(!KeepAtStart(order, L"hdmi", nullptr, all), "a device never chosen doesn't");
+    Check(!KeepAtStart(order, speakers, &speakers, [](const std::wstring& id) { return id != L"speakers"; }),
+          "nor one that can't be used");
+}
+
 /// A headset switched off (Nova Lite says so) counts as back only once it is reported on
 static void HeadsetPowerTests()
 {
@@ -668,6 +684,13 @@ static void MicMuteTests()
     Check(Notice(true, 1, 1, 1) == L"1 microphone is still on", "one whose mute can't be read isn't called muted");
     Check(Notice(true, 0, 0, 1) == L"Couldn't mute the microphone", "the only microphone can't be read");
     Check(Notice(false, 1, 0) == L"Couldn't unmute the microphone", "unmuting refused");
+
+    // The red dot and lights: only when nobody can hear the user
+    using mic_mute::ShownMuted;
+    const bool muted = true, live = false;
+    Check(ShownMuted(&muted, &muted), "both microphones muted shows as muted");
+    Check(!ShownMuted(&muted, &live) && !ShownMuted(&live, &muted), "one of the two live doesn't");
+    Check(ShownMuted(&muted, nullptr) && !ShownMuted(nullptr, nullptr), "one microphone alone; none at all");
 
     RECT monitor { 0, 0, 1920, 1080 };
     RECT bottom = TrayTip::ByTheClock({ 0, 0, 1920, 1032 }, monitor);
@@ -783,6 +806,7 @@ int main()
 {
     ScrubTests();
     AudioChoiceTests();
+    StartTests();
     HeadsetPowerTests();
     HotkeyTests();
     MicMuteTests();
