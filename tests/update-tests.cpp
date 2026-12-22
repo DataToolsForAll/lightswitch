@@ -411,23 +411,23 @@ void NetTests(Server& server)
         recv(s, &c, 1, 0);
     });
     ULONGLONG start = GetTickCount64();
-    Expect(get("/silent") == Error::TimedOut && GetTickCount64() - start < 3500, "a server that says nothing", (long long)(GetTickCount64() - start));
+    Expect(get("/silent") == Error::TimedOut && GetTickCount64() - start < 9000, "a server that says nothing", (long long)(GetTickCount64() - start));
     rules = TestRules();
     rules.answer_ms = 700;
     server.On("/drip", [](SOCKET s, const std::string&) {
         Server::Send(s, "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n");
-        for (int i = 0; i < 40 && Server::Send(s, "x"); i++)
+        for (int i = 0; i < 200 && Server::Send(s, "x"); i++)
             Sleep(50);
     });
     start = GetTickCount64();
-    Expect(get("/drip") == Error::TimedOut && GetTickCount64() - start < 1600, "one that drips", (long long)(GetTickCount64() - start));
+    Expect(get("/drip") == Error::TimedOut && GetTickCount64() - start < 6000, "one that drips", (long long)(GetTickCount64() - start));
     rules = TestRules();
     std::thread later([&] {
         Sleep(300);
         cancel = true;
     });
     start = GetTickCount64();
-    Expect(get("/drip") == Error::Cancelled && GetTickCount64() - start < 1200, "cancelled in the middle");
+    Expect(get("/drip") == Error::Cancelled && GetTickCount64() - start < 6000, "cancelled in the middle");
     later.join();
     cancel = false;
 

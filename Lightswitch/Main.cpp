@@ -338,6 +338,14 @@ std::wstring LoggedCommandLine(const CommandLine& args)
     return at == std::wstring::npos ? text : text.substr(0, at) + L"--import-settings <file>";
 }
 
+/// --updated <pid>: started by a portable copy that has just replaced its files with this version's
+/// (UpdateWindow.cpp); that copy is quitting. 0 when it wasn't.
+DWORD UpdatedCopyAsked(const CommandLine& args)
+{
+    std::optional<std::wstring> rest = args.After(L"--updated ");
+    return rest ? DWORD(wcstoul(rest->c_str(), nullptr, 10)) : 0;
+}
+
 /// COM for the UI thread, released when start-up returns
 struct ComApartment
 {
@@ -391,6 +399,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int)
     std::optional<SettingsImport> settings_import = SettingsImportAsked(args);
     if (settings_import)
         settings_file::WaitForOldCopy(settings_import->old_copy);
+    // The same after a portable copy's update: it hands the devices back first
+    else if (DWORD old_copy = UpdatedCopyAsked(args))
+        settings_file::WaitForOldCopy(old_copy);
 
     // Before anything that reads settings or touches a device: is a copy running already?
     HANDLE one_copy = CreateMutexW(nullptr, TRUE, app_ids::instance_mutex);

@@ -11,8 +11,14 @@ constexpr char program_name[] = "Lightswitch.exe";
 Problem LookUp(const Source& source, const std::atomic<bool>& cancel, Release& release)
 {
     std::string answer;
-    if (Problem p = GetText(source.latest, source.rules, max_answer, std::nullopt, cancel, answer))
+    if (Problem p = GetText(source.latest, source.rules, max_answer, std::nullopt, cancel, answer)) {
+        // (in the words for a question: nothing was downloaded that could have a wrong size)
+        if (p.error == Error::TooBig)
+            p.error = Error::Malformed;
+        else if (p.error == Error::Truncated)
+            p.error = Error::Offline;
         return p;
+    }
     std::optional<Release> parsed = ParseRelease(answer);
     if (!parsed || parsed->draft)
         return { Error::Malformed };

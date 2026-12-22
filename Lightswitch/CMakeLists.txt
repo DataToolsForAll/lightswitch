@@ -58,6 +58,20 @@ add_executable(Lightswitch
                Settings.cpp
                SettingsFile.hpp
                SettingsFile.cpp
+               InfoWindow.hpp
+               InfoWindow.cpp
+               Update.hpp
+               Update.cpp
+               UpdateCore.hpp
+               UpdateCore.cpp
+               UpdateFiles.hpp
+               UpdateFiles.cpp
+               UpdateNet.hpp
+               UpdateNet.cpp
+               UpdateWatch.hpp
+               UpdateWatch.cpp
+               UpdateWindow.hpp
+               UpdateWindow.cpp
                ShellRun.hpp
                ShellRun.cpp
                Theme.hpp
@@ -114,7 +128,7 @@ target_compile_definitions(Lightswitch PRIVATE UNICODE _UNICODE)
 target_include_directories(Lightswitch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 lightswitch_version_info(Lightswitch "Lightswitch: HDR, brightness and lighting from the notification area" "Lightswitch.exe")
 target_link_libraries(Lightswitch PRIVATE common comctl32 comdlg32 iphlpapi pdh d2d1 d3d11 dxgi dwrite dwmapi dxva2 shcore wbemuuid
-                      ole32 oleaut32 propsys shlwapi windowscodecs ws2_32 bcrypt hid setupapi cfgmgr32 version wtsapi32 uxtheme libusb tinyuz pathtrust)
+                      ole32 oleaut32 propsys shlwapi windowscodecs ws2_32 bcrypt hid setupapi cfgmgr32 version wtsapi32 uxtheme winhttp wintrust crypt32 libusb tinyuz pathtrust)
 set_target_properties(Lightswitch PROPERTIES
                       WIN32_EXECUTABLE ON
                       RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
@@ -126,7 +140,10 @@ if(MINGW)
     # libusb-1.0.dll is loaded only by the Lian Li driver, from the program's folder (LianLi.cpp):
     # the program starts without it
     target_link_options(Lightswitch PRIVATE -Wl,--delayload=libusb-1.0.dll)
+    # Windows' own, for updating from inside the program: loaded at the first use only, from
+    # System32 (UpdateNet.cpp, UpdateFiles.cpp)
+    target_link_options(Lightswitch PRIVATE -Wl,--delayload=winhttp.dll -Wl,--delayload=wintrust.dll -Wl,--delayload=crypt32.dll)
 elseif(MSVC)
-    target_link_options(Lightswitch PRIVATE /DEPENDENTLOADFLAG:0x800 /DELAYLOAD:libusb-1.0.dll)
+    target_link_options(Lightswitch PRIVATE /DEPENDENTLOADFLAG:0x800 /DELAYLOAD:libusb-1.0.dll /DELAYLOAD:winhttp.dll /DELAYLOAD:wintrust.dll /DELAYLOAD:crypt32.dll)
     target_link_libraries(Lightswitch PRIVATE delayimp)
 endif()

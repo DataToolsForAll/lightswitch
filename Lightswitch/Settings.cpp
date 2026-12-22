@@ -310,6 +310,67 @@ void SetHdrOwed(bool owed)
     RegSetKeyValueW(UserHive(), kNotesKey.c_str(), L"HdrOwed", REG_DWORD, &value, sizeof(value));
 }
 
+bool GetTellVersions()
+{
+    return ReadDword(L"UpdateTell", 0) != 0;
+}
+
+void SetTellVersions(bool on)
+{
+    WriteDword(L"UpdateTell", on ? 1 : 0);
+}
+
+/// A short REG_SZ value; empty when there is none
+static std::wstring ReadShortText(const wchar_t* in, const wchar_t* name)
+{
+    wchar_t text[64] = {};
+    DWORD bytes = sizeof(text);
+    return RegGetValueW(UserHive(), in, name, RRF_RT_REG_SZ, nullptr, text, &bytes) == ERROR_SUCCESS ? std::wstring(text) : std::wstring();
+}
+
+static void WriteShortText(const wchar_t* in, const wchar_t* name, const std::wstring& text)
+{
+    if (text.empty())
+        RegDeleteKeyValueW(UserHive(), in, name);
+    else
+        RegSetKeyValueW(UserHive(), in, name, REG_SZ, text.c_str(), DWORD((text.size() + 1) * sizeof(wchar_t)));
+}
+
+std::wstring GetSkippedVersion()
+{
+    return ReadShortText(kSettingsKey, L"UpdateSkipped");
+}
+
+void SetSkippedVersion(const std::wstring& version)
+{
+    WriteShortText(kSettingsKey, L"UpdateSkipped", version);
+}
+
+static const wchar_t* VersionNoteName(VersionNote note)
+{
+    switch (note) {
+    case VersionNote::Found:
+        return L"UpdateFound";
+    case VersionNote::Told:
+        return L"UpdateTold";
+    case VersionNote::Looked:
+        return L"UpdateLooked";
+    case VersionNote::Running:
+        break;
+    }
+    return L"UpdateRunning";
+}
+
+std::wstring GetVersionNote(VersionNote note)
+{
+    return ReadShortText(kNotesKey.c_str(), VersionNoteName(note));
+}
+
+void SetVersionNote(VersionNote note, const std::wstring& text)
+{
+    WriteShortText(kNotesKey.c_str(), VersionNoteName(note), text);
+}
+
 std::vector<std::wstring> GetMicsMuted()
 {
     return ReadList(L"MicsMuted", 64, kNotesKey.c_str());

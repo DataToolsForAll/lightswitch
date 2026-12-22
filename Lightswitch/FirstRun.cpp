@@ -3,14 +3,10 @@
 #include "FirstRun.hpp"
 
 #include "AppIds.h"
-#include "ResourceIds.h"
+#include "Lang.hpp"
 #include "Settings.hpp"
-#include "WindowParts.hpp"
 #include "lighting/Log.hpp"
 
-#include <commctrl.h>
-
-#include <iterator>
 #include <string>
 
 namespace first_run {
@@ -18,61 +14,71 @@ namespace first_run {
 enum
 {
     BTN_OPEN = 100,
-    BTN_SETUP = 101,
-    BTN_CLOSE = 102,
+    BTN_SETUP,
+    BTN_CLOSE,
+    CHK_AUTOSTART,
+    CHK_TELL,
 };
 
-Choice Show(HWND owner, bool first_time)
+constexpr int kWidth = 500;
+
+info_window::Page GuidePage(bool first_time, bool starts_at_sign_in, bool tells_of_versions)
 {
     const std::wstring name = app_ids::product;
-    const std::wstring content = GuideText();
-    const std::wstring title = first_time ? L"Welcome to " + name : name + L" quick guide";
-    const std::wstring autostart_text = L"Start " + name + L" when I sign in";
-
-    const TASKDIALOG_BUTTON buttons[] = {
+    info_window::Page page;
+    page.icon = true;
+    page.heading = first_time ? L"Welcome to " + name : name + L" quick guide";
+    page.text = GuideText();
+    page.small_print = L"To see this again: right-click the icon, then Help and troubleshooting, Quick guide.";
+    // Offered, never pre-ticked: ticked only when they are on already
+    page.choices = {
+        { CHK_AUTOSTART, L"&Start " + name + L" when I sign in", starts_at_sign_in },
+        { CHK_TELL, T(L"&Tell me about new versions (asks GitHub once a week)"), tells_of_versions },
+    };
+    page.buttons = {
         { BTN_OPEN, L"&Open Lightswitch" },
         { BTN_SETUP, L"&Choose lights…" },
         { BTN_CLOSE, L"C&lose" },
     };
+    page.closes = BTN_CLOSE;
+    return page;
+}
 
-    TASKDIALOGCONFIG cfg = { sizeof(cfg) };
-    cfg.hwndParent = owner;
-    cfg.hInstance = g_module;
-    cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_HICON_MAIN | TDF_SIZE_TO_CONTENT;
-    cfg.hMainIcon = LoadIconW(g_module, MAKEINTRESOURCEW(ICO_PROGRAM));
-    cfg.pszWindowTitle = name.c_str();
-    cfg.pszMainInstruction = title.c_str();
-    cfg.pszContent = content.c_str();
-    cfg.pButtons = buttons;
-    cfg.cButtons = UINT(std::size(buttons));
-    cfg.nDefaultButton = BTN_OPEN;
-    // Offered, never pre-ticked: ticked only when autostart is already on
-    cfg.pszVerificationText = autostart_text.c_str();
-    cfg.pszFooter = L"To see this again: right-click the icon, then Help and troubleshooting, Quick guide.";
-    cfg.cxWidth = 0;
-    // The program's icon in the title bar, as the settings windows have it
-    cfg.pfCallback = [](HWND hwnd, UINT note, WPARAM, LPARAM, LONG_PTR) -> HRESULT {
-        if (note == TDN_CREATED)
-            window_parts::ShowProgramIcon(hwnd);
-        return S_OK;
-    };
-    bool autostart_before = settings::StartsAtSignIn();
-    if (autostart_before)
-        cfg.dwFlags |= TDF_VERIFICATION_FLAG_CHECKED;
-
-    int button = 0;
-    BOOL checked = FALSE;
-    HRESULT hr = TaskDialogIndirect(&cfg, &button, nullptr, &checked);
-    if (FAILED(hr)) {
-        hdrlog::Write("Guide: TaskDialog failed (0x%08lx)", static_cast<unsigned long>(hr));
-        MessageBoxW(owner, content.c_str(), name.c_str(), MB_OK | MB_ICONINFORMATION);
+Choice Show(HWND owner, bool first_time)
+{
+    // Asked for again while it is open: that one comes to the front
+    static HWND open = nullptr;
+    if (open) {
+        SetForegroundWindow(open);
         return Choice::Nothing;
     }
-    bool autostart_after = checked != FALSE;
-    if (autostart_after != autostart_before) {
-        settings::SetStartAtSignIn(autostart_after);
-        hdrlog::Write("Guide: autostart turned %s", autostart_after ? "on" : "off");
+    bool autostart_before = settings::StartsAtSignIn(), tell_before = settings::GetTellVersions();
+    info_window::Window window;
+    if (!window.Create(app_ids::product, kWidth)) {
+        hdrlog::Write("Guide: its window can't be made (error %lu)", GetLastError());
+        MessageBoxW(owner, GuideText().c_str(), app_ids::product, MB_OK | MB_ICONINFORMATION);
+        return Choice::Nothing;
     }
+    int button = 0;
+    bool autostart = autostart_before, tell = tell_before;
+    window.on_press = [&](int id) {
+        autostart = window.Ticked(CHK_AUTOSTART);
+        tell = window.Ticked(CHK_TELL);
+        if (id == CHK_AUTOSTART || id == CHK_TELL)
+            return false;
+        button = id;
+        return true;
+    };
+    window.Set(GuidePage(first_time, autostart_before, tell_before));
+    open = window.Handle();
+    window.Run();
+    open = nullptr;
+    if (autostart != autostart_before) {
+        settings::SetStartAtSignIn(autostart);
+        hdrlog::Write("Guide: autostart turned %s", autostart ? "on" : "off");
+    }
+    if (tell != tell_before)
+        settings::SetTellVersions(tell); // (App.cpp passes it on to the weekly look)
     return button == BTN_OPEN ? Choice::OpenFlyout : button == BTN_SETUP ? Choice::ChooseLights : Choice::Nothing;
 }
 
