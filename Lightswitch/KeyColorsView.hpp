@@ -39,6 +39,8 @@ inline constexpr float thumb_r = 7.f;
 inline constexpr float least_w = 600.f, least_h = 400.f;
 /// From this width on the bars stand beside the swatches
 inline constexpr float wide_w = 600.f;
+/// Up to this many LEDs are all told to screen readers, of more those in view
+inline constexpr int max_told = 512;
 inline constexpr wchar_t glyph_down[] = L"\uE70D"; // ChevronDown
 
 template<typename T> void Release(T*& p)
@@ -91,12 +93,7 @@ inline constexpr PickText led_picks[] = { { Pick::All, L"all" },
                                    { Pick::FirstHalf, L"first-half" },
                                    { Pick::SecondHalf, L"second-half" } };
 
-/**
- * What is in the window and what happens to it: laid out, drawn, and told of the mouse, the keyboard
- * and screen readers. It has no window handle: what it needs of one, and of the lighting, it asks
- * its Owner for, so the unit tests and the design previews run it without either.
- */
-/// What the view asks of its window and the lighting. All on the window's thread.
+/// What the view below asks of its window and the lighting. All on the window's thread.
 class Owner
 {
 public:
@@ -120,6 +117,11 @@ public:
     virtual void Close(bool ask) = 0;
 };
 
+/**
+ * What is in the window and what happens to it: laid out, drawn, and told of the mouse, the keyboard
+ * and screen readers. It has no window handle: what it needs of one, and of the lighting, it asks
+ * its Owner for, so the unit tests and the design previews run it without either.
+ */
 class View final : public reader::Host
 {
 public:
@@ -279,6 +281,7 @@ private:
     bool show_focus = false;
     bool pressing = false; ///< the keys pressed are selected instead of doing what they do
     bool pressed_any = false;
+    bool note_held = false; ///< the click that ended it is still down: its line stays, so nothing moves under the mouse
 
     int hover = -1, pressed = -1, hover_cell = -1;
     enum class Drag
@@ -360,7 +363,7 @@ private:
         if (!connected)
             return zone.keyboard ? T(L"This keyboard isn’t connected now. Save keeps its colors for when it is back.")
                                  : T(L"This device isn’t connected now. Save keeps its colors for when it is back.");
-        if (pressing)
+        if (pressing || note_held)
             return T(L"Press the keys you want to select. This ends when you click, or a few seconds after the last key.");
         if (!zone.shown && zone.keyboard && !editor.GetLayout().keys)
             return T(L"This keyboard isn’t lit now. Which LED is under which key may only show once it is switched on.");
@@ -516,7 +519,7 @@ private:
         y += compact ? 0.f : 28.f;
         note = Note();
         // (what is out of the ordinary is always said)
-        if (compact && connected && zone.shown && !pressing) {
+        if (compact && connected && zone.shown && !pressing && !note_held) {
             note.clear();
             note_rect = {};
         } else {
@@ -1069,9 +1072,12 @@ public:
     {
         show_focus = false;
         int at = ElementAt(x, y);
-        if (at < 0 || elements[size_t(at)].part != Part::Press) // (its own click ends it)
+        if (at < 0 || elements[size_t(at)].part != Part::Press) { // (its own click ends it)
+            note_held = pressing;
             SetPressing(false);
+        }
         if (at < 0) {
+            FreeNote();
             Invalidate();
             return;
         }
@@ -1082,6 +1088,7 @@ public:
             if (shift && hit >= 0) {
                 SelectBetween(anchor, hit);
                 cell = hit;
+                note_held = false;
                 Relayout();
                 return;
             }
@@ -1090,6 +1097,7 @@ public:
                 cell = anchor = hit;
                 if (ctrl && editor.Selected(size_t(hit))) { // (Ctrl on a selected key takes it out)
                     editor.Select(size_t(hit), false);
+                    note_held = false;
                     Relayout();
                     return;
                 }
@@ -1102,6 +1110,7 @@ public:
             return;
         }
         if (!e.enabled) {
+            FreeNote();
             Invalidate();
             return;
         }
@@ -1166,10 +1175,10 @@ public:
     void MouseUp(float x, float y, bool add = false)
     {
         int was = pressed;
-        bool click = drag == Drag::None && was >= 0;
+        bool click = drag == Drag::None && was >= 0 && ElementAt(x, y) == was;
         LetGo();
         Capture(false);
-        if (click && ElementAt(x, y) == was)
+        if (click)
             Press(was, add); // (last: it may close the window)
     }
 
@@ -1182,7 +1191,15 @@ public:
             Timer(timer_drag, 0);
         drag = Drag::None;
         pressed = -1;
+        FreeNote();
         Invalidate();
+    }
+    void FreeNote()
+    {
+        if (note_held) {
+            note_held = false;
+            Relayout();
+        }
     }
 
     void RightClick(float x, float y)
@@ -1238,15 +1255,18 @@ public:
             case Part::SelectNone: break;
             case Part::Press: tip_text = T(L"Select keys by pressing them on the keyboard"); break;
             case Part::Swatch:
-                tip_text = e.index < num_swatches ? std::wstring() : std::wstring(T(L"Black: these keys stay dark"));
+                tip_text = e.index < num_swatches ? std::wstring() : std::wstring(zone.keyboard ? T(L"Black: these keys stay dark") : T(L"Black: these LEDs stay dark"));
                 break;
             case Part::Slot:
                 if (palette == 0)
                     tip_text = ColorAt(e) ? T(L"Right-click to replace or remove this color")
-                                          : T(L"Saves the color of the selected keys here");
+                        : zone.keyboard    ? T(L"Saves the color of the selected keys here")
+                                           : T(L"Saves the color of the selected LEDs here");
                 break;
             case Part::Row: tip_text = lang::Fill(T(L"Colors in this row: %1"), { RowName() }); break;
-            case Part::Clear: tip_text = T(L"The selected keys show the look again"); break;
+            case Part::Clear: 
+                tip_text = zone.keyboard ? T(L"The selected keys show the look again") : T(L"The selected LEDs show the look again");
+                break;
             default: break;
             }
         }
@@ -1328,6 +1348,9 @@ public:
     {
         if (!pressing)
             return false;
+        // (one held down repeats: it is selected already, or is the Enter that turned this on)
+        if ((info & 1 << 30) && !(info & LPARAM(1) << 31))
+            return true;
         if (unsigned scan = key_names::ScanOfMessage(key, info))
             for (int i = 0; i < Count(); i++) {
                 if (Cells()[size_t(i)].scan != scan)
@@ -1507,15 +1530,22 @@ public:
         bool has = editor.CommonColor(current) && current != none;
         for (const Element& e : elements) {
             if (e.part == Part::Keys) {
+                // (a screen reader asks for one item at a time, and each time they are all made: of
+                // thousands of LEDs, only those in view, which the arrow keys bring there)
+                const bool all = Count() <= max_told;
                 for (int i = 0; i < Count(); i++) {
+                    auto rect = CellRect(i);
+                    bool in_view = rect.bottom > area.top && rect.top < area.bottom && rect.right > area.left && rect.left < area.right;
+                    if (!all && !in_view && i != cell && i != 0)
+                        continue;
                     reader::Item k;
                     k.role = Role::Switch;
                     k.id = CellId(i);
                     k.name = names[size_t(i)];
                     k.value = CellColor(i);
                     k.on = editor.Selected(size_t(i));
-                    k.rect = CellRect(i);
-                    k.in_view = k.rect.bottom > area.top && k.rect.top < area.bottom && k.rect.right > area.left && k.rect.left < area.right;
+                    k.rect = rect;
+                    k.in_view = in_view;
                     k.stop = e.stop;
                     items.push_back(std::move(k));
                 }
@@ -1542,7 +1572,9 @@ public:
                 auto color = ColorAt(e);
                 std::wstring place = std::to_wstring(e.index + 1);
                 if (!color) {
-                    i.name = lang::Fill(T(L"Save the color of the selected keys in slot %1"), { place });
+                    i.name = lang::Fill(zone.keyboard ? T(L"Save the color of the selected keys in slot %1")
+                                                      : T(L"Save the color of the selected LEDs in slot %1"),
+                                        { place });
                     break;
                 }
                 i.role = Role::Choice;

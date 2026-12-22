@@ -312,6 +312,36 @@ void PressTests()
     u.view.Deactivated();
     Check(!u.view.Pressing(), "or with another window");
 
+    // The Enter that turned it on by keyboard, still held down, isn't one of the keys
+    Used h(Keyboard());
+    while (h.view.AccessFocus() != L"press-a-key")
+        h.view.AccessSetFocus(L"press-a-key");
+    h.view.KeyDown(VK_RETURN);
+    Check(h.view.Pressing() && h.view.PressedForSelection(VK_RETURN, h.Message(0x1C) | 1 << 30) && h.Selected() == 0,
+          "a key held down since before");
+    h.view.PressedForSelection(VK_SNAPSHOT, h.Message(0x137) | LPARAM(3) << 30);
+    Check(h.Selected() == 1, "Print Screen, of which only the letting go is told");
+
+    // A click ends it, and does what it was made on: the line that goes must not move the keys away under it
+    for (auto [w, height] : { std::pair(533.f, 330.f), std::pair(667.f, 352.f), std::pair(904.f, 541.f) }) {
+        Used c(Keyboard(), w, height);
+        c.Click(Part::Press);
+        auto at = c.KeyAt(0x3B);
+        c.view.MouseDown(at.x, at.y);
+        c.view.MouseMove(at.x + 1, at.y);
+        c.view.MouseUp(at.x + 1, at.y);
+        Check(!c.view.Pressing() && c.Selected() == 1 && c.view.Editor().Selected(size_t(c.Cell(0x3B))), "a click on a key while keys are pressed");
+        c.Click(Part::Press);
+        c.Click(Part::Pick, 3);
+        Check(!c.view.Pressing() && c.Selected() == 4, "a click on a button while keys are pressed");
+        c.Click(Part::Press);
+        c.Click(c.KeyAt(0x3B), true);
+        Used plain(Keyboard(), w, height);
+        plain.Click(Part::Pick, 3);
+        plain.Click(plain.KeyAt(0x3B), true);
+        Check(c.Selected() == 5 && c.Find(Part::Keys)->rect.top == plain.Find(Part::Keys)->rect.top, "and its line is gone after it");
+    }
+
     using key_names::ScanOfMessage;
     Check(ScanOfMessage(VK_PAUSE, 0x45 << 16) == 0x45 && ScanOfMessage(VK_NUMLOCK, LPARAM(0x145) << 16) == 0x145
               && ScanOfMessage(VK_NUMLOCK, 0x45 << 16) == 0x145,
@@ -354,6 +384,48 @@ void ReaderTests()
     Check(u.owner.closed == 0, "an id that isn't there does nothing");
     u.view.AccessPress(L"cancel");
     Check(u.owner.closed == 1, "a button");
+}
+
+/// What is said of LEDs doesn't call them keys, and the other way round
+void WordTests()
+{
+    for (bool keyboard : { false, true }) {
+        KeyZone z = Keyboard();
+        if (!keyboard) {
+            z.keyboard = false;
+            z.layout = lighting::keylayout::FromChain(20);
+        }
+        Used u(z);
+        u.view.AccessPress(L"key-3");
+        std::wstring said;
+        for (auto [part, index] : { std::pair(Part::Swatch, num_swatches), std::pair(Part::Slot, 0), std::pair(Part::Clear, 0) }) {
+            auto at = Used::Middle(u.Find(part, index)->rect);
+            u.view.MouseMove(at.x, at.y);
+            Check(*u.view.TipText() != 0, "a tooltip");
+            said += u.view.TipText() + std::wstring(L"\n");
+        }
+        for (const auto& i : u.view.AccessItems())
+            said += i.name + L"\n";
+        Check((said.find(L"LEDs") != std::wstring::npos) != keyboard && (said.find(L"keys") != std::wstring::npos) == keyboard,
+              "keys are called keys, LEDs LEDs");
+    }
+}
+
+/// A screen reader asks for one item at a time, and each time all of them are gone through
+void ManyTests()
+{
+    KeyZone z;
+    z.key = "panel";
+    z.device = L"Panel";
+    z.shown = true;
+    z.layout = lighting::keylayout::FromChain(4096);
+    Used u(z);
+    Check(u.view.AccessItems().size() < 700, "only the LEDs that can be seen are told of when there are thousands");
+    u.view.KeyDown(VK_END);
+    auto last = u.Item(L"key-4095");
+    Check(last && last->in_view && u.view.AccessFocus() == L"key-4095", "the one the keyboard is on always is");
+    u.view.Wheel(120 * 200, false);
+    Check(u.Item(L"key-4095") && u.Item(L"key-0"), "also when it is scrolled away");
 }
 
 void ChangeTests()
@@ -447,6 +519,8 @@ int KeyColorViewTests()
     KeyboardTests();
     PressTests();
     ReaderTests();
+    WordTests();
+    ManyTests();
     ChangeTests();
     SizeTests();
     return failures;
