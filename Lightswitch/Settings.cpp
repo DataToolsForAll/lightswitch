@@ -575,16 +575,4 @@ HKEY UserHive()
     return hive;
 }
 
-bool IsElevated()
-{
-    HANDLE token = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
-        return false;
-    TOKEN_ELEVATION elevation = {};
-    DWORD size = sizeof(elevation);
-    bool elevated = GetTokenInformation(token, TokenElevation, &elevation, sizeof(elevation), &size) && elevation.TokenIsElevated;
-    CloseHandle(token);
-    return elevated;
-}
-
 } // namespace settings

@@ -50,6 +50,7 @@
 #include <set>
 #include <string>
 
+int LimitedStartTests(); // limited-start-tests.cpp
 int PipeWatchTests(); // pipe-watch-tests.cpp
 int SessionTests();   // session-tests.cpp
 
@@ -1809,6 +1810,7 @@ int main()
     VendorTests();
     SdrNoticeTests();
     ScreenPortTests();
+    failures += LimitedStartTests();
     failures += PipeWatchTests();
     failures += SessionTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
