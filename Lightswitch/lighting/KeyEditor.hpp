@@ -98,15 +98,6 @@ public:
         }
         Settle();
     }
-    /// The cells between two in reading order, both included
-    void SelectRange(size_t from, size_t to)
-    {
-        if (from > to)
-            std::swap(from, to);
-        for (size_t i = 0; i < selected.size(); i++)
-            selected[i] = i >= from && i <= to;
-        Settle();
-    }
 
     /// The color all selected cells have (`none`: the look), false when they differ or none is
     bool CommonColor(uint32_t& color) const

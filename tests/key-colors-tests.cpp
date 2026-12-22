@@ -110,6 +110,9 @@ static void MoveTests()
     Check(z.size() == 1 && z["b|z"] == Colors({ blue }), "what the new key has stays");
     keycolors::MoveKey(z, "b", "");
     Check(z.empty(), "forgotten");
+    z = { { "a|b", { red } }, { "a|c", { blue } } };
+    keycolors::MoveKey(z, "a", "a|x");
+    Check(z == keycolors::ByZone({ { "a|x|b", { red } }, { "a|x|c", { blue } } }), "moved once, also to a name that begins with the old one");
     z = { { "a|z", { red } } };
     Check(keycolors::MoveKey(z, "a", "a").empty() && z.size() == 1, "moved to itself");
 }
@@ -155,6 +158,8 @@ static void LayoutTests()
         for (const auto& o : l.cells)
             Check(&o == &c || o.x + o.w <= c.x || c.x + c.w <= o.x || o.y + o.h <= c.y || c.y + c.h <= o.y, "no key lies on another");
     }
+    int macro = CellNamed(l, L"M1"), macro5 = CellNamed(l, L"M5");
+    Check(macro >= 0 && l.cells[size_t(macro)].led == 1 * 22 && macro5 >= 0 && l.cells[size_t(macro5)].led == 5 * 22, "the macro keys at the left");
     Check(l.cells.size() > 100 && l.cells.size() < 6 * 22, "places without a key are left blank");
 
     // The BlackWidow V4 Pro: a column of macro keys before them, light bars below
@@ -308,10 +313,9 @@ static void EditorTests()
     auto base = box.Selection();
     box.SelectBox(base, 15, 0, 15.5f, 0.5f);
     Check(box.SelectedCount() == before + 1, "a box added to the selection");
-    box.SelectRange(3, 1);
-    Check(box.SelectedCount() == 3 && box.Selected(1) && box.Selected(3), "a range");
+    box.SelectPick(Pick::Arrows, false);
     box.SelectPick(Pick::Wasd, true);
-    Check(box.SelectedCount() == 7, "a ready-made selection added");
+    Check(box.SelectedCount() == 8, "a ready-made selection added");
     box.SelectNone();
     Check(box.SelectedCount() == 0, "none");
     KeyEditor empty;

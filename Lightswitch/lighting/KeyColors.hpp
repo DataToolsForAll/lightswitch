@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 /**
@@ -160,18 +161,16 @@ inline std::vector<std::string> MoveKey(ByZone& zones, const std::string& from, 
     if (from == to)
         return changed;
     const std::string prefix = from + "|";
+    std::vector<std::pair<std::string, Colors>> moved; // (put back once all are out: a new name may begin with the old one)
     for (auto it = zones.lower_bound(prefix); it != zones.end() && it->first.compare(0, prefix.size(), prefix) == 0;) {
         changed.push_back(it->first);
-        if (!to.empty()) {
-            std::string key = to + it->first.substr(from.size());
-            Colors c = std::move(it->second);
-            it = zones.erase(it);
-            if (zones.emplace(key, std::move(c)).second)
-                changed.push_back(key);
-        } else {
-            it = zones.erase(it);
-        }
+        if (!to.empty())
+            moved.emplace_back(to + it->first.substr(from.size()), std::move(it->second));
+        it = zones.erase(it);
     }
+    for (auto& [key, colors] : moved)
+        if (zones.emplace(key, std::move(colors)).second)
+            changed.push_back(key);
     return changed;
 }
 

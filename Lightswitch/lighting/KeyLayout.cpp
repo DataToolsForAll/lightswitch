@@ -410,6 +410,10 @@ Layout FromRazer(bool keyboard, uint16_t pid, unsigned rows, unsigned columns)
                 c.scan = k->scan;
                 c.kind = k->kind;
                 c.name = k->name;
+            } else if (!v4_pro && x == 0 && r > 0) {
+                // The SDK's five macro keys. Few models have them, but one that does must be able to color them
+                c.kind = Kind::Other;
+                c.name = L"M" + std::to_wstring(r);
             } else if (v4_pro && x == 1) {
                 c.kind = Kind::Other;
                 c.name = r == 0 ? std::wstring(L"Dial") : L"M" + std::to_wstring(6 - r);
