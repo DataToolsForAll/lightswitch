@@ -103,6 +103,8 @@ void Save(const std::vector<std::wstring>& names)
 Watcher::Watcher(const Wiring& wiring_)
     : wiring(wiring_)
 {
+    // (switched on by the copy that ran before, which didn't get to switch it off)
+    core.off_owed = owes_stored = settings::GetHdrOwed();
     ListChanged();
 }
 
@@ -121,6 +123,8 @@ void Watcher::ListChanged()
 /// that HDR was switched on for may have been taken off the list while it ran)
 void Watcher::UpdateTimer()
 {
+    if (core.Owes() != owes_stored)
+        settings::SetHdrOwed(owes_stored = core.Owes());
     bool wanted = !names.empty() || core.Owes();
     if (!wanted)
         core.running.clear();

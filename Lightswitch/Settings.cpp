@@ -290,6 +290,26 @@ void SetGuideShown()
     WriteDword(L"GuideShown", 1);
 }
 
+/// (a note, not a setting: in the key that export and import leave out, in every version that has it)
+static const std::wstring kNotesKey = std::wstring(kSettingsKey) + L"\\Brightness";
+
+bool GetHdrOwed()
+{
+    DWORD value = 0, size = sizeof(value);
+    return RegGetValueW(UserHive(), kNotesKey.c_str(), L"HdrOwed", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS
+        && value != 0;
+}
+
+void SetHdrOwed(bool owed)
+{
+    if (!owed) {
+        RegDeleteKeyValueW(UserHive(), kNotesKey.c_str(), L"HdrOwed");
+        return;
+    }
+    DWORD value = 1;
+    RegSetKeyValueW(UserHive(), kNotesKey.c_str(), L"HdrOwed", REG_DWORD, &value, sizeof(value));
+}
+
 std::wstring ExePath()
 {
     std::wstring path(MAX_PATH, 0);

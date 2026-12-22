@@ -983,6 +983,21 @@ static void HdrProgramTests()
             back.Finished(false, true, true);
             Check(!back.Look(none, State::On, true).to && !back.Owes(), "refused again: that was it");
         }
+        {
+            // Lightswitch started again, with what it had noted
+            Core again;
+            again.off_owed = true;
+            Check(!again.Look(game, State::On, true).to && again.Owes(), "the program still runs: left on");
+            Check(!again.Look(none, State::On, true).to || !again.Owes(), "it ends");
+            Core after;
+            after.off_owed = true;
+            Check(after.Look(none, State::On, true).to == false, "it doesn't run any more: off");
+            after.Finished(true, false, true);
+            Check(!after.Owes(), "and that is done");
+            Core off;
+            off.off_owed = true;
+            Check(!off.Look(none, State::Off, true).to && !off.Owes(), "off already: nothing, and nothing owed");
+        }
         Check(c.Look(none, State::On, true).to == false, "and done when it is back");
     }
     {

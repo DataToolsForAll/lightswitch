@@ -70,6 +70,7 @@ private:
     Core core;
     bool locked = false;       ///< the session is locked
     bool ticking = false;
+    bool owes_stored = false;  ///< what settings::GetHdrOwed says
 
     void UpdateTimer();
 };

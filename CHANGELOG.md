@@ -12,6 +12,8 @@
 
 ### Changed
 
+- **HDR for programs** switches HDR off again even if Lightswitch or the PC was restarted while
+  the program ran.
 - **The guide of the first start** is shorter, says where the icon is, and opens the flyout.
 
 ## 0.11.2 (beta) - not released yet

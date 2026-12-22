@@ -382,7 +382,8 @@ In the order of the settings menu. **Lighting setup…** is described under
   (**Add a running program…**) or by its file (**Add a file…**). While one of them runs in
   your Windows session, HDR is switched on. When the last of them has ended, HDR goes back off,
   unless you switched HDR yourself in between or it was on already. With an empty list, nothing
-  is looked at. If Lightswitch quits while such a program runs, HDR stays on until you switch it.
+  is looked at. If Lightswitch or the PC is restarted meanwhile, HDR is switched off once
+  Lightswitch runs again and the program doesn't.
 - **Scenes by time and event…** sets times of day at which a scene comes on, for example 07:00
   Day and 22:30 Night, with a sound device and a microphone to make the defaults then (**Sound**
   and **Mic**; either, both, or only those without a scene). Each comes on once when its time is

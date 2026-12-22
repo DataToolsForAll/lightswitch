@@ -71,6 +71,11 @@ void SetLightingTray(bool on);
 bool GetGuideShown();
 void SetGuideShown();
 
+/// "HDR for programs" switched HDR on and has yet to switch it off again: kept so that it is still
+/// done after Lightswitch, or the PC, was restarted meanwhile. Not in the settings file.
+bool GetHdrOwed();
+void SetHdrOwed(bool owed);
+
 /// Running with administrator rights (this program then refuses to run)
 bool IsElevated();
 
