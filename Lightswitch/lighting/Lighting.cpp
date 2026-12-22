@@ -3923,13 +3923,6 @@ struct Engine::Impl
             PostMessageW(notify_wnd, notify_msg, 0, 0);
     }
 
-    /* The session ends and this thread's dark pass has been handed to the drivers (lighting
-     * thread). Their threads send it at once, each to its own devices, in well under a second;
-     * the LCD's backlight and the wireless devices' uploads are the things they say they have
-     * done. So: until the dark has been on for a moment, the LCD (if it is there and driven) has
-     * taken backlight 0, no picture is being written to it (one cut off part way leaves the
-     * panel out of step), and every driven wireless device shows its dark upload; or until
-     * leave_until. Sets whether the LCD and the wireless devices have. */
     /// Whether an LCD that is on USB is switched on
     bool AnyLcdLit(const Snapshot& s) const
     {
@@ -3940,6 +3933,13 @@ struct Engine::Impl
         return false;
     }
 
+    /* The session ends and this thread's dark pass has been handed to the drivers (lighting
+     * thread). Their threads send it at once, each to its own devices, in well under a second;
+     * the LCD's backlight and the wireless devices' uploads are the things they say they have
+     * done. So: until the dark has been on for a moment, the LCD (if it is there and driven) has
+     * taken backlight 0, no picture is being written to it (one cut off part way leaves the
+     * panel out of step), and every driven wireless device shows its dark upload; or until
+     * leave_until. Sets whether the LCD and the wireless devices have. */
     void SettleDark(const Snapshot& s, bool& lcd_dark, bool& wireless_dark)
     {
         constexpr uint64_t settle_ms = 800;

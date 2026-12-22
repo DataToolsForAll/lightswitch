@@ -8,7 +8,9 @@
  * used here under GPL-3.0-or-later. That project credits sgtaziz/lian-li-linux,
  * SlackEight/lian-li-wireless and the SignalRGB HydroShift II plugin for the protocol.
  * Universal Screen LCD and ring protocol: lian-li-linux by sgtaziz,
- * https://github.com/sgtaziz/lian-li-linux, MIT.
+ * https://github.com/sgtaziz/lian-li-linux, MIT. From the same project: a receiver's own address,
+ * the wireless fans' types and LED counts (LianLiRadio.hpp), and that the Vision 9.2" LCD takes the
+ * Universal Screen's commands.
  */
 
 #include "LianLi.hpp"
