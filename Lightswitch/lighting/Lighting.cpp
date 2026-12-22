@@ -37,6 +37,9 @@
 #include "KnownPaths.hpp"
 #include "Timing.hpp"
 #include "ScreenColors.hpp"
+#include "net/SmartLights.hpp"
+#include "net/SmartStore.hpp"
+#include "../Lang.hpp"
 
 #include <shellapi.h>
 #include <shlobj.h>
@@ -128,6 +131,7 @@ const wchar_t* GroupName(Group group)
     case Group::Monitor: return L"Monitor";
     case Group::Screen: return L"Screen";
     case Group::Other: return L"Other";
+    case Group::Smart: return T(L"Smart lights");
     default: return L"";
     }
 }
@@ -148,6 +152,7 @@ const wchar_t* GroupId(Group group)
     case Group::Monitor: return L"monitor";
     case Group::Screen: return L"screen";
     case Group::Other: return L"other";
+    case Group::Smart: return L"smart";
     default: return L"";
     }
 }
@@ -191,6 +196,7 @@ const wchar_t* BackendName(Backend backend)
     case Backend::LampArray: return L"Windows Dynamic Lighting device";
     case Backend::LianLi: return L"Lian Li";
     case Backend::Alienware: return L"Alienware";
+    case Backend::Network: return T(L"Home network");
     }
     return L"";
 }
@@ -904,6 +910,8 @@ struct Engine::Impl
     /// nothing is handed back, until it is on again. False where the master was never on.
     std::atomic<bool> lights_out { false };
     std::atomic<bool> away { false };       // nobody is looking: dark for the time being (SetAway)
+    std::atomic<bool> pc_gone { false };    // the PC sleeps or the session ends (SetPcGone)
+    std::atomic<bool> smart_rested { false }; // ... and the smart lights have been told (lighting thread)
     uint64_t dark_since = 0;                // when the lights last went from lit to dark (mutex)
     /* The Windows session ends with the lights out (EndSession; mutex): nothing is handed back
      * from then on. Each of the two threads makes one pass with the dark and says so (the
@@ -1041,6 +1049,7 @@ struct Engine::Impl
     std::atomic<bool> screen_known { false };
     std::map<std::string, lianli::DeviceInfo> lianli_seen; // wireless devices seen this session
     std::set<std::string> was_driven;      // native zones driven on the last pass (to hand back once)
+    std::shared_ptr<net::Manager> smart;   // set once, before the threads start; does nothing without a light
     unsigned lamp_hand_backs = 0;
     bool razer_lock_was_stuck = false;
     int razer_lock_busy_count = 0;
@@ -1056,6 +1065,11 @@ struct Engine::Impl
     Impl(HWND wnd, UINT msg, bool drive) : notify_wnd(wnd), notify_msg(msg), drive_outputs(drive), persist(drive)
     {
         Load();
+        net::Options options;
+        options.look_only = !drive;
+        options.finder = net::WindowsFinder();
+        options.log = [](const std::string& line) { hdrlog::Write("%s", line.c_str()); };
+        smart = net::Manager::Make(net::RegistryStore(drive), options);
         // The 1 ms timer only while lighting is on (Init took it: kept from the start then)
         if (drive_outputs)
             timing::Hold(master);
@@ -1495,8 +1509,9 @@ struct Engine::Impl
             dev = device_on.find(d.key);
         if (dev == device_on.end()) {
             dev = device_on.emplace(d.key, false).first;
-            hdrlog::Write("Lighting: new device %ls (%ls, %s): off until switched on", d.name.c_str(), BackendName(d.backend),
-                          d.id_hash.c_str());
+            // (a smart light's name is the user's own, "Anna's room": not for a log that is passed on)
+            hdrlog::Write("Lighting: new device %ls (%ls, %s): off until switched on",
+                          d.backend == Backend::Network ? d.kind.c_str() : d.name.c_str(), BackendName(d.backend), d.id_hash.c_str());
         }
         d.on = dev->second && d.supported;
         for (auto& z : d.zones) {
@@ -1669,6 +1684,7 @@ struct Engine::Impl
         int backlight = 80;
         screen::Settings screen;
         bool dark = false;            ///< the master switch is off: everything driven shows black
+        bool away = false, gone = false; ///< ... or nobody is looking, or the PC goes to sleep (for the smart lights)
         float heat = 0.f;             ///< where the temperature Heat follows is, from cool (0) to hot (1)
         std::shared_ptr<const screen_colors::Grid> screen_grid; ///< what the Screen effect shows
         bool screen_waiting = false; ///< ... which has no picture yet, and none has failed: dark for that moment
@@ -1755,6 +1771,8 @@ struct Engine::Impl
         s.identify = identify;
         s.device_mode = device_mode;
         s.dark = !master || away;
+        s.away = master && away;
+        s.gone = pc_gone;
         s.heat = heat_step / float(heat_steps);
         s.screen_grid = screen_sampler.Latest();
         s.screen_waiting = !s.screen_grid && !screen_sampler.Failed();
@@ -3184,7 +3202,61 @@ struct Engine::Impl
             Resolve(d);
             list.push_back(std::move(d));
         }
+        for (const auto& [l, condition] : smart->Lights()) {
+            DeviceView d;
+            d.key = l.Key();
+            d.backend = Backend::Network;
+            d.name = l.name;
+            d.kind = net::KindName(l.kind);
+            d.group = Group::Smart;
+            d.id_hash = net::Tag(d.key);
+            d.can_identify = true;
+            ZoneView z;
+            z.key = d.key + "|light";
+            z.name = T(L"Light");
+            z.group = d.group;
+            z.leds = l.leds * l.rows;
+            z.layout = l.kind == net::Kind::Nanoleaf ? L"panels, left to right"
+                : l.rows > 1                         ? L"matrix " + std::to_wstring(l.rows) + L" x " + std::to_wstring(l.leds)
+                : l.leds > 1                         ? L"linear"
+                                                     : L"single";
+            d.zones.push_back(z);
+            SayCondition(d, condition);
+            Resolve(d);
+            listed_native.insert(d.key);
+            list.push_back(std::move(d));
+        }
         native_devices = std::move(list);
+    }
+
+    /// What is the matter with a smart light, if anything, and what to do about it
+    static void SayCondition(DeviceView& d, net::Condition condition)
+    {
+        switch (condition) {
+        case net::Condition::NotReachable:
+            d.state = T(L"Doesn’t answer");
+            d.note = T(L"Check that it has power and is on the same network as this PC. Lightswitch keeps trying.");
+            break;
+        case net::Condition::NotPaired:
+            d.state = T(L"Has to be paired again");
+            d.note = T(L"It no longer knows Lightswitch. Open “Smart lights…” and press Pair.");
+            break;
+        case net::Condition::WrongKey:
+            d.state = T(L"Not the bridge you paired");
+            d.note = T(L"It answers with another certificate, so nothing is sent to it. If you reset or replaced the bridge, "
+                       L"pair it again in “Smart lights…”.");
+            break;
+        case net::Condition::NotListening:
+            d.state = T(L"Doesn’t take colors");
+            d.note = T(L"In WLED, open Config > Sync Interfaces and turn on “Receive UDP realtime”.");
+            break;
+        case net::Condition::PortTaken:
+            d.state = T(L"Can’t be reached");
+            d.note = T(L"Another program uses UDP port 4002, where Govee lights answer. Close it, then Rescan.");
+            break;
+        default:
+            break;
+        }
     }
 
     /// Tell the drivers what they may touch (lighting thread)
@@ -3271,6 +3343,59 @@ struct Engine::Impl
             }
         }
         sdk_categories = categories ? categories : RazerChroma::AllCategories;
+    }
+
+    /**
+     * Smart lights light the room, not the PC. So while nobody looks at the PC (locked, displays
+     * off) they stay as they are, and when Lighting is switched off or the PC goes to sleep they
+     * are given back as they were before. One the user wants dark with the PC goes off with the
+     * PC's lights instead. Only word is left here: net::Manager's own threads do the talking.
+     */
+    void RenderSmart(const Snapshot& s, bool full, double t, uint64_t now, const std::set<std::string>& was, std::set<std::string>& driven_now,
+                     bool& animating)
+    {
+        auto lights = smart->Lights();
+        std::optional<Snapshot> room; // (as if somebody were looking; only made when it is needed)
+        if (s.away && !lights.empty()) {
+            room = s;
+            room->dark = room->screen_waiting = false;
+        }
+        for (const auto& [l, condition] : lights) {
+            std::string dk = l.Key(), zk = dk + "|light";
+            if (!s.Driven(dk, zk)) {
+                if (full || was.count(zk))
+                    smart->HandBack(dk);
+                continue;
+            }
+            driven_now.insert(zk);
+            bool ident = s.Identifying(dk, zk, now);
+            bool rest = s.gone || (s.dark && (!s.away || l.dark_with_pc));
+            if (rest && !ident) {
+                driven_now.insert(zk + "#rest");
+                if (full || !was.count(zk + "#rest"))
+                    l.dark_with_pc ? smart->Dark(dk) : smart->HandBack(dk);
+                continue;
+            }
+            const Snapshot& shown = room ? *room : s;
+            Look look = shown.ZoneLook(zk, Group::Smart);
+            bool anew = !was.count(zk) || was.count(zk + "#rest") || was.count(zk + "#ident");
+            // (the display isn't looked at while nobody is there: the last colors stay)
+            bool still = room && look.effect == Effect::Screen && !anew;
+            bool anim = (IsAnimated(look.effect) && look.brightness > 0 && !still) || ident;
+            animating |= anim;
+            if (!(full || anim || anew) || (still && !ident))
+                continue;
+            if (ident)
+                driven_now.insert(zk + "#ident");
+            // (slow enough for a lamp that fades)
+            bool flash = static_cast<int>(t * (l.kind == net::Kind::Wled ? 4 : 1)) % 2 != 0;
+            unsigned places = std::clamp(l.leds, 1u, 1000u);
+            std::vector<uint32_t> colors(places);
+            for (unsigned i = 0; i < places; i++)
+                colors[i] = ident ? (flash ? 0xFFFFFFu : 0x101010u) : shown.Color(zk, Group::Smart, i, places, t);
+            smart->SetColors(dk, std::move(colors));
+        }
+        smart_rested = s.gone;
     }
 
     /// One frame for everything this thread drives. Returns whether anything animates.
@@ -3423,6 +3548,7 @@ struct Engine::Impl
             if (s.Driven(dk, lk))
                 driven_now.insert(lk);
         }
+        RenderSmart(s, full, t, now, was_driven, driven_now, animating);
         was_driven = std::move(driven_now);
         return animating;
     }
@@ -3824,7 +3950,8 @@ struct Engine::Impl
      * the LCD's backlight and the wireless devices' uploads are the things they say they have
      * done. So: until the dark has been on for a moment, the LCD (if it is there and driven) has
      * taken backlight 0, no picture is being written to it (one cut off part way leaves the
-     * panel out of step), and every driven wireless device shows its dark upload; or until
+     * panel out of step), every driven wireless device shows its dark upload, and the smart
+     * lights that answer have been given back or switched off; or until
      * leave_until. Sets whether the LCD and the wireless devices have. */
     void SettleDark(const Snapshot& s, bool& lcd_dark, bool& wireless_dark)
     {
@@ -3845,7 +3972,7 @@ struct Engine::Impl
                     if (d.wireless && !d.confirmed && s.Driven("lianli|dongle", "lianli|dongle|" + d.id))
                         wireless_dark = false;
             uint64_t now = GetTickCount64();
-            if ((lcd_dark && !writing && wireless_dark && now >= settled_at) || now >= until)
+            if ((lcd_dark && !writing && wireless_dark && smart->Settled() && now >= settled_at) || now >= until)
                 return;
             Sleep(20);
         }
@@ -4035,6 +4162,9 @@ struct Engine::Impl
         // units go last: one waiting on a receiver for a wireless device (up to five seconds) can
         // outlast the 4 s the engine waits for this thread, and the LampArray devices, handed back
         // in milliseconds, must not wait behind it.
+        if (pc_gone)
+            smart->SessionEnding();
+        smart->Stop(); // (they are given back meanwhile; ~Engine waits a moment for that)
         if (razer)
             razer->AskStop();
         panel.reset();
@@ -4158,6 +4288,10 @@ Engine::~Engine()
         join(impl->restart_thread, "OpenRGB restart");
     }
     join(impl->close_thread, "close programs");
+    // (a light that doesn't answer isn't waited for longer; WLED goes back to its own by itself)
+    impl->smart->Stop();
+    if (!impl->smart->Wait(1500))
+        hdrlog::Write("Smart lights: not all could be given back in 1.5 s");
     if (impl->drive_outputs)
         timing::Hold(false); // (nothing is paced any more)
     if (left_behind)
@@ -4841,6 +4975,45 @@ void Engine::SetAway(bool away)
     impl->cond.notify_all();
 }
 
+void Engine::SetPcGone(bool gone)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        if (impl->pc_gone == gone || impl->leaving)
+            return;
+        impl->pc_gone = gone;
+        impl->smart_rested = false;
+        impl->Changed(false);
+    }
+    impl->cond.notify_all();
+}
+
+void Engine::WaitForSmartLights(DWORD ms)
+{
+    if (!impl->drive_outputs || impl->smart->Lights().empty())
+        return;
+    for (uint64_t until = GetTickCount64() + ms; GetTickCount64() < until; Sleep(20))
+        if (impl->smart_rested == impl->pc_gone && impl->smart->Settled())
+            return;
+}
+
+std::shared_ptr<net::Manager> Engine::SmartLights() const
+{
+    return impl->smart;
+}
+
+void Engine::ForgetSmartLight(const std::string& key)
+{
+    impl->smart->Forget(key);
+    {
+        std::lock_guard lock(impl->mutex);
+        std::erase_if(impl->native_devices, [&](const DeviceView& d) { return d.key == key; });
+        impl->MoveStoredKey(key, {});
+        impl->Changed(true);
+    }
+    impl->cond.notify_all();
+}
+
 std::string Engine::EndSession(DWORD ms)
 {
     uint64_t start = GetTickCount64();
@@ -4849,7 +5022,7 @@ std::string Engine::EndSession(DWORD ms)
     if (!impl->away && impl->master)
         impl->dark_since = start;
     impl->away = true;
-    impl->leaving = true;
+    impl->leaving = impl->pc_gone = true;
     impl->SaveLooksLocked(); // (the process ends soon after)
     // (the threads stop waiting a little sooner, so that their word arrives in time)
     impl->leave_until = start + (ms > 300 ? ms - 150 : ms);
@@ -4858,7 +5031,7 @@ std::string Engine::EndSession(DWORD ms)
     impl->cond.wait_until(lock, deadline, [this] { return impl->left_native && impl->left_orgb; });
 
     // What was driven, so what has gone dark (the lists as the threads made them last)
-    int orgb = 0, orgb_modes = 0, razer = 0, lamps = 0, alienware = 0;
+    int orgb = 0, orgb_modes = 0, razer = 0, lamps = 0, alienware = 0, smart_dark = 0, smart_back = 0;
     bool sdk = false, wireless = false, ring = false, lcd = false;
     auto driven = [&](const DeviceView& d) {
         return d.supported && std::any_of(d.zones.begin(), d.zones.end(), [&](const ZoneView& z) { return impl->DrivenLocked(d.key, z.key); });
@@ -4882,6 +5055,11 @@ std::string Engine::EndSession(DWORD ms)
             break;
         case Backend::Alienware:
             alienware++;
+            break;
+        case Backend::Network:
+            for (const auto& v : impl->smart->Lights())
+                if (v.light.Key() == d.key)
+                    (v.light.dark_with_pc ? smart_dark : smart_back)++;
             break;
         case Backend::LianLi:
             if (d.key == "lianli|dongle")
@@ -4916,6 +5094,10 @@ std::string Engine::EndSession(DWORD ms)
     // devices driven over USB keep the black until Synapse paints them again)
     if (razer || sdk)
         add(back, "Razer goes back to Synapse when this program has ended");
+    if (smart_dark)
+        add(dark, count(smart_dark, "smart light", "smart lights") + (impl->smart->Settled() ? "" : " (not confirmed)"));
+    if (smart_back)
+        add(back, count(smart_back, "smart light", "smart lights") + " given back");
     std::string text = dark.empty() && back.empty() ? "lights out, nothing was lit by Lightswitch"
                                                     : "lights out (" + (dark.empty() ? "nothing else lit" : dark) + (back.empty() ? "" : "; " + back) + ")";
     if (!impl->left_native || !impl->left_orgb) {
@@ -5005,6 +5187,7 @@ void Engine::SomebodyBack()
 
 void Engine::Resumed()
 {
+    impl->smart->Retry();
     {
         std::lock_guard lock(impl->mutex);
         impl->devices_changed = true;
@@ -5018,6 +5201,7 @@ void Engine::Resumed()
 
 void Engine::RescanDevices()
 {
+    impl->smart->Retry();
     {
         std::lock_guard lock(impl->mutex);
         impl->devices_changed = true;

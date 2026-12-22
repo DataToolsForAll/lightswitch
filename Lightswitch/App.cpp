@@ -394,6 +394,8 @@ void Controller::AwayChanged()
      * nor with Lighting off (before the lighting starts it counts as on), nor while the lights
      * are out for another reason. Then a "no display is on" ends, and is judged afresh once they
      * are asked again (until then every display counts as on). */
+    if (lighting)
+        lighting->SetPcGone(suspending || session_ending); // (before the lights go dark: see there)
     bool lit = !lighting || lighting->OutputsEnabled();
     if (monitors_off && (!auto_dark || away || !lit)) {
         monitors_off = false;
@@ -539,6 +541,8 @@ void Controller::SessionEnds(LPARAM how)
         hdrlog::Write("Session ending: shutting down");
         // (within 4 s, before Windows says the program holds up the sign-out or shut-down)
         EndProcessAfter(4000, "Session ending");
+        if (lighting)
+            lighting->SetPcGone(true);
         Stop();
         return;
     }
@@ -1283,7 +1287,8 @@ void Controller::MicIndicatorFollows()
         std::optional<lighting::Group> group;
         if (muted && light == settings::mic_light_everything)
             group = lighting::Group::Count;
-        else if (muted && light > 0 && light <= lighting::GroupCount)
+        // (Group::Smart has no number of its own here: it would be that of "everything")
+        else if (muted && light > 0 && light < settings::mic_light_everything)
             group = lighting::Group(light - 1);
         lighting->SetAlert(group, 0xFF0000);
     }
@@ -2306,6 +2311,8 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             AwayChanged();
             if (lighting && settings::GetAutoDark())
                 Sleep(500);
+            if (lighting)
+                lighting->WaitForSmartLights(1000);
         } else if (wparam == PBT_POWERSETTINGCHANGE) {
             auto* setting = reinterpret_cast<const POWERBROADCAST_SETTING*>(lparam);
             if (setting && setting->PowerSetting == GUID_CONSOLE_DISPLAY_STATE && setting->DataLength >= sizeof(DWORD)) {

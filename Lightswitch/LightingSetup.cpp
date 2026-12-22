@@ -653,7 +653,7 @@ struct Window
         SendMessageW(leds_edit, EM_SETLIMITTEXT, 4, 0);
         Child(L"STATIC", L"Group:", SS_CENTERIMAGE, ID_GROUP_LABEL);
         HWND combo = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_GROUP);
-        for (int g = 0; g < lighting::GroupCount; g++)
+        for (int g = 0; g < int(lighting::Group::Smart); g++) // (a header's LEDs are never smart lights)
             ComboBox_AddString(combo, lighting::GroupName(lighting::Group(g)));
         Child(WC_BUTTONW, L"Add part", BS_PUSHBUTTON | WS_TABSTOP, ID_ADD);
         Child(WC_BUTTONW, L"Remove", BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
