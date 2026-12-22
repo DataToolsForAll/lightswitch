@@ -771,7 +771,9 @@ bool Manager::Wait(unsigned ms) const
     bool done = true;
     for (const auto& link : all)
         done &= link->WaitUntil(until);
-    return done;
+    // (a search that was still going on has been told to end, too)
+    std::unique_lock lock(mutex);
+    return job_ended.wait_until(lock, until, [this] { return !job_running || !stopped; }) && done;
 }
 
 void Manager::Forget(const std::string& key)
@@ -788,8 +790,11 @@ void Manager::Forget(const std::string& key)
     // (after that: its thread stores nothing about it any more)
     store->Remove(key);
     store->RemoveKept(key);
-    if (std::none_of(lights.begin(), lights.end(), [&](const Stored& l) { return l.Owner() == owner; }))
+    if (std::none_of(lights.begin(), lights.end(), [&](const Stored& l) { return l.Owner() == owner; })) {
         store->RemoveSecret(owner);
+        // (its other lamps, found but not added, would need that key)
+        std::erase_if(candidates, [&](const Candidate& c) { return !c.pair && c.light.kind == Kind::Hue && c.light.Owner() == owner; });
+    }
 }
 
 void Manager::SetDarkWithPc(const std::string& key, bool on)
@@ -848,6 +853,7 @@ void Manager::RunJobs()
             std::lock_guard lock(mutex);
             if (jobs.empty() || stopped) {
                 job_running = false;
+                job_ended.notify_all();
                 return;
             }
             job = std::move(jobs.front());

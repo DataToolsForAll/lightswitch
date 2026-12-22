@@ -129,6 +129,8 @@ struct Window
             polite.vt = VT_I4;
             polite.lVal = Polite;
             spoken->SetHwndProp(status, DWORD(OBJID_CLIENT), CHILDID_SELF, LiveSetting_Property_GUID, polite);
+            // (without a name of its own the list would get the text above it for one, all of it)
+            spoken->SetHwndPropStr(list, DWORD(OBJID_CLIENT), CHILDID_SELF, Name_Property_GUID, T(L"Smart lights"));
         }
         Update();
         SetFocus(Item(ID_FIND));
@@ -138,6 +140,7 @@ struct Window
     {
         if (spoken) {
             spoken->ClearHwndProps(status, DWORD(OBJID_CLIENT), CHILDID_SELF, &LiveSetting_Property_GUID, 1);
+            spoken->ClearHwndProps(list, DWORD(OBJID_CLIENT), CHILDID_SELF, &Name_Property_GUID, 1);
             spoken->Release();
         }
         // (what was asked of the lights themselves goes on)
@@ -329,7 +332,7 @@ struct Window
         case State::TooMany:
             return T(L"The list is full. Forget a light you don’t use, then add this one.");
         default:
-            return {};
+            return rows.empty() ? T(L"No smart lights added yet. Switch them on, then press “Find smart lights”.") : L"";
         }
     }
 

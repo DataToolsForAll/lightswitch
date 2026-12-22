@@ -21,6 +21,7 @@
 
 #include "WinSdk.h"
 
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -208,6 +209,7 @@ private:
     Progress progress;
     std::deque<std::function<void()>> jobs;
     bool job_running = false;
+    mutable std::condition_variable job_ended;
     std::vector<std::string> unused; ///< owners paired in this run of which nothing was added yet
     HANDLE job_stop = nullptr;
 };
