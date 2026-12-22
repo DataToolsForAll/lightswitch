@@ -5,6 +5,7 @@
 add_executable(lightswitch-tests
                lightswitch-tests.cpp
                razer-level-tests.cpp
+               razer-driver-tests.cpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
@@ -24,5 +25,5 @@ add_executable(lightswitch-tests
                ../common/ScreenPortMemory.h)
 target_compile_definitions(lightswitch-tests PRIVATE UNICODE _UNICODE)
 target_include_directories(lightswitch-tests PRIVATE ../Lightswitch ../common)
-target_link_libraries(lightswitch-tests PRIVATE d3d11 dxgi ole32 oleaut32 shell32)
+target_link_libraries(lightswitch-tests PRIVATE d3d11 dxgi ole32 oleaut32 shell32 hid setupapi cfgmgr32 wtsapi32)
 set_target_properties(lightswitch-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")

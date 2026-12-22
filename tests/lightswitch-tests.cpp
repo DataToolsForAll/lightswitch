@@ -52,6 +52,7 @@
 
 static int failures = 0;
 int RazerLevelTests();
+int RazerDriverTests();
 
 static void Check(bool ok, const char* what, const std::string& detail = {})
 {
@@ -1801,6 +1802,7 @@ int main()
     DdcTests();
     BrightnessKeyTests();
     failures += RazerLevelTests();
+    failures += RazerDriverTests();
     GpuCounterTests();
     WindowSizeTests();
     MicMuteTests();
