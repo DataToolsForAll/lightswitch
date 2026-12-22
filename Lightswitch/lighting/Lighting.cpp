@@ -1032,6 +1032,7 @@ struct Engine::Impl
     bool orgb_unresponsive_handled = false;
     uint64_t orgb_settle_at = 0;
     bool orgb_log_sends = false;
+    bool orgb_moves = false;     // an effect moves (not only: colors a slow controller is still owed)
     uint64_t rescan_due = 0;          // mutex
     std::string rescan_why;           // mutex
     uint64_t last_device_change = 0;  // mutex
@@ -2537,6 +2538,7 @@ struct Engine::Impl
         bool animating = false;
         bool log_sends = orgb_log_sends && full;
         std::string sent_log;
+        orgb_moves = false;
         if (!openrgb.IsConnected())
             return false;
         std::vector<DeviceView> devs;
@@ -2584,6 +2586,7 @@ struct Engine::Impl
                     continue;
                 }
                 animating |= anim;
+                orgb_moves |= anim;
                 bool owed = orgb_owed.count(zone_key) != 0; // its newest colors are still to go out (see below)
                 if (!full && !anim && !owed)
                     continue;
@@ -2745,7 +2748,7 @@ struct Engine::Impl
             bool brisk = !animating
                 && (had || openrgb_restarting || orgb_settle_at || orgb_reassert_again || orgb_short_since || orgb_unresponsive_since
                     || !orgb_owed.empty() || Watched(tick));
-            Moves(moving_orgb, animating);
+            Moves(moving_orgb, animating && orgb_moves);
             unsigned rest = idle_pace::Rest(animating, brisk, tick, changed_at);
             if (!animating && !had && !openrgb_restarting && !openrgb.IsConnected())
                 rest = idle_pace::RestUntil(tick, next_connect);
