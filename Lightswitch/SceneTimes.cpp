@@ -704,7 +704,10 @@ struct Window
             label_w = window_parts::WidthFor(hwnd, id, label_w);
         int what_right = w - 2 * m - bw;
         // (as wide as its longest choice, with at least as much left for what comes after it)
-        when_w = std::max(when_w, std::min(window_parts::ListWidthFor(hwnd, ID_WHEN, when_w), (what_right - m - label_w - gap) / 2));
+        // (and the list it drops shows them whole in any case)
+        int longest = window_parts::ListWidthFor(hwnd, ID_WHEN, when_w);
+        when_w = std::max(when_w, std::min(longest, (what_right - m - label_w - gap) / 2));
+        SendDlgItemMessageW(hwnd, ID_WHEN, CB_SETDROPPEDWIDTH, WPARAM(longest), 0);
         MoveWindow(GetDlgItem(hwnd, ID_TIME_LABEL), x, when_y, label_w, row, TRUE);
         x += label_w;
         MoveWindow(GetDlgItem(hwnd, ID_WHEN), x, when_y + Scale(1), when_w, Scale(200), TRUE);

@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Lightswitch contributors
 #include "Access.hpp"
 
+#include "Lang.hpp"
+
 #include <oleauto.h>
 #include <uiautomationclient.h>
 #include <uiautomationcore.h>
@@ -213,7 +215,7 @@ public:
             case Role::Text: return number(UIA_TextControlTypeId);
             default: return number(UIA_ButtonControlTypeId); // (a switch is one with a state, as in Windows' own settings)
             }
-        case UIA_LocalizedControlTypePropertyId: return item.role == Role::Switch ? text(L"toggle switch") : S_OK;
+        case UIA_LocalizedControlTypePropertyId: return item.role == Role::Switch ? text(T(L"toggle switch")) : S_OK; // lang: for a screen reader: the kind of control, as Windows calls it
         case UIA_IsEnabledPropertyId: return flag(item.enabled);
         case UIA_IsKeyboardFocusablePropertyId: return flag(item.stop >= 0);
         case UIA_HasKeyboardFocusPropertyId: return flag(item.stop >= 0 && shared->host->AccessFocus() == id);
