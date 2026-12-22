@@ -6,8 +6,10 @@
 
 #include "Access.hpp"
 #include "AudioPanel.hpp"
+#include "Availability.hpp"
 #include "FlyoutUI.hpp"
 #include "UiTheme.hpp"
+#include "Lang.hpp"
 #include "LightingPanel.hpp"
 #include "LightingSetup.hpp"
 #include "Lang.hpp"
@@ -353,6 +355,7 @@ struct Flyout::Impl : reader::Host
     float footer_top = 0.f;
     D2D1_RECT_F message_rect {};
     D2D1_RECT_F toggle_rect {};
+    unsigned seen = availability::kEverything; ///< what this PC has ever had (see SetSeen)
     D2D1_RECT_F settings_rect {};
 
     // Interaction
@@ -581,7 +584,7 @@ struct Flyout::Impl : reader::Host
             if (hdr_switching)
                 return L"HDR: " + ui_text::Get(TXT_STATE_SWITCHING);
             if (hdr_state == hdrctl::State::Unavailable)
-                return ui_text::Get(TXT_TIP_NO_HDR);
+                return T(L"The HDR display is off or not connected");
             return L"Turn HDR on or off. You can also middle-click the tray icon.";
         case Target::NightLight:
             return L"Turn Windows Night light on or off for warmer colors";
@@ -700,12 +703,13 @@ struct Flyout::Impl : reader::Host
         return h + (item.note ? note_height : caption_height + display_row_height);
     }
 
-    static std::wstring HdrTag(hdrctl::State state)
+    /// (a PC that never had an HDR display isn't told of each one that it has none)
+    std::wstring HdrTag(hdrctl::State state) const
     {
         switch (state) {
         case hdrctl::State::On: return ui_text::Get(TXT_TAG_HDR_ON);
         case hdrctl::State::Off: return ui_text::Get(TXT_TAG_HDR_OFF);
-        default: return ui_text::Get(TXT_TAG_NO_HDR);
+        default: return (seen & availability::Hdr) ? ui_text::Get(TXT_TAG_NO_HDR) : std::wstring();
         }
     }
 
@@ -728,7 +732,7 @@ struct Flyout::Impl : reader::Host
      * secondaries (or Windows names none primary) the secondaries go by their own names. Several
      * in one state are joined with commas ("Primary, AW2725QF – HDR On"); several states, each
      * with its displays, likewise. The primary first. */
-    static std::wstring LinkedDisplays(const std::vector<brightness::DisplayState>& state, brightness::Kind kind)
+    std::wstring LinkedDisplays(const std::vector<brightness::DisplayState>& state, brightness::Kind kind) const
     {
         bool any_primary = std::any_of(state.begin(), state.end(), [](const brightness::DisplayState& s) { return s.primary; });
         auto secondaries = std::count_if(state.begin(), state.end(), [](const brightness::DisplayState& s) { return !s.primary; });
@@ -761,7 +765,7 @@ struct Flyout::Impl : reader::Host
     /* The linked view's tag: the state all displays share, or, when they differ, spelled out:
      * "Primary – HDR On, Secondary – HDR Off" (secondaries that differ among themselves:
      * "Secondary – mixed"). Displays without HDR don't count towards a shared state. */
-    static std::wstring LinkedTag(const std::vector<brightness::DisplayState>& state)
+    std::wstring LinkedTag(const std::vector<brightness::DisplayState>& state) const
     {
         std::optional<hdrctl::State> shared;
         bool same = true;
@@ -1263,8 +1267,9 @@ struct Flyout::Impl : reader::Host
             return;
         }
 
-        /* Bottom bar: the switches at the left, HDR, Night light (where Windows' state can be
-         * read) and Lighting (where there is lighting), each a cell with its name above it,
+        /* Bottom bar: the switches at the left, HDR (on a PC that has had an HDR display), Night
+         * light (where Windows' state can be read) and Lighting (where there was ever a lighting
+         * device), each a cell with its name above it,
          * spread evenly; at the right Windows' display settings and the menu button. */
         float button_left = flyout_width - 12.f - button_size;
         float footer_center = footer_top + footer_height / 2;
@@ -1273,10 +1278,11 @@ struct Flyout::Impl : reader::Host
         display_settings_rect = D2D1::RectF(button_left - 4.f - button_size, settings_rect.top, button_left - 4.f, settings_rect.bottom);
         D2D1_RECT_F* cells[3] = { &hdr_cell, &night_cell, &lighting_cell };
         D2D1_RECT_F* toggles[3] = { &toggle_rect, &night_toggle_rect, &lighting_toggle_rect };
-        bool shown[3] = { true, night_supported, lighting != nullptr };
+        bool shown[3] = { HdrSwitchShown(), night_supported, LightingSwitchShown() };
         int count = int(shown[0]) + int(shown[1]) + int(shown[2]);
         float cells_left = pad_x - 8.f, cells_right = display_settings_rect.left - 8.f;
-        float cell_w = (cells_right - cells_left) / count;
+        // (one switch alone stands where the first of three would, not in the middle of nowhere)
+        float cell_w = (cells_right - cells_left) / float(std::max(count, count == 1 ? 3 : 1));
         float cell_h = cell_caption_height + 4.f + toggle_height;
         float cell_top = footer_center - cell_h / 2;
         for (int i = 0, at = 0; i < 3; i++) {
@@ -1699,6 +1705,8 @@ struct Flyout::Impl : reader::Host
                 return i;
         return -1;
     }
+    bool HdrSwitchShown() const { return hdr_state != hdrctl::State::Unavailable || (seen & availability::Hdr); }
+    bool LightingSwitchShown() const { return lighting != nullptr && (seen & availability::Lights); }
     /// The bar is there when there is more than one tab to choose from
     bool TabBarShown() const { return Tabs().size() >= 2; }
     /// The audio and lighting icons' flyouts have no bottom bar
@@ -1756,11 +1764,11 @@ struct Flyout::Impl : reader::Host
         if (!HasBottomBar())
             return {};
         // The bottom bar: a switch's whole cell, its name too
-        if (Contains(hdr_cell, x, y))
+        if (HdrSwitchShown() && Contains(hdr_cell, x, y))
             return { Target::Toggle, -1 };
         if (night_supported && Contains(night_cell, x, y))
             return { Target::NightLight, -1 };
-        if (lighting && Contains(lighting_cell, x, y))
+        if (LightingSwitchShown() && Contains(lighting_cell, x, y))
             return { Target::LightingSwitch, -1 };
         if (Contains(display_settings_rect, x, y))
             return { Target::DisplaySettings, -1 };
@@ -1816,7 +1824,7 @@ struct Flyout::Impl : reader::Host
             order.push_back({ Target::Toggle, -1 });
         if (night_supported)
             order.push_back({ Target::NightLight, -1 });
-        if (lighting)
+        if (LightingSwitchShown())
             order.push_back({ Target::LightingSwitch, -1 });
         order.push_back({ Target::DisplaySettings, -1 });
         order.push_back({ Target::Settings, -1 });
@@ -2142,6 +2150,9 @@ struct Flyout::Impl : reader::Host
             all.back().stop = int(i);
         }
         say();
+        // (the greyed HDR switch is no stop for the keyboard: said as a line)
+        if (HasBottomBar() && hdr_state == hdrctl::State::Unavailable && HdrSwitchShown())
+            text(L"hdr", T(L"HDR: the HDR display is off or not connected"), hdr_cell);
         reader::MakeUnique(all);
         return all;
     }
@@ -2696,11 +2707,12 @@ struct Flyout::Impl : reader::Host
             DrawTextIn(name, fmt_small, name_rect, enabled ? c.text_secondary : c.text_disabled);
             DrawSwitch(toggle, pos, knob, enabled, self);
         };
-        cell(hdr_cell, toggle_rect, ui_text::Get(TXT_HDR_LABEL), toggle_pos, toggle_knob, Enabled({ Target::Toggle, -1 }),
-             Target::Toggle);
+        if (HdrSwitchShown())
+            cell(hdr_cell, toggle_rect, ui_text::Get(TXT_HDR_LABEL), toggle_pos, toggle_knob, Enabled({ Target::Toggle, -1 }),
+                 Target::Toggle);
         if (night_supported)
             cell(night_cell, night_toggle_rect, ui_text::Get(TXT_NIGHT_LIGHT), night_pos, night_knob, true, Target::NightLight);
-        if (lighting)
+        if (LightingSwitchShown())
             cell(lighting_cell, lighting_toggle_rect, ui_text::Get(TXT_LIGHTING), lighting_pos, lighting_knob, true,
                  Target::LightingSwitch);
 
@@ -3003,6 +3015,7 @@ struct Flyout::Impl : reader::Host
         std::wstring text;
         bool separator = false, checked = false, disabled = false;
         HMENU sub = nullptr;
+        HBITMAP picture = nullptr; ///< in the tick's column (a 32-bit section, premultiplied)
     };
     static constexpr float menu_pad = 4.f;       // above the first row and below the last
     static constexpr float menu_row = 30.f;
@@ -3017,12 +3030,13 @@ struct Flyout::Impl : reader::Host
             wchar_t text[256] = {};
             MENUITEMINFOW info {};
             info.cbSize = sizeof(info);
-            info.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_STRING | MIIM_SUBMENU;
+            info.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_STRING | MIIM_SUBMENU | MIIM_BITMAP;
             info.dwTypeData = text;
             info.cch = UINT(std::size(text));
             if (!GetMenuItemInfoW(menu, UINT(i), TRUE, &info))
                 continue;
             MenuRow row;
+            row.picture = info.hbmpItem;
             row.separator = (info.fType & MFT_SEPARATOR) != 0;
             row.checked = (info.fState & MFS_CHECKED) != 0;
             row.disabled = (info.fState & MFS_DISABLED) != 0;
@@ -3108,6 +3122,16 @@ struct Flyout::Impl : reader::Host
             D2D1_COLOR_F ink = row.disabled ? grey : text;
             if (row.checked)
                 DrawTextIn(L"", fmt_menu_icon, D2D1::RectF(x + 8.f, top, x + menu_text_left - 8.f, top + menu_row), ink);
+            if (DIBSECTION dib {}; row.picture && GetObjectW(row.picture, sizeof(dib), &dib) == sizeof(dib) && dib.dsBm.bmBits) {
+                ID2D1Bitmap* b = nullptr;
+                auto props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+                if (SUCCEEDED(render_target->CreateBitmap(D2D1::SizeU(UINT32(dib.dsBm.bmWidth), UINT32(dib.dsBm.bmHeight)), dib.dsBm.bmBits,
+                                                          UINT32(dib.dsBm.bmWidthBytes), &props, &b))) {
+                    auto at = D2D1::RectF(x + 12.f, top + menu_row / 2 - 8.f, x + 28.f, top + menu_row / 2 + 8.f);
+                    render_target->DrawBitmap(b, &at, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, nullptr);
+                    b->Release();
+                }
+            }
             DrawTextIn(row.text, fmt_menu, D2D1::RectF(x + menu_text_left, top, x + size.width - menu_text_right + 8.f, top + menu_row),
                        ink);
             if (row.sub)
@@ -4016,6 +4040,19 @@ void Flyout::OnAudioLevels()
      * reads (Tick) see no change and would not redraw: it is drawn from the snapshot here */
     if (IsVisible() && impl->CurrentPage() && impl->CurrentPage() == impl->audio_panel.get())
         impl->Invalidate();
+}
+
+void Flyout::SetSeen(unsigned seen)
+{
+    if (impl->seen == seen)
+        return;
+    // (a switch joins the bar: the keyboard stays on the control it was on)
+    Impl::FocusMark was = impl->MarkFocus();
+    impl->seen = seen;
+    impl->hover = {};
+    impl->Refocus(was);
+    impl->UpdateItems(); // (whether a display without HDR is marked so)
+    impl->Relayout();
 }
 
 void Flyout::SetAudioTab(bool shown)

@@ -57,6 +57,10 @@ int LianLiTests();
 int ClosingTests();
 int StandIn(const wchar_t* kind); // lianli-tests.cpp
 int MusicTests(); // music-tests.cpp
+int ReadyScenesTests();  // ready-scenes-tests.cpp
+int AvailabilityTests(); // availability-tests.cpp
+int MenusTests();        // menus-tests.cpp
+int RemoteTests();       // remote-tests.cpp
 
 static int failures = 0;
 int RazerLevelTests();
@@ -1913,6 +1917,10 @@ int main()
     SlowBusTests();
     HeatTests();
     SceneTests();
+    failures += ReadyScenesTests();
+    failures += AvailabilityTests();
+    failures += MenusTests();
+    failures += RemoteTests();
     ProcessTests();
     SensorTests();
     VendorTests();

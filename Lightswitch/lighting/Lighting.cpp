@@ -16,6 +16,7 @@
  * own built-in modes instead. */
 #include "Lighting.hpp"
 #include "LookAdoption.hpp"
+#include "ReadyScenes.hpp"
 #include "SceneKeys.hpp"
 #include "SlowBus.hpp"
 #include "IdlePace.hpp"
@@ -907,6 +908,7 @@ struct Engine::Impl
     keycolors::ByZone key_colors;
     std::optional<std::pair<std::string, keycolors::Colors>> key_preview;
     std::shared_ptr<const keycolors::ByZone> key_shown;
+    std::optional<ready_scenes::Undo> undo; ///< the looks a scene of colors replaced (mutex)
     /* A look dragged on a slider changes with every mouse move: what SetLook, SetGroupLook and
      * SetZoneLook changed is written to the registry by the lighting thread once the looks have
      * rested for half a second, and as the engine ends (SaveLooksLocked) */
@@ -1500,6 +1502,20 @@ struct Engine::Impl
             return;
         }
         SaveKeyColors(key);
+    }
+
+    /// Every zone's key colors set to these, stored and shown (mutex held)
+    void SetKeyColorsLocked(const keycolors::ByZone& to)
+    {
+        std::vector<std::string> gone;
+        for (const auto& [k, c] : key_colors)
+            if (!to.count(k))
+                gone.push_back(k);
+        for (const auto& k : gone)
+            StoreKeyColorsLocked(k, {});
+        for (const auto& [k, c] : to)
+            StoreKeyColorsLocked(k, c);
+        ShowKeyColorsLocked();
     }
 
     /// What the render threads show, after key_colors or key_preview changed (mutex held)
@@ -5955,6 +5971,10 @@ struct PresetData
     std::map<std::string, bool> device_on, zone_on;
     std::map<std::string, std::wstring> device_mode;
     keycolors::InScene key_colors;
+    /* Applied, it sets the looks and leaves the switches alone. The switches are written all the
+     * same, as they were when it was saved: 0.11.1 and earlier skip this line and apply the scene
+     * whole, and would switch off every device it didn't name. */
+    bool looks_only = false;
 
     std::wstring Encode() const
     {
@@ -5962,6 +5982,8 @@ struct PresetData
         std::wstring t = L"lightswitch-preset\t1\n";
         t += L"master\t" + std::wstring(master ? L"1" : L"0") + L"\n";
         t += L"look\t" + LookText(global) + L"\n";
+        if (looks_only)
+            t += L"looksonly\t1\n";
         for (int g = 0; g < GroupCount; g++)
             if (groups[g])
                 t += L"group\t" + std::wstring(GroupId(Group(g))) + L"\t" + LookText(*groups[g]) + L"\n";
@@ -6004,6 +6026,8 @@ struct PresetData
                 master = f[1] == L"1";
             else if (f[0] == L"look")
                 ParseLook(f, 1, global);
+            else if (f[0] == L"looksonly" && f.size() >= 2)
+                looks_only = f[1] == L"1";
             else if (f[0] == L"group" && f.size() >= 2 && ParseLook(f, 2, l)) {
                 for (int g = 0; g < GroupCount; g++)
                     if (f[1] == GroupId(Group(g)))
@@ -6091,12 +6115,29 @@ std::vector<std::wstring> Engine::ListPresets() const
     return names;
 }
 
-bool Engine::SavePreset(const std::wstring& raw_name)
+/// A stored preset, read; false when there is none of that name or it can't be read
+static bool ReadPreset(const std::wstring& name, PresetData& p)
+{
+    std::wstring text;
+    for (const auto& v : reg::ReadAll(SubPath(key_presets)))
+        if (Widen(v.name) == name)
+            text = reg::AsString(v);
+    return !text.empty() && p.Decode(text);
+}
+
+bool Engine::PresetHasSwitches(const std::wstring& name) const
+{
+    PresetData p;
+    return !ReadPreset(name, p) || !p.looks_only;
+}
+
+bool Engine::SavePreset(const std::wstring& raw_name, bool with_switches)
 {
     std::wstring name = CleanPresetName(raw_name);
     if (name.empty() || !impl->persist)
         return false;
     PresetData p;
+    p.looks_only = !with_switches;
     {
         std::lock_guard lock(impl->mutex);
         p.master = impl->master;
@@ -6117,33 +6158,83 @@ bool Engine::SavePreset(const std::wstring& raw_name)
                 }
     }
     reg::WriteString(SubPath(key_presets), Narrow(name), p.Encode());
-    hdrlog::Write("Lighting: preset saved (%zu devices, %zu on)", p.device_on.size(),
+    hdrlog::Write("Lighting: preset saved%s (%zu devices, %zu on)", with_switches ? "" : ", colors only", p.device_on.size(),
                   size_t(std::count_if(p.device_on.begin(), p.device_on.end(), [](const auto& d) { return d.second; })));
     return true;
 }
 
-bool Engine::ApplyPreset(const std::wstring& name)
+// (The Engine's Impl is private to it: these take it as it comes, with its mutex held)
+
+/// How many parts each split header has now, for scene_keys::Fit
+static std::map<std::string, size_t> SplitNowLocked(const auto& m)
+{
+    std::map<std::string, size_t> split;
+    for (const auto& [key, parts] : m.zone_split)
+        if (!parts.empty())
+            split[key] = parts.size() + 1; // (+1: the part made of what is left over)
+    return split;
+}
+
+/// Whether any device is switched on, by the stored switches: also before it has been found, or
+/// while it is unplugged
+static bool AnyOnLocked(const auto& m)
+{
+    return std::any_of(m.device_on.begin(), m.device_on.end(), [](const auto& d) { return d.second; });
+}
+
+bool Engine::AnyDeviceSwitchedOn() const
+{
+    std::lock_guard lock(impl->mutex);
+    return AnyOnLocked(*impl);
+}
+
+/* A scene that sets looks only (the mutex not held): no device's or zone's switch changes, whatever
+ * the scene is. The lights come on with it when some device is switched on; with none there would
+ * be nothing to light. */
+static SceneResult ApplyLooks(auto& m, PresetData p, const std::wstring& name)
+{
+    bool any_on = false;
+    {
+        std::lock_guard lock(m.mutex);
+        scene_keys::Fit(SplitNowLocked(m), p.zone_on, p.zone_look);
+        const ready_scenes::Looks to { p.global, p.groups, p.zone_look, p.key_colors.Applied(m.key_colors) };
+        any_on = AnyOnLocked(m);
+        const bool turns_on = any_on && !m.master;
+        m.undo = ready_scenes::Taken(m.undo, { m.global, m.group_look, m.zone_look, m.key_colors }, m.group_adopted, name, to, turns_on);
+        ready_scenes::SetLooks(m, to, p.adopted);
+        if (turns_on)
+            m.MasterOnLocked();
+        hdrlog::Write("Lighting: a scene of colors applied (master %s, %s)", m.master ? "on" : "off",
+                      any_on ? "the devices stay as they are" : "no device is switched on");
+        m.Changed(true);
+    }
+    m.cond.notify_all();
+    return any_on ? SceneResult::Applied : SceneResult::NothingOn;
+}
+
+SceneResult Engine::ApplyPreset(const std::wstring& name)
 {
     if (!impl->drive_outputs)
-        return false;
-    std::wstring text;
-    for (const auto& v : reg::ReadAll(SubPath(key_presets)))
-        if (Widen(v.name) == name)
-            text = reg::AsString(v);
+        return SceneResult::Failed;
     PresetData p;
-    if (text.empty() || !p.Decode(text)) {
-        hdrlog::Write("Lighting: a preset couldn't be read");
-        return false;
+    if (ready_scenes::IsReference(name)) {
+        auto ready = ready_scenes::Find(name);
+        if (!ready)
+            return SceneResult::Failed;
+        p.global = ready->look;
+        return ApplyLooks(*impl, std::move(p), ready->name);
     }
+    if (!ReadPreset(name, p)) {
+        hdrlog::Write("Lighting: a preset couldn't be read");
+        return SceneResult::Failed;
+    }
+    if (p.looks_only)
+        return ApplyLooks(*impl, std::move(p), name);
     {
         std::lock_guard lock(impl->mutex);
         auto& m = *impl;
         // A header split, or made whole again, since the scene was saved
-        std::map<std::string, size_t> split;
-        for (const auto& [key, parts] : m.zone_split)
-            if (!parts.empty())
-                split[key] = parts.size() + 1; // (+1: the part made of what is left over)
-        scene_keys::Fit(split, p.zone_on, p.zone_look);
+        scene_keys::Fit(SplitNowLocked(m), p.zone_on, p.zone_look);
         // Switches first: what the preset doesn't name is off
         std::vector<std::string> devices_stored;
         auto apply_switches = [&](std::map<std::string, bool>& now, const std::map<std::string, bool>& wanted, bool device) {
@@ -6171,40 +6262,8 @@ bool Engine::ApplyPreset(const std::wstring& name)
         for (const auto& k : devices_stored) // (see SaveZoneSwitches)
             m.SaveZoneSwitches(k);
         m.ResizeOwedLocked();
-        m.global = p.global;
-        m.SaveLook();
-        for (int g = 0; g < GroupCount; g++) {
-            if (m.group_look[g] != p.groups[g]) {
-                m.group_look[g] = p.groups[g];
-                m.SaveGroupLook(Group(g));
-            }
-        }
-        for (int g = 0; g < GroupCount; g++)
-            m.group_adopted[g] = p.adopted[g] && p.groups[g];
-        m.SaveAdoptedGroups();
-        std::vector<std::string> dropped;
-        for (const auto& [k, l] : m.zone_look)
-            if (!p.zone_look.count(k))
-                dropped.push_back(k);
-        for (const auto& k : dropped) {
-            m.zone_look.erase(k);
-            m.SaveZoneLook(k);
-        }
-        for (const auto& [k, l] : p.zone_look) {
-            m.zone_look[k] = l;
-            m.SaveZoneLook(k);
-        }
-        if (keycolors::ByZone keys = p.key_colors.Applied(m.key_colors); keys != m.key_colors) {
-            std::vector<std::string> gone;
-            for (const auto& [k, c] : m.key_colors)
-                if (!keys.count(k))
-                    gone.push_back(k);
-            for (const auto& k : gone)
-                m.StoreKeyColorsLocked(k, {});
-            for (const auto& [k, c] : keys)
-                m.StoreKeyColorsLocked(k, c);
-            m.ShowKeyColorsLocked();
-        }
+        ready_scenes::SetLooks(m, { p.global, p.groups, p.zone_look, p.key_colors.Applied(m.key_colors) }, p.adopted);
+        m.undo.reset(); // (the way back is for looks alone: this one changed the switches too)
         for (const auto& [k, mode] : p.device_mode) {
             m.device_mode[k] = mode;
             if (m.persist)
@@ -6224,6 +6283,62 @@ bool Engine::ApplyPreset(const std::wstring& name)
         }
         hdrlog::Write("Lighting: preset applied (master %s, %zu devices on)", p.master ? "on" : "off",
                       size_t(std::count_if(m.device_on.begin(), m.device_on.end(), [](const auto& d) { return d.second; })));
+        m.Changed(true);
+    }
+    impl->cond.notify_all();
+    return SceneResult::Applied;
+}
+
+bool Engine::CopyPreset(const std::wstring& from, const std::wstring& raw_to)
+{
+    std::wstring to = CleanPresetName(raw_to);
+    if (to.empty() || !impl->persist)
+        return false;
+    PresetData p;
+    if (auto ready = ready_scenes::Find(from)) {
+        p.global = ready->look;
+        p.looks_only = true;
+        // (for earlier versions, which apply the switches too: see looks_only)
+        std::lock_guard lock(impl->mutex);
+        p.master = true;
+        p.device_on = impl->device_on;
+        p.zone_on = impl->zone_on;
+    } else if (!ReadPreset(from, p)) {
+        return false;
+    }
+    reg::WriteString(SubPath(key_presets), Narrow(to), p.Encode());
+    return true;
+}
+
+std::wstring Engine::UndoablePreset() const
+{
+    std::lock_guard lock(impl->mutex);
+    return impl->undo ? impl->undo->scene : std::wstring();
+}
+
+bool Engine::UndoPreset()
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        auto& m = *impl;
+        if (!m.undo || !m.drive_outputs)
+            return false;
+        ready_scenes::Undo back = *std::exchange(m.undo, std::nullopt);
+        // (a header may have been split, or made whole, since)
+        std::map<std::string, bool> named;
+        for (const auto& [k, l] : back.before.zones)
+            named[k] = true;
+        scene_keys::Fit(SplitNowLocked(m), named, back.before.zones);
+        ready_scenes::SetLooks(m, back.before, back.adopted);
+        if (back.turned_on && m.master) {
+            // Dark again, as by hand (see SetMaster)
+            m.master = false;
+            m.lights_out = true;
+            if (!m.away)
+                m.dark_since = GetTickCount64();
+            m.SaveMaster();
+        }
+        hdrlog::Write("Lighting: the look from before the scene is back");
         m.Changed(true);
     }
     impl->cond.notify_all();

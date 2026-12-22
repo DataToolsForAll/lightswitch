@@ -123,6 +123,14 @@ struct Look
     bool operator==(const Look&) const = default;
 };
 
+/// What came of applying a scene
+enum class SceneResult
+{
+    Failed,    ///< there is no such scene, or it couldn't be read
+    Applied,
+    NothingOn, ///< the looks are set, but no device is switched on to show them
+};
+
 enum class Backend
 {
     OpenRGB,
@@ -399,9 +407,23 @@ public:
     // ---- Presets: the lighting saved under a name (master switch, looks, every device and
     // zone switch, built-in modes). Applying one switches off whatever it doesn't name.
     std::vector<std::wstring> ListPresets() const;
-    /// Overwrites a preset of the same name (names compare without case)
-    bool SavePreset(const std::wstring& name);
-    bool ApplyPreset(const std::wstring& name);
+    /// Overwrites a preset of the same name (names compare without case). `with_switches` false: a
+    /// preset of looks only, which leaves every device and zone switched as it is when applied.
+    bool SavePreset(const std::wstring& name, bool with_switches = true);
+    /// Whether a saved preset holds the device and zone switches too
+    bool PresetHasSwitches(const std::wstring& name) const;
+    /* A saved preset by its name, or a ready scene by its reference (ReadyScenes.hpp). One that sets
+     * looks only never touches a device's or zone's switch: it switches the lights on when some
+     * device is switched on, and says so when none is. */
+    SceneResult ApplyPreset(const std::wstring& name);
+    /// A copy of a saved or ready scene under a name of its own (a ready one's holds looks only)
+    bool CopyPreset(const std::wstring& from, const std::wstring& to);
+    /// The scene whose looks UndoPreset takes back; empty when there is nothing to take back.
+    /// Kept in memory: a whole preset applied, or the program ending, forgets it.
+    std::wstring UndoablePreset() const;
+    bool UndoPreset();
+    /// Whether any device's switch is on (as stored: a device may not have been found yet)
+    bool AnyDeviceSwitchedOn() const;
     bool RenamePreset(const std::wstring& from, const std::wstring& to);
     bool DeletePreset(const std::wstring& name);
     /// Control characters out, spaces trimmed, at most 60 characters

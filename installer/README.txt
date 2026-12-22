@@ -20,7 +20,7 @@ The files
 ---------
 
 Lightswitch.exe          the tray program
-lsw.exe                  the command-line tool: lsw hdr on | off | toggle | status
+lsw.exe                  the command-line tool: HDR, scenes, lights and brightness (lsw --help)
 lsw-sensors.exe          the sensor helper, only in the installed copy
 libusb-1.0.dll           a USB library Lightswitch.exe needs for the Lian Li devices
 LICENSE.txt              the licence: GNU General Public License, version 3

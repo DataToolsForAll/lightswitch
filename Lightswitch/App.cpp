@@ -7,6 +7,7 @@
 #include "Audio.hpp"
 #include "AudioChoices.hpp"
 #include "AudioPanel.hpp"
+#include "Availability.hpp"
 #include "Brightness.hpp"
 #include "FanSettings.h"
 #include "FirstRun.hpp"
@@ -19,9 +20,11 @@
 #include "KeyColorsWindow.hpp"
 #include "LightingSetup.hpp"
 #include "SmartLightsWindow.hpp"
+#include "Menus.hpp"
 #include "MicMute.hpp"
 #include "Modal.hpp"
 #include "Presets.hpp"
+#include "Remote.hpp"
 #include "ResourceIds.h"
 #include "SceneTimes.hpp"
 #include "SelfTest.hpp"
@@ -48,6 +51,7 @@
 #include <vector>
 
 #include <dbt.h>
+#include <shellscalingapi.h>
 #include <wtsapi32.h>
 #include <windowsx.h>
 
@@ -228,7 +232,7 @@ private:
     bool session_ending = false;
     bool nobody_there = false; ///< any of the above, as AwayChanged last saw it
     HPOWERNOTIFY display_state_notify = nullptr;
-    std::wstring hdr_item_label; ///< the menu's HDR item as the resource has it
+    availability::Memory pc; ///< what this PC has now, and has had
 
     // Start and stop
     void BuildFlyout();
@@ -316,8 +320,9 @@ private:
     std::wstring LightingTooltip() const;
 
     // Menus and commands
-    void FillMenu(HMENU menu);
-    bool HasScreen() const;
+    /// What this PC has now is noted, and what shows it follows (see Availability.hpp)
+    void PcChanged();
+    menus::Shape MenuShape();
     void TrayMenu(HWND owner, POINT at, Tray::Anchor anchor);
     void SettingsMenu(HWND owner, POINT at);
     void PresetsMenu(HWND owner, POINT at);
@@ -520,6 +525,7 @@ void Controller::BuildFlyout()
 {
     flyout = std::make_unique<Flyout>(*brightness, lighting.get(), audio.get(), FlyoutCallbacks());
     flyout->SetHdrState(hdr.Current(), false);
+    PcChanged();
     flyout->SetLinked(settings::GetLinkDisplays());
     flyout->SetAudioTab(!settings::GetAudioTray());
     flyout->SetLightingTab(!settings::GetLightingTray());
@@ -694,6 +700,7 @@ void Controller::HdrWishDue()
 /// brightness service (which slider does what depends on HDR), catches up
 void Controller::HdrChanged()
 {
+    PcChanged();
     RefreshTooltip();
     tray.SetHdrOn(hdr.Current() == hdrctl::State::On);
     if (flyout)
@@ -736,7 +743,10 @@ std::wstring Controller::Tooltip() const
         hdr_line = TXT_TIP_HDR_ON;
     else if (hdr.Current() == hdrctl::State::Off)
         hdr_line = TXT_TIP_HDR_OFF;
-    std::wstring text = ui_text::Get(hdr_line) + L"\n";
+    std::wstring text;
+    // (a PC that never had an HDR display isn't told so every time)
+    if (pc.Of(availability::Hdr) != availability::State::Never)
+        text = ui_text::Get(hdr_line) + L"\n";
 
     // (a control that doesn't apply in this HDR state, and so isn't in the flyout, isn't named)
     auto known_value = [](const brightness::Control& c) { return c.method != brightness::Method::None && c.applies && c.percent; };
@@ -1659,112 +1669,78 @@ std::wstring Controller::LightingTooltip() const
 //---------------------------------------------------------------------------------------------
 // Menus and commands
 
-void Controller::FillMenu(HMENU menu)
+void Controller::PcChanged()
 {
-    tray_menu::FillSettings(menu, sensor_helper_busy);
-    // The settings button's menu has no HDR item (the flyout has the switch)
-    if (GetMenuState(menu, CMD_HDR, MF_BYCOMMAND) == UINT(-1))
-        return;
-    // A menu item's text and state in one call (SetMenuItemInfoW copies the text)
-    auto set_item = [menu](UINT id, std::wstring text, UINT state) {
-        MENUITEMINFOW item {};
-        item.cbSize = sizeof(item);
-        item.fMask = MIIM_STRING | MIIM_STATE;
-        item.fState = state;
-        item.dwTypeData = text.data();
-        SetMenuItemInfoW(menu, id, FALSE, &item);
-    };
-
-    // The HDR item: ticked when on, greyed while switching; with no HDR display it says so
-    if (hdr_item_label.empty()) {
-        wchar_t label[128] = {};
-        GetMenuStringW(menu, CMD_HDR, label, int(std::size(label)), MF_BYCOMMAND);
-        hdr_item_label = label;
+    using availability::Feature;
+    pc.Note(Feature::Hdr, hdr.Current() != hdrctl::State::Unavailable);
+    if (lighting) {
+        const auto status = lighting->GetStatus();
+        pc.Note(Feature::Lights, !status.devices.empty() || status.openrgb_installed);
+        // (on USB now, switched off or not, or on its way back after a short drop: the flyout's
+        // Screen tab is there just as long)
+        pc.Note(Feature::Screen, status.ScreenShown());
+        pc.Note(Feature::Razer, status.razer_present);
     }
-    if (hdr.Current() == hdrctl::State::Unavailable)
-        set_item(CMD_HDR, ui_text::Get(TXT_TIP_NO_HDR), MFS_DISABLED);
-    else
-        set_item(CMD_HDR, hdr_item_label,
-                 (hdr.Current() == hdrctl::State::On ? MFS_CHECKED : MFS_UNCHECKED) | (hdr.Switching() ? MFS_DISABLED : MFS_ENABLED));
+    if (flyout)
+        flyout->SetSeen(pc.Seen());
 }
 
-/// Whether a Universal Screen is on USB now, switched off or not, or on its way back after a
-/// short drop (the flyout's Screen tab is there just as long)
-bool Controller::HasScreen() const
+menus::Shape Controller::MenuShape()
 {
-    if (!lighting)
-        return false;
-    return lighting->GetStatus().ScreenShown();
+    PcChanged();
+    menus::Shape shape;
+    shape.hdr = pc.Of(availability::Hdr);
+    shape.lights = pc.Of(availability::Lights);
+    shape.screen = pc.Of(availability::Screen);
+    shape.hdr_on = hdr.Current() == hdrctl::State::On;
+    shape.hdr_switching = hdr.Switching();
+    shape.lighting = lighting != nullptr;
+    shape.audio_has_icon = settings::GetAudioTray();
+    shape.lighting_has_icon = settings::GetLightingTray();
+    const auto helper = settings::SensorHelperAvailability();
+    shape.sensors_missing = helper != settings::SensorHelper::Available;
+    shape.sensors_untrusted = helper == settings::SensorHelper::Untrusted;
+    shape.sensors_on = settings::MemorySensorsInstalled();
+    shape.helper_busy = sensor_helper_busy;
+    shape.fans = settings::GetFanControl().unlocked;
+    return shape;
+}
+
+/// The scale of the display a menu opens on
+static UINT DpiAt(POINT at)
+{
+    UINT x = 96, y = 96;
+    GetDpiForMonitor(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &x, &y);
+    return x;
 }
 
 void Controller::TrayMenu(HWND owner, POINT at, Tray::Anchor anchor)
 {
-    HMENU menu = tray.Menu();
+    const menus::Shape shape = MenuShape();
+    // "Scenes" (the saved lighting set-ups and the ready ones), made fresh each time
+    HMENU scenes = lighting && shape.lights != availability::State::Never ? presets_ui::BuildMenu(*lighting, DpiAt(at)) : nullptr;
+    HMENU menu = menus::ForIcon(tray.Menu(), shape, scenes);
     if (!menu)
         return;
-    FillMenu(menu);
-    bool stats_page = HasScreen();
-    if (stats_page)
-        tray_menu::AddStatsPage(menu);
-
-    // "Audio…" is left out while audio has its own icon (whose menu and flyout are the way to it
-    // then), and put back at its place after
-    UINT audio_at = 0;
-    wchar_t audio_label[64] = {};
-    if (settings::GetAudioTray()) {
-        for (int i = 0, n = GetMenuItemCount(menu); i < n; i++)
-            if (GetMenuItemID(menu, i) == CMD_AUDIO_PAGE)
-                audio_at = UINT(i + 1);
-        if (audio_at) {
-            GetMenuStringW(menu, CMD_AUDIO_PAGE, audio_label, int(std::size(audio_label)), MF_BYCOMMAND);
-            RemoveMenu(menu, CMD_AUDIO_PAGE, MF_BYCOMMAND);
-        }
-    }
-
-    // "Scenes" (the saved lighting set-ups) goes right after "Lighting…", made fresh each time and
-    // taken out after
-    HMENU presets = nullptr;
-    UINT presets_at = 0;
-    if (lighting) {
-        for (int i = 0, n = GetMenuItemCount(menu); i < n; i++)
-            if (GetMenuItemID(menu, i) == CMD_LIGHTING_PAGE)
-                presets_at = UINT(i + 1);
-        if (presets_at) {
-            presets = presets_ui::BuildMenu(*lighting);
-            InsertMenuW(menu, presets_at, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(presets), L"S&cenes");
-        }
-    }
-
     UINT chosen = 0;
     {
         modal::Scope menu_loop;
         chosen = Tray::Track(menu, owner, at, anchor);
     }
-    if (presets) {
-        RemoveMenu(menu, presets_at, MF_BYPOSITION);
-        DestroyMenu(presets);
-    }
-    if (audio_at)
-        InsertMenuW(menu, audio_at - 1, MF_BYPOSITION | MF_STRING, CMD_AUDIO_PAGE, audio_label);
-    if (stats_page)
-        tray_menu::RemoveStatsPage(menu);
+    DestroyMenu(menu);
     // Carried out later: the owner may be the flyout, which some commands destroy
     if (chosen)
         PostMessageW(window, WM_COMMAND, chosen, 0);
 }
 
-/* The flyout's settings button: every settings window and switch, and help, in one list, each
- * a click away. Nothing in it is a way back to what the flyout shows already (HDR, the Lighting
- * page, scenes); those stay in the icon's right-click menu, whose Settings and Help submenus
- * hold the same items. */
+/* The flyout's settings button: the settings windows and switches, and help. Nothing in it is a
+ * way back to what the flyout shows already (HDR, the Lighting page, scenes); those stay in the
+ * icon's right-click menu, whose Settings and Help submenus hold the same items. */
 void Controller::SettingsMenu(HWND owner, POINT at)
 {
-    HMENU menu = tray_menu::BuildSettings(tray.Menu());
+    HMENU menu = menus::ForButton(tray.Menu(), MenuShape());
     if (!menu)
         return;
-    FillMenu(menu);
-    if (HasScreen())
-        tray_menu::AddStatsPage(menu);
     UINT chosen = 0;
     {
         modal::Scope menu_loop;
@@ -1780,7 +1756,7 @@ void Controller::PresetsMenu(HWND owner, POINT at)
 {
     if (!lighting)
         return;
-    HMENU menu = presets_ui::BuildMenu(*lighting);
+    HMENU menu = presets_ui::BuildMenu(*lighting, DpiAt(at));
     UINT chosen = 0;
     {
         modal::Scope menu_loop;
@@ -1804,7 +1780,8 @@ void Controller::Command(UINT id)
         // A preset changes what the Lighting page shows; naming one opens a small dialog
         if (presets_ui::OpensDialog(id))
             HideFlyouts();
-        presets_ui::Handle(id, window, *lighting, [this] { scenes_by_time.RulesChanged(); });
+        presets_ui::Handle(id, window, *lighting, [this] { scenes_by_time.RulesChanged(); },
+                           [this](const std::wstring& text) { Balloon(text); });
         LightingShown();
         lighting_setup::Refresh();
         key_colors_window::Refresh();
@@ -1812,6 +1789,15 @@ void Controller::Command(UINT id)
     }
     // Everything that opens a window of its own closes the flyouts first
     auto hide_flyout = [this] { HideFlyouts(); };
+    if (id >= CMD_MISSING_HDR && id <= CMD_MISSING_SENSORS) {
+        hide_flyout();
+        for (const menus::Missing& m : menus::NotAvailable(MenuShape()))
+            if (m.command == id) {
+                modal::Scope message_loop;
+                MessageBoxW(window, m.detail.c_str(), T(L"Not available on this PC"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+            }
+        return;
+    }
     switch (id) {
     case CMD_HDR:
         ToggleHdr("the menu");
@@ -1882,7 +1868,7 @@ void Controller::Command(UINT id)
     case CMD_LIGHTING_SETUP:
         hide_flyout();
         if (lighting)
-            lighting_setup::Show(*lighting);
+            lighting_setup::Show(*lighting, pc.Seen());
         break;
     case CMD_SMART_LIGHTS:
         hide_flyout();
@@ -1892,7 +1878,7 @@ void Controller::Command(UINT id)
     case CMD_ZONE_SETUP:
         hide_flyout();
         if (lighting) {
-            lighting_setup::Show(*lighting);
+            lighting_setup::Show(*lighting, pc.Seen());
             lighting_setup::SelectZone(setup_zone, setup_split);
         }
         break;
@@ -1944,12 +1930,12 @@ void Controller::Command(UINT id)
         if (chosen == first_run::Choice::OpenFlyout)
             OpenFlyout();
         else if (chosen == first_run::Choice::ChooseLights && lighting)
-            lighting_setup::Show(*lighting);
+            lighting_setup::Show(*lighting, pc.Seen());
         break;
     }
     case CMD_HOTKEYS:
         hide_flyout();
-        hotkeys::Show(window);
+        hotkeys::Show(window, pc.Seen());
         MicIndicatorFollows(); // (a mute hotkey set or taken away: see GetMicMuteLight)
         break;
     case CMD_EXPORT_SETTINGS:
@@ -2047,11 +2033,16 @@ void Controller::HotkeyPressed(hotkeys::Action action)
         break;
     case Action::NextScene:
     case Action::PreviousScene:
-        // With no presets saved there is nothing to go to
-        if (!hotkeys::StepScene(*lighting, action == Action::NextScene ? 1 : -1))
+    {
+        // (with none saved, through the ready-made ones)
+        const auto result = hotkeys::StepScene(*lighting, action == Action::NextScene ? 1 : -1);
+        if (result == lighting::SceneResult::Failed)
             return;
+        if (std::wstring text = presets_ui::NoticeFor(result, *lighting); !text.empty())
+            Balloon(text);
         hdrlog::Write("Hotkeys: %s", hotkeys::LogName(action));
         break;
+    }
     case Action::Brighter:
     case Action::Dimmer: {
         lighting::Look look = lighting->GetLook();
@@ -2313,6 +2304,15 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         Quit();
         return 0;
 
+    case WM_COPYDATA:
+        // lsw asks for a scene, the lights or their brightness (it is let in by Windows only from
+        // this program's integrity level or above, and checked: see RemoteControl.h)
+        return remote::Carry(reinterpret_cast<HWND>(wparam), reinterpret_cast<const COPYDATASTRUCT*>(lparam), lighting.get(), [this] {
+            // (posted: this message comes in the middle of whatever is waiting, a menu or a call to
+            // Windows, and lsw waits for the answer)
+            PostMessageW(window, kMsgLighting, 0, 0);
+        });
+
     case WM_HOTKEY:
         if (std::optional<hotkeys::Action> action = hotkeys::FromId(wparam))
             HotkeyPressed(*action);
@@ -2463,6 +2463,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         return 0;
 
     case kMsgLighting:
+        PcChanged();
         LightingShown();
         lighting_setup::Refresh();
         key_colors_window::Refresh();

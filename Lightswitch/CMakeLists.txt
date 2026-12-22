@@ -52,8 +52,14 @@ add_executable(Lightswitch
                LightingPanel.cpp
                LightingSetup.hpp
                LightingSetup.cpp
+               Availability.hpp
+               Availability.cpp
+               Menus.hpp
+               Menus.cpp
                Presets.hpp
                Presets.cpp
+               Remote.hpp
+               Remote.cpp
                SceneTimes.hpp
                SceneTimes.cpp
                ScreenBackground.hpp
@@ -87,6 +93,7 @@ add_executable(Lightswitch
                lighting/KeyEditor.hpp
                lighting/KeyLayout.hpp
                lighting/KeyLayout.cpp
+               lighting/ReadyScenes.hpp
                lighting/SceneKeys.hpp
                lighting/SwitchOn.hpp
                lighting/IdlePace.hpp

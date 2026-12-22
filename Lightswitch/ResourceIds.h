@@ -19,7 +19,7 @@
 
 // Menu commands, sent as WM_COMMAND. The installer posts CMD_QUIT to a running copy before it
 // replaces the files: keep installer/Lightswitch.nsi in step if this number ever changes.
-// (0x6000-0x64FF is taken by the lighting presets, see Presets.hpp.)
+// (0x6000-0x65FF is taken by the lighting presets, see Presets.hpp.)
 #define CMD_QUIT                      0x4001
 #define CMD_HDR                       0x4010
 // (the three display commands are no longer in the menu: the flyout's controls post them)
@@ -62,6 +62,11 @@
 #define CMD_FANS_QUIETER              0x4081
 #define CMD_FANS_COOLER               0x4082
 #define CMD_FANS_STATE                0x4083 /* a line that says why the board runs them, never enabled */
+/* "Not available on this PC" (menus::NotAvailable): each says what would make it available */
+#define CMD_MISSING_HDR               0x4070
+#define CMD_MISSING_LIGHTS            0x4071
+#define CMD_MISSING_SCREEN            0x4072
+#define CMD_MISSING_SENSORS           0x4073
 
 // Strings, by where they are shown
 #define TXT_PRODUCT                   300

@@ -29,6 +29,12 @@ add_executable(lightswitch-tests
                ../Lightswitch/KeyColorsView.hpp
                ../Lightswitch/KeyNames.cpp
                ../Lightswitch/KeyNames.hpp
+               availability-tests.cpp
+               menus-tests.cpp
+               ready-scenes-tests.cpp
+               remote-tests.cpp
+               ../Lightswitch/Menus.cpp
+               ../Lightswitch/Menus.hpp
                ../Lightswitch/MicMute.hpp
                ../Lightswitch/NovaLite.cpp
                ../Lightswitch/NovaLiteProtocol.hpp

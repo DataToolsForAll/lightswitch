@@ -22,6 +22,7 @@
 #include "Settings.hpp"
 #include "Flyout.hpp"
 #include "KeyColorsWindow.hpp"
+#include "Menus.hpp"
 #include "Presets.hpp"
 #include "ResourceIds.h"
 #include "Tray.hpp"
@@ -520,50 +521,81 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     auto read = [&](const char* page) { read_out += std::string("== ") + page + "\n" + Scrub(flyout.ReadOut()) + "\n"; };
     read("Display, linked, DDC/CI off");
 
-    /* The settings button's menu, open over the Display page, and the icon's right-click menu
-     * with its Settings submenu open (the menus as the stored settings tick them) */
+    /* The settings button's menu, open over the Display page, and the icon's right-click menu with
+     * its Settings submenu open (the menus as the stored settings tick them): on a PC that has
+     * everything, with the HDR display and the Universal Screen away, and on an ordinary PC */
     {
         HMENU resource = LoadMenuW(g_module, MAKEINTRESOURCEW(MENU_TRAY));
-        HMENU tray = resource ? GetSubMenu(resource, 0) : nullptr;
-        if (tray) {
-            HMENU gear = tray_menu::BuildSettings(tray);
-            tray_menu::FillSettings(gear, false);
-            tray_menu::AddStatsPage(gear);
-            ok &= flyout.RenderPreview((dir + L"\\flyout-gear-menu.png").c_str(), 144, true, gear);
-            ok &= flyout.RenderPreview((dir + L"\\flyout-gear-menu-light.png").c_str(), 144, false, gear);
-            DestroyMenu(gear);
-
-            tray_menu::FillSettings(tray, false);
-            tray_menu::AddStatsPage(tray);
-            CheckMenuItem(tray, CMD_HDR, MF_BYCOMMAND | MF_CHECKED);
-            int scenes_at = 0, settings_at = -1;
-            for (int i = 0, n = GetMenuItemCount(tray); i < n; i++)
-                if (GetMenuItemID(tray, i) == CMD_LIGHTING_PAGE)
-                    scenes_at = i + 1;
-            HMENU scenes = presets_ui::BuildMenu(lighting_engine);
-            InsertMenuW(tray, UINT(scenes_at), MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(scenes), L"S&cenes");
-            for (int i = 0, n = GetMenuItemCount(tray); i < n; i++)
-                if (HMENU sub = GetSubMenu(tray, i); sub && GetMenuState(sub, CMD_HOTKEYS, MF_BYCOMMAND) != UINT(-1))
-                    settings_at = i;
-            ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-settings.png").c_str(), 144, true, tray, settings_at);
-            ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-settings-light.png").c_str(), 144, false, tray, settings_at);
-            ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-help.png").c_str(), 144, true, tray, settings_at + 1);
-            // The fans, as they are while fan control is unlocked and another program set them
-            if (HMENU sub = GetSubMenu(tray, settings_at)) {
-                settings::FanControl fans;
-                fans.unlocked = fans.other_program = true;
-                fans.profile = 1;
-                tray_menu::FillFans(sub, fans, true, false);
-                int fans_at = -1;
-                for (int i = 0, n = GetMenuItemCount(sub); i < n; i++)
-                    if (HMENU inner = GetSubMenu(sub, i); inner && GetMenuState(inner, CMD_FANS_BOARD, MF_BYCOMMAND) != UINT(-1))
-                        fans_at = i;
-                ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-fans.png").c_str(), 144, true, sub, fans_at);
-                ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-fans-light.png").c_str(), 144, false, sub, fans_at);
+        HMENU source = resource ? GetSubMenu(resource, 0) : nullptr;
+        auto place_of = [](HMENU menu, UINT command) {
+            for (int i = 0, n = GetMenuItemCount(menu); i < n; i++)
+                if (HMENU sub = GetSubMenu(menu, i); sub && GetMenuState(sub, command, MF_BYCOMMAND) != UINT(-1))
+                    return i;
+            return -1;
+        };
+        auto button_menu = [&](const wchar_t* name, const menus::Shape& shape, bool dark) {
+            HMENU menu = menus::ForButton(source, shape);
+            ok &= flyout.RenderPreview((dir + L"\\" + name + L".png").c_str(), 144, dark, menu);
+            DestroyMenu(menu);
+        };
+        /// `open`: a command of the submenu shown open; `in`: a submenu's own menu, drawn alone
+        auto icon_menu = [&](const wchar_t* name, const menus::Shape& shape, bool dark, UINT open, bool inside = false) {
+            const bool scenes = shape.lights != availability::State::Never;
+            HMENU menu = menus::ForIcon(source, shape, scenes ? presets_ui::BuildMenu(lighting_engine, 144) : nullptr);
+            HMENU shown = inside ? GetSubMenu(menu, place_of(menu, CMD_HOTKEYS)) : menu;
+            ok &= flyout.RenderMenuPreview((dir + L"\\" + name + L".png").c_str(), 144, dark, shown, place_of(shown, open));
+            DestroyMenu(menu);
+        };
+        using availability::State;
+        menus::Shape all, away, ordinary;
+        all.hdr_on = true;
+        away.hdr = away.screen = State::Away;
+        ordinary.hdr = ordinary.lights = ordinary.screen = State::Never;
+        // (as this copy finds it: in a menu the helper's item is there only when it can be used)
+        all.sensors_missing = away.sensors_missing = ordinary.sensors_missing =
+            settings::SensorHelperAvailability() != settings::SensorHelper::Available;
+        button_menu(L"flyout-gear-menu", all, true);
+        button_menu(L"flyout-gear-menu-light", all, false);
+        button_menu(L"flyout-gear-menu-away", away, true);
+        icon_menu(L"tray-menu-settings", all, true, CMD_HOTKEYS);
+        icon_menu(L"tray-menu-settings-light", all, false, CMD_HOTKEYS);
+        icon_menu(L"tray-menu-help", all, true, CMD_GUIDE);
+        icon_menu(L"tray-menu-lighting-options", all, true, CMD_AUTO_DARK, true);
+        icon_menu(L"tray-menu-audio-options", all, true, CMD_AUDIO_REMEMBER, true);
+        icon_menu(L"tray-menu-away", away, true, CMD_HOTKEYS);
+        icon_menu(L"tray-menu-ordinary", ordinary, true, CMD_HOTKEYS);
+        icon_menu(L"tray-menu-ordinary-missing", ordinary, true, CMD_MISSING_HDR, true);
+        // The fans, as they are while fan control is unlocked and another program set them
+        if (HMENU menu = menus::ForIcon(source, all, nullptr)) {
+            settings::FanControl fans;
+            fans.unlocked = fans.other_program = true;
+            fans.profile = 1;
+            tray_menu::FillFans(menu, fans, true, false);
+            if (HMENU inside = GetSubMenu(menu, place_of(menu, CMD_HOTKEYS)); inside && place_of(inside, CMD_FANS_BOARD) >= 0) {
+                ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-fans.png").c_str(), 144, true, inside, place_of(inside, CMD_FANS_BOARD));
+                ok &= flyout.RenderMenuPreview((dir + L"\\tray-menu-fans-light.png").c_str(), 144, false, inside, place_of(inside, CMD_FANS_BOARD));
             }
+            DestroyMenu(menu);
         }
+        flyout.SetSeen(0);
+        display_page(L"ordinary", DemoDisplays({ { L"DELL U2723QE", true, hdrctl::State::Unavailable, true, false, false, false, 60, 0 } }),
+                     hdrctl::State::Unavailable, false, true);
+        button_menu(L"flyout-gear-menu-ordinary", ordinary, true);
+        read("Display, an ordinary PC");
+        flyout.SetSeen(availability::Hdr);
+        flyout.SetHdrState(hdrctl::State::Unavailable, false);
+        ok &= flyout.RenderPreview((dir + L"\\flyout-display-hdr-away.png").c_str(), 144, true);
+        read("Display, the HDR display away");
+        flyout.SetSeen(availability::kEverything);
+        flyout.SetHdrState(hdrctl::State::Off, false);
+        flyout.PreviewDisplays(DemoDisplays(hdrctl::State::Off, hdrctl::State::Off), false);
         if (resource)
-            DestroyMenu(resource); // (the Scenes submenu with it)
+            DestroyMenu(resource);
+        // The Lighting page's Scenes… menu
+        HMENU scenes = presets_ui::BuildMenu(lighting_engine, 144);
+        ok &= flyout.RenderMenuPreview((dir + L"\\menu-scenes.png").c_str(), 144, true, scenes, -1);
+        ok &= flyout.RenderMenuPreview((dir + L"\\menu-scenes-light.png").c_str(), 144, false, scenes, -1);
+        DestroyMenu(scenes);
     }
     flyout.SetLinked(false);
     flyout.SetTab(Flyout::kScreenTab);

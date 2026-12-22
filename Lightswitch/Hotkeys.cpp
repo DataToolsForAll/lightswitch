@@ -3,16 +3,20 @@
 #include "Hotkeys.hpp"
 
 #include "AppIds.h"
+#include "Lang.hpp"
 #include "Modal.hpp"
 #include "ResourceIds.h"
 #include "Settings.hpp"
 #include "WindowParts.hpp"
 #include "lighting/Lighting.hpp"
 #include "lighting/Log.hpp"
+#include "lighting/ReadyScenes.hpp"
 
 #include <commctrl.h>
 #include <shellscalingapi.h>
 
+#include <algorithm>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -159,6 +163,11 @@ struct Window
     int note_row = -1;       ///< the row the note is about (-1: none)
     bool filling = false;
     WORD keys[kCount] = {};
+    /* A row for something this PC has never had (HDR, lighting) is left out, unless it has a
+     * shortcut already: that one can be seen and cleared */
+    unsigned seen = availability::kEverything;
+    bool shown[kCount] = {};
+    int Rows() const { return int(std::count(std::begin(shown), std::end(shown), true)); }
 
     int Scale(int v) const { return MulDiv(v, dpi, 96); }
 
@@ -204,17 +213,23 @@ struct Window
         NONCLIENTMETRICSW ncm = { sizeof(ncm) };
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
         font = CreateFontIndirectW(&ncm.lfMessageFont);
-        Child(L"STATIC",
-              L"Click a box and press the keys. Include Ctrl or Alt, or use F13 to F24 on their own. "
-              L"The shortcuts work in any program while Lightswitch is running.",
-              0, ID_INTRO);
+        for (int i = 0; i < kCount; i++) {
+            keys[i] = Load(i);
+            shown[i] = keys[i] || RowApplies(Action(i), seen);
+        }
+        std::wstring intro = L"Click a box and press the keys. Include Ctrl or Alt, or use F13 to F24 on their own. "
+                             L"The shortcuts work in any program while Lightswitch is running.";
+        if (Rows() < kCount)
+            intro += std::wstring(L" ") + T(L"More shortcuts appear here once this PC has an HDR display or a lighting device.");
+        Child(L"STATIC", intro.c_str(), 0, ID_INTRO);
         field = window_parts::Measure(hwnd, font);
         // Created in tab order: each row's box, then its Clear button
         for (int i = 0; i < kCount; i++) {
+            if (!shown[i])
+                continue;
             Child(L"STATIC", kActions[i].label, SS_CENTERIMAGE, RowId(i, kLabel));
             Child(HOTKEY_CLASSW, L"", WS_TABSTOP, RowId(i, kBox), WS_EX_CLIENTEDGE);
             Child(WC_BUTTONW, L"Clear", BS_PUSHBUTTON | WS_TABSTOP, RowId(i, kClear));
-            keys[i] = Load(i);
             Put(i, keys[i]);
         }
         Child(L"STATIC", L"", SS_NOPREFIX, ID_NOTE);
@@ -261,7 +276,7 @@ struct Window
         GetDlgItemTextW(hwnd, ID_NOTE, note, int(std::size(note)));
         at.intro_h = TextHeight(intro);
         at.rows = m + at.intro_h + m;
-        at.note = at.rows + kCount * fh + (kCount - 1) * Scale(10) + m;
+        at.note = at.rows + Rows() * fh + (Rows() - 1) * Scale(10) + m;
         at.note_h = note[0] ? TextHeight(note) : 0;
         at.close = note[0] ? at.note + at.note_h + m : at.note;
         at.height = at.close + fh + m;
@@ -277,13 +292,16 @@ struct Window
         MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, at.intro_h, TRUE);
         int y = at.rows;
         int label_w = Scale(130), box_w = Scale(180), clear_w = Scale(70);
-        for (int i = 0; i < kCount; i++, y += fh + Scale(10)) {
+        for (int i = 0; i < kCount; i++) {
+            if (!shown[i])
+                continue;
             int x = m;
             MoveWindow(GetDlgItem(hwnd, RowId(i, kLabel)), x, y, label_w, fh, TRUE);
             x += label_w + gap;
             MoveWindow(Box(i), x, y + field.drop, box_w, fh - field.drop, TRUE);
             x += box_w + gap;
             MoveWindow(GetDlgItem(hwnd, RowId(i, kClear)), x, y, clear_w, fh, TRUE);
+            y += fh + Scale(10);
         }
         MoveWindow(GetDlgItem(hwnd, ID_NOTE), m, at.note, w - 2 * m, at.note_h, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - Scale(90), at.close, Scale(90), fh, TRUE);
@@ -469,11 +487,9 @@ void SceneRenamed(const std::wstring& from, const std::wstring& to)
         last_scene = to;
 }
 
-bool StepScene(lighting::Engine& engine, int direction)
+lighting::SceneResult StepScene(lighting::Engine& engine, int direction)
 {
-    std::vector<std::wstring> names = engine.ListPresets();
-    if (names.empty())
-        return false;
+    const std::vector<std::wstring> names = lighting::ready_scenes::ForStepping(engine.ListPresets());
     int n = int(names.size()), at = -1;
     for (int i = 0; i < n; i++)
         if (_wcsicmp(names[i].c_str(), last_scene.c_str()) == 0)
@@ -484,7 +500,7 @@ bool StepScene(lighting::Engine& engine, int direction)
     return engine.ApplyPreset(names[next]);
 }
 
-void Show(HWND window)
+void Show(HWND window, unsigned seen)
 {
     if (instance) {
         ShowWindow(instance->hwnd, SW_SHOWNORMAL);
@@ -516,6 +532,7 @@ void Show(HWND window)
 
     Window win;
     win.dpi = dpi;
+    win.seen = seen;
     // The frame of the other settings windows (no minimise or maximise box), as wide as the rows
     // and as tall as what it holds, which is measured once its font is made
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
@@ -533,7 +550,8 @@ void Show(HWND window)
                      SWP_NOZORDER | SWP_NOACTIVATE);
         ShowWindow(hwnd, SW_SHOWNORMAL);
         SetForegroundWindow(hwnd);
-        SetFocus(win.Box(0));
+        // (one row, the microphone's, is always there)
+        SetFocus(win.Box(int(std::find(std::begin(win.shown), std::end(win.shown), true) - std::begin(win.shown))));
 
         modal::Scope scope;
         MSG msg;

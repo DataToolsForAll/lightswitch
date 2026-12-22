@@ -10,7 +10,8 @@
 /// backend and notes; LED counts for addressable headers, Split, Identify, the Razer option;
 /// and what repairs things: Rescan, restarting OpenRGB, the log, the self-test
 namespace lighting_setup {
-void Show(lighting::Engine& engine);
+/// `seen`: what this PC has ever had (availability::Feature bits)
+void Show(lighting::Engine& engine, unsigned seen);
 /// With the window open: select this zone's row; `split` also opens its Split dialog, else
 /// the keyboard goes to its LED count
 void SelectZone(const std::string& zone_key, bool split);

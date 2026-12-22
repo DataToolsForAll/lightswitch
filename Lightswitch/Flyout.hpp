@@ -116,6 +116,9 @@ public:
     void IgnoreClicksFor(unsigned ms);
     /// Kind::Main: whether the Audio tab is there (not while audio has its own notification icon)
     void SetAudioTab(bool shown);
+    /// What this PC has ever had (availability::Feature bits): the bottom bar leaves out the HDR and
+    /// Lighting switches of a PC that never had either
+    void SetSeen(unsigned seen);
     /// Kind::Main: whether the Lighting tab is there (not while lighting has its own notification icon)
     void SetLightingTab(bool shown);
     /// Design aid: open every group on the Lighting page
