@@ -4420,6 +4420,7 @@ struct Engine::Impl
         std::array<int, lianli::lcd_count> last_screen;
         last_screen.fill(-1);
         std::string last_wireless;
+        bool wireless_follows = false;
         std::unique_lock lock(mutex);
         while (!quit) {
             bool was_dirty = std::exchange(dirty, false);
@@ -4523,6 +4524,7 @@ struct Engine::Impl
                         next_wireless_screen = now + 1000;
                     }
                 }
+                wireless_follows = idle_pace::WirelessFollows(wireless_screen, wireless_music, s.sound && s.sound->moving);
                 if (!wireless_screen) {
                     wireless_screen_sent = false;
                     last_wireless_screen_gen = 0;
@@ -4575,7 +4577,7 @@ struct Engine::Impl
                 SaveLooksLocked();
             uint64_t tick = GetTickCount64();
             bool brisk = !animating
-                && (trouble || openrgb_restarting || look_unsaved || !group_looks_unsaved.empty() || !zone_looks_unsaved.empty()
+                && (trouble || wireless_follows || openrgb_restarting || look_unsaved || !group_looks_unsaved.empty() || !zone_looks_unsaved.empty()
                     || (next_heat && !away) || tick < screen_reconnect_until || tick < screen_back_until
                     || std::any_of(identify.begin(), identify.end(), [tick](const auto& i) { return i.second > tick; })
                     || Watched(tick));
