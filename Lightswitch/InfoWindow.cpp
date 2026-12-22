@@ -486,7 +486,7 @@ void Window::Run()
                 PostQuitMessage(int(msg.wParam));
             break;
         }
-        if (!IsDialogMessageW(hwnd, &msg)) {
+        if (!IsDialogMessageW(hwnd, &msg) && !modal::DialogKey(msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

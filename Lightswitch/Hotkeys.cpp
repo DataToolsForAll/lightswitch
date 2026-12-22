@@ -577,7 +577,7 @@ void Show(HWND window, unsigned seen)
                 DestroyWindow(hwnd);
                 break;
             }
-            if (!IsDialogMessageW(hwnd, &msg)) {
+            if (!IsDialogMessageW(hwnd, &msg) && !modal::DialogKey(msg)) {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }

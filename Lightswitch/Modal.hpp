@@ -19,7 +19,23 @@ inline bool quit_pending = false;
 inline HWND quit_target = nullptr;
 inline UINT quit_message = 0;
 inline WPARAM quit_wparam = 0;
+inline bool (*takes_dialog_keys)(HWND) = nullptr;
 } // namespace detail
+
+/// Which windows without a loop of their own (Lighting setup, say) have Tab, Escape and Enter work as in a dialog
+inline void SetDialogKeys(bool (*takes)(HWND window))
+{
+    detail::takes_dialog_keys = takes;
+}
+
+/// For every message loop those windows may be open beside: true when the message was such a key, and is dealt with
+inline bool DialogKey(MSG& msg)
+{
+    if (msg.message < WM_KEYFIRST || msg.message > WM_KEYLAST || !msg.hwnd || !detail::takes_dialog_keys)
+        return false;
+    HWND root = GetAncestor(msg.hwnd, GA_ROOT);
+    return root && detail::takes_dialog_keys(root) && IsDialogMessageW(root, &msg);
+}
 
 /// Where the held-back quit goes once no modal loop runs any more (WM_COMMAND CMD_QUIT, say)
 inline void SetQuitTarget(HWND hwnd, UINT message, WPARAM wparam)
