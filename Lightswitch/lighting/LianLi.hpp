@@ -50,6 +50,7 @@ struct DeviceInfo
     bool confirmed = false; ///< Shows what is wanted now: the last upload acknowledged, none newer waiting
     uint8_t device_type = 0;
     bool untested = false;  ///< Built from public documentation; nobody has tried it with Lightswitch
+    bool cooler = false;    ///< A liquid cooler: its pump head, and the fans on it
     unsigned fans = 0;      ///< Fans in the group (Cooling)
     bool fans_reversed = false; ///< The fans' colors go in the opposite order (chained from the other end)
     bool follows_board = false; ///< Set to follow the mainboard's lighting: nothing is sent to it

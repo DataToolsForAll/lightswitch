@@ -35,6 +35,7 @@ struct Device
     bool held = false; ///< another program has it open
     bool claimed = false;
     int opened = 0;
+    unsigned timeout = 0; ///< of the transfer that runs now
     std::function<void(const Bytes&)> out;
     std::function<Bytes(int length)> in; ///< an empty answer is a time-out
 };
@@ -96,6 +97,7 @@ struct Receiver
     std::shared_ptr<Device> tx, rx;
     Mac address;
     bool tells_address = true;      ///< answers when asked for its own address
+    unsigned thinks_ms = 0;         ///< and how long it takes to
     std::vector<Frame> sent;        ///< every whole frame it put on the air
     std::vector<Bytes> asked;       ///< the commands its RX part got
     unsigned address_asked = 0;

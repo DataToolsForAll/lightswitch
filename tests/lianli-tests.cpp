@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Lightswitch contributors
 /* The Lian Li driver against a USB bus in memory (usb-sim.cpp): what goes to one receiver and one
  * screen, byte for byte, and who gets what when there are more. Its log and its files go to
- * %TEMP%\lightswitch-tests (emptied at each start, so the last run's log can be read). */
+ * %TEMP%\lightswitch-tests-<number> (emptied at each start, so the last run's log can be read). */
 #include "lighting/LianLi.hpp"
 #include "lighting/LianLiRadio.hpp"
 #include "usb-sim.hpp"
@@ -44,7 +44,10 @@ static void Expect(bool ok, const char* what, const std::string& detail = {})
 static const std::wstring own_folder = [] {
     wchar_t temp[MAX_PATH] = {};
     GetEnvironmentVariableW(L"TEMP", temp, MAX_PATH);
-    std::wstring dir = std::wstring(temp) + L"\\lightswitch-tests";
+    // (one for each build of this program: two may run at a time)
+    wchar_t self[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    std::wstring dir = std::wstring(temp) + L"\\lightswitch-tests-" + std::to_wstring(std::hash<std::wstring>()(self) % 100000);
     if (wcsstr(GetCommandLineW(), L" --stand-in ")) // (started by closing-tests.cpp, from a folder in there)
         return dir;
     std::error_code ignored;
@@ -235,6 +238,8 @@ static void Decisions()
     Expect(leds(0, 2, { 20, 28, 0, 0 }) == 0 && leds(0, 2, { 20, 0, 0, 0 }) == 0 && leds(0, 0, {}) == 0 && leds(0, 5, { 20, 20, 20, 20 }) == 0
                && leds(0, 1, { 99, 0, 0, 0 }) == 0 && leds(12, 1, { 20, 0, 0, 0 }) == 0 && leds(10, 9, {}) == 0,
            "fans of different or unknown kinds, and unknown devices, are left alone");
+    auto cooler = DescribeWireless(Rec(fans_a, home, 11, 8, 0)), lit_case = DescribeWireless(Rec(fans_a, home, 65));
+    Expect(cooler && cooler->cooler && cooler->LedCount() == 24 && lit_case && !lit_case->cooler, "a cooler without fans is a cooler, a case is not");
     Expect(leds(10, 3, {}) == 96 && leds(65, 0, {}) == 96 && leds(66, 0, {}) == 88 && leds(2, 0, {}) == 132 && leds(3, 0, {}) == 174
                && leds(1, 0, {}) == 116 && leds(4, 0, {}) == 88,
            "a cooler, the cases and the Strimers");
@@ -272,11 +277,13 @@ static void Decisions()
     Expect(pick({}, true, { home }, false) == second_home, "a silent one drives what is left when the others are known");
     Expect(pick({}, true, {}, false) == Mac {} && pick({}, true, {}, true) == second_home,
            "two silent ones: the first as always, the other nothing");
-    Expect(SeveralMasters(air) && !SeveralMasters({ air[1], air[2] }), "devices of two receivers in the air are noticed");
+    Expect(OwnAddressNeeded(air) && !OwnAddressNeeded({ air[1], air[2] }) && !OwnAddressNeeded({}), "devices of two receivers in the air are noticed");
     air = { Rec(fans_a, neighbor, 0, 8, 1, { 20 }), Rec(fans_b, neighbor, 0, 8, 1, { 20 }), Rec(cable24, home, 2) };
     Expect(pick({}, false, {}, true) == home, "fans don't outvote a cable");
     air.pop_back();
-    Expect(pick({}, false, {}, true) == neighbor, "without a cable the fans say it");
+    Expect(pick({}, false, {}, true) == neighbor && OwnAddressNeeded(air), "without a cable the fans say it, and the receiver is asked");
+    air = { Rec(fans_a, Mac {}, 0, 8, 1, { 20 }), Rec(fans_b, Mac {}, 0, 8, 1, { 20 }), Rec(cable24, home, 2) };
+    Expect(pick({}, false, {}, true) == home && !OwnAddressNeeded(air), "unpaired fans say nothing");
 
     // Which is the first
     Places p;
@@ -380,6 +387,51 @@ static void TwoReceivers()
     Expect(a.address_asked > 0 && b.address_asked > 0, "each was asked which it is");
 }
 
+/// The first one is gone for so long that it is looked for once a minute only, and then the
+/// connection of the other breaks (as it does when the PC sleeps)
+static void LastOneLeft()
+{
+    TheBus().Clear();
+    Air air;
+    air.radios = { Strimer(cable24, home, 2, 132, 8, 1), Strimer(cable_b, second_home, 3, 174, 12, 1) };
+    Receiver a(air, 1, { 1 }, home), b(air, 1, { 2 }, second_home);
+    Manager m(false);
+    m.Expect(There(2));
+    m.SetEnabled(true, false, false);
+    Expect(Until([&] { return m.GetDevices().size() == 2; }), "both receivers are driven");
+    a.Unplug();
+    m.Expect(There(1));
+    for (int i = 0; i < 40; i++) {
+        m.Check();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    m.SetContent("02:bb:00:00:00:33", Plain(174, 4, 5, 6));
+    Expect(Until([&] { return air.radios[1].uploads == 1; }), "the one left goes on");
+    b.Unplug();
+    b.Plug();
+    m.SetContent("02:bb:00:00:00:33", Plain(174, 9, 5, 6));
+    Expect(Until([&] { return b.tx->opened == 2 && air.radios[1].uploads == 2; }, 8000), "and is opened again soon when its connection breaks");
+    a.Plug();
+    m.Expect(There(2));
+    Expect(Until([&] { return m.GetDevices().size() == 2; }), "the first is driven again when it is back");
+}
+
+/// One that takes a while to say which it is
+static void SlowAnswer()
+{
+    TheBus().Clear();
+    Air air;
+    air.radios = { Strimer(cable24, home, 2, 132, 8, 1), Strimer(cable_b, neighbor, 3, 174, 12, 1), Strimer(cable_c, neighbor, 2, 132, 12, 2) };
+    Receiver a(air, 1, { 1 }, home);
+    a.thinks_ms = 300;
+    Manager m(false);
+    m.SetContent("02:aa:00:00:00:24", Plain(132, 1, 2, 3));
+    m.SetEnabled(true, false, false);
+    Expect(Until([&] { return air.radios[0].uploads == 1; }), "a receiver that takes a while to say which it is is waited for");
+    std::lock_guard lock(TheBus().mutex);
+    Expect(OnlyItsOwn(a, air, home) && a.address_asked == 1, "and asked once");
+}
+
 static void SilentReceiver()
 {
     TheBus().Clear();
@@ -437,8 +489,64 @@ static void Neighbor()
         m.SetContent(id, Plain(132, 1, 2, 3));
     m.SetEnabled(true, false, false);
     Expect(Until([&] { return air.radios[0].uploads == 1 && m.GetDevices().size() == 1; }), "a neighbor's cables are not listed");
-    std::lock_guard lock(TheBus().mutex);
-    Expect(OnlyItsOwn(a, air, home), "nor sent anything");
+    // Opened again while its own cable is not heard yet
+    {
+        std::lock_guard lock(TheBus().mutex);
+        Expect(OnlyItsOwn(a, air, home), "nor sent anything");
+        std::swap(air.radios[0], air.radios[2]);
+        air.radios.pop_back();
+        a.sent.clear();
+    }
+    m.Reconnect();
+    Expect(!Until([&] { return !a.sent.empty(); }, 2500) && m.GetDevices().empty(), "opened again, it does not believe the neighbor's cables alone");
+}
+
+static Radio FanGroup(Mac mac, Mac master, uint8_t fans, uint8_t kind, unsigned leds)
+{
+    Radio r = Strimer(mac, master, 0, leds, 8, 1);
+    r.fans = fans;
+    for (int i = 0; i < fans; i++)
+        r.fan_types[size_t(i)] = kind;
+    return r;
+}
+
+/// Fans in the air that are a neighbor's, or paired to nobody yet
+static void ForeignFans(const Mac& paired_to)
+{
+    TheBus().Clear();
+    Air air;
+    air.radios = { FanGroup(fans_a, paired_to, 1, 20, 40) };
+    Receiver a(air, 1, { 1 }, home);
+    Manager m(false);
+    m.SetContent("02:cc:00:00:00:01", Plain(40, 1, 2, 3));
+    m.SetEnabled(true, false, false);
+    Expect(!Until([&] { return !m.GetDevices().empty() || !a.sent.empty(); }, 2500), "a neighbor's fans, and unpaired ones, are not taken for one's own");
+}
+
+/// A chain that is listed with one fan first, and then with all three
+static void FansArrive()
+{
+    TheBus().Clear();
+    Air air;
+    air.radios = { FanGroup(fans_a, home, 1, 20, 40) };
+    Receiver a(air, 1, { 1 }, home);
+    Manager m(false);
+    m.SetContent("02:cc:00:00:00:01", Plain(40, 1, 2, 3));
+    m.SetEnabled(true, false, false);
+    Expect(Until([&] { auto d = m.GetDevices(); return d.size() == 1 && d[0].confirmed && d[0].verified; }), "one fan is lit");
+    {
+        std::lock_guard lock(TheBus().mutex);
+        air.radios[0] = FanGroup(fans_a, home, 3, 20, 120);
+        air.radios[0].deaf = true;
+    }
+    Expect(Until([&] { auto d = m.GetDevices(); return d.size() == 1 && d[0].fans == 3 && !d[0].verified && !d[0].confirmed; }),
+           "with more fans, what was proved for one is not said of three");
+    m.SetContent("02:cc:00:00:00:01", Plain(120, 1, 2, 3));
+    {
+        std::lock_guard lock(TheBus().mutex);
+        air.radios[0].deaf = false;
+    }
+    Expect(Until([&] { return air.radios[0].uploads == 1 && air.radios[0].shown.size() == 360; }), "and all are lit");
 }
 
 //---------------------------------------------------------------------------
@@ -629,10 +737,15 @@ int LianLiTests()
     Decisions();
     OneOfEach();
     TwoReceivers();
+    LastOneLeft();
     SilentReceiver();
     OneHeld();
+    SlowAnswer();
     Neighbor();
+    ForeignFans(neighbor);
+    ForeignFans(Mac {});
     Fans();
+    FansArrive();
     TwoScreens();
     Vision();
     TheBus().Clear();

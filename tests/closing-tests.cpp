@@ -367,7 +367,7 @@ int ClosingTests()
         }
         wchar_t station[128] = {}, local[MAX_PATH] = {};
         GetUserObjectInformationW(GetProcessWindowStation(), UOI_NAME, station, sizeof(station), nullptr);
-        GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH); // (%TEMP%\lightswitch-tests: lianli-tests.cpp)
+        GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH); // (a folder in %TEMP%: lianli-tests.cpp)
         Pc pc;
         pc.root = std::wstring(local) + L"\\closing";
         pc.desktop = std::wstring(station) + L"\\LightswitchTests";

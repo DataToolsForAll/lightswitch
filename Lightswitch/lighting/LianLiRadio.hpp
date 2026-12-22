@@ -179,6 +179,7 @@ inline std::optional<DeviceInfo> DescribeWireless(const Record& r)
         if (r.fans > 4)
             return std::nullopt;
         info.follows_board = r.follows_board;
+        info.cooler = true;
         return untested("HydroShift II cooler", r.fans + 1u, 24);
     case 65: return untested("Lancool 217 lighting", 1, 96);
     case 66:
@@ -212,6 +213,12 @@ inline bool IsCable(uint8_t device_type)
     return IsStrimerType(device_type) || device_type == SCREEN_RING_TYPE;
 }
 
+/// A fan group (or a cooler, a case) that is paired to no receiver: nobody's to drive
+inline bool Unpaired(const Record& r)
+{
+    return !IsCable(r.device_type) && r.master_mac == Mac {};
+}
+
 /// Whose devices a receiver drives: the address they are paired to, and their channel
 struct Pairing
 {
@@ -241,7 +248,7 @@ inline std::optional<Pairing> PickMaster(const std::vector<Record>& records, con
             continue;
         if (IsCable(r.device_type))
             cables[{ r.master_mac, r.channel }]++;
-        else if (DescribeWireless(r))
+        else if (DescribeWireless(r) && !Unpaired(r))
             fans[{ r.master_mac, r.channel }]++;
     }
     const auto& votes = cables.empty() ? fans : cables;
@@ -258,18 +265,21 @@ inline std::optional<Pairing> PickMaster(const std::vector<Record>& records, con
     return Pairing { best->first.first, best->first.second };
 }
 
-/// The devices name more than one receiver: which is this one has to be asked
-inline bool SeveralMasters(const std::vector<Record>& records)
+/// Which receiver this is has to be asked: the devices name more than one, or there are only fans
+/// (which may all be a neighbor's; the cables are believed, as they always were)
+inline bool OwnAddressNeeded(const std::vector<Record>& records)
 {
     const Record* first = nullptr;
+    bool cable = false;
     for (const auto& r : records) {
-        if (!DescribeWireless(r))
+        if (!DescribeWireless(r) || Unpaired(r))
             continue;
         if (first && first->master_mac != r.master_mac)
             return true;
         first = &r;
+        cable |= IsCable(r.device_type);
     }
-    return false;
+    return first && !cable;
 }
 
 /// The colors of one frame with its fans in the opposite order (each fan's own LEDs stay as they are)

@@ -3224,7 +3224,7 @@ struct Engine::Impl
     static Group WirelessGroup(const lianli::DeviceInfo& w)
     {
         if (w.kind == lianli::DeviceKind::Cooling)
-            return w.fans ? Group::FansStrips : w.lanes > 1 ? Group::Cooling : Group::Case;
+            return w.fans ? Group::FansStrips : w.cooler ? Group::Cooling : Group::Case;
         return w.kind == lianli::DeviceKind::Strimer ? Group::FansStrips : Group::Screen;
     }
     /// "|ring", and "|ring2" on the second Universal Screen
@@ -3910,7 +3910,7 @@ struct Engine::Impl
         }
         st.razer_present |= !razer_usb.empty();
         st.screen_on_usb = lianli_presence.ring || lianli_presence.lcd || lianli_presence.vision;
-        if (lianli_presence.vision && !lianli_presence.ring && !lianli_presence.lcd && !st.screen_known)
+        if (lianli_presence.vision && !lianli_presence.ring && !lianli_presence.lcd && !st.screen_reconnecting && !st.screen_port_returning)
             st.screen_name = L"Vision 9.2 screen";
         st.lianli_present |= lianli_presence.dongle || st.screen_on_usb || !lianli_seen.empty()
             || st.screen_known;
@@ -4057,7 +4057,8 @@ struct Engine::Impl
                         continue;
                     std::string dk = WirelessDevice(d), zk = dk + "|" + d.id;
                     bool driven = s.Driven(dk, zk);
-                    wireless += d.id + (driven ? "+" : "-");
+                    // (with its LEDs: a fan group may be listed with more fans than before)
+                    wireless += d.id + (driven ? "+" : "-") + std::to_string(d.LedCount());
                     if (driven) {
                         Group g = WirelessGroup(d);
                         Look eff = s.ZoneLook(zk, g);

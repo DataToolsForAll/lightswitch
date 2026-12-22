@@ -116,7 +116,7 @@ Receiver::Receiver(Air& a, int bus, std::vector<uint8_t> hub, Mac own, bool firs
     tx = TheBus().Add(first_revision ? 0x0416 : 0x1A86, first_revision ? 0x8040 : 0xE304, bus, Below(hub, 1));
     rx = TheBus().Add(first_revision ? 0x0416 : 0x1A86, first_revision ? 0x8041 : 0xE305, bus, Below(hub, 2));
     tx->out = [this](const Bytes& p) { Out(p); };
-    tx->in = [this](int length) { return Take(tx_reply, length); };
+    tx->in = [this](int length) { return tx->timeout < thinks_ms ? Bytes() : Take(tx_reply, length); };
     rx->out = [this](const Bytes& p) {
         asked.push_back(p);
         // The device list: the receiver's own record, then every device it hears
@@ -467,13 +467,14 @@ uint8_t LIBUSB_CALL libusb_get_device_address(libusb_device* dev)
 }
 
 int LIBUSB_CALL libusb_bulk_transfer(libusb_device_handle* h, unsigned char endpoint, unsigned char* data, int length, int* done,
-                                     unsigned int)
+                                     unsigned int timeout)
 {
     std::lock_guard lock(TheBus().mutex);
     *done = 0;
     if (Gone(h))
         return LIBUSB_ERROR_NO_DEVICE;
     auto& d = *h->device->device;
+    d.timeout = timeout;
     if (!(endpoint & 0x80)) {
         d.out(usbsim::Bytes(data, data + length));
         *done = length;

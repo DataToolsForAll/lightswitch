@@ -533,7 +533,7 @@ public:
     /// Asks the receiver for its own address, on one radio channel (from lian-li-linux, which asks
     /// so when it connects; nothing goes on the air). `address` is set when it answers. False on a
     /// USB error.
-    bool AskAddress(uint8_t channel, std::optional<Mac>& address)
+    bool AskAddress(uint8_t channel, std::optional<Mac>& address, unsigned timeout)
     {
         uint8_t cmd[64] = {}, reply[64] = {};
         cmd[0] = USB_CMD_GET_MAC;
@@ -541,7 +541,7 @@ public:
         tx.Flush();
         if (!tx.Write(cmd, sizeof(cmd)))
             return false;
-        int n = tx.Read(reply, sizeof(reply), 100);
+        int n = tx.Read(reply, sizeof(reply), timeout);
         if (n < 0)
             return false;
         // The address, then a clock that runs and the firmware's version
@@ -979,7 +979,7 @@ struct Manager::Impl
         std::string status = "Starting";   // im.mutex
 
         /* The receiver's own address (see PickMaster), asked for only when there are several receivers
-         * or its devices name more than one. The others wait for it: published under im.mutex. */
+         * or its devices leave it open (OwnAddressNeeded). The others wait for it: published under im.mutex. */
         enum class Own
         {
             NotAsked, ///< not needed, or not yet
@@ -987,12 +987,13 @@ struct Manager::Impl
             Silent,   ///< it didn't say, on any channel
         } own_state = Own::NotAsked; // im.mutex
         Mac own {};                  // im.mutex
-        size_t own_tries = 0;
-        static constexpr size_t channels_to_ask = 41; // 1 to 39, and channel 8 three times
+        std::vector<uint8_t> asked_on; // the channels it was asked on so far
+        bool once_asked = false;    // there were others: it is asked again each time it is opened
         bool asking = false;        // more channels to ask it on
         bool in_doubt = false;      // whose devices the ones listed are isn't known (yet)
         bool doubt_logged = false;
         std::string opened_at;      // where the receiver it had last is
+        bool had_one = false;       // it had one open since it was last switched off
 
         void Run()
         {
@@ -1009,6 +1010,17 @@ struct Manager::Impl
                 if (!is_enabled) {
                     DarkenWireless();
                     ReleaseDongle();
+                    // One beyond the receivers there are, let go: another of the threads drives what
+                    // is left, and may have been looking once a minute only
+                    if (std::exchange(had_one, false) && !there) {
+                        {
+                            std::lock_guard others(im.mutex);
+                            for (auto& r : im.receivers)
+                                if (r && r.get() != this)
+                                    Ask(*r, false, true);
+                        }
+                        im.cond.notify_all();
+                    }
                 } else {
                     if (ask.reconnect) {
                         Close();
@@ -1052,7 +1064,7 @@ struct Manager::Impl
         {
             dongle.Close();
             in_use = false;
-            own_tries = 0;
+            asked_on.clear();
             std::lock_guard lock(im.mutex);
             own_state = Own::NotAsked;
         }
@@ -1094,7 +1106,11 @@ struct Manager::Impl
             if (sent.empty())
                 return;
             for (int round = 0; round < 2 && !im.quitting; round++) {
-                Sleep(1200);
+                {
+                    std::unique_lock lock(im.mutex);
+                    if (im.cond.wait_for(lock, std::chrono::milliseconds(1200), [&] { return im.quit; }))
+                        return;
+                }
                 std::vector<Record> records;
                 if (!dongle.GetDevices(records))
                     break;
@@ -1203,6 +1219,7 @@ struct Manager::Impl
                 }
             }
             in_use = open;
+            had_one |= open;
             return open;
         }
 
@@ -1230,10 +1247,12 @@ struct Manager::Impl
                 }
             }
             asking = false;
-            if (state == Own::NotAsked && (several || SeveralMasters(records))) {
-                if (!AskOwn(records, mine))
+            if (state == Own::NotAsked && (several || once_asked || OwnAddressNeeded(records))) {
+                once_asked = true;
+                bool all_asked = false;
+                if (!AskOwn(records, mine, all_asked))
                     return false;
-                if (!mine && own_tries < channels_to_ask) {
+                if (!mine && !all_asked) {
                     // (Not known yet: with several receivers nothing is sent. One alone carries on
                     // with the devices it has.)
                     asking = true;
@@ -1269,9 +1288,10 @@ struct Manager::Impl
         }
 
         /// Asks for the receiver's own address on the channels it may be on: 8, where they are unless
-        /// told otherwise, then those its devices are on, then all others. A few at a time, so the
-        /// rest is not held up.
-        bool AskOwn(const std::vector<Record>& records, std::optional<Mac>& mine)
+        /// told otherwise, then those its devices are on (both are given the half second that
+        /// lian-li-linux gives), then all others. A few at a time, so the rest is not held up.
+        /// `all_asked`: there is none left to ask on. False on a USB error.
+        bool AskOwn(const std::vector<Record>& records, std::optional<Mac>& mine, bool& all_asked)
         {
             std::vector<uint8_t> channels { 8, 8, 8 };
             auto add = [&](unsigned c) {
@@ -1280,13 +1300,23 @@ struct Manager::Impl
             };
             for (const auto& r : records)
                 add(r.channel);
+            const size_t likely = channels.size();
             for (unsigned c = 2; c <= 39; c += 2)
                 add(c);
             for (unsigned c = 1; c <= 39; c += 2)
                 add(c);
-            for (int i = 0; i < 6 && !mine && own_tries < channels.size() && !im.quitting; i++)
-                if (!dongle.AskAddress(channels[own_tries++], mine))
+            uint64_t until = NowMs() + 600;
+            for (size_t i = 0; i < channels.size(); i++) {
+                // (the devices heard may be others than at the last look: by channel, not by place)
+                if (std::count(asked_on.begin(), asked_on.end(), channels[i]) >= (channels[i] == 8 ? 3 : 1))
+                    continue;
+                if (mine || im.quitting || NowMs() >= until)
+                    return true;
+                asked_on.push_back(channels[i]);
+                if (!dongle.AskAddress(channels[i], mine, i < likely ? 500 : 100))
                     return false;
+            }
+            all_asked = true;
             return true;
         }
 
@@ -1328,7 +1358,7 @@ struct Manager::Impl
                 std::optional<DeviceInfo> what = DescribeWireless(r);
                 if (!what)
                     continue;
-                if (have_master ? r.master_mac != master : in_doubt)
+                if (Unpaired(r) || (have_master ? r.master_mac != master : in_doubt))
                     continue;
                 std::string id = MacToString(r.mac);
                 auto [it, inserted] = wireless.try_emplace(id);
@@ -1337,7 +1367,9 @@ struct Manager::Impl
                 e.seen = true;
                 if (inserted || (what->untested && what->LedCount() != e.info.LedCount())) {
                     // (fans were added to a group, or taken off: what it showed was for another number)
-                    e.has_uploaded = false;
+                    e.has_uploaded = e.confirmed = e.took_one = e.refusal_logged = false;
+                    e.last_effect = 0;
+                    e.retries = 0;
                     e.info = *what;
                     e.info.follows_board = false;
                     Say("Lian Li: found %s %s (type %u, %u LEDs, channel %u, rx %u)", e.info.model.c_str(), MacForLog(r.mac).c_str(),
