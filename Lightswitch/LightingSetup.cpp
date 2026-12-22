@@ -7,9 +7,11 @@
 #include "LightingSetup.hpp"
 
 #include "AppIds.h"
+#include "Lang.hpp"
 
 #include "ResourceIds.h"
 #include "ScreenBackground.hpp"
+#include "SmartLightsWindow.hpp"
 #include "WindowParts.hpp"
 
 #include <commctrl.h>
@@ -48,6 +50,7 @@ enum
     ID_SPLIT,
     ID_KEY_COLORS,
     ID_CLOSE_PROGRAMS,
+    ID_SMART_LIGHTS,
 };
 
 /* ---- Stats page options: a small window beside Lighting setup. Every change applies at once
@@ -656,7 +659,7 @@ struct Window
         SendMessageW(leds_edit, EM_SETLIMITTEXT, 4, 0);
         Child(L"STATIC", L"Group:", SS_CENTERIMAGE, ID_GROUP_LABEL);
         HWND combo = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_GROUP);
-        for (int g = 0; g < lighting::GroupCount; g++)
+        for (int g = 0; g < int(lighting::Group::Smart); g++) // (a header's LEDs are never smart lights)
             ComboBox_AddString(combo, lighting::GroupName(lighting::Group(g)));
         Child(WC_BUTTONW, L"Add part", BS_PUSHBUTTON | WS_TABSTOP, ID_ADD);
         Child(WC_BUTTONW, L"Remove", BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
@@ -1283,6 +1286,7 @@ struct Window
         Child(WC_BUTTONW, L"Set", BS_PUSHBUTTON | WS_TABSTOP, ID_APPLY_LEDS);
         Child(WC_BUTTONW, L"Split…", BS_PUSHBUTTON | WS_TABSTOP, ID_SPLIT);
         Child(WC_BUTTONW, T(L"Key colors…"), BS_PUSHBUTTON | WS_TABSTOP, ID_KEY_COLORS);
+        Child(WC_BUTTONW, T(L"Smart lights…"), BS_PUSHBUTTON | WS_TABSTOP, ID_SMART_LIGHTS);
         status = Child(L"STATIC", L"", SS_NOPREFIX, ID_STATUS);
         Child(WC_BUTTONW, L"Start OpenRGB", BS_PUSHBUTTON | WS_TABSTOP, ID_START_OPENRGB);
         HWND razer_box = Child(WC_BUTTONW, L"Drive Razer devices directly (not through Synapse’s Chroma SDK)",
@@ -1347,6 +1351,8 @@ struct Window
         place(GetDlgItem(hwnd, ID_APPLY_LEDS), Scale(50), group_gap);
         place(GetDlgItem(hwnd, ID_SPLIT), Scale(80), gap);
         place(GetDlgItem(hwnd, ID_KEY_COLORS), Scale(100), 0);
+        // (at the right end, over Close: it is not about the row that is selected)
+        MoveWindow(GetDlgItem(hwnd, ID_SMART_LIGHTS), w - m - Scale(kCloseW), y, Scale(kCloseW), fh, TRUE);
         y += fh + gap;
         MoveWindow(status, m, y, w - 2 * m, status_h, TRUE);
         y += status_h + gap;
@@ -1430,6 +1436,9 @@ struct Window
         case ID_RECONNECT_SCREEN:
             engine->ReconnectScreen();
             SetTimer(hwnd, 1, 8000, nullptr);
+            break;
+        case ID_SMART_LIGHTS:
+            smart_lights_window::Show(*engine);
             break;
         case ID_OPEN_LOG:
         case ID_SELFTEST:

@@ -242,7 +242,8 @@ static std::string LightingReport(lighting::Engine& engine)
         unsigned leds = 0;
         for (const auto& z : d.zones)
             leds += z.leds;
-        Add(out, "  - %s\n", Narrow(d.name).c_str());
+        // (a smart light's name is what the people at home call it: "Anna's room")
+        Add(out, "  - %s\n", Narrow(d.backend == lighting::Backend::Network ? d.kind : d.name).c_str());
         Add(out, "      backend: %s | type: %s | group: %s | id: %s\n", Narrow(lighting::BackendName(d.backend)).c_str(),
                 Narrow(d.kind).c_str(), Narrow(lighting::GroupName(d.group)).c_str(), d.id_hash.c_str());
         Add(out, "      LEDs: %u | direct control: %s | switch: %s%s\n", leds, d.direct ? "yes" : "no (built-in modes only)",
@@ -350,6 +351,9 @@ static lighting::Status DemoStatus(int which)
         st.devices.back().zones[1].layout = L"backlight";
         st.devices.push_back(DemoDevice("oth", L"Unknown OpenRGB device of a type this version doesn't know", Backend::OpenRGB, L"Unknown",
                                         Group::Other, { { L"Zone", 16 } }, false));
+        st.devices.push_back(DemoDevice("net|1", L"Shelf", Backend::Network, L"WLED", Group::Smart, { { L"Light", 60 } }, true));
+        st.devices.push_back(DemoDevice("net|2", L"Desk lamp", Backend::Network, L"Philips Hue", Group::Smart, { { L"Light", 1 } }, true));
+        st.devices.back().state = L"Doesn’t answer";
         st.devices.push_back(DemoDevice("case", L"Fractal Design North case light", Backend::OpenRGB, L"Case", Group::Case, { { L"Front", 20 } }, true));
         st.screen_lcd = true;
     } else {

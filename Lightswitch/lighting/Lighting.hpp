@@ -17,6 +17,10 @@
 #include <string>
 #include <vector>
 
+namespace net {
+class Manager;
+}
+
 namespace lighting {
 
 /**
@@ -39,6 +43,7 @@ enum class Group : int
     Monitor,
     Screen,     ///< the Lian Li Universal Screen
     Other,
+    Smart,      ///< lights on the home network (lighting/net): the room's, not the PC's
     Count
 };
 constexpr int GroupCount = static_cast<int>(Group::Count);
@@ -126,6 +131,7 @@ enum class Backend
     LampArray,  ///< HID LampArray (the standard behind Windows Dynamic Lighting)
     LianLi,
     Alienware,
+    Network,    ///< WLED, Hue, Nanoleaf, Govee (lighting/net)
 };
 const wchar_t* BackendName(Backend backend);
 
@@ -371,7 +377,8 @@ public:
     void SetDeviceMode(const std::string& device_key, int mode);
     /**
      * A signal shown on a group's lights over whatever they show (the microphone muted: red on
-     * the keyboard); Group::Count for every group. Only what is switched on and lit shows it;
+     * the keyboard); Group::Count for every group but the smart lights (the room's lamps don't
+     * turn red with the microphone). Only what is switched on and lit shows it;
      * nullopt takes it away.
      */
     void SetAlert(std::optional<Group> group, uint32_t color = 0xFF0000);
@@ -439,6 +446,20 @@ public:
     /// switch, until this is taken back. The master switch itself and what is stored are not
     /// touched.
     void SetAway(bool away);
+    /**
+     * The PC goes to sleep or the session ends (and false: it is back, and somebody at it, see
+     * net::PcGone). Until then smart lights
+     * stay as they are while nobody looks at the PC (they light the room, not the PC); now they
+     * are given back, or switched off where the user wants them dark with the PC.
+     */
+    void SetPcGone(bool gone);
+    /// Waits until the smart lights in use have been told that, `ms` at most; at once without any
+    void WaitForSmartLights(DWORD ms);
+    /// The smart lights the user added, and the search for them (never nullptr). Nothing goes on
+    /// the network before one of its functions is called.
+    std::shared_ptr<net::Manager> SmartLights() const;
+    /// Gives a smart light back and forgets it, with its switch and color
+    void ForgetSmartLight(const std::string& key);
     /// Somebody is back (an unlock, a wake, the displays on, or a display on again), whether or
     /// not the lights went dark meanwhile: Razer devices driven directly are painted again while
     /// Synapse sets them up anew (razer_direct::Devices::Reassert)

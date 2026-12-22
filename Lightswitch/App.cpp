@@ -18,6 +18,7 @@
 #include "Lang.hpp"
 #include "KeyColorsWindow.hpp"
 #include "LightingSetup.hpp"
+#include "SmartLightsWindow.hpp"
 #include "MicMute.hpp"
 #include "Modal.hpp"
 #include "Presets.hpp"
@@ -34,6 +35,7 @@
 #include "WinBuild.h"
 #include "lighting/Lighting.hpp"
 #include "lighting/Log.hpp"
+#include "lighting/net/PcGone.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -217,6 +219,7 @@ private:
     bool session_locked = false, suspending = false, displays_off = false;
     bool lock_asked = false;  ///< `session_locked` is what Windows answered, not what it told of
     bool unlock_owed = false; ///< unlocked while the other copy still had the devices: the scenes wait for it
+    net::PcGone pc_gone; ///< for the lights of the room
     // ... or no display is on: the monitors switched off with their own buttons, or Windows
     // drives none but virtual ones (the brightness service judges it, see brightness::Presence)
     bool monitors_off = false;
@@ -425,6 +428,8 @@ void Controller::AwayChanged()
      * nor with Lighting off (before the lighting starts it counts as on), nor while the lights
      * are out for another reason. Then a "no display is on" ends, and is judged afresh once they
      * are asked again (until then every display counts as on). */
+    if (lighting)
+        lighting->SetPcGone(pc_gone.Now(suspending || session_ending, !session_locked && !displays_off)); // (before the lights go dark: see there)
     bool lit = !lighting || lighting->OutputsEnabled();
     if (monitors_off && (!auto_dark || away || !lit)) {
         monitors_off = false;
@@ -484,6 +489,7 @@ Flyout::Callbacks Controller::FlyoutCallbacks()
     on.show_presets = [this](HWND owner, POINT at) { PresetsMenu(owner, at); };
     // The flyout may be destroyed by what these do, so they arrive as commands, later
     on.open_lighting_setup = [this] { PostMessageW(window, WM_COMMAND, CMD_LIGHTING_SETUP, 0); };
+    on.open_smart_lights = [this] { PostMessageW(window, WM_COMMAND, CMD_SMART_LIGHTS, 0); };
     on.zone_setup = [this](const std::string& zone_key, bool split) {
         setup_zone = zone_key;
         setup_split = split;
@@ -538,6 +544,7 @@ void Controller::Stop(bool leave_dark)
     } else {
         lighting_setup::Close();
         key_colors_window::Close();
+        smart_lights_window::Close();
     }
     // The flyouts first: they use the services
     flyout.reset();
@@ -579,6 +586,8 @@ void Controller::SessionEnds(LPARAM how)
         hdrlog::Write("Session ending: shutting down");
         // (within 4 s, before Windows says the program holds up the sign-out or shut-down)
         EndProcessAfter(4000, "Session ending");
+        if (lighting)
+            lighting->SetPcGone(true);
         Stop();
         return;
     }
@@ -1403,7 +1412,8 @@ void Controller::MicIndicatorFollows()
         std::optional<lighting::Group> group;
         if (muted && light == settings::mic_light_everything)
             group = lighting::Group::Count;
-        else if (muted && light > 0 && light <= lighting::GroupCount)
+        // (Group::Smart has no number of its own here: it would be that of "everything")
+        else if (muted && light > 0 && light < settings::mic_light_everything)
             group = lighting::Group(light - 1);
         lighting->SetAlert(group, 0xFF0000);
     }
@@ -1874,6 +1884,11 @@ void Controller::Command(UINT id)
         if (lighting)
             lighting_setup::Show(*lighting);
         break;
+    case CMD_SMART_LIGHTS:
+        hide_flyout();
+        if (lighting)
+            smart_lights_window::Show(*lighting);
+        break;
     case CMD_ZONE_SETUP:
         hide_flyout();
         if (lighting) {
@@ -1910,7 +1925,7 @@ void Controller::Command(UINT id)
         hide_flyout();
         shell_run::OpenAsUser(hdrlog::Path());
         break;
-    // Only on this click, and only in the browser: this program itself connects to nothing
+    // Only on this click, and only in the browser: this program itself doesn't go on the internet
     case CMD_WEB_GUIDE:
     case CMD_WEB_RELEASES:
         hide_flyout();
@@ -2493,6 +2508,8 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             AwayChanged();
             if (lighting && settings::GetAutoDark())
                 Sleep(500);
+            if (lighting)
+                lighting->WaitForSmartLights(1000);
         } else if (wparam == PBT_POWERSETTINGCHANGE) {
             auto* setting = reinterpret_cast<const POWERBROADCAST_SETTING*>(lparam);
             if (setting && setting->PowerSetting == GUID_CONSOLE_DISPLAY_STATE && setting->DataLength >= sizeof(DWORD)) {

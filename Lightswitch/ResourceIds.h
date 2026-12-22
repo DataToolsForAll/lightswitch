@@ -36,6 +36,7 @@
 #define CMD_AUDIO_PAGE                0x4035 /* the Audio tab, or the audio icon's flyout while audio has its own icon */
 #define CMD_ZONE_SETUP                0x4038 /* the devices window, at the zone a flyout row asked for */
 #define CMD_KEY_COLORS                0x4039 /* the Key colors window, for the zone a flyout row asked for */
+#define CMD_SMART_LIGHTS              0x403A /* the lights on the home network: find, pair, add, forget */
 #define CMD_GUIDE                     0x4040
 #define CMD_OPEN_LOG                  0x4041
 #define CMD_SELFTEST                  0x4042

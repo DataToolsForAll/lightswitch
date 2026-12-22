@@ -42,6 +42,16 @@ add_executable(lightswitch-tests
                ../Lightswitch/lighting/LianLi.cpp
                ../Lightswitch/lighting/LianLiRadio.hpp
                ../Lightswitch/lighting/ScreenPicture.cpp
+               smart-tests.cpp
+               ../Lightswitch/lighting/net/Discovery.cpp
+               ../Lightswitch/lighting/net/Drivers.cpp
+               ../Lightswitch/lighting/net/Http.cpp
+               ../Lightswitch/lighting/net/Json.cpp
+               ../Lightswitch/lighting/net/Protocols.cpp
+               ../Lightswitch/lighting/net/Secret.cpp
+               ../Lightswitch/lighting/net/SmartLights.cpp
+               ../Lightswitch/lighting/net/SmartStore.cpp
+               ../Lightswitch/lighting/net/Udp.cpp
                ../Lightswitch/lighting/Log.cpp
                ../Lightswitch/lighting/LookAdoption.hpp
                ../Lightswitch/lighting/MusicMath.hpp
@@ -75,6 +85,7 @@ target_link_libraries(lightswitch-tests PRIVATE advapi32 user32 d3d11 dxgi ole32
 # usb-sim.cpp has the functions)
 add_dependencies(lightswitch-tests libusb)
 target_link_libraries(lightswitch-tests PRIVATE d2d1 d3d11 dwrite dxgi ole32 oleaut32 shell32 ws2_32)
+target_link_libraries(lightswitch-tests PRIVATE d3d11 dxgi ole32 oleaut32 shell32 ws2_32 iphlpapi bcrypt winhttp crypt32)
 set_target_properties(lightswitch-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
 # The proof that the mainboard always gets its fans back: the sensor helper's fan processes against a

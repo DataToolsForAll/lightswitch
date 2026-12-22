@@ -95,10 +95,11 @@ inline bool DropIfMatchesGlobal(const Look& global, std::optional<Look>& group, 
 }
 
 /// Whether an alert (see Engine::SetAlert) shows on a zone of `group` with this look: only on what
-/// is lit, so a group kept dark at brightness 0 stays dark
+/// is lit, so a group kept dark at brightness 0 stays dark. "Every group" is the PC's: smart lights
+/// light the room, and other people in it.
 inline bool AlertShows(const std::optional<Group>& alert, Group group, const Look& look)
 {
-    return alert && (*alert == group || *alert == Group::Count) && look.effect != Effect::Off && look.brightness > 0;
+    return alert && (*alert == group || (*alert == Group::Count && group != Group::Smart)) && look.effect != Effect::Off && look.brightness > 0;
 }
 
 /// Whether a level turned on a device itself is taken for its look. Not while its lights are out

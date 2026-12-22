@@ -341,6 +341,105 @@ void Macs(std::wstring& s)
     s = std::move(out);
 }
 
+/// The number (0-255) at `i`, of at most three digits; `i` is then behind it. -1: none
+int Octet(const std::wstring& s, size_t& i)
+{
+    size_t from = i;
+    int n = 0;
+    while (i < s.size() && IsDigit(s[i]) && i - from < 4)
+        n = n * 10 + int(s[i++] - L'0');
+    return i > from && i - from <= 3 && n <= 255 ? n : -1;
+}
+
+/// Addresses in a home network: 192.168.1.20 and the other private ones, with IPv6's fe80::, fd..::.
+/// (A version, 10.0.22631.1 or "version 10.1.2.3", isn't one.)
+void Addresses(std::wstring& s)
+{
+    std::wstring out;
+    size_t i = 0;
+    while (i < s.size()) {
+        bool start = i == 0 || !(IsWordChar(s[i - 1]) || s[i - 1] == L'.' || s[i - 1] == L':');
+        if (start && IsDigit(s[i])) {
+            size_t k = i;
+            int part[4];
+            bool ok = true;
+            for (int p = 0; ok && p < 4; p++) {
+                if (p && (k >= s.size() || s[k++] != L'.'))
+                    ok = false;
+                else
+                    ok = (part[p] = Octet(s, k)) >= 0;
+            }
+            ok = ok && (k >= s.size() || !(IsWordChar(s[k]) || (s[k] == L'.' && k + 1 < s.size() && IsDigit(s[k + 1]))));
+            ok = ok && (part[0] == 10 || (part[0] == 192 && part[1] == 168) || (part[0] == 172 && part[1] >= 16 && part[1] < 32)
+                        || (part[0] == 169 && part[1] == 254));
+            constexpr wchar_t version[] = L"version ";
+            ok = ok && !(i >= 8 && MatchAt(s, i - 8, version));
+            if (ok) {
+                out += L"<address>";
+                i = k;
+                continue;
+            }
+        }
+        if (start && (MatchAt(s, i, L"fe80:") || ((s[i] == L'f' || s[i] == L'F') && i + 4 < s.size() && Lower(s[i + 1]) == L'd'
+                                                  && IsHex(s[i + 2]) && IsHex(s[i + 3]) && s[i + 4] == L':'))) {
+            size_t k = i;
+            while (k < s.size() && (IsHex(s[k]) || s[k] == L':' || s[k] == L'%'))
+                k++;
+            if (std::count(s.begin() + ptrdiff_t(i), s.begin() + ptrdiff_t(k), L':') >= 2) {
+                out += L"<address>";
+                i = k;
+                continue;
+            }
+        }
+        out += s[i++];
+    }
+    s = std::move(out);
+}
+
+/// What devices on a network call themselves: "wled-a1b2c3.local", a bare MAC or a bridge's id (12
+/// or 16 hex digits, letters and numbers among them), and an id of eight pairs, 1f:80:c5:...
+void NetworkIds(std::wstring& s)
+{
+    std::wstring out;
+    size_t i = 0;
+    while (i < s.size()) {
+        if ((i > 0 && IsWordChar(s[i - 1])) || !IsWordChar(s[i])) {
+            out += s[i++];
+            continue;
+        }
+        size_t k = i;
+        while (k < s.size() && (IsWordChar(s[k]) || s[k] == L'-'))
+            k++;
+        if (MatchAt(s, k, L".local") && (k + 6 >= s.size() || !(IsWordChar(s[k + 6]) || s[k + 6] == L'\\'))) {
+            out += L"<name>.local";
+            i = k + 6;
+            continue;
+        }
+        size_t hex = 0, digits = 0;
+        for (k = i; k < s.size() && IsWordChar(s[k]); k++) {
+            hex += IsHex(s[k]);
+            digits += IsDigit(s[k]);
+        }
+        size_t size = k - i;
+        if (hex == size && (size == 12 || size == 16) && digits && digits < size) {
+            out += L"<id>";
+            i = k;
+            continue;
+        }
+        bool pairs = i + 23 <= s.size() && (i + 23 == s.size() || !(IsWordChar(s[i + 23]) || s[i + 23] == L':'));
+        for (size_t p = 0; pairs && p < 23; p++)
+            pairs = p % 3 == 2 ? s[i + p] == L':' : IsHex(s[i + p]);
+        if (pairs) {
+            out += L"<id>";
+            i += 23;
+            continue;
+        }
+        out += s.substr(i, size);
+        i = k;
+    }
+    s = std::move(out);
+}
+
 /// A token after "serial" that has a digit in it (a serial number, not a word)
 void Serials(std::wstring& s)
 {
@@ -442,7 +541,9 @@ std::string Line(const std::string& line, const Context& context)
     InstanceIds(s);
     PortIds(s);
     Sids(s);
+    NetworkIds(s);
     Macs(s);
+    Addresses(s);
     Serials(s);
     for (const auto& [word, with] : context.words)
         ReplaceAll(s, Widen(word), Widen(with), true);
