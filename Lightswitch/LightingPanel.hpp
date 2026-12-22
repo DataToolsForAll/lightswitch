@@ -93,6 +93,7 @@ public:
     /// Left / Right (+-1), Page Up / Down (+-10), Home / End (-1000 / +1000) on the focused
     /// control; false when it isn't something that steps
     bool KeyStep(int index, int delta) override;
+    std::vector<reader::Item> Describe() const override;
 
 private:
     enum class Kind
@@ -234,6 +235,7 @@ private:
     void AddGroup(float& y, lighting::Group group);
     int HitTest(float x, float y) const;
     std::vector<int> Focusable() const;
+    std::wstring WhoFor(const Element& e) const;
 
     lighting::Look LookOf(Scope scope, lighting::Group group, const std::string& key) const;
     void ApplyLook(Scope scope, lighting::Group group, const std::string& key, const lighting::Look& look);

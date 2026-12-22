@@ -89,6 +89,7 @@ public:
     bool KeyMenu(int index) override;
     bool KeyDelete(int index) override;
     bool KeyStep(int index, int delta) override;
+    std::vector<reader::Item> Describe() const override;
     bool WantsTicks() const override { return true; }
     bool Tick() override;
     void Shown(bool visible) override;

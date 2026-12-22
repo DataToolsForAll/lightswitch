@@ -4,6 +4,7 @@
 #ifndef FLYOUTPAGE_HPP_
 #define FLYOUTPAGE_HPP_
 
+#include "Access.hpp"
 #include "FlyoutUI.hpp"
 
 #include <string>
@@ -60,6 +61,10 @@ public:
     /// Left / Right (+-1), Page Up / Down (+-10), Home / End (-1000 / +1000) on the focused
     /// control; false when it isn't something that steps
     virtual bool KeyStep(int index, int delta) = 0;
+
+    /// The page's controls and lines of text for screen readers, in reading order: `stop` is the
+    /// index the functions above take, `rect` in the page's coordinates
+    virtual std::vector<reader::Item> Describe() const = 0;
 
     /// Whether the page wants Tick about 30 times a second while it is on screen (level meters)
     virtual bool WantsTicks() const { return false; }

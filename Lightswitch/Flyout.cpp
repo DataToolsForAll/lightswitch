@@ -3,6 +3,7 @@
 
 #include "Flyout.hpp"
 
+#include "Access.hpp"
 #include "AudioPanel.hpp"
 #include "FlyoutUI.hpp"
 #include "LightingPanel.hpp"
@@ -55,6 +56,8 @@ static constexpr UINT_PTR TIMER_PAGE = 2;
 static constexpr UINT page_tick_ms = 33;
 /// The Night light state value changed (posted by nightlight::Watch while the flyout is open)
 static constexpr UINT WM_NIGHT_LIGHT_CHANGED = WM_APP + 41;
+/// A screen reader asked for something: done once its call has returned (see Access.hpp)
+static constexpr UINT WM_ACCESS = WM_APP + 42;
 
 // Layout constants, in DIPs
 static constexpr float flyout_width = 400.f;
@@ -209,7 +212,7 @@ using Colors = UiColors;
 
 } // anonymous namespace
 
-struct Flyout::Impl
+struct Flyout::Impl : reader::Host
 {
     Flyout& owner;
     brightness::Service& service;
@@ -2061,6 +2064,218 @@ struct Flyout::Impl
             break;
         }
     }
+
+    //-----------------------------------------------------------------------
+    // Screen readers (see Access.hpp)
+
+    std::unique_ptr<reader::Window> access_window;
+
+    std::wstring AccessName() const
+    {
+        return kind == Kind::Audio ? L"Lightswitch audio" : kind == Kind::Lighting ? L"Lightswitch lighting" : L"Lightswitch";
+    }
+
+    /// One of the flyout's own controls (not a page's)
+    reader::Item Describe(HitResult hit) const
+    {
+        using reader::Role;
+        reader::Item item;
+        item.id = L"f" + std::to_wstring(int(hit.target)) + L"." + std::to_wstring(hit.index);
+        item.role = Role::Button;
+        item.enabled = Enabled(hit);
+        auto is_switch = [&](const wchar_t* name, bool on, const D2D1_RECT_F& rect) {
+            item.role = Role::Switch;
+            item.name = name;
+            item.on = on;
+            item.rect = rect;
+        };
+        auto button = [&](const wchar_t* name, const D2D1_RECT_F& rect) {
+            item.name = name;
+            item.rect = rect;
+        };
+        switch (hit.target) {
+        case Target::Tab: {
+            auto tabs = Tabs();
+            if (hit.index < 0 || hit.index >= int(tabs.size()))
+                break;
+            item.role = Role::Tab;
+            item.id = L"tab" + std::to_wstring(tabs[hit.index]);
+            item.name = TabText(tabs[hit.index]);
+            item.on = tabs[hit.index] == tab;
+            item.rect = tab_rects[hit.index];
+            break;
+        }
+        case Target::PopOut:
+            button(hit.index == kAudioTab ? L"Give audio its own tray icon" : L"Give lighting its own tray icon", popout_rects[hit.index]);
+            break;
+        case Target::Slider: {
+            const Item& s = items[hit.index];
+            item.role = Role::Slider;
+            item.id = L"display" + s.key + (s.all ? L"*" : L"") + (s.kind == brightness::Kind::SdrContent ? L"s" : L"b");
+            item.name = LabelFor(s) + L", " + s.name + CardHead(s) + (s.displays.empty() ? L"" : L", " + s.displays);
+            item.number = s.value;
+            if (!s.has_value)
+                item.value = L"unknown";
+            else if (std::wstring note = NoteFor(s); !note.empty())
+                item.value = std::to_wstring(s.value) + L", " + note;
+            item.rect = s.row;
+            break;
+        }
+        case Target::LinkDisplays: is_switch(L"Link displays", linked, link_toggle_rect); break;
+        case Target::Redetect: button(L"Redetect displays", redetect_rect); break;
+        case Target::Toggle:
+            is_switch(hdr_switching ? L"HDR, switching" : L"HDR", hdr_state == hdrctl::State::On, toggle_rect);
+            break;
+        case Target::NightLight: is_switch(L"Night light", night_on, night_toggle_rect); break;
+        case Target::LightingSwitch: is_switch(L"All lighting", lighting_on, lighting_toggle_rect); break;
+        case Target::DisplaySettings: button(L"Windows display settings", display_settings_rect); break;
+        case Target::Settings: button(L"Settings and help", settings_rect); break;
+        case Target::OpenRGB: button(L"Restart OpenRGB", openrgb_rect); break;
+        case Target::ScreenMode: {
+            static const wchar_t* const modes[3] = { L"Screen off", L"Screen shows a picture", L"Screen shows stats" };
+            if (hit.index >= 0 && hit.index < 3) {
+                item.role = Role::Choice;
+                item.name = modes[hit.index];
+                item.on = screen_mode == hit.index;
+                item.rect = screen_mode_rects[hit.index];
+            }
+            break;
+        }
+        case Target::ScreenPicture: button(L"Choose picture", screen_picture_rect); break;
+        case Target::ScreenBackground: button(L"Choose background", screen_background_rect); break;
+        case Target::ScreenStats: button(L"Stats page options", screen_stats_rect); break;
+        case Target::ScreenRotation:
+            button(L"Rotation", screen_rotation_rects[1]);
+            item.value = screen::RotationName(screen::Rotation(screen_rotation));
+            break;
+        case Target::ScreenBacklight:
+            item.role = Role::Slider;
+            item.name = L"Screen backlight";
+            item.number = screen_backlight;
+            item.rect = D2D1::RectF(backlight_x0, screen_backlight_row.top, backlight_x1, screen_backlight_row.bottom);
+            break;
+        case Target::ScreenReconnect:
+            button(screen_reconnecting ? L"Reconnecting the screen" : L"Reconnect the screen, asks for administrator rights", screen_reconnect_rect);
+            break;
+        default: break;
+        }
+        return item;
+    }
+
+    /// What tells two monitors of one model apart: the head of the display's card says it
+    std::wstring CardHead(const Item& item) const
+    {
+        for (const Item& first : items)
+            if (first.first && first.key == item.key && first.all == item.all)
+                return (first.role.empty() ? L"" : L", " + first.role) + (first.tag.empty() ? L"" : L", " + first.tag);
+        return {};
+    }
+
+    std::vector<reader::Item> AccessItems() const override
+    {
+        std::vector<reader::Item> all, of_page;
+        FlyoutPage* page = CurrentPage();
+        auto text = [&](const std::wstring& id, const std::wstring& name, const D2D1_RECT_F& rect) {
+            reader::Item line;
+            line.id = id;
+            line.name = name;
+            line.rect = rect;
+            all.push_back(std::move(line));
+        };
+        auto order = FocusOrder();
+        bool said = false;
+        // Before the page's first control (the tabs come first): its lines of text
+        auto say = [&] {
+            if (std::exchange(said, true))
+                return;
+            if (page) {
+                int first = int(std::find_if(order.begin(), order.end(), [](const HitResult& h) { return h.target == Target::Panel; })
+                                - order.begin());
+                for (reader::Item& i : page->Describe()) {
+                    if (i.stop >= 0)
+                        i.stop += first;
+                    i.rect.top += viewport_top - scroll;
+                    i.rect.bottom += viewport_top - scroll;
+                    i.in_view = i.rect.bottom > viewport_top && i.rect.top < viewport_top + viewport_height;
+                    // (what is scrolled under the tabs isn't there for a finger or the pointer)
+                    if (i.in_view) {
+                        i.rect.top = std::max(i.rect.top, viewport_top);
+                        i.rect.bottom = std::min(i.rect.bottom, viewport_top + viewport_height);
+                    }
+                    all.push_back(std::move(i));
+                }
+            } else if (tab == kDisplayTab && kind == Kind::Main) {
+                if (items.empty())
+                    text(L"message", ui_text::Get(ready ? TXT_NO_DISPLAYS : TXT_DETECTING), message_rect);
+                for (size_t i = 0; i < items.size(); i++)
+                    if (items[i].note)
+                        text(L"note" + std::to_wstring(i), items[i].name + CardHead(items[i]) + L", " + items[i].note_text, items[i].caption);
+            } else if (ScreenTabShown() && !screen_on_usb) {
+                text(L"screen", L"Universal Screen is not on USB", screen_note);
+            } else if (ScreenTabShown()) {
+                text(L"screen", L"Universal Screen: " + screen_status, screen_header);
+            }
+        };
+        for (size_t i = 0; i < order.size(); i++) {
+            if (order[i].target != Target::Tab && order[i].target != Target::PopOut)
+                say();
+            if (order[i].target == Target::Panel)
+                continue;
+            all.push_back(Describe(order[i]));
+            all.back().stop = int(i);
+        }
+        say();
+        reader::MakeUnique(all);
+        return all;
+    }
+    std::wstring AccessFocus() const override
+    {
+        if (focus >= 0)
+            for (const auto& i : AccessItems())
+                if (i.stop == focus)
+                    return i.id;
+        return {};
+    }
+    /// The keyboard goes where the screen reader is; false: the control is gone, or only text
+    bool FocusOn(const std::wstring& id)
+    {
+        const auto all = AccessItems();
+        const reader::Item* item = reader::Find(all, id);
+        if (!item || item->stop < 0 || !owner.IsVisible())
+            return false;
+        focus = item->stop;
+        show_focus = true;
+        // (at once, as a key press finds it: the page keeps the place of a button that goes when pressed)
+        if (FlyoutPage* page = CurrentPage(); page && FocusTarget().target == Target::Panel)
+            page->SetFocus(FocusTarget().index, true);
+        ScrollToFocus();
+        Invalidate();
+        return true;
+    }
+    void AccessSetFocus(const std::wstring& id) override { FocusOn(id); }
+    void AccessPress(const std::wstring& id) override
+    {
+        if (FocusOn(id))
+            Activate(FocusTarget());
+    }
+    void AccessSet(const std::wstring& id, int number) override
+    {
+        const auto all = AccessItems();
+        const reader::Item* item = reader::Find(all, id);
+        if (!item || item->role != reader::Role::Slider || !FocusOn(id))
+            return;
+        number = std::clamp(number, item->low, item->high);
+        HitResult hit = FocusTarget();
+        if (hit.target == Target::Slider)
+            SetValue(hit.index, number);
+        else if (hit.target == Target::ScreenBacklight)
+            SetScreenBacklight(number);
+        else if (FlyoutPage* page = CurrentPage(); hit.target == Target::Panel && page && number != item->number)
+            page->KeyStep(hit.index, number - item->number);
+        Invalidate();
+    }
+    float AccessScale() const override { return Scale(); }
+
     int FocusCount() const { return static_cast<int>(FocusOrder().size()); }
     HitResult FocusTarget() const
     {
@@ -3646,6 +3861,7 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
 Flyout::~Flyout()
 {
     if (impl) {
+        impl->access_window.reset();
         impl->ShowPage(nullptr);
         impl->DiscardDeviceResources();
     }
@@ -3913,6 +4129,17 @@ void Flyout::OnThemeChanged()
     impl->Invalidate();
 }
 
+std::string Flyout::ReadOut() const
+{
+    std::wstring text;
+    for (const auto& item : impl->AccessItems())
+        text += reader::ReadOut(item) + L"\n";
+    int n = WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(size_t(std::max(n, 0)), 0);
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), int(text.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
 LRESULT CALLBACK Flyout::StaticWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     Flyout* self = nullptr;
@@ -3944,7 +4171,18 @@ LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
             impl->Render();
             EndPaint(hwnd, &ps);
         }
+        if (impl->access_window)
+            impl->access_window->Changed();
         return 0;
+    case WM_GETOBJECT: {
+        // A screen reader (or another assistive program) asks what is in here
+        LRESULT result = 0;
+        if (!impl->access_window)
+            impl->access_window = std::make_unique<reader::Window>(hwnd, *impl, impl->AccessName(), WM_ACCESS);
+        if (impl->access_window->GetObject(wParam, lParam, result))
+            return result;
+        break;
+    }
     case WM_ERASEBKGND:
         return 1;
     case WM_SIZE:
@@ -4003,6 +4241,10 @@ LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
         if (impl->OnKeyDown(wParam, (lParam & (1 << 30)) != 0))
             return 0;
         break;
+    case WM_ACCESS:
+        if (impl->access_window)
+            impl->access_window->Do();
+        return 0;
     case WM_NOTIFY: {
         auto* header = reinterpret_cast<NMHDR*>(lParam);
         if (header && impl->tip_window && header->hwndFrom == impl->tip_window && header->code == TTN_GETDISPINFOW) {

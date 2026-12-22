@@ -2571,6 +2571,105 @@ struct AudioPanel::Impl
         }
     }
 
+    /// For screen readers: every stop, and the lines that only say something
+    std::vector<reader::Item> Describe() const
+    {
+        using reader::Role;
+        std::vector<reader::Item> items;
+        const auto stops = Focusable();
+        for (int i = 0; i < int(elements.size()); i++) {
+            const Element& e = elements[i];
+            auto at = std::find(stops.begin(), stops.end(), i);
+            bool line = e.kind == Kind::Message || e.kind == Kind::HeadsetInfo || e.kind == Kind::Battery;
+            if (at == stops.end() && !line)
+                continue;
+            reader::Item item;
+            item.rect = e.rect;
+            item.enabled = e.enabled && !e.busy;
+            item.stop = at == stops.end() ? -1 : int(at - stops.begin());
+            item.id = L"a" + std::to_wstring(int(e.kind)) + L"." + std::to_wstring(int(e.flow)) + L"." + std::to_wstring(int(e.action))
+                + L"." + std::to_wstring(e.kind == Kind::Battery ? 0 : e.index) + L"." + e.id;
+            const Device* d = e.id.empty() || IsApp(e) ? nullptr : service.Find(e.id);
+            const std::wstring device = d ? Label(*d) : std::wstring();
+            int volume = 0;
+            bool muted = false;
+            Values(e, volume, muted);
+            item.on = e.on;
+            switch (e.kind) {
+            case Kind::Heading:
+            case Kind::Fold:
+                item.role = Role::Fold;
+                item.name = e.text;
+                break;
+            case Kind::ShowAll:
+                item.role = Role::Fold;
+                item.name = e.flow == Flow::Output ? L"All output devices" : L"All input devices";
+                break;
+            case Kind::MasterMute:
+            case Kind::DeviceMute:
+            case Kind::AppMute:
+                item.role = Role::Switch;
+                item.name = L"Mute " + (e.kind == Kind::AppMute ? AppOn(e.id) : device);
+                item.on = muted;
+                break;
+            case Kind::MasterSlider:
+            case Kind::AppSlider:
+                item.role = Role::Slider;
+                item.name = (e.kind == Kind::AppSlider ? L"Volume of " + AppOn(e.id)
+                             : e.flow == Flow::Output  ? L"Output volume, " + device
+                                                       : L"Input volume, " + device);
+                item.number = volume;
+                break;
+            case Kind::Enhancements:
+                item.role = Role::Switch;
+                item.name = L"Audio enhancements, " + device;
+                break;
+            case Kind::Spatial:
+                item.role = Role::Button;
+                item.name = e.text + L", " + device;
+                break;
+            case Kind::Device:
+                item.role = Role::Choice;
+                item.name = device + (e.status.empty() ? L"" : L", " + e.status) + (muted ? L", muted" : L"");
+                break;
+            case Kind::Use:
+                item.role = Role::Switch;
+                item.name = L"Default device, " + device;
+                break;
+            case Kind::Phone:
+                item.role = Role::Switch;
+                item.name = L"Default device for calls, " + device;
+                break;
+            case Kind::More:
+                item.role = Role::Button;
+                item.name = L"More options, " + device;
+                break;
+            case Kind::Enable:
+                item.role = Role::Button;
+                item.name = L"Enable " + device;
+                break;
+            case Kind::Choice:
+                item.role = Role::Choice;
+                item.name = (e.id == L"anc" ? L"Noise control " : L"Sidetone ") + e.text;
+                break;
+            case Kind::Message:
+            case Kind::HeadsetInfo:
+            case Kind::Battery:
+                item.role = Role::Text;
+                item.id += e.kind == Kind::Battery ? std::to_wstring(i) : e.text;
+                item.name = e.text + (e.kind == Kind::Battery && e.on ? L", charging" : L"");
+                item.on = false;
+                break;
+            default:
+                item.role = Role::Button;
+                item.name = e.text;
+                break;
+            }
+            items.push_back(std::move(item));
+        }
+        return items;
+    }
+
     //-----------------------------------------------------------------------
     // Ticks
 
@@ -2754,6 +2853,11 @@ bool AudioPanel::KeyDelete(int /*index*/)
 bool AudioPanel::KeyStep(int index, int delta)
 {
     return impl->KeyStep(index, delta);
+}
+
+std::vector<reader::Item> AudioPanel::Describe() const
+{
+    return impl->Describe();
 }
 
 bool AudioPanel::Tick()

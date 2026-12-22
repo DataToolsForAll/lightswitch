@@ -13,6 +13,7 @@ the [README](../README.md).
 - [The stats page](#the-stats-page)
 - [If the screen freezes or is not found](#if-the-screen-freezes-or-is-not-found)
 - [The menus](#the-menus)
+- [Keyboard and screen readers](#keyboard-and-screen-readers)
 - [Settings](#settings)
 - [OpenRGB](#openrgb)
 - [Administrator rights in detail](#administrator-rights-in-detail)
@@ -357,6 +358,18 @@ A right-click on the tray icon opens the icon's menu: **Use HDR**, **Lighting…
 its Lighting page), **Audio…** (its Audio page, while audio has no icon of its own) and
 **Scenes** (your saved scenes, and saving, updating, renaming and deleting them), then the same items as the gear's menu under **Settings** and **Help and
 troubleshooting**, and **Quit Lightswitch**.
+
+## Keyboard and screen readers
+
+- **Tab** and **Shift+Tab** move through the flyout's controls, and so do the up and down arrows
+  (on a display's slider they change it). **Space** or **Enter** presses the one with the frame.
+- On a slider, the left and right arrows change it by 1 and **Page up** and **Page down** by 10. **Home** and
+  **End** go to its ends.
+- The **menu key** opens the menu of a saved color or an audio device. **Delete** empties a saved
+  color.
+- **Esc** closes the flyout.
+- Screen readers such as Narrator and NVDA read the flyout's controls and can use them. Until
+  one asks, nothing extra is loaded.
 
 ## Settings
 

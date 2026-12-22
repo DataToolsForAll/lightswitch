@@ -1906,3 +1906,175 @@ bool LightingPanel::KeyStep(int index, int delta)
         return false;
     }
 }
+
+//---------------------------------------------------------------------------
+// Screen readers
+
+/// What a control belongs to, by name: a group, a device, a device's zone ("" for the main look)
+std::wstring LightingPanel::WhoFor(const Element& e) const
+{
+    if (e.scope == Scope::Group)
+        return lighting::GroupName(e.group);
+    for (const auto& d : status.devices) {
+        if (e.scope == Scope::Device && d.key == e.key)
+            return d.name;
+        for (const auto& z : d.zones)
+            if (e.scope == Scope::Zone && z.key == e.key)
+                return d.zones.size() == 1 ? d.name : d.name + L", " + z.name;
+    }
+    return {};
+}
+
+std::vector<reader::Item> LightingPanel::Describe() const
+{
+    using reader::Role;
+    std::vector<reader::Item> items;
+    const auto stops = Focusable();
+    for (int i = 0; i < int(elements.size()); i++) {
+        const Element& e = elements[i];
+        auto at = std::find(stops.begin(), stops.end(), i);
+        // (a device that can't be driven has no control, only its name and why)
+        bool only_named = e.kind == Kind::Name && e.scope == Scope::Device && !e.enabled;
+        if (at == stops.end() && e.kind != Kind::Notice && !only_named)
+            continue;
+        reader::Item item;
+        item.rect = e.rect;
+        item.enabled = e.enabled;
+        item.stop = at == stops.end() ? -1 : int(at - stops.begin());
+        item.id = L"l" + std::to_wstring(int(e.kind)) + L"." + std::to_wstring(int(e.scope)) + L"." + std::to_wstring(int(e.group))
+            + L"." + std::to_wstring(int(e.field)) + L"." + std::to_wstring(e.index) + L"." + std::to_wstring(int(e.action)) + L"."
+            + std::wstring(e.key.begin(), e.key.end());
+        const Look look = LookOf(e.scope, e.group, e.key);
+        const std::wstring who = WhoFor(e);
+        const std::wstring of = who.empty() ? L"" : L", " + who;
+        // (the line under a group's or a device's name)
+        auto caption = [&] {
+            for (const auto& c : elements)
+                if (c.kind == Kind::Caption && c.scope == e.scope && c.group == e.group && c.key == e.key && !c.text.empty())
+                    return L", " + c.text;
+            return std::wstring();
+        };
+        auto percent = [&](float fraction) { item.number = std::clamp(int(std::lround(fraction * 100.f)), 0, 100); };
+        const uint32_t edited = Edited(e, look);
+        switch (e.kind) {
+        case Kind::Name:
+            item.role = Role::Text;
+            item.enabled = true;
+            item.name = e.text + caption();
+            break;
+        case Kind::Notice:
+            item.role = Role::Text;
+            item.name = e.text;
+            break;
+        case Kind::Chevron:
+            item.role = Role::Fold;
+            item.name = who + L" devices";
+            item.on = e.on;
+            break;
+        case Kind::Toggle:
+            item.role = Role::Switch;
+            item.name = e.scope == Scope::Master ? std::wstring(L"All lighting") : who + (e.scope == Scope::Zone ? L"" : caption());
+            item.on = e.on;
+            break;
+        case Kind::Slider:
+            item.role = Role::Slider;
+            switch (e.field) {
+            case Field::Speed:
+                item.name = L"Speed" + of;
+                item.number = look.speed;
+                item.low = 1;
+                break;
+            case Field::Backlight:
+                item.name = L"Backlight";
+                item.number = backlight;
+                break;
+            case Field::HeatCool:
+            case Field::HeatHot:
+                item.name = (e.field == Field::HeatCool ? L"First color at" : L"Second color at") + of;
+                item.number = e.field == Field::HeatCool ? heat_range.cool : heat_range.hot;
+                item.low = lighting::heat_min_celsius;
+                item.high = lighting::heat_max_celsius;
+                item.value = std::to_wstring(item.number) + L" °C";
+                break;
+            default:
+                item.name = L"Brightness" + (of.empty() ? L", all lighting" : of);
+                item.number = look.brightness;
+                break;
+            }
+            break;
+        case Kind::ColorDot:
+            item.role = Role::Fold;
+            item.name = L"Color and effect" + of;
+            item.on = e.on;
+            break;
+        case Kind::ColorPick:
+            item.role = Role::Choice;
+            item.name = e.text + of;
+            item.on = OnSecond(e, look) == (e.index == 1);
+            break;
+        case Kind::Swatch:
+        case Kind::PaletteColor:
+        case Kind::CustomSlot:
+            {
+                std::optional<uint32_t> color = e.kind == Kind::Swatch ? std::optional(swatches[e.index])
+                    : e.kind == Kind::PaletteColor                      ? std::optional(palettes[std::max(palette, 1) - 1].colors[e.index])
+                                                                        : custom_colors[e.index];
+                const std::wstring place = std::to_wstring(e.index + 1);
+                if (!color) {
+                    item.role = Role::Button;
+                    item.name = L"Save the current color in slot " + place + of;
+                    break;
+                }
+                item.role = Role::Choice;
+                item.on = UsesColor(look.effect) && edited == *color;
+                item.name = (e.kind == Kind::Swatch ? L"Color " + reader::ColorName(*color)
+                             : e.kind == Kind::CustomSlot
+                                 ? L"Saved color " + place + L", " + reader::ColorName(*color)
+                                 : palettes[std::max(palette, 1) - 1].name + std::wstring(L" color ") + place + L", " + reader::ColorName(*color))
+                    + of;
+            }
+            break;
+        case Kind::PaletteName:
+            item.role = Role::Button;
+            item.name = L"Color set" + of;
+            item.value = e.text;
+            break;
+        case Kind::Hue:
+            item.role = Role::Slider;
+            item.name = L"Hue" + of;
+            percent(std::max(0.f, ColorHue(TintOf(e, edited).base)));
+            item.value = reader::ColorName(edited);
+            break;
+        case Kind::Saturation:
+            item.role = Role::Slider;
+            item.name = L"Saturation" + of;
+            percent(TintOf(e, edited).amount);
+            break;
+        case Kind::Effect:
+            item.role = Role::Choice;
+            item.name = L"Effect " + e.text + of;
+            item.on = look.effect == lighting::effect_order[e.index];
+            break;
+        case Kind::HeatSource:
+            item.role = Role::Choice;
+            item.name = L"Heat follows the " + e.text + of;
+            item.on = (heat_source == lighting::HeatSource::Cpu) == (e.index == 1);
+            break;
+        case Kind::ModeName:
+            item.role = Role::Button;
+            item.name = L"Built-in mode" + of;
+            item.value = e.text;
+            break;
+        case Kind::More:
+            item.role = Role::Button;
+            item.name = L"More options" + of;
+            break;
+        default:
+            item.role = Role::Button;
+            item.name = e.text;
+            break;
+        }
+        items.push_back(std::move(item));
+    }
+    return items;
+}

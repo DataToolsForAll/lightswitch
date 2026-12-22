@@ -479,6 +479,11 @@ int RenderFlyoutPreviews(const std::wstring& dir)
                                       { L"AW2725QF", false, State::Off, false, true, false, false, 80, 55 } }),
                        State::Off, true);
 
+    // What a screen reader says of each page, beside its picture
+    std::string read_out;
+    auto read = [&](const char* page) { read_out += std::string("== ") + page + "\n" + Scrub(flyout.ReadOut()) + "\n"; };
+    read("Display, linked, DDC/CI off");
+
     /* The settings button's menu, open over the Display page, and the icon's right-click menu
      * with its Settings submenu open (the menus as the stored settings tick them) */
     {
@@ -531,6 +536,11 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     flyout.PreviewScreenSection(Flyout::PreviewScreen::NotOnUsbGaveUp);
     ok &= flyout.RenderPreview((dir + L"\\flyout-screen-port-gave-up.png").c_str(), 144, true);
     flyout.PreviewScreenSection();
+    read("Screen");
+    flyout.SetTab(Flyout::kDisplayTab);
+    flyout.SetLinked(false);
+    flyout.PreviewDisplays(DemoDisplays(State::On, State::Off), false);
+    read("Display, two displays, HDR on for one");
     // The Audio page, as a tab and as the audio icon's own flyout (this PC's devices, read only)
     audio_service.Refresh();
     flyout.SetAudioTab(true);
@@ -539,6 +549,7 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     ok &= flyout.RenderPreview((dir + L"\\flyout-audio.png").c_str(), 144, true);
     ok &= flyout.RenderPreview((dir + L"\\flyout-audio-light.png").c_str(), 144, false);
     ok &= flyout.RenderPreview((dir + L"\\flyout-audio-contrast.png").c_str(), 144, false, nullptr, true);
+    read("Audio");
     {
         Flyout audio_icon_flyout(service, &lighting_engine, &audio_service, callbacks, Flyout::Kind::Audio);
         audio_icon_flyout.OnAudioChanged();
@@ -571,10 +582,13 @@ int RenderFlyoutPreviews(const std::wstring& dir)
         lighting_engine.SetPreviewStatus(DemoStatus(i));
         flyout.PreviewLightingExpanded(false);
         flyout.OnLightingChanged();
+        read(i == 0 ? "Lighting, first start" : i == 1 ? "Lighting, twenty devices" : "Lighting, nothing found");
         ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-" + names[i] + L"-dark.png").c_str(), 144, true);
         ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-" + names[i] + L"-light.png").c_str(), 144, false);
         if (i < 2) {
             flyout.PreviewLightingExpanded(true);
+            if (i == 1)
+                read("Lighting, twenty devices, open");
             ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-" + names[i] + L"-open-dark.png").c_str(), 144, true);
             ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-" + names[i] + L"-open-light.png").c_str(), 144, false);
         }
@@ -588,6 +602,10 @@ int RenderFlyoutPreviews(const std::wstring& dir)
         flyout.PreviewLightingExpanded(false);
         flyout.OnLightingChanged();
         ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-openrgb-restart-dark.png").c_str(), 144, true);
+    }
+    if (FILE* f = _wfopen((dir + L"\\screen-reader.txt").c_str(), L"wb")) {
+        fputs(read_out.c_str(), f);
+        fclose(f);
     }
     return ok ? 0 : 1;
 }

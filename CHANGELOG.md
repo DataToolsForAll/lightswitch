@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.0 (beta) - not released yet
+
+### New
+
+- **Screen readers.** Narrator, NVDA and other screen readers now read every control of the
+  flyout, with its name and state, and can use it. Before, they found only an empty window.
+
+### Changed
+
+- **The guide of the first start** is shorter, says where the icon is, and opens the flyout.
+
 ## 0.11.2 (beta) - not released yet
 
 Fixes only. Settings stay as they are, and nothing needs to be set up again.

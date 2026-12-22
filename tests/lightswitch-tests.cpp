@@ -13,6 +13,13 @@
 #include "AudioChoices.hpp"
 #include "Brightness.hpp"
 #include "FirstRun.hpp"
+#include "Access.hpp"
+
+#include <oleauto.h>
+#include <uiautomationclient.h>
+#include <uiautomationcore.h>
+#include <uiautomationcoreapi.h>
+
 #include "HdrProgramsCore.hpp"
 #include "Hotkeys.hpp"
 #include "MicMute.hpp"
@@ -1064,6 +1071,200 @@ static void GuideTests()
     Check(text.size() < 800, "the guide stays short");
 }
 
+/// What screen readers are told of the flyout's controls
+static void AccessTests()
+{
+    using reader::ColorName;
+    Check(ColorName(0xFF0000) == L"red" && ColorName(0x0050FF) == L"blue" && ColorName(0x00E640) == L"green", "plain colors");
+    Check(ColorName(0xFFFFFF) == L"white" && ColorName(0x000000) == L"black" && ColorName(0x808080) == L"grey", "no hue");
+    Check(ColorName(0xFF6A00) == L"orange" && ColorName(0xFFD000) == L"yellow" && ColorName(0x8A2BE2) == L"purple"
+              && ColorName(0xFF2D95) == L"pink" && ColorName(0x00D8FF) == L"cyan",
+          "the other swatches");
+    Check(ColorName(0x8CB0FF) == L"light blue" && ColorName(0x00174D) == L"dark blue", "light and dark ones");
+    std::vector<reader::Item> items(3);
+    items[0].id = items[1].id = items[2].id = L"a";
+    reader::MakeUnique(items);
+    Check(items[0].id != items[1].id && items[1].id != items[2].id && items[0].id != items[2].id, "every control has an id of its own");
+    Check(reader::Find(items, items[2].id) == &items[2] && !reader::Find(items, L"gone"), "found by it");
+}
+
+namespace {
+
+/// A made-up window for AccessProviderTests: a line of text, a switch, a slider, two choices
+struct FakeReaderHost : reader::Host
+{
+    std::vector<reader::Item> items;
+    std::wstring focus, pressed;
+    int set = -1;
+    std::vector<reader::Item> AccessItems() const override { return items; }
+    std::wstring AccessFocus() const override { return focus; }
+    void AccessPress(const std::wstring& id) override
+    {
+        pressed = id;
+        for (auto& i : items)
+            if (i.id == id)
+                i.on = !i.on;
+    }
+    void AccessSet(const std::wstring& id, int number) override
+    {
+        for (auto& i : items)
+            if (i.id == id)
+                set = i.number = number;
+    }
+    void AccessSetFocus(const std::wstring& id) override { focus = id; }
+    float AccessScale() const override { return 1.5f; }
+};
+
+std::wstring PropertyText(IRawElementProviderSimple* e, PROPERTYID which)
+{
+    VARIANT v;
+    VariantInit(&v);
+    e->GetPropertyValue(which, &v);
+    std::wstring s = v.vt == VT_BSTR && v.bstrVal ? v.bstrVal : v.vt == VT_I4 ? std::to_wstring(v.lVal) : v.vt == VT_BOOL ? (v.boolVal ? L"yes" : L"no") : L"";
+    VariantClear(&v);
+    return s;
+}
+
+} // namespace
+
+/// The provider asked directly, as Windows asks it for a screen reader (no window is shown)
+static void AccessProviderTests()
+{
+    using reader::Role;
+    static const UINT wm_do = WM_APP + 7;
+    HWND hwnd = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+    Check(hwnd != nullptr, "a window for messages only");
+    FakeReaderHost host;
+    auto add = [&](Role role, const wchar_t* id, const wchar_t* name, int stop) {
+        reader::Item i;
+        i.role = role;
+        i.id = id;
+        i.name = name;
+        i.stop = stop;
+        i.rect = D2D1::RectF(0.f, 10.f * float(host.items.size()), 100.f, 10.f * float(host.items.size() + 1));
+        host.items.push_back(i);
+    };
+    add(Role::Text, L"t", L"A line", -1);
+    add(Role::Switch, L"s", L"HDR", 0);
+    add(Role::Slider, L"b", L"Brightness", 1);
+    add(Role::Fold, L"f", L"Fans devices", 2);
+    host.items[2].number = 40;
+    auto window = std::make_unique<reader::Window>(hwnd, host, L"Lightswitch", wm_do);
+    auto pump = [&] {
+        MSG m;
+        while (PeekMessageW(&m, hwnd, wm_do, wm_do, PM_REMOVE))
+            window->Do();
+    };
+    IRawElementProviderSimple* root = window->Root();
+    IRawElementProviderFragment* at = nullptr;
+    root->QueryInterface(__uuidof(IRawElementProviderFragment), reinterpret_cast<void**>(&at));
+    Check(PropertyText(root, UIA_NamePropertyId) == L"Lightswitch", "the window's name");
+    // From the first to the last, by their order
+    std::vector<std::wstring> names;
+    std::vector<IRawElementProviderSimple*> found;
+    IRawElementProviderFragment* next = nullptr;
+    at->Navigate(NavigateDirection_FirstChild, &next);
+    while (next && names.size() < 10) {
+        IRawElementProviderSimple* simple = nullptr;
+        next->QueryInterface(__uuidof(IRawElementProviderSimple), reinterpret_cast<void**>(&simple));
+        names.push_back(PropertyText(simple, UIA_NamePropertyId));
+        found.push_back(simple);
+        IRawElementProviderFragment* after = nullptr;
+        next->Navigate(NavigateDirection_NextSibling, &after);
+        next->Release();
+        next = after;
+    }
+    Check(names == std::vector<std::wstring> { L"A line", L"HDR", L"Brightness", L"Fans devices" }, "every item, in order");
+    if (found.size() == 4) {
+        Check(PropertyText(found[0], UIA_IsKeyboardFocusablePropertyId) == L"no" && PropertyText(found[1], UIA_IsKeyboardFocusablePropertyId) == L"yes",
+              "text is no stop for the keyboard");
+        IUnknown* none = nullptr;
+        found[0]->GetPatternProvider(UIA_InvokePatternId, &none);
+        Check(!none, "text can't be pressed");
+        IUnknown* face = nullptr;
+        found[1]->GetPatternProvider(UIA_TogglePatternId, &face);
+        IToggleProvider* toggle = nullptr;
+        if (face)
+            face->QueryInterface(__uuidof(IToggleProvider), reinterpret_cast<void**>(&toggle));
+        Check(toggle != nullptr, "a switch can be switched");
+        if (toggle) {
+            ToggleState state = ToggleState_On;
+            toggle->get_ToggleState(&state);
+            Check(state == ToggleState_Off, "it is off");
+            toggle->Toggle();
+            Check(host.pressed.empty(), "nothing happens during the call");
+            pump();
+            toggle->get_ToggleState(&state);
+            Check(host.pressed == L"s" && state == ToggleState_On, "and is on after it");
+            host.items[1].enabled = false;
+            Check(FAILED(toggle->Toggle()), "a greyed switch refuses");
+            toggle->Release();
+        }
+        if (face)
+            face->Release();
+        found[2]->GetPatternProvider(UIA_RangeValuePatternId, (face = nullptr, &face));
+        IRangeValueProvider* range = nullptr;
+        if (face)
+            face->QueryInterface(__uuidof(IRangeValueProvider), reinterpret_cast<void**>(&range));
+        if (range) {
+            double value = 0;
+            range->get_Value(&value);
+            Check(value == 40, "a slider's value");
+            range->SetValue(55.4);
+            pump();
+            Check(host.set == 55, "and setting it");
+            host.items[2].value = L"55, 200 nits";
+            IUnknown* words = nullptr;
+            found[2]->GetPatternProvider(UIA_ValuePatternId, &words);
+            IValueProvider* as_text = nullptr;
+            if (words)
+                words->QueryInterface(__uuidof(IValueProvider), reinterpret_cast<void**>(&as_text));
+            Check(as_text && SUCCEEDED(as_text->SetValue(L"70")) && FAILED(as_text->SetValue(L"much")), "a slider with words takes a number as text");
+            pump();
+            Check(host.set == 70, "that one");
+            if (as_text)
+                as_text->Release();
+            if (words)
+                words->Release();
+            range->Release();
+        }
+        Check(range != nullptr, "a slider is one");
+        if (face)
+            face->Release();
+        found[3]->GetPatternProvider(UIA_ExpandCollapsePatternId, (face = nullptr, &face));
+        IExpandCollapseProvider* fold = nullptr;
+        if (face)
+            face->QueryInterface(__uuidof(IExpandCollapseProvider), reinterpret_cast<void**>(&fold));
+        if (fold) {
+            fold->Expand();
+            pump();
+            Check(host.items[3].on, "a group opens");
+            fold->Expand();
+            pump();
+            Check(host.items[3].on, "opening an open one doesn't close it");
+            fold->Release();
+        }
+        if (face)
+            face->Release();
+        // An item that is gone, and then the whole window
+        host.items.erase(host.items.begin() + 2);
+        VARIANT v;
+        VariantInit(&v);
+        Check(FAILED(found[2]->GetPropertyValue(UIA_NamePropertyId, &v)), "an item that is gone says so");
+        // (a message any other program posts, with nothing asked for, does nothing)
+        host.pressed.clear();
+        window->Do();
+        Check(host.pressed.empty(), "a stray message");
+        window.reset();
+        Check(FAILED(found[1]->GetPropertyValue(UIA_NamePropertyId, &v)), "so does every item once the window is gone");
+    }
+    for (auto* f : found)
+        Check(f->Release() == 0, "nothing held on to");
+    at->Release();
+    Check(root->Release() == 0, "nor the window's provider");
+    DestroyWindow(hwnd);
+}
+
 /// The hour that comes twice when summer time ends
 static void ClockBackTests()
 {
@@ -1147,6 +1348,8 @@ int main()
     HdrProgramTests();
     ArrivalTests();
     GuideTests();
+    AccessTests();
+    AccessProviderTests();
     ClockBackTests();
     DdcTests();
     BrightnessKeyTests();

@@ -23,6 +23,8 @@ add_executable(Lightswitch
                Brightness.hpp
                Brightness.cpp
                SdrNotice.hpp
+               Access.hpp
+               Access.cpp
                Flyout.hpp
                Flyout.cpp
                FlyoutUI.hpp
