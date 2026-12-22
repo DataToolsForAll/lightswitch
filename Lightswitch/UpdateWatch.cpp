@@ -94,7 +94,8 @@ std::optional<Notice> Watcher::Finish()
         if (to && running.rfind(L"install ", 0) == 0) {
             bool there = update_window::OwnVersion().Compare(*to) >= 0;
             hdrlog::Write("Update: this is " VERSION_STR ", the update was to %s: %s", to->Text().c_str(), there ? "done" : "not done");
-            std::wstring name = update::Wide(to->Text());
+            // (this one's own number: it may have been updated again since, by hand)
+            std::wstring name = update::Wide((there ? update_window::OwnVersion() : *to).Text());
             if (there)
                 notice = { lang::Fill(T(L"Lightswitch was updated to %1"), { name }), T(L"Your settings are as they were."), false, false };
             else
