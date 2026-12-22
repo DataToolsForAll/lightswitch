@@ -17,6 +17,33 @@
 
 namespace window_parts {
 
+/// The room on the monitor that a window is on (or nearest to), without the taskbar
+inline RECT WorkArea(HWND hwnd)
+{
+    MONITORINFO mi = { sizeof(mi) };
+    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+    return mi.rcWork;
+}
+
+/// A window's place, moved and made smaller where it has to be to lie within `work`
+inline RECT FitInto(const RECT& work, int x, int y, int width, int height)
+{
+    width = std::min(width, int(work.right - work.left));
+    height = std::min(height, int(work.bottom - work.top));
+    x = std::clamp(x, int(work.left), int(work.right) - width);
+    y = std::clamp(y, int(work.top), int(work.bottom) - height);
+    return { x, y, x + width, y + height };
+}
+
+/// The smallest size a window may be dragged to: `least`, but never more than its monitor has room for
+inline POINT LeastSize(HWND hwnd, POINT least)
+{
+    RECT work = WorkArea(hwnd);
+    if (work.right <= work.left || work.bottom <= work.top)
+        return least;
+    return { std::min(least.x, work.right - work.left), std::min(least.y, work.bottom - work.top) };
+}
+
 /// A row with a field in it (see Measure)
 struct Row
 {

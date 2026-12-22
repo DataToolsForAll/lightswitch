@@ -82,6 +82,7 @@ public:
     int FocusCount() const override;
     /// -1: none
     void SetFocus(int index, bool show) override;
+    int FocusAfterLayout() const override { return focus_after; }
     /// Where the focused control is (to scroll it into view)
     D2D1_RECT_F FocusRect(int index) const override;
     /// Space / Enter on the focused control
@@ -215,6 +216,8 @@ private:
     /// The editors that work on their look's second color (Gradient and Heat have two)
     std::set<std::string> on_second;
     int focus = -1;
+    int focus_after = kFocusUntracked; ///< see FocusAfterLayout
+    bool key_press = false;            ///< the change under way is what a key on this page asked for
     bool show_focus = false;
 
     // For laying out wrapped notices: a text format of the panel's own

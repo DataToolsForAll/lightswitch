@@ -11,6 +11,8 @@
  * touches nothing on the PC. */
 
 #include "AudioChoices.hpp"
+#include "Brightness.hpp"
+#include "HdrProgramsCore.hpp"
 #include "Hotkeys.hpp"
 #include "MicMute.hpp"
 #include "NovaLiteProtocol.hpp"
@@ -25,6 +27,7 @@
 #include "Scrub.hpp"
 #include "SdrNotice.hpp"
 #include "TrayTip.hpp"
+#include "WindowParts.hpp"
 #include "lighting/VendorPrograms.hpp"
 
 #include <commctrl.h>
@@ -935,6 +938,104 @@ static void ProcessTests()
     Check(ProgramOf(2, {}, files).empty() && ProgramOf(9, {}, files).empty(), "nothing where it can't be told");
 }
 
+/// HDR on while a listed program runs, and off again only where it was switched on here
+static void HdrProgramTests()
+{
+    using hdr_programs::Core;
+    using hdrctl::State;
+    const std::wstring game = L"game.exe", none;
+    {
+        Core c;
+        Check(c.Look(game, State::Off, true).to == true, "HDR goes on with the program");
+        c.Finished(true, false, true);
+        Check(!c.Look(game, State::On, true).to && c.Owes(), "nothing more while it runs");
+        Check(c.Look(none, State::On, true).to == false, "and off when it has ended");
+        c.Finished(true, false, true);
+        Check(!c.Owes() && !c.Look(none, State::Off, true).to, "then it is done");
+    }
+    {
+        Core c;
+        c.Look(game, State::On, true);
+        Check(!c.Look(none, State::On, true).to, "HDR that was on already is left on");
+    }
+    {
+        Core c;
+        c.Look(game, State::Off, true);
+        c.Finished(true, false, true);
+        Check(!c.Look(none, State::Unavailable, true).to && c.Owes(), "the monitor went off first: owed");
+        Check(!c.Look(none, State::Unavailable, true).to && c.Owes(), "for as long as it is away");
+        Check(c.Look(none, State::On, true).to == false, "and done when it is back");
+    }
+    {
+        Core c;
+        c.Look(game, State::Off, true);
+        c.Finished(true, false, true);
+        Check(!c.Look(game, State::Unavailable, true).to && !c.Look(game, State::On, true).to, "away and back while it runs: nothing");
+        Check(!c.Look(game, State::Off, true).to, "HDR switched off by hand then is not switched on again");
+        Check(!c.Look(none, State::Unavailable, true).to && !c.Look(none, State::Off, true).to && !c.Owes(),
+              "nor off, and nothing stays owed");
+    }
+    {
+        Core c;
+        Check(!c.Look(game, State::Unavailable, true).to, "started without an HDR display");
+        Check(c.Look(game, State::Off, true).to == true, "HDR goes on once it is there");
+    }
+    {
+        Core c;
+        c.Look(game, State::Off, true);
+        c.Finished(true, true, true); // one display took it, another refused
+        Check(c.Look(none, State::On, true).to == false, "the one that took it is switched back");
+        c.Finished(true, true, true);
+        Check(c.Owes(), "one refused to go back: owed");
+        Check(c.Look(none, State::On, true).to == false, "tried once more");
+        c.Finished(false, true, true);
+        Check(!c.Owes(), "and then given up");
+    }
+    {
+        Core c;
+        c.Look(game, State::Off, true);
+        c.Finished(false, true, true);
+        Check(!c.Owes() && !c.Look(none, State::On, true).to, "refused at the start: nothing to undo");
+    }
+    {
+        Core c; // the program starts again after a restart in the middle of a game
+        c.off_owed = true;
+        Check(!c.Look(none, State::On, false).to && c.Owes(), "not while the PC is locked");
+        Check(c.Look(none, State::On, true).to == false, "HDR left on by an earlier run goes off");
+    }
+    struct Step { bool sent, taken; };
+    auto judge = [](std::vector<Step> s) { return hdr_programs::Judge(s); };
+    Check(judge({ { true, true }, { true, false } }).moved && !judge({ { true, true }, { true, false } }).Failed(),
+          "one of two switched is not a failure");
+    Check(judge({ { false, false }, { true, false } }).Failed(), "one there already and one refused is");
+    Check(!judge({ { false, false } }).Failed(), "everything there already isn't");
+}
+
+static void DdcTests()
+{
+    using namespace brightness;
+    bool all = true;
+    for (unsigned long most = 1; most <= 255; most++)
+        for (int p = 0; p <= 100; p++)
+            all &= DdcTaken(p, most, DdcFromPercent(p, most), most);
+    Check(all, "a value read back as written counts as taken, whatever the monitor's steps");
+    Check(!DdcTaken(80, 100, 20, 100), "another value doesn't");
+    Check(!DdcTaken(80, 10, 7, 10), "nor the step beside it");
+    Check(DdcTaken(50, 100, 51, 100), "one that rounds does");
+    Check(DdcToPercent(5, 0) == 0, "a monitor that says its maximum is 0");
+}
+
+static void WindowSizeTests()
+{
+    // 1366x768 without the taskbar at 150%, and 1920x1080 at 200%: the window asked for is higher
+    for (RECT work : { RECT { 0, 0, 1366, 696 }, RECT { 0, 0, 1920, 984 }, RECT { -1366, 40, 0, 768 } }) {
+        RECT r = window_parts::FitInto(work, work.left + 900, work.top + 60, 1000, 1120);
+        Check(r.left >= work.left && r.top >= work.top && r.right <= work.right && r.bottom <= work.bottom, "a window fits its display");
+    }
+    RECT r = window_parts::FitInto({ 0, 0, 2560, 1400 }, 100, 80, 500, 560);
+    Check(r.left == 100 && r.top == 80 && r.right == 600 && r.bottom == 640, "one that fits stays where it is asked for");
+}
+
 int main()
 {
     ScrubTests();
@@ -942,6 +1043,9 @@ int main()
     StartTests();
     HeadsetPowerTests();
     HotkeyTests();
+    HdrProgramTests();
+    DdcTests();
+    WindowSizeTests();
     MicMuteTests();
     LookAdoptionTests();
     NovaLiteTests();

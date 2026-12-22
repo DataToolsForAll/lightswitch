@@ -10,6 +10,7 @@
 #include "WinSdk.h"
 
 #include "DisplayHdr.h"
+#include "HdrProgramsCore.hpp"
 
 #include <functional>
 #include <optional>
@@ -52,9 +53,10 @@ public:
      */
     std::optional<bool> OnTimer(hdrctl::State hdr, bool switching);
 
-    /// A switch has ended (any switch: only one this asked for counts). `switched` false: no
-    /// display changed, whether Windows refused or every display was there already.
-    void SwitchFinished(bool switched);
+    /// A switch has ended (any switch: only one this asked for counts). `moved` false: no
+    /// display changed, whether Windows refused or every display was there already; `refused`:
+    /// Windows refused at least one.
+    void SwitchFinished(bool moved, bool refused);
 
     /// The user used the HDR switch: what it does now is the user's choice
     void UserSwitched();
@@ -65,12 +67,7 @@ public:
 private:
     Wiring wiring;
     std::vector<std::wstring> names;
-    std::wstring running;      ///< the listed program last seen running; empty while none runs
-    bool switched_on = false;  ///< HDR was switched on here, for `running`
-    bool own_switch = false;   ///< a switch asked for here is under way
-    bool undoing = false;      ///< that switch is the one back off
-    bool retrying = false;     ///< ... tried once more after Windows refused it
-    bool off_owed = false;     ///< Windows refused the switch back off: it is tried again
+    Core core;
     bool locked = false;       ///< the session is locked
     bool ticking = false;
 

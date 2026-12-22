@@ -690,6 +690,10 @@ float LightingPanel::Layout(float new_width)
     // (and what is held down: a status change meanwhile must not drop the click)
     bool had_press = pressed >= 0 && pressed < static_cast<int>(elements.size());
     Element held = had_press ? elements[pressed] : Element { Kind::Slider, {} };
+    // (and the control the keyboard is on: rows and buttons come and go above it)
+    auto stops = Focusable();
+    bool had_focus = focus >= 0 && focus < int(stops.size());
+    Element focused = had_focus ? elements[stops[focus]] : Element { Kind::Slider, {} };
     elements.clear();
     float y = 10.f;
     float right = width - pad_x;
@@ -863,6 +867,20 @@ float LightingPanel::Layout(float new_width)
             pressed = static_cast<int>(i);
             break;
         }
+    }
+    focus_after = kFocusUntracked;
+    if (had_focus) {
+        auto now = Focusable();
+        focus_after = -1;
+        for (size_t i = 0; i < now.size(); i++) {
+            const Element& e = elements[now[i]];
+            if (e.kind == focused.kind && e.scope == focused.scope && e.group == focused.group && e.key == focused.key
+                && e.field == focused.field && e.index == focused.index && e.action == focused.action)
+                focus_after = int(i);
+        }
+        // A button that went away because it was pressed: the keyboard stays at its place
+        if (focus_after < 0 && key_press)
+            focus_after = kFocusUntracked;
     }
     int count = FocusCount();
     if (focus >= count)
@@ -1830,7 +1848,9 @@ void LightingPanel::KeyActivate(int index)
     Element e = elements[list[index]];
     if (e.kind == Kind::Slider || e.kind == Kind::Hue || e.kind == Kind::Saturation)
         return;
+    key_press = true;
     Activate(e);
+    key_press = false;
 }
 
 bool LightingPanel::KeyMenu(int index)

@@ -854,7 +854,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
             UINT dpi = GetDpiForWindow(hwnd);
-            mmi->ptMinTrackSize = { MulDiv(470, dpi, 96), MulDiv(420, dpi, 96) };
+            mmi->ptMinTrackSize = window_parts::LeastSize(hwnd, { MulDiv(470, dpi, 96), MulDiv(420, dpi, 96) });
         }
         return 0;
     case WM_COMMAND:
@@ -907,11 +907,11 @@ void Show(HWND owner, lighting::Engine& engine, const std::string& key, const st
     UINT dpi = GetDpiForWindow(owner);
     RECT orc;
     GetWindowRect(owner, &orc);
-    int w = MulDiv(500, dpi, 96), h = MulDiv(560, dpi, 96);
+    RECT at = window_parts::FitInto(window_parts::WorkArea(owner), orc.left + MulDiv(80, dpi, 96), orc.top + MulDiv(40, dpi, 96),
+                                    MulDiv(500, dpi, 96), MulDiv(560, dpi, 96));
     std::wstring title = L"Lightswitch — Split " + name;
     HWND hwnd = CreateWindowExW(0, class_name, title.c_str(), WS_OVERLAPPEDWINDOW & ~(WS_MINIMIZEBOX | WS_MAXIMIZEBOX),
-                                orc.left + MulDiv(80, dpi, 96), orc.top + MulDiv(40, dpi, 96), w, h, owner, nullptr, g_module,
-                                nullptr);
+                                at.left, at.top, at.right - at.left, at.bottom - at.top, owner, nullptr, g_module, nullptr);
     if (!hwnd) {
         delete instance;
         instance = nullptr;
@@ -1506,7 +1506,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             RECT frame = { 0, 0, Window::MinClientWidth(dpi), client_h };
             AdjustWindowRectExForDpi(&frame, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE,
                                      DWORD(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)), dpi);
-            mmi->ptMinTrackSize = { frame.right - frame.left, std::max<int>(frame.bottom - frame.top, MulDiv(540, dpi, 96)) };
+            // (540 is more than a small or highly scaled display has room for: there the list shrinks
+            // to what the window needs)
+            LONG comfortable = window_parts::LeastSize(hwnd, { 0, MulDiv(540, dpi, 96) }).y;
+            mmi->ptMinTrackSize = { frame.right - frame.left, std::max(frame.bottom - frame.top, comfortable) };
         }
         return 0;
     case WM_COMMAND:

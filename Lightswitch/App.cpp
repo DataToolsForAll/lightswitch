@@ -562,10 +562,10 @@ void Controller::HdrChanged()
 
 void Controller::HdrSwitchDone(WPARAM wparam, LPARAM lparam)
 {
-    bool moved = false;
-    bool switched = hdr.FinishSwitch(wparam, lparam, &moved);
+    bool moved = false, refused = false;
+    bool switched = hdr.FinishSwitch(wparam, lparam, &moved, &refused);
     // A switch that found every display there already changed nothing that is to be undone later
-    hdr_for_programs.SwitchFinished(switched && moved);
+    hdr_for_programs.SwitchFinished(moved, refused);
     if (!switched)
         tray.Notify(ui_text::View(TXT_PRODUCT), ui_text::View(TXT_HDR_SWITCH_FAILED), NIIF_ERROR);
     // The state read after the switch is the one the later checks compare with: the icon
@@ -2257,7 +2257,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             // to the state wanted rather than a flip of one that may be a poll old
             if (std::optional<bool> to = hdr_for_programs.OnTimer(hdr.Current(), hdr.Switching());
                 to && !ToggleHdr("HDR for programs", false, *to))
-                hdr_for_programs.SwitchFinished(false);
+                hdr_for_programs.SwitchFinished(false, true);
             break;
         case kTimerSceneTimes:
             SceneTimeCheck();

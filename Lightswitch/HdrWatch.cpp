@@ -3,6 +3,8 @@
 
 #include "HdrWatch.hpp"
 
+#include "HdrProgramsCore.hpp"
+
 #include "lighting/Log.hpp"
 
 #include <algorithm>
@@ -24,6 +26,7 @@ constexpr unsigned kSettleReadsAfterDisplayChange = 10;
 constexpr WPARAM kRefused = 0;      ///< Windows switched no display
 constexpr WPARAM kMoved = 1;        ///< a display changed
 constexpr WPARAM kAlreadyThere = 2; ///< every display with HDR was in that state already
+constexpr WPARAM kPartly = 3;       ///< a display changed, and Windows refused another
 
 LPARAM Pack(hdrctl::State state)
 {
@@ -146,20 +149,25 @@ bool HdrWatch::BeginSwitch(const char* origin, std::optional<bool> to)
             hdrlog::Write("HDR: not switched (from %s): no display has HDR now", from.c_str());
         // A display counts once Windows took its request, though it may still report the old state
         // for a moment: only "every display was there already" leaves nothing to undo later
-        bool moved = std::any_of(steps.begin(), steps.end(), [](const hdrctl::SwitchStep& s) { return s.taken; });
-        PostMessageW(window, done, !after ? kRefused : moved ? kMoved : kAlreadyThere, Pack(after.value_or(hdrctl::State::Unavailable)));
+        auto outcome = hdr_programs::Judge(steps);
+        PostMessageW(window, done,
+                     !after || outcome.Failed() ? kRefused : !outcome.moved ? kAlreadyThere : outcome.refused ? kPartly : kMoved,
+                     Pack(after.value_or(hdrctl::State::Unavailable)));
     }).detach();
     return true;
 }
 
-bool HdrWatch::FinishSwitch(WPARAM wparam, LPARAM lparam, bool* moved)
+bool HdrWatch::FinishSwitch(WPARAM wparam, LPARAM lparam, bool* moved, bool* refused)
 {
     switching = false;
     bool switched = wparam != kRefused;
     if (moved)
-        *moved = wparam == kMoved;
-    // When Windows refused, the displays are asked what they are doing instead
-    state = switched ? Unpack(lparam) : hdrctl::SystemState();
+        *moved = wparam == kMoved || wparam == kPartly;
+    if (refused)
+        *refused = wparam == kRefused || wparam == kPartly;
+    // When Windows refused one, the displays are asked what they are doing instead (the answer
+    // leaves out those that refused)
+    state = switched && wparam != kPartly ? Unpack(lparam) : hdrctl::SystemState();
     // The state just reported may still be the one before the switch: look again shortly
     SettleFor(kSettleReadsAfterSwitch);
     return switched;

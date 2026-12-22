@@ -5,6 +5,7 @@ add_executable(Lightswitch
                HdrWatch.hpp
                HdrWatch.cpp
                HdrPrograms.hpp
+               HdrProgramsCore.hpp
                Processes.hpp
                HdrPrograms.cpp
                Hotkeys.hpp

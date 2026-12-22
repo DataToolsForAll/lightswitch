@@ -194,6 +194,7 @@ struct Service::Worker
         bool ddc_ok = false;
         DWORD ddc_max = 100;
         std::optional<int> ddc_percent; // Value read during detection
+        bool duplicated = false; // left alone: it can't be told from the display that shows the same picture
         clock::time_point ddc_last_command;
         /* Some monitors ignore DDC/CI brightness in HDR mode (eg Alienware QD-OLEDs in
          * "HDR Peak 1000"): writes fail or don't stick. Where the backlight is written in HDR at
@@ -724,7 +725,7 @@ struct Service::Worker
             d.ddc_via_nv = true;
             d.ddc_ok = true;
             d.ddc_max = value->second;
-            d.ddc_percent = DDCToPercent(value->first, value->second);
+            d.ddc_percent = DdcToPercent(value->first, value->second);
             Say("Brightness: %ls answers DDC/CI over the NVIDIA I2C route (%d of %lu); using that", d.info.name.c_str(),
                 *d.ddc_percent, d.ddc_max);
             return true;
@@ -765,7 +766,7 @@ struct Service::Worker
     /// `why`: what failed, for the log ("status 1", "error 31")
     bool WriteDDC(Display& d, int percent, std::string* why = nullptr)
     {
-        DWORD value = static_cast<DWORD>(std::lround(std::clamp(percent, 0, 100) * d.ddc_max / 100.0));
+        DWORD value = DdcFromPercent(percent, d.ddc_max);
         if (d.ddc_via_nv) {
             int status = 0;
             for (int attempt = 0; attempt < 2; attempt++) {
@@ -797,11 +798,6 @@ struct Service::Worker
         if (why)
             *why = "error " + std::to_string(error);
         return false;
-    }
-
-    static int DDCToPercent(DWORD current, DWORD maximum)
-    {
-        return std::clamp(static_cast<int>(std::lround(current * 100.0 / maximum)), 0, 100);
     }
 
     //-----------------------------------------------------------------------
@@ -935,6 +931,7 @@ struct Service::Worker
             } else if (duplicated && !by_name) {
                 if (it != physical_by_device.end() && !it->second.empty())
                     handle = "not used (displays duplicate one another, and none is named as this one)";
+                d.duplicated = true;
             } else if (it != physical_by_device.end() && !it->second.empty()) {
                 d.physical_monitor = duplicated ? by_name : it->second.front();
                 if (!duplicated)
@@ -946,7 +943,7 @@ struct Service::Worker
                 if (auto value = ReadDDC(d, &error)) {
                     d.ddc_ok = true;
                     d.ddc_max = value->second;
-                    d.ddc_percent = DDCToPercent(value->first, value->second);
+                    d.ddc_percent = DdcToPercent(value->first, value->second);
                 }
                 auto took = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - started).count();
                 windows_error = error;
@@ -1022,6 +1019,13 @@ struct Service::Worker
                 }
             }
         }
+    }
+
+    /// A laptop's panel without its brightness: WMI may not have been ready yet (right after signing
+    /// in, or a lid just opened), so a detection is owed as for a monitor that didn't answer
+    bool PanelMissing() const
+    {
+        return std::any_of(displays.begin(), displays.end(), [](const Display& d) { return d.info.internal && d.wmi_instance.empty(); });
     }
 
     /* An external monitor that can do HDR has two controls, whatever the HDR state: its
@@ -1105,7 +1109,7 @@ struct Service::Worker
                     d.percent = d.ddc_percent;
                 } else if (auto value = ReadDDC(d)) {
                     d.ddc_max = value->second;
-                    d.percent = DDCToPercent(value->first, value->second);
+                    d.percent = DdcToPercent(value->first, value->second);
                     Answered(d);
                 }
                 break;
@@ -1152,8 +1156,8 @@ struct Service::Worker
                 if (d.info.state == hdrctl::State::On) {
                     // Check the monitor actually took the value
                     auto back = ok ? ReadDDC(d) : std::nullopt;
-                    int got = back ? DDCToPercent(back->first, back->second) : -1;
-                    bool stuck = !ok || (back && std::abs(got - percent) > 2);
+                    int got = back ? DdcToPercent(back->first, back->second) : -1;
+                    bool stuck = !ok || (back && !DdcTaken(percent, d.ddc_max, back->first, back->second));
                     if (stuck) {
                         hdrlog::Write("Brightness: %ls DDC/CI in HDR: wrote %d%%, %s %d%%", d.info.name.c_str(), percent,
                                       ok ? "read back" : "write failed, last", got);
@@ -1175,8 +1179,8 @@ struct Service::Worker
                      * change: the transfer goes through and the command is dropped, so the value
                      * counts as reached only once it is read back) */
                     auto back = ReadDDC(d);
-                    int got = back ? DDCToPercent(back->first, back->second) : -1;
-                    if (!back || std::abs(got - percent) > 2) {
+                    int got = back ? DdcToPercent(back->first, back->second) : -1;
+                    if (!back || !DdcTaken(percent, d.ddc_max, back->first, back->second)) {
                         why = back ? "not taken (read back " + std::to_string(got) + "%)" : "not read back";
                         ok = false;
                     }
@@ -1315,7 +1319,7 @@ struct Service::Worker
             return false;
         d.ddc_ok = true;
         d.ddc_max = value->second;
-        d.percent = DDCToPercent(value->first, value->second);
+        d.percent = DdcToPercent(value->first, value->second);
         hdrlog::Write("Brightness: %ls answers DDC/CI%s again (%d of %lu)", d.info.name.c_str(), route, *d.percent, d.ddc_max);
         return true;
     }
@@ -1349,7 +1353,7 @@ struct Service::Worker
                 auto value = ReadDDC(d);
                 if (value) {
                     d.ddc_max = value->second;
-                    int percent = DDCToPercent(value->first, value->second);
+                    int percent = DdcToPercent(value->first, value->second);
                     shown_changed |= d.percent != percent; // (changed with the monitor's own buttons)
                     d.percent = percent;
                 }
@@ -1489,6 +1493,7 @@ struct Service::Worker
             s.name = d.info.name;
             s.internal = d.info.internal;
             s.virtual_display = d.info.virtual_display;
+            s.duplicated = d.duplicated && !d.ddc_ok;
             s.primary = d.primary;
             s.hdr_state = d.info.state;
             s.backlight.method = GetMethod(d, Kind::Backlight);
@@ -1806,9 +1811,10 @@ void Service::ThreadFunc()
             worker->Detect();
             refresh = true;
             judged = true;
-            if (worker->ddc_missing && late_retries > 0) {
+            if ((worker->ddc_missing || worker->PanelMissing()) && late_retries > 0) {
                 late_retries--;
-                retry_at = clock::now() + std::chrono::seconds(late_retries == 1 ? 8 : 30);
+                // (the second after WMI's own pause of 30 seconds since it last failed)
+                retry_at = clock::now() + std::chrono::seconds(late_retries == 1 ? 8 : 32);
             } else {
                 retry_at.reset();
             }

@@ -762,6 +762,10 @@ struct Flyout::Impl
         bool virtual_only = std::all_of(displays.begin(), displays.end(), [](const brightness::DisplayState& s) { return s.virtual_display; });
         if (hdr_on)
             return ui_text::Get(TXT_FIXED_HDR_ON);
+        // (all of the monitors: where one of them only lacks DDC/CI, that hint is the useful one)
+        if (monitor && std::all_of(displays.begin(), displays.end(),
+                                   [](const brightness::DisplayState& s) { return s.internal || s.virtual_display || s.duplicated; }))
+            return ui_text::Get(TXT_DUPLICATED);
         if (monitor)
             return ui_text::Get(all ? TXT_DDC_OFF_ALL : TXT_DDC_OFF);
         if (virtual_only && !displays.empty())
@@ -982,10 +986,9 @@ struct Flyout::Impl
     {
         if (night_watch)
             night_watch->Rearm();
+        FocusMark was = MarkFocus();
         if (ReadNightLight()) {
-            int focus_count = FocusCount();
-            if (focus >= focus_count)
-                focus = focus_count - 1;
+            Refocus(was);
             Relayout();
         } else {
             Invalidate();
@@ -998,10 +1001,13 @@ struct Flyout::Impl
         if (!night_supported)
             return;
         bool want = !night_on;
-        if (nightlight::Set(want))
+        FocusMark was = MarkFocus();
+        if (nightlight::Set(want)) {
             night_on = want;
-        else if (ReadNightLight())
+        } else if (ReadNightLight()) {
+            Refocus(was);
             Relayout();
+        }
         StartAnimation();
         Invalidate();
     }
@@ -1172,6 +1178,7 @@ struct Flyout::Impl
         std::wstring drag_key = had_drag ? items[dragging].key : std::wstring();
         bool drag_all = had_drag && items[dragging].all;
         auto drag_kind = had_drag ? items[dragging].kind : brightness::Kind::Backlight;
+        FocusMark was = MarkFocus();
         items = std::move(new_items);
         layout_changed |= ReadLightingState();
         if (had_drag) {
@@ -1187,9 +1194,9 @@ struct Flyout::Impl
         } else if (dragging >= static_cast<int>(items.size())) {
             dragging = -1;
         }
-        int focus_count = FocusCount();
-        if (focus >= focus_count)
-            focus = focus_count - 1;
+        int over_tab = tab_hover;
+        Refocus(was);
+        tab_hover = over_tab;
 
         if (layout_changed && owner.IsVisible())
             Reposition(false);
@@ -2070,6 +2077,10 @@ struct Flyout::Impl
     {
         HitResult hit;
         int tab = -1;
+        // A slider: which (its place moves when another comes or goes)
+        std::wstring key;
+        bool all = false;
+        brightness::Kind kind = brightness::Kind::Backlight;
     };
     FocusMark MarkFocus() const
     {
@@ -2079,6 +2090,12 @@ struct Flyout::Impl
             if (mark.hit.index >= 0 && mark.hit.index < int(tabs.size()))
                 mark.tab = tabs[mark.hit.index];
         }
+        if (mark.hit.target == Target::Slider && mark.hit.index >= 0 && mark.hit.index < int(items.size())) {
+            const Item& item = items[mark.hit.index];
+            mark.key = item.key;
+            mark.all = item.all;
+            mark.kind = item.kind;
+        }
         return mark;
     }
     void Refocus(const FocusMark& mark)
@@ -2086,6 +2103,12 @@ struct Flyout::Impl
         HitResult want = mark.hit;
         if (want.target == Target::Tab)
             want.index = TabPlace(mark.tab);
+        if (want.target == Target::Slider) {
+            want.index = -1;
+            for (size_t i = 0; i < items.size(); i++)
+                if (items[i].key == mark.key && items[i].all == mark.all && items[i].kind == mark.kind)
+                    want.index = int(i);
+        }
         focus = -1;
         tab_hover = -1; // (a place on the bar: the pointer finds it again when it moves)
         if (want.target == Target::None)
@@ -3355,7 +3378,8 @@ struct Flyout::Impl
         SetValue(index, value);
     }
 
-    bool OnKeyDown(WPARAM key)
+    /// `held`: the key was down already (its repeats while it is held)
+    bool OnKeyDown(WPARAM key, bool held)
     {
         int count = FocusCount();
         auto ft = FocusTarget();
@@ -3453,7 +3477,8 @@ struct Flyout::Impl
         case VK_SPACE:
         case VK_RETURN:
             show_focus = true;
-            if (ft.target != Target::Slider && ft.target != Target::ScreenBacklight)
+            // (once a press: held down, a switch would flip at the keyboard's repeat rate)
+            if (!held && ft.target != Target::Slider && ft.target != Target::ScreenBacklight)
                 Activate(ft);
             return true;
         }
@@ -3470,7 +3495,13 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
     impl->lighting = lighting;
     if (lighting) {
         LightingPanel::Callbacks panel_callbacks;
-        panel_callbacks.relayout = [this]() { impl->Relayout(); };
+        // (while another page shows, that page isn't moved for this one's news)
+        panel_callbacks.relayout = [this]() {
+            if (impl->CurrentPage() == impl->panel.get())
+                impl->Relayout();
+            else
+                impl->Invalidate();
+        };
         panel_callbacks.invalidate = [this]() {
             impl->Invalidate();
             if (impl->callbacks.lighting_redrawn)
@@ -3708,8 +3739,11 @@ void Flyout::SetHdrState(hdrctl::State status, bool switching)
 {
     if (impl->hdr_state == status && impl->hdr_switching == switching)
         return;
+    // (the HDR switch comes or goes with a display that has it: the keyboard stays where it was)
+    Impl::FocusMark was = impl->MarkFocus();
     impl->hdr_state = status;
     impl->hdr_switching = switching;
+    impl->Refocus(was);
     impl->Layout();
     impl->StartAnimation();
     impl->Invalidate();
@@ -3962,7 +3996,7 @@ LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
         impl->OnMouseWheel(wParam, lParam);
         return 0;
     case WM_KEYDOWN:
-        if (impl->OnKeyDown(wParam))
+        if (impl->OnKeyDown(wParam, (lParam & (1 << 30)) != 0))
             return 0;
         break;
     case WM_NOTIFY: {

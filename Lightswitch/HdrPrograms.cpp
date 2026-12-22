@@ -11,6 +11,7 @@
 #include "lighting/Log.hpp"
 
 #include <algorithm>
+#include <utility>
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -120,9 +121,9 @@ void Watcher::ListChanged()
 /// that HDR was switched on for may have been taken off the list while it ran)
 void Watcher::UpdateTimer()
 {
-    bool wanted = !names.empty() || switched_on || off_owed;
+    bool wanted = !names.empty() || core.Owes();
     if (!wanted)
-        running.clear();
+        core.running.clear();
     if (wanted == ticking)
         return;
     ticking = wanted;
@@ -145,80 +146,38 @@ std::optional<bool> Watcher::OnTimer(hdrctl::State hdr, bool switching)
             seen = file;
             return false;
         });
-
-    if (!seen.empty()) {
-        bool appeared = running.empty();
-        running = seen;
-        // HDR that is on already, or that no display can show, is not this one's business
-        if (!appeared || hdr != hdrctl::State::Off)
-            return std::nullopt;
-        hdrlog::Write("HDR for programs: %ls is running; switching HDR on", running.c_str());
-        switched_on = true;
-        own_switch = true;
-        UpdateTimer();
-        return true;
+    Core::Answer answer = core.Look(seen, hdr, !locked && !ScreenSaverRuns());
+    switch (answer.why) {
+    case Core::Why::None:
+        break;
+    case Core::Why::Started:
+        hdrlog::Write("HDR for programs: %ls is running; switching HDR on", core.last.c_str());
+        break;
+    case Core::Why::Ended:
+        hdrlog::Write("HDR for programs: %ls has ended; switching HDR off again", core.last.c_str());
+        break;
+    case Core::Why::EndedByHand:
+        hdrlog::Write("HDR for programs: %ls has ended; HDR was switched off by hand meanwhile and is left off", core.last.c_str());
+        break;
+    case Core::Why::Owed:
+        hdrlog::Write("HDR for programs: switching HDR off again, which couldn't be done before");
+        break;
     }
-    if (running.empty()) {
-        // The switch back off that Windows refused (it does while the lock screen or a screen
-        // saver shows) is tried again once the PC is in use, unless HDR is off by now
-        if (!off_owed || locked || ScreenSaverRuns())
-            return std::nullopt;
-        off_owed = false;
-        UpdateTimer();
-        if (hdr != hdrctl::State::On)
-            return std::nullopt;
-        hdrlog::Write("HDR for programs: switching HDR off again, as Windows refused it before");
-        own_switch = undoing = retrying = true;
-        return false;
-    }
-
-    // The last listed program has ended
-    std::wstring ended = std::move(running);
-    running.clear();
-    bool ours = switched_on;
-    switched_on = false;
     UpdateTimer();
-    if (!ours)
-        return std::nullopt;
-    if (hdr == hdrctl::State::On) {
-        hdrlog::Write("HDR for programs: %ls has ended; switching HDR off again", ended.c_str());
-        own_switch = undoing = true;
-        return false;
-    }
-    if (hdr == hdrctl::State::Off)
-        hdrlog::Write("HDR for programs: %ls has ended; HDR was switched off by hand meanwhile and is left off", ended.c_str());
-    return std::nullopt;
+    return answer.to;
 }
 
-void Watcher::SwitchFinished(bool switched)
+void Watcher::SwitchFinished(bool moved, bool refused)
 {
-    if (!own_switch)
-        return;
-    own_switch = false;
-    bool undo = undoing, retry = retrying;
-    undoing = retrying = false;
-    // The switch back off refused: tried again later, once more if the PC was in use already
-    if (undo && !switched && (!retry || locked || ScreenSaverRuns())) {
-        off_owed = true;
-        UpdateTimer();
-    }
-    // Windows refused: HDR is as it was, and there is nothing to undo later
-    if (!switched && switched_on) {
-        switched_on = false;
-        UpdateTimer();
-    }
+    core.Finished(moved, refused, !locked && !ScreenSaverRuns());
+    UpdateTimer();
 }
 
 void Watcher::UserSwitched()
 {
-    if (off_owed) {
-        off_owed = false;
-        UpdateTimer();
-    }
-    if (!switched_on)
-        return;
-    switched_on = false;
-    hdrlog::Write("HDR for programs: HDR was switched by hand while %ls ran; it is left as it is", running.c_str());
+    core.off_owed = false;
+    if (std::exchange(core.switched_on, false))
+        hdrlog::Write("HDR for programs: HDR was switched by hand while %ls ran; it is left as it is", core.running.c_str());
     UpdateTimer();
 }
 

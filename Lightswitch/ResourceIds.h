@@ -94,3 +94,4 @@
 #define TXT_LIGHTING                  348
 #define TXT_VIRTUAL                   349
 #define TXT_VIRTUAL_ALL               350
+#define TXT_DUPLICATED                352

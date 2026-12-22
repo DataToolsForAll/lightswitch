@@ -8,6 +8,9 @@
 #include "DisplayHdr.h"
 #include "Settings.hpp"
 
+#include <cstdlib>
+#include <cmath>
+#include <algorithm>
 #include <condition_variable>
 #include <map>
 #include <memory>
@@ -55,6 +58,23 @@ struct Control
 };
 
 /// State of a single display
+/// A monitor's own brightness value (VCP 0x10) as a percentage of its `maximum`
+inline int DdcToPercent(unsigned long value, unsigned long maximum)
+{
+    return maximum ? std::clamp(int(std::lround(value * 100.0 / maximum)), 0, 100) : 0;
+}
+inline unsigned long DdcFromPercent(int percent, unsigned long maximum)
+{
+    return static_cast<unsigned long>(std::lround(std::clamp(percent, 0, 100) * maximum / 100.0));
+}
+/// Whether a value read back is the one written: the same step, or within 2% (some monitors round).
+/// A monitor with few steps reads back a percentage well off the one asked for.
+inline bool DdcTaken(int percent, unsigned long maximum, unsigned long back, unsigned long back_maximum)
+{
+    return (back_maximum == maximum && back == DdcFromPercent(percent, maximum))
+        || std::abs(DdcToPercent(back, back_maximum) - percent) <= 2;
+}
+
 struct DisplayState
 {
     /// Stable key identifying the display
@@ -64,6 +84,9 @@ struct DisplayState
     bool internal = false;
     /// No screen at all (a streaming or remote display; see hdrctl::Screen): no backlight to set
     bool virtual_display = false;
+    /// Its monitor can't be told from the one that shows the same picture (Windows' Duplicate), so
+    /// its backlight is left alone
+    bool duplicated = false;
     /// The primary display (MONITORINFOF_PRIMARY: the one at the desktop's origin)
     bool primary = false;
     /// This display's own HDR state (Unavailable: it can't do HDR)

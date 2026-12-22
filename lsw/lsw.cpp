@@ -43,7 +43,7 @@ constexpr char kHelp[] =
     "  lsw hdr status           print whether HDR is on, off or unsupported\n"
     "      -m short             one word for the whole PC (the default)\n"
     "      -m long              that, then a line for each display\n"
-    "      -m exitcode          print nothing; exit 0 when on, 1 when off, 2 when unsupported\n"
+    "      -m exitcode          no output; exit 0 when on, 1 when off, 2 when unsupported\n"
     "\n"
     "The word \"hdr\" is optional (lsw on, lsw status -m long). Case does not matter, a mode\n"
     "may be shortened (-m l), and the option may be written --mode, -m=VALUE, /m or /mode:VALUE.\n"
@@ -230,6 +230,11 @@ int Report(std::wstring_view mode)
         return Refuse("\"" + ToUtf8(mode) + "\" is not a status mode (short, long or exitcode)");
 
     hdrctl::State state = hdrctl::SystemState();
+    if (state == hdrctl::State::Unavailable) {
+        // (from a service, a task that runs without a sign-in, or SSH, Windows doesn't say)
+        if (hdrctl::ListScreens().empty())
+            std::fprintf(stderr, "lsw: Windows reports no display to this session, so this says nothing about HDR\n");
+    }
     if (as_exit_code) {
         if (state == hdrctl::State::On)
             return kStatusOn;

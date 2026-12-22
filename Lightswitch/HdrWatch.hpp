@@ -46,7 +46,7 @@ public:
     /// The worker's result arrived (`done_message`). False when Windows did not switch;
     /// `moved` (if given) says whether Windows took the request for any display, rather than all
     /// being there already.
-    bool FinishSwitch(WPARAM wparam, LPARAM lparam, bool* moved = nullptr);
+    bool FinishSwitch(WPARAM wparam, LPARAM lparam, bool* moved = nullptr, bool* refused = nullptr);
 
     /// Reads the state again; true when it differs from what was known
     bool Refresh();
