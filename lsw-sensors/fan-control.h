@@ -101,11 +101,13 @@ enum class Restored
 /// is read back). Writes nothing but the control and duty registers of those fans.
 Restored GiveBack(sensors::Lpc& bus, const sensors::SuperIo& chip, const Note& note, uint64_t boot);
 
-/// The fans the note has as given back that have exactly a state we left them in, `rounds` looks in a row: given
-/// back again, holding the bus. True when one was.
+/// The fans the note has as given back that have exactly a state we left them in, the same `rounds` looks in a
+/// row: given back again, holding the bus. True when one was.
 struct Seen
 {
-    int rounds[max_controlled] = {}, undone[max_controlled] = {}; ///< by the fan's index
+    // By the fan's index: how often the duty was seen in a row, and how often it was undone
+    int rounds[max_controlled] = {}, undone[max_controlled] = {};
+    uint8_t duty[max_controlled] = {};
 };
 bool UndoLeft(sensors::Lpc& bus, const sensors::SuperIo& chip, const Note& note, Seen& seen, int rounds);
 

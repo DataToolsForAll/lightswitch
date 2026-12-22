@@ -358,6 +358,20 @@ void RivalTests()
             times += UndoLeft(bus, chip, w.Stored(), seen, 3);
         }
         Check(times == 3, "but not for ever: then it is meant");
+        // Its own speed happens to be one of ours, and what it puts back in the end is another
+        const uint8_t own = found_duty == 128 ? 77 : 128;
+        Note any = w.Stored();
+        memset(any.fan[1].used, 0xFF, sizeof(any.fan[1].used));
+        for (int i = 0; i < 60; i++) {
+            w.chip.reg[sim::control[1]] = found_control;
+            w.chip.reg[sim::duty[1]] = own;
+            UndoLeft(bus, chip, any, seen, 3);
+        }
+        Check(!sim::Automatic(w.chip, 1), "left to it");
+        w.chip.reg[sim::duty[1]] = found_duty;
+        for (int i = 0; i < 3; i++)
+            UndoLeft(bus, chip, any, seen, 3);
+        Check(sim::IsOriginal(w.chip), "undone all the same when it ends");
         Check(!w.chip.wrong, "no other register written");
     }
     // Run again meanwhile, without the fan it has: the note still knows that one, and the rounds undo it too

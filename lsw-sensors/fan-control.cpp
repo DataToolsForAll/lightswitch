@@ -288,15 +288,21 @@ bool UndoLeft(Lpc& bus, const SuperIo& chip, const Note& note, Seen& seen, int r
         return false;
     for (unsigned i = 0; i < note.count; i++) {
         const Note::Fan& f = note.fan[i];
-        // (three times at most: a program that sets exactly this again and again wants it so)
-        if (f.ours || seen.undone[f.index] >= 3)
+        if (f.ours)
             continue;
         uint8_t control = 0, duty = 0;
         const bool left = In(bus, chip, IteControl(*chip.ite, f.index), control) && control == OursOf(*chip.ite, f.control)
             && In(bus, chip, ite_duty[f.index], duty) && (duty == f.start || f.Used(duty));
-        // (a value it only passes through is its own business)
-        seen.rounds[f.index] = left ? seen.rounds[f.index] + 1 : 0;
-        if (seen.rounds[f.index] < rounds)
+        if (!left) {
+            seen.rounds[f.index] = 0;
+            continue;
+        }
+        if (duty != seen.duty[f.index])
+            seen.rounds[f.index] = seen.undone[f.index] = 0;
+        seen.duty[f.index] = duty;
+        /* A value a program only passes through is its own business, and so is one it sets again and again: that is
+         * undone three times at most. The value it puts back when it ends is another one. */
+        if (++seen.rounds[f.index] < rounds || seen.undone[f.index] >= 3)
             continue;
         seen.rounds[f.index] = 0;
         seen.undone[f.index]++;
