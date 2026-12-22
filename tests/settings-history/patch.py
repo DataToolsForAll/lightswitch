@@ -116,15 +116,17 @@ write('Lighting.cpp', t)
 
 t = read('SettingsFile.cpp')
 a = '\n} // namespace settings_file'
+# (since 0.12.0 a problem is in two languages, and the log's is English)
+words = ('Problem', '.logged') if 'struct Problem' in t else ('std::wstring', '')
 t = once(t, a, '''
 std::string TestExport() { return Text(ReadSettings().contents); }
 std::wstring TestImport(const std::string& text)
 {
-    std::wstring problem;
+    PROBLEM problem;
     auto contents = Parse(text, problem);
     if (!contents)
-        return problem.empty() ? std::wstring(L"not read") : problem;
+        return problemWORDS.empty() ? std::wstring(L"not read") : problemWORDS;
     return Replace(*contents) ? L"" : L"not stored";
 }
-''' + a)
+'''.replace('PROBLEM', words[0]).replace('WORDS', words[1]) + a)
 write('SettingsFile.cpp', t)
