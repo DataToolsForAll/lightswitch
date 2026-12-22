@@ -9,18 +9,18 @@ not have one yet.
 - **Windows SmartScreen warns** when you start the installer, or `Lightswitch.exe` from the
   portable zip, for the first time ("Windows protected your PC", publisher unknown). Choosing
   "More info" and then "Run anyway" starts it.
-- **Some UAC prompts say "Unknown publisher".** Lightswitch shows a UAC prompt in five places
-  only: the installer (also when **Update now** starts it) and uninstaller, ticking or unticking **Memory temperatures and CPU fan**
-  (the prompt is for `lsw-sensors.exe`), **Restart OpenRGB** when OpenRGB runs as a service
-  (the prompt is for Windows' own `cmd.exe`), **Reconnect** or **Reconnect the screen** for
-  the Lian Li Universal Screen (the prompt is for Windows' own `pnputil.exe`), and **Close
-  them** when a lighting program it closes runs as Windows services, or a window of it runs
+- **Some UAC prompts say "Unknown publisher".** Lightswitch shows a UAC prompt in five places only:
+  the installer (also when **Update now** starts it) and uninstaller, ticking or unticking **Memory
+  temperatures and CPU fan** (the prompt is for `lsw-sensors.exe`), **Restart OpenRGB** when OpenRGB
+  runs as a service (the prompt is for Windows' own `cmd.exe`), **Reconnect** or **Reconnect the
+  screen** for the Lian Li Universal Screen (the prompt is for Windows' own `pnputil.exe`), and
+  **Close them** when a lighting program it closes runs as Windows services, or a window of it runs
   with administrator rights (the prompt is for Windows' own `cmd.exe`). The prompts of the
   installer, the uninstaller and `lsw-sensors.exe` say "Unknown publisher". The prompts for
-  `cmd.exe` and `pnputil.exe` name Microsoft's own program. **Install OpenRGB** starts winget,
-  which asks for its own rights. Lightswitch never asks at start-up or at sign-in. A prompt for
-  `Lightswitch.exe` itself is never Lightswitch's: the tray program never asks for
-  administrator rights. Decline such a prompt.
+  `cmd.exe` and `pnputil.exe` name Microsoft's own program. **Install OpenRGB** starts winget, which
+  asks for its own rights. Lightswitch never asks at start-up or at sign-in. A prompt for
+  `Lightswitch.exe` itself is never Lightswitch's: the tray program never asks for administrator
+  rights. Decline such a prompt.
 - **Update now** checks a new version's file against the checksums on the release page and GitHub's own
   record of it before using it. That shows a damaged or swapped download. It can't show that the
   release itself is genuine, which only a signature could.

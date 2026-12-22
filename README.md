@@ -4,8 +4,9 @@ Lightswitch puts an HDR switch, a brightness slider for every display, a Night l
 audio controls and your PC's RGB lighting behind one tray icon. It can also light the smart lights
 in your room and show a live stats page on a small USB display.
 
-It is free and open source, with no account, no ads and no tracking. It connects to the internet
-only when you ask it to look for a new version ([details](#what-it-connects-to)).
+It is free and open source, with no account, no ads and no tracking. It connects to the
+internet only to look for a new version, when you ask it to or let it do so once a week
+([details](#what-it-connects-to)).
 Version 0.12 is a beta, tested on one PC. [Download it](#download-and-install).
 
 <p>
@@ -23,7 +24,9 @@ The Lighting page and Lighting setup show the developer's own PC.
 - **Brightness for every display.** Laptop screens, and monitors with DDC/CI. One slider each,
   or one for all.
 - **Night light switch** for the Night light built into Windows.
-- **Audio in the tray.** Volume, mute, default devices (remembered when they reconnect), per-app device routing, enhancements, spatial sound and each app's volume. In the flyout or in an icon of its own.
+- **Audio in the tray.** Volume, mute, default devices (remembered when they reconnect), per-app
+  device routing, enhancements, spatial sound and each app's volume. In the flyout or in an icon of
+  its own.
 - **RGB lighting in one place.** Every device, grouped by type, with its own switch and color. Nine
   effects, among them **Screen** (follows the display) and **Heat** (follows the GPU or CPU
   temperature).
@@ -52,7 +55,8 @@ The Lighting page and Lighting setup show the developer's own PC.
   <a href="docs/images/lighting-own-icon-dark.png"><img src="docs/images/lighting-own-icon-dark.png" height="260" align="top" alt="The Lighting page opened from a tray icon of its own, with Back into Lightswitch at the foot"></a>
 </p>
 
-The Audio page with its volume mixer, and Audio or Lighting in a tray icon of their own. The mouse wheel over an icon sets the volume, the lighting or the displays' brightness.
+The Audio page with its volume mixer, and Audio or Lighting in a tray icon of their own. The mouse
+wheel over an icon sets the volume, the lighting or the displays' brightness.
 
 <img src="docs/images/stats-page.jpg" width="700" alt="The stats page on a small USB display, with sample readings: clock, CPU, graphics card, memory and network">
 
@@ -112,7 +116,9 @@ check yours in [docs/DEVICES.md](docs/DEVICES.md).
 
 **Tried with simulated devices only:** the smart lights, several Lian Li receivers or Universal
 Screens on one PC, and the sensor helper on mainboards with a Nuvoton chip, on Intel PCs' memory and
-on DDR4. If you have one of these, a report that it works is as welcome as one that it doesn't.
+on DDR4. **Key colors** has not been used on a real keyboard yet, and **Beat** and **Spectrum** have
+followed only made-up sound. If you have one of these, a report that it works is as welcome as one
+that it doesn't.
 
 OpenRGB is a separate project and is not included; the Lighting page offers to install it when
 it is needed. Lightswitch is not affiliated with or endorsed by OpenRGB. If Lightswitch is useful

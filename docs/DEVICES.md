@@ -193,56 +193,56 @@ never asks OpenRGB to save a mode to the device.
 A few devices are driven directly, where OpenRGB has no support or where a direct driver works
 better.
 
-- **Razer** keyboards, mice, mouse mats and docks that answer Razer's USB control protocol, plus
-  a few known devices that do not answer it (they are in a built-in list). A device that does not
+- **Razer** keyboards, mice, mouse mats and docks that answer Razer's USB control protocol, plus a
+  few known devices that do not answer it (they are in a built-in list). A device that does not
   answer and is not in that list is left alone. With Synapse 3, which creates a device lock and
-  takes it around every command it sends, Lightswitch holds that lock while it drives the
-  devices, so Synapse does not send at the same time. Synapse 4 has no such lock, so a device can
-  briefly show Synapse's own effect (after a profile switch, say, or when it wakes up) until
-  Lightswitch's next frame, within a second. A wireless mouse is reached through its dock or
-  receiver, so switching on one of them lets Lightswitch ask the other for its firmware and
-  serial number; lighting commands, including the first look at how many LEDs a device has, go
-  only to the device you switched on. While the mouse is plugged in by its cable, it is sent its
-  colors over the cable only, not through the dock; a mouse of the same model that moves through
-  the dock meanwhile is another one and is driven through the dock as before. A wireless mouse
-  that has gone to sleep is tried again every half hour, as soon as it moves after a pause, and
-  every two minutes while it keeps moving; the log says when it stops answering and when it is
-  back. The Mouse Dock Pro sometimes never finishes Lightswitch's (or any program's) read of its
-  answer, and Windows would wait five seconds for it, holding up every other command to the dock
-  meanwhile, Synapse's too. Lightswitch cancels such a read after a quarter of a second, reads
-  the dock's answers less often, and does not read its brightness (it always reads 0). Brightness
-  is set without saving it to the device, and a device that can report its own brightness has that
-  back when Lightswitch quits or Razer is switched to Synapse's Chroma SDK. A wireless mouse asleep
-  at that moment gets it at the end of the next run; a quit waits at most 1.5 seconds for the dock.
-  While Synapse runs, a keyboard that goes dark with nobody at the PC is taken to be switched off by
-  Synapse: it is set to Lightswitch's level a few seconds after somebody is back. When a device is
-  switched off, Lightswitch stops sending and Synapse takes over again. The exception: Lightswitch keeps a Chroma SDK session
-  open in Synapse so that Synapse stands back, and while a dock, a stand, another accessory, a
-  Razer LampArray device or a Razer device Lightswitch has not yet identified is driven, or when
-  Synapse takes that session's effect for none of the kinds of device driven, the session covers
-  every kind of Razer device, so a device switched off can stay dark. As an alternative, Lighting
-  setup can switch Razer to Synapse's Chroma SDK, where Synapse decides which devices show the
-  colors. Lightswitch never closes Synapse: it also keeps the buttons' assignments, DPI and
-  macros, and the Chroma SDK route needs its services.
+  takes it around every command it sends, Lightswitch holds that lock while it drives the devices,
+  so Synapse does not send at the same time. Synapse 4 has no such lock, so a device can briefly
+  show Synapse's own effect (after a profile switch, say, or when it wakes up) until Lightswitch's
+  next frame, within a second. A wireless mouse is reached through its dock or receiver, so
+  switching on one of them lets Lightswitch ask the other for its firmware and serial number;
+  lighting commands, including the first look at how many LEDs a device has, go only to the device
+  you switched on. While the mouse is plugged in by its cable, it is sent its colors over the cable
+  only, not through the dock; a mouse of the same model that moves through the dock meanwhile is
+  another one and is driven through the dock as before. A wireless mouse that has gone to sleep is
+  tried again every half hour, as soon as it moves after a pause, and every two minutes while it
+  keeps moving; the log says when it stops answering and when it is back. The Mouse Dock Pro
+  sometimes never finishes Lightswitch's (or any program's) read of its answer, and Windows would
+  wait five seconds for it, holding up every other command to the dock meanwhile, Synapse's too.
+  Lightswitch cancels such a read after a quarter of a second, reads the dock's answers less often,
+  and does not read its brightness (it always reads 0). Brightness is set without saving it to the
+  device, and a device that can report its own brightness has that back when Lightswitch quits or
+  Razer is switched to Synapse's Chroma SDK. A wireless mouse asleep at that moment gets it at the
+  end of the next run; a quit waits at most 1.5 seconds for the dock. While Synapse runs, a keyboard
+  that goes dark with nobody at the PC is taken to be switched off by Synapse: it is set to
+  Lightswitch's level a few seconds after somebody is back. When a device is switched off,
+  Lightswitch stops sending and Synapse takes over again. The exception: Lightswitch keeps a Chroma
+  SDK session open in Synapse so that Synapse stands back, and while a dock, a stand, another
+  accessory, a Razer LampArray device or a Razer device Lightswitch has not yet identified is
+  driven, or when Synapse takes that session's effect for none of the kinds of device driven, the
+  session covers every kind of Razer device, so a device switched off can stay dark. As an
+  alternative, Lighting setup can switch Razer to Synapse's Chroma SDK, where Synapse decides which
+  devices show the colors. Lightswitch never closes Synapse: it also keeps the buttons' assignments,
+  DPI and macros, and the Chroma SDK route needs its services.
 - **Lian Li SL V3 wireless receiver** and the Strimer Wireless cables and other wireless devices
   paired to it (up to four receivers per PC, tried with simulated ones only; each drives only what
   is paired to it). A receiver that hears only a neighbor's cables, and none of its own, takes them
   for its own. The **Lian Li Universal Screen** 8.8 inch (up to two, the second tried with a
-  simulated one only): its LED ring and its LCD, over USB. L-Connect's window must not be open. Its two background services
-  (L-Connect Service and L-Connect Service Watcher) run with the window closed too; in a test the
-  receiver opened with them running. When Lightswitch names them, **Close them** stops them
-  until Windows restarts. The LCD can drop off USB while the ring stays: it then goes on showing
-  its last picture. Lightswitch says so on the Screen tab ("Not on USB: try Reconnect"). **Reconnect**, on the Screen tab (and **Reconnect
-  the screen** in Lighting setup), restarts the USB hub inside the screen: its LCD and ring go
-  off the bus and come back, as when the cable is unplugged and plugged in again. Windows asks for
-  administrator rights for it. Whether the screen also loses power for a moment depends on
-  its hub; if Reconnect does not bring the picture back, unplug the screen's USB cable, or
-  the PC's power, and plug it in again. The screen's own hub can also fail to come up after a
-  restart: Windows then lists an "Unknown USB Device (Device Descriptor Request Failed)" where
-  it was, neither the LCD nor the ring is on USB, and the screen is not listed. Reconnect
-  cannot reach it then. With the screen switched on, the log says once what Windows shows
-  where the screen was ("the Universal Screen is switched on but not on USB: ..."). With two
-  screens, Reconnect restarts the hub of the one with a part missing.
+  simulated one only): its LED ring and its LCD, over USB. L-Connect's window must not be open. Its
+  two background services (L-Connect Service and L-Connect Service Watcher) run with the window
+  closed too; in a test the receiver opened with them running. When Lightswitch names them, **Close
+  them** stops them until Windows restarts. The LCD can drop off USB while the ring stays: it then
+  goes on showing its last picture. Lightswitch says so on the Screen tab ("Not on USB: try
+  Reconnect"). **Reconnect**, on the Screen tab (and **Reconnect the screen** in Lighting setup),
+  restarts the USB hub inside the screen: its LCD and ring go off the bus and come back, as when the
+  cable is unplugged and plugged in again. Windows asks for administrator rights for it. Whether the
+  screen also loses power for a moment depends on its hub; if Reconnect does not bring the picture
+  back, unplug the screen's USB cable, or the PC's power, and plug it in again. The screen's own hub
+  can also fail to come up after a restart: Windows then lists an "Unknown USB Device (Device
+  Descriptor Request Failed)" where it was, neither the LCD nor the ring is on USB, and the screen
+  is not listed. Reconnect cannot reach it then. With the screen switched on, the log says once what
+  Windows shows where the screen was ("the Universal Screen is switched on but not on USB: ...").
+  With two screens, Reconnect restarts the hub of the one with a part missing.
 - **Untested: Lian Li wireless fans, coolers and case lighting** paired to an SL V3 receiver (UNI
   FAN SL V3, TL, TL V3, SL-INF, SL-INF V3, SL V4, CL, CL V2 and P28 V2 Wireless; HydroShift II LCD-C
   and LCD-S Wireless; Lancool 217 and V150), and the **Vision 9.2** screen (`1CBE:A092`). They were
@@ -271,9 +271,9 @@ add one is in the [guide](GUIDE.md#smart-lights).
   `_hue._tcp`, `_nanoleafapi._tcp`), Govee with its multicast question to 239.255.255.250, port
   4001. Neither leaves the home network. Only private and link-local IPv4 addresses are accepted
   (10.x, 172.16 to 172.31, 192.168.x and 169.254.x), wherever an address comes from.
-- **WLED:** state by HTTP (port 80), colors by UDP "DNRGB" (port 21324) with a time limit of 5
-  seconds: when Lightswitch stops, even by a crash, WLED goes back to its own effect by itself. The
-  brightness limit set in WLED may still apply on top.
+- **WLED:** state by HTTP (port 80), colors by UDP "DNRGB" (port 21324, or the one set in WLED) with
+  a time limit of 5 seconds: when Lightswitch stops, even by a crash, WLED goes back to its own
+  effect by itself. The brightness limit set in WLED may still apply on top.
 - **Philips Hue:** its local interface (CLIP v2) by HTTPS (port 443), about ten commands a second for
   the whole bridge, each with a fade. The fast entertainment stream is not used. The bridge's
   certificate is self-signed, so its public key is remembered when pairing. If another key answers
@@ -457,16 +457,16 @@ The report has these parts, top to bottom:
    MSI Afterburner.
 7. **The end of Lightswitch's log.**
 
-Every line of the report, the log's lines included, goes through one filter before it is
-written. It replaces: user names, the account name, the PC name and the domain (of any length,
-wherever they stand as a word); home network addresses and `.local` names; paths in your user folders, in their long and short (`JOHNSM~1`)
-forms, and any other `\Users\<name>`; account SIDs (`S-1-5-...`); network (MAC) addresses;
-serial numbers; USB instance ids (`USB\VID_1532&PID_0083\<id>`: only the vendor and product id
-stay) and USB port locations; HID and other device paths (only `VID_xxxx&PID_xxxx` stays); and
-display device paths (only the monitor's model code stays, such as `<display DELA1CE>`). The
-`id` of each device is a short code made from its serial number, which can't be turned back
-into it. Smart lights are listed by kind, never by name. Display names and monitor models stay in, because they are needed. Read the file
-before you share it.
+Every line of the report, the log's lines included, goes through one filter before it is written. It
+replaces: user names, the account name, the PC name and the domain (of any length, wherever they
+stand as a word); home network addresses and `.local` names; paths in your user folders, in their
+long and short (`JOHNSM~1`) forms, and any other `\Users\<name>`; account SIDs (`S-1-5-...`);
+network (MAC) addresses; serial numbers; USB instance ids (`USB\VID_1532&PID_0083\<id>`: only the
+vendor and product id stay) and USB port locations; HID and other device paths (only
+`VID_xxxx&PID_xxxx` stays); and display device paths (only the monitor's model code stays, such as
+`<display DELA1CE>`). The `id` of each device is a short code made from its serial number, which
+can't be turned back into it. Smart lights are listed by kind, never by name. Display names and
+monitor models stay in, because they are needed. Read the file before you share it.
 
 The preview pictures (`selftest-*.png`) are drawn off screen: they show Lightswitch's flyout
 and nothing else that was on your screen.

@@ -40,5 +40,6 @@ Lightswitch from its menu and delete this folder.
 
 Both leave your settings and the log. To remove them too, delete the registry key
 HKEY_CURRENT_USER\Software\Lightswitch and the folder %LOCALAPPDATA%\Lightswitch. Two more
-folders exist only if they were used: %APPDATA%\Lightswitch, if you copied the Alienware
-AW2725QF key file there, and %TEMP%\Lightswitch, if the self-test ever wrote its report there.
+folders exist only if they were used: %APPDATA%\Lightswitch, if you put the Alienware AW2725QF
+key file or a translation there, and %TEMP%\Lightswitch, if the self-test ever wrote its report
+there.

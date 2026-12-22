@@ -3,8 +3,9 @@
 ## Status
 
 Lightswitch releases are **not signed yet**. Data Tools for All intends to apply to SignPath
-Foundation for free code signing of this open-source project. Until then, [UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md) explains what an unsigned download means
-and how to check it against the published SHA-256 checksums.
+Foundation for free code signing of this open-source project. Until then,
+[UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md) explains what an unsigned download means and how to check
+it against the published SHA-256 checksums.
 
 This page is the policy the signed releases will follow. When signing starts, the release notes
 will say from which version on. The policy is linked from the project's README and from every
@@ -32,9 +33,9 @@ Every team member signs in to GitHub and to SignPath with multi-factor authentic
 
 ## How releases are built
 
-- Only by the GitHub Actions workflow in this repository, [`.github/workflows/build.yml`](../.github/workflows/build.yml),
-  from the public source, on GitHub-hosted runners. Nothing built on a personal computer is
-  released or signed.
+- Only by the GitHub Actions workflow in this repository,
+  [`.github/workflows/build.yml`](../.github/workflows/build.yml), from the public source, on
+  GitHub-hosted runners. Nothing built on a personal computer is released or signed.
 - A release starts with a `v<version>` tag on a commit whose `VERSION` file holds that number; the
   workflow refuses a tag that doesn't match. Every build tool it downloads is pinned to a version
   and checked against its SHA-256, and every action it uses is pinned to a commit.
@@ -62,11 +63,12 @@ What was checked in the source to say so (version 0.12.0):
   api.github.com for the latest release, with the fixed name "Lightswitch" and no information about
   the user or the PC (`Lightswitch/UpdateNet.cpp`, `UpdateWatch.cpp`). **Update now** downloads the
   release's files from GitHub.
-- **Smart lights** are looked for only when the user presses **Find smart lights** or **Look there**,
-  and when a light the user added and switched on doesn't answer at its address any more. After that
-  the program talks only to the lights the user added, only on the home network: any address that is
-  not private or link-local is refused. What is sent is colors, brightness, on and off, and what
-  pairing takes (`Lightswitch/lighting/net/`).
+- **Smart lights** are looked for only when the user presses **Find smart lights** or **Look
+  there**, and when a light the user added and switched on doesn't answer at its address any more.
+  After that the program talks only to the lights the user added or is pairing, only on the home
+  network: any address that is not private or link-local is refused. What is sent is questions about
+  the light and its state, colors, brightness, on and off, and what pairing takes
+  (`Lightswitch/lighting/net/`).
 - **OpenRGB.** The program connects to an OpenRGB server on this PC, `127.0.0.1` port 6742
   (`Lightswitch/lighting/Lighting.cpp`, `OpenRGBClient.cpp`), to drive the lighting through OpenRGB;
   that connection never leaves the computer.

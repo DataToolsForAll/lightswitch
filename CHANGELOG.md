@@ -13,15 +13,17 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   with simulated lights only so far: please report how yours do.
 - **Beat and Spectrum**, two effects that follow whatever plays on the PC. **Beat** pulses with the
   bass, **Spectrum** shows low to high notes along each zone. They listen to the sound output, never
-  to a microphone, and no light flashes more than three times a second.
+  to a microphone, and no light flashes more than three times a second. Tried with made-up sound only
+  so far.
 - **Key colors.** Single keys of a keyboard, or single LEDs of a strip or fan, can have a color of
   their own on top of any effect: **Key colors…** or **LED colors…** in a zone's **…** menu. Scenes
-  remember them.
+  remember them. Not tried on a real keyboard yet.
 - **Ready-made scenes.** Nine of them in the Scenes menu, from Warm white to Rainbow. They change
   colors only and never switch a device on or off, and **Undo** brings back the look from before.
 - **Update from inside Lightswitch.** **Look for a new version**, under **Help and
   troubleshooting**, shows what is new. **Update now** downloads it from GitHub, checks it and
-  installs it. If that fails, you keep the version you have.
+  installs it. If that fails, you keep the version you have. Tried with a stand-in for GitHub
+  only.
 - **Tell me about new versions**, in the settings menu and off at first, asks GitHub once a week and
   shows one notice when there is a newer version. It downloads nothing.
 - **Other languages.** Deutsch, Français, Español, Português (Brasil), Italiano, Nederlands, Polski,
@@ -31,7 +33,7 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 - **Screen readers.** Narrator, NVDA and others can read and use every control of the flyout.
   Before, they found an empty window.
 - **Two people signed in to one PC.** Only the Lightswitch of whoever uses the PC drives the lights,
-  sound devices, HDR and scenes. Before, both wrote to the same devices.
+  sound devices, HDR and scenes. Before, both wrote to the same devices. Tried in tests only.
 - **`lsw` for the lights:** `lsw scene "Warm white"`, `lsw lights on`, `lsw brightness 40` and more,
   for scripts and Stream Deck buttons.
 - **More temperatures and fan speeds.** The sensor helper reads mainboards with a Nuvoton chip (many
@@ -58,7 +60,8 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 - **Less work in the background.** With nothing going on, Lightswitch wakes the processor far less
   often, and a still color no longer keeps a fast Windows timer running.
 - **The Screen effect** works on laptops where Windows doesn't let the picture be copied the fast way
-  (five times a second there), and says so when there is no picture to follow.
+  (five times a second there; not tried on such a laptop yet), and says so when there is no picture to
+  follow.
 - **The installer** says which version you have and takes over from a portable copy. An update
   leaves out shortcuts you deleted.
 - **Keyboard:** Ctrl+Tab goes to the next tab, and Shift+F10 opens the menu of a saved color or an
@@ -85,11 +88,12 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 
 - **Animated effects move on every zone** of memory and motherboards with several zones, not only on
   the first.
-- **Razer:** a keyboard turned to 0 with its own keys stays dark, Synapse switching a keyboard off
-  while you are away is no longer taken for its keys, the keys work right after an unlock, and a
-  mouse behind the Mouse Dock Pro gets its own brightness back when it can report it.
+- **Razer:** a keyboard turned to 0 with its own keys stays dark, and the keys work right after an
+  unlock. Synapse switching a keyboard off while you are away is no longer taken for its keys. A mouse
+  behind the Mouse Dock Pro gets its own brightness back when it can report it.
 - **Lights no longer go out for two minutes** when a monitor stops answering while you use the PC.
-- **Renaming a scene** no longer breaks the times and events that use it.
+- **Renaming a scene** no longer breaks the times and events that use it. A scene also keeps
+  whether a group follows the main look.
 - **Heat** no longer flickers at a steady temperature or turns cold after an unlock. **Screen**
   follows a turned display the right way round and the SDR brightness slider in HDR.
 - A neighbor's Lian Li cables are no longer taken for yours when your receiver has its own.
@@ -111,8 +115,8 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 
 **The rest**
 
-- The keyboard's place stays when a slider or a device comes or goes, and windows fit on small and
-  highly scaled displays.
+- The keyboard's place stays when a slider or a device comes or goes, the Audio page no longer jumps
+  when the lighting changes, and windows fit on small and highly scaled displays.
 - The stats page shows the video memory in use of the whole AMD or Intel graphics card, and the
   sensor helper no longer gives up on a dropped Universal Screen because the PC slept.
 - **An update that can't replace a file** leaves the old version whole, and one that was cut off is

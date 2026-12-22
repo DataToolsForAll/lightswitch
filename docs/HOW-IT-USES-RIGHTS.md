@@ -9,12 +9,12 @@ to. To report a security problem, see [SECURITY.md](../SECURITY.md).
 - `Lightswitch.exe` (the tray program) and `lsw.exe` (the command-line tool) **never run with
   administrator rights**. Their manifests ask for none (`asInvoker`), and if you start
   `Lightswitch.exe` with "Run as administrator", it starts itself again without them and leaves.
-- The only feature that needs administrator rights is **Memory temperatures and CPU fan**. It is
-  not done by the tray program but by a small separate helper, `lsw-sensors.exe`, which
-  reads the memory modules' temperature sensors and, from the mainboard's ITE or Nuvoton sensor
-  chip, the fan speeds, the fans' control values and the temperature inputs (the CPU's among them),
-  and publishes the numbers. It never sets a fan's speed, unless an administrator has unlocked fan
-  control in a command prompt (see [Fan control](#fan-control-locked)). Its one other job: when a Lian Li
+- The only feature that needs administrator rights is **Memory temperatures and CPU fan**. It is not
+  done by the tray program but by a small separate helper, `lsw-sensors.exe`, which reads the memory
+  modules' temperature sensors and, from the mainboard's ITE or Nuvoton sensor chip, the fan speeds,
+  the fans' control values and the temperature inputs (the CPU's among them), and publishes the
+  numbers. It never sets a fan's speed, unless an administrator has unlocked fan control in a
+  command prompt (see [Fan control](#fan-control-locked)). Its one other job: when a Lian Li
   Universal Screen drops off USB, it resets the one USB port the screen sits on, a port it finds
   itself and nobody can name to it (see below). It is off by default, is only in the installed
   version, and asks for rights once (one UAC prompt) when you switch it on or off.
@@ -35,13 +35,12 @@ to. To report a security problem, see [SECURITY.md](../SECURITY.md).
 
 ## Why the tray program never has the rights
 
-A tray program reads a lot that any program you run can change: your settings in the registry,
-your environment, the pictures you choose for the Universal Screen, a settings file you
-import, and whatever answers on
-OpenRGB's local port, from GitHub or on your home network. If such a program ran as administrator, any bug in any of that reading
-would hand administrator rights to whatever wrote it, at every sign-in. So the tray program does
-everything as you, and the one job that needs more is done by a helper that reads nothing of
-the kind.
+A tray program reads a lot that any program you run can change: your settings in the registry, your
+environment, the pictures you choose for the Universal Screen, a settings file you import, and
+whatever answers on OpenRGB's local port, from GitHub or on your home network. If such a program ran
+as administrator, any bug in any of that reading would hand administrator rights to whatever wrote
+it, at every sign-in. So the tray program does everything as you, and the one job that needs more is
+done by a helper that reads nothing of the kind.
 
 ## What runs with which rights
 
@@ -98,16 +97,16 @@ simulated hardware only.
 - **The CPU's own sensor** is read only where the mainboard's chip gives no CPU temperature, and only
   if `AMDFamily17.bin` or `IntelMSR.bin` is beside the helper or in OpenRGB's folder: AMD's control
   temperature, or Intel's package temperature. Reads only.
-- On ITE boards, which header is the CPU fan, which is the CPU's second header (CPU_OPT, where an AIO pump
-  usually sits) and which temperature input is the CPU's comes from LibreHardwareMonitor's table
-  of boards with these chips, matched by the maker and board name the BIOS reports. It holds 138
-  board names: 128 Gigabyte boards from the P67/H67 generation to Z790, B650, X870 and X870E (no
+- On ITE boards, which header is the CPU fan, which is the CPU's second header (CPU_OPT, where an
+  AIO pump usually sits) and which temperature input is the CPU's comes from LibreHardwareMonitor's
+  table of boards with these chips, matched by the maker and board name the BIOS reports. It holds
+  138 board names: 128 Gigabyte boards from the P67/H67 generation to Z790, B650, X870 and X870E (no
   B760, B850 or Z890), 6 ASUS, 2 Biostar, 1 ECS and 1 Shuttle. For each of them the CPU's
   temperature input is known, and the second CPU header for the 69 that have one (the X870E AORUS
   PRO ICE: CPU fan on the first header, the second CPU header on the fifth, the CPU on the third
   input). On a board that isn't in it, the first header is taken as the CPU fan, and there is no
-  pump header and no CPU temperature from the helper. The table is LibreHardwareMonitor's,
-  reduced to indexes, and stays under its licence, the MPL-2.0 (`lsw-sensors/boards.inc`).
+  pump header and no CPU temperature from the helper. The table is LibreHardwareMonitor's, reduced
+  to indexes, and stays under its licence, the MPL-2.0 (`lsw-sensors/boards.inc`).
 - A fan's control value is shown only while software (FanControl, say) or a fixed setting runs
   that fan: while the board's own automatic curve runs it, the helper, like
   LibreHardwareMonitor, reports no value. Nor for fan outputs 1 to 3 of the chips with an ON/OFF
@@ -271,16 +270,16 @@ Memory temperatures and CPU fan is on. The code is `lsw-sensors/screen-port.cpp`
 - *What it does to it.* One request, `IOCTL_USB_HUB_CYCLE_PORT`, for that port number, to that
   hub (opened by the device path Windows gives for it). Never a restart or re-enumeration of a
   hub, a root hub or a controller, and in the LCD's case never the hub's own port.
-- *When.* It looks every 30 seconds. A failed device must have been failed for 15 seconds, so
-  that Windows' own retries come first; a gone LCD must have been gone for a minute while its
-  hub ran (Reconnect takes it away on purpose for a few seconds). Then one reset, and the next
-  ones 1, 5 and 15 minutes and every hour after the first, within the 24 hours from the start of
-  the outage (time asleep not counted); then none until the screen's hub runs again or the helper starts again. Never more
-  than 27 in any 24 hours, over all outages, until the helper starts again. None while Windows
-  has set that hub or its controller up again in the last two minutes (their last arrival time
-  in the device tree), and after a wake from sleep the 15 seconds or the minute are waited
-  again. The screen back on USB ends the outage; a port that stays empty after a reset does
-  not, so a port that fails again later in the day goes on with the same count.
+- *When.* It looks every 30 seconds. A failed device must have been failed for 15 seconds, so that
+  Windows' own retries come first; a gone LCD must have been gone for a minute while its hub ran
+  (Reconnect takes it away on purpose for a few seconds). Then one reset, and the next ones 1, 5 and
+  15 minutes and every hour after the first, within the 24 hours from the start of the outage (time
+  asleep not counted); then none until the screen's hub runs again or the helper starts again. Never
+  more than 27 in any 24 hours, over all outages, until the helper starts again. None while Windows
+  has set that hub or its controller up again in the last two minutes (their last arrival time in
+  the device tree), and after a wake from sleep the 15 seconds or the minute are waited again. The
+  screen back on USB ends the outage; a port that stays empty after a reset does not, so a port that
+  fails again later in the day goes on with the same count.
 - *What you can tell it.* Nothing: the tray program sends it nothing, and no file, registry
   value a user can write, environment variable or command line names a device to it.
   `lsw-sensors.exe look`, without administrator rights, prints which port it would reset right
@@ -426,28 +425,28 @@ programs can write, such as Downloads.
   comes, and it is looked for every five minutes in case.
 - **GitHub, only when you ask.**
   `https://api.github.com/repos/DataToolsForAll/lightswitch/releases/latest`, when you choose **Look
-  for a new version**, and once a week (up to a day later, so that not everyone asks at once) while
-  **Tell me about new versions** is ticked. After a look that got no answer it asks again after 6 to
-  12 hours, then less and less often. The request holds the address and `User-Agent: Lightswitch`,
-  and nothing about you, your PC or your version; GitHub sees your internet address, as any website
-  does. **Update now** downloads `SHA256SUMS.txt` and the installer or the zip from the release. Only
-  HTTPS with a valid certificate (TLS 1.2 or 1.3) to github.com, api.github.com and
-  *.githubusercontent.com is used, and each redirect is checked against that list. No cookies are
-  kept and no sign-in is made, to a proxy either. Windows' proxy settings are used. Answers are
-  limited in size and time and treated as untrusted. A version that is not newer than yours is never
-  installed. To keep all of it off, leave **Tell me about new versions** unticked and don't choose
-  **Look for a new version**.
+  for a new version** or click the notice about one, and once a week (up to a day later, so that not
+  everyone asks at once) while **Tell me about new versions** is ticked. After a look that got no
+  answer it asks again after 6 to 12 hours, then less and less often. The request holds the address
+  and `User-Agent: Lightswitch`, and nothing about you, your PC or your version; GitHub sees your
+  internet address, as any website does. **Update now** downloads `SHA256SUMS.txt` and the installer
+  or the zip from the release. Only HTTPS with a valid certificate (TLS 1.2 or 1.3) to github.com,
+  api.github.com and *.githubusercontent.com is used, and each redirect is checked against that
+  list. No cookies are kept and no sign-in is made, to a proxy either. Windows' proxy settings are
+  used. Answers are limited in size and time and treated as untrusted. A version that is not newer
+  than yours is never installed. To keep all of it off, leave **Tell me about new versions**
+  unticked and don't choose **Look for a new version**.
 - **Smart lights on your home network, only if you use them.**
   - *Looking for them:* when you press **Find smart lights** (mDNS through Windows' own DNS service,
     and Govee's multicast question to 239.255.255.250) or **Look there** (the address you typed). A
-    light you added and switched on that doesn't answer is looked for the same way, as the router
-    may have given it another address.
+    light you added and switched on that doesn't answer, or answers as another one, is looked for
+    the same way, as the router may have given it another address.
   - *Talking to them:* only to the lights you added (or are pairing), and only while they are
     switched on in Lightswitch, to read how they are, light them and give them back. An imported
     settings file can bring lights with it; they are treated the same way.
-  - *Ports:* TCP 80 (WLED), 443 (Hue Bridge) and 16021 (Nanoleaf); UDP 21324 (WLED), 60222
-    (Nanoleaf), 4001 and 4003 (Govee). UDP port 4002 on this PC is open only while a Govee light's
-    answer is awaited.
+  - *Ports:* TCP 80 (WLED), 443 (Hue Bridge) and 16021 (Nanoleaf); UDP 21324 (WLED, or the port set
+    in it), 60222 (Nanoleaf), 4001 and 4003 (Govee). UDP port 4002 on this PC is open only while a
+    Govee light's answer is awaited.
   - *What is refused:* any address that is not private or link-local IPv4, wherever it comes from,
     so nothing goes to the internet. No maker's cloud service is asked. A Hue Bridge is known by its
     public key from the pairing; one with another key is sent nothing.
@@ -508,35 +507,34 @@ replaces its own files there when you press **Update now**. The helper writes no
 
 **The settings file.** **Export settings…** writes everything stored under
 `HKCU\Software\Lightswitch` (see below) to one UTF-8 text file, at the place you pick in the Save
-dialog, and nowhere else: first to a new file in that folder (`lsw*.tmp`), which takes the
-place of the file you named only once all of it is written, and which is deleted when the write
-fails, so a failed export leaves an older file of that name as it was. It holds your switches, colors, scenes, hotkeys, the HDR for programs
-list, scenes by time and the other options. It does not hold: what this PC's Razer devices
-answered when they were first asked (`Lighting\Razer`, a cache that is learned again and could be
-wrong for another PC's devices), what the network tile measured on this PC (`Lighting\Stats`),
-which monitors answered DDC/CI (`Brightness`, a measurement of this PC's monitors), the keys of Hue
-and Nanoleaf lights (`Lighting\SmartKeys`) and how smart lights were before
-(`Lighting\SmartBefore`), the sign-in entry, the Memory temperatures and CPU fan setting in HKLM, the AW2725QF key file or the log.
-It names your devices by their serial numbers and holds the names and addresses of your smart lights
-and the full paths of the pictures you chose, so look through it before you post it anywhere.
-**Import settings…** reads only the file you pick. Before anything changes, the whole file is
-checked: it must be a file on disk of at most 4 MB, start with Lightswitch's header and a format
-version this version knows, hold only numbers, text, lists of text and binary values, end with
-the line that counts its keys and values (a file cut short is refused), stay within fixed
-limits on the number of keys and values and their sizes, and name only keys made of letters,
-digits, spaces, `-`, `_` and `.`, so nothing can land outside the settings key. A file with any of
-what an export leaves out of `Lighting` and `Brightness` in it is refused. A
-Universal Screen picture that is not on this PC's own drives (a network share, a drive Windows
-reports as a network drive, or a device path) is left out of the import, which says so before
-it starts, so a settings file can't make Lightswitch open a file on another computer. Only after
-that, and after you confirm, does Lightswitch restart with `--import-settings` (see "What it
-starts"); the new copy checks the file again before it replaces the settings. What an export leaves
-out is kept as it was on this PC.
-Before the settings are replaced, the ones there are written as an export would write them to
-`%LOCALAPPDATA%\Lightswitch\Settings before import.txt`; when the imported settings cannot all
-be stored, the earlier ones are put back, and a message says whether that worked and names that
-file when it was written. When that file cannot be written, the import goes on, and a message
-says so.
+dialog, and nowhere else: first to a new file in that folder (`lsw*.tmp`), which takes the place of
+the file you named only once all of it is written, and which is deleted when the write fails, so a
+failed export leaves an older file of that name as it was. It holds your switches, colors, scenes,
+hotkeys, the HDR for programs list, scenes by time and the other options. It does not hold: what
+this PC's Razer devices answered when they were first asked (`Lighting\Razer`, a cache that is
+learned again and could be wrong for another PC's devices), what the network tile measured on this
+PC (`Lighting\Stats`), which monitors answered DDC/CI (`Brightness`, a measurement of this PC's
+monitors), the keys of Hue and Nanoleaf lights (`Lighting\SmartKeys`) and how smart lights were
+before (`Lighting\SmartBefore`), the sign-in entry, the Memory temperatures and CPU fan setting in
+HKLM, the AW2725QF key file or the log. It names your devices by their serial numbers and holds the
+names and addresses of your smart lights and the full paths of the pictures you chose, so look
+through it before you post it anywhere. **Import settings…** reads only the file you pick. Before
+anything changes, the whole file is checked: it must be a file on disk of at most 4 MB, start with
+Lightswitch's header and a format version this version knows, hold only numbers, text, lists of text
+and binary values, end with the line that counts its keys and values (a file cut short is refused),
+stay within fixed limits on the number of keys and values and their sizes, and name only keys made
+of letters, digits, spaces, `-`, `_` and `.`, so nothing can land outside the settings key. A file
+with any of what an export leaves out of `Lighting` and `Brightness` in it is refused. A Universal
+Screen picture that is not on this PC's own drives (a network share, a drive Windows reports as a
+network drive, or a device path) is left out of the import, which says so before it starts, so a
+settings file can't make Lightswitch open a file on another computer. Only after that, and after you
+confirm, does Lightswitch restart with `--import-settings` (see "What it starts"); the new copy
+checks the file again before it replaces the settings. What an export leaves out is kept as it was
+on this PC. Before the settings are replaced, the ones there are written as an export would write
+them to `%LOCALAPPDATA%\Lightswitch\Settings before import.txt`; when the imported settings cannot
+all be stored, the earlier ones are put back, and a message says whether that worked and names that
+file when it was written. When that file cannot be written, the import goes on, and a message says
+so.
 
 Lightswitch also reads, but never writes:
 
@@ -554,7 +552,7 @@ to unpack the texts.
 
 | Where | Written by | What |
 |---|---|---|
-| `HKCU\Software\Lightswitch` | Lightswitch, as you | All settings: brightness options, the guide, the options listed below, and under `Lighting` the switches, colors, the colors of single keys and LEDs (`KeyColors`, one text per zone, at most 256 zones and 4096 LEDs each), the smart lights you added (`SmartLights`: name, address and id of each), their keys (`SmartKeys`: Hue and Nanoleaf, encrypted by Windows for your account) and how each was before (`SmartBefore`), your saved colors (`CustomColors`), the scenes (`Lighting\Presets`) and Universal Screen options. Only the device and zone switches you set are stored, at most 4096 of each, whatever an OpenRGB server reports. `Lighting\Razer` keeps what this PC's Razer devices answered when they were first asked and, while Lightswitch's brightness is on one, the brightness it had before (`OwnBrightness`, removed when it is put back). `Lighting\Stats` keeps what the stats page's network tile measured: the fastest download and upload this PC has reached (`FastestDownKbps`, `FastestUpKbps`, written only when one rises), and today's download and upload totals with their date, the adapter they were counted from (its interface number), its counters they were counted up to and which Windows session that was (`Today`; written when the stats page starts counting, at most once a minute while it is drawn, when the screen switches to a picture or off, and when Lightswitch quits). The totals are what Lightswitch could count since midnight: traffic it cannot place in today, such as what came before it started in a Windows session begun on an earlier day, is left out. These are measurements, used only to draw the tile; they are not in the settings file and never leave the PC. `Brightness` keeps which monitors have answered DDC/CI, for **Lighting off when locked or asleep** (`AnsweringMonitors`, one line per monitor: the route it answered on, `windows` or `nvidia`, its name and its device path), written only when a monitor answers for the first time or on another route, or is no longer counted after two minutes of use with no answer, never by the self-test or the other diagnostic modes; it is a measurement too, not in the settings file, and kept as it is by an import |
+| `HKCU\Software\Lightswitch` | Lightswitch, as you | All settings: brightness options, the guide, the options listed below, and under `Lighting` the switches, colors, the colors of single keys and LEDs (`KeyColors`, one text per zone, at most 256 zones and 4096 LEDs each), the smart lights you added (`SmartLights`: name, address and id of each), their keys (`SmartKeys`: Hue and Nanoleaf, encrypted by Windows for your account) and how each was before (`SmartBefore`), your saved colors (`CustomColors`), the scenes (`Lighting\Presets`) and Universal Screen options. Only the device and zone switches you set are stored, at most 4096 of each, whatever an OpenRGB server reports. `Lighting\Razer` keeps what this PC's Razer devices answered when they were first asked and, while Lightswitch's brightness is on one, the brightness it had before (`OwnBrightness`, removed when it is put back). `Lighting\Stats` keeps what the stats page's network tile measured: the fastest download and upload this PC has reached (`FastestDownKbps`, `FastestUpKbps`, written only when one rises), and today's download and upload totals with their date, the adapter they were counted from (its interface number), its counters they were counted up to and which Windows session that was (`Today`; written when the stats page starts counting, at most once a minute while it is drawn, when the screen switches to a picture or off, and when Lightswitch quits). The totals are what Lightswitch could count since midnight: traffic it cannot place in today, such as what came before it started in a Windows session begun on an earlier day, is left out. These are measurements, used only to draw the tile; they are not in the settings file and never leave the PC. `Brightness` keeps which monitors have answered DDC/CI, for **Lighting off when locked or asleep** (`AnsweringMonitors`, one line per monitor: the route it answered on, `windows` or `nvidia`, its name and its device path), written only when a monitor answers for the first time or on another route, or is no longer counted because it doesn't answer while the PC is being used, never by the self-test or the other diagnostic modes; it is a measurement too, not in the settings file, and kept as it is by an import |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\CloudStore\...\windows.data.bluelightreduction.bluelightreductionstate`, value `Data` | Lightswitch, as you, when you use the Night light switch | Windows' own Night light state (on or off, and when it changed). An undocumented format: written only when the value read matches the known layout |
 | Windows' own per-app audio device preferences | Windows, when you pick **Play through** or **Record from** for an app | The device that app's program plays through or records from, or none for the default. Lightswitch asks Windows through the undocumented interface Windows' own "App volume and device preferences" page uses (`Windows.Media.Internal.AudioPolicyConfig`); Windows stores it where it keeps its own |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Lightswitch` | Lightswitch, as you | Sign-in start, when you turn it on (`"<path>\Lightswitch.exe" --autostart`). An installed copy takes the entry over from a copy in another folder when it starts; a portable copy does that only when the other is gone |
@@ -618,12 +616,15 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
 - Quitting hands every device back to its own software. Signing out or shutting down with
   **Lighting off when locked or asleep** on is the exception: everything that is switched on is
   left dark and nothing is handed back (see [DEVICES.md](DEVICES.md#how-each-route-works)).
-- Audio devices are changed only when you do it on the Audio page: the default device, the
-  default communications device, volume and mute (of a device or an app), enabled or disabled,
-  enhancements and spatial sound. Lightswitch asks Windows' audio service, as you, without
-  administrator rights; Windows stores the result as it does for its own Sound settings.
-  Default devices, enabling and enhancements go through IPolicyConfig, the undocumented interface
-  Windows' Sound control panel uses. Lightswitch stores none of it.
+- What can change on audio devices is the default device, the default communications device, volume
+  and mute (of a device or an app), enabled or disabled, enhancements and spatial sound. That
+  happens when you do it on the Audio page or with the audio icon, press the microphone mute hotkey,
+  or have set a sound device or microphone in **Scenes by time and event**. While **Remember audio
+  devices** is on, a device that comes back also gets its role and volume again. Lightswitch asks
+  Windows' audio service, as you, without administrator rights; Windows stores the result as it does
+  for its own Sound settings. Default devices, enabling and enhancements go through IPolicyConfig,
+  the undocumented interface Windows' Sound control panel uses. Lightswitch stores only the audio
+  values in the table above.
 
 ## Install and uninstall
 
@@ -653,11 +654,11 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
   fans back and removes the service before the files are replaced, and makes it again afterwards.
 - At the end, the installer's last page starts Lightswitch (**Start Lightswitch now**) through
   Explorer, so the program runs as you, not with the installer's rights. A Lightswitch that runs in
-  your session from another folder (a portable copy) is asked to quit first, as its own **Quit** does,
-  and given 10 seconds. Nothing is ended by force. A silent install
-  (`/S`) shows no pages. A silent upgrade starts Lightswitch again only if it
-  closed it (also when the upgrade failed and the old version was put back), the same way through Explorer, and never when the installer runs as SYSTEM or in
-  session 0 (an install by a management tool starts nothing).
+  your session from another folder (a portable copy) is asked to quit first, as its own **Quit**
+  does, and given 10 seconds. Nothing is ended by force. A silent install (`/S`) shows no pages. A
+  silent upgrade starts Lightswitch again only if it closed it (also when the upgrade failed and the
+  old version was put back), the same way through Explorer, and never when the installer runs as
+  SYSTEM or in session 0 (an install by a management tool starts nothing).
 - The uninstaller works only on the installation HKLM records. It works on the folder it runs
   from, so a copy of it run from any other folder says so and stops before it closes, runs or
   deletes anything (exit code 2); the folders are compared made full, with long names, without
@@ -666,21 +667,20 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
 - The uninstaller asks a running Lightswitch to quit (it hands devices back first) and runs
   `lsw-sensors.exe uninstall` when the helper is there and it runs from the installed version's
   folder as HKLM records it. Then, in every case (also when the helper's file is gone), it asks
-  Windows' own `schtasks.exe /Query` whether the helper's task is still there, and if it is,
-  removes it with `schtasks.exe /Delete` and asks again. When the task is still there, it says
-  so (a silent uninstall shows nothing and ends with exit code 7) and stops before it removes
-  anything else, so the installation stays registered and the uninstall can be run again.
-  Otherwise it removes the HKLM value, the sign-in entries that start this installation, of every
-  account that is signed in (the value `Lightswitch` below
+  Windows' own `schtasks.exe /Query` whether the helper's task is still there, and if it is, removes
+  it with `schtasks.exe /Delete` and asks again. When the task is still there, it says so (a silent
+  uninstall shows nothing and ends with exit code 7) and stops before it removes anything else, so
+  the installation stays registered and the uninstall can be run again. Otherwise it removes the
+  HKLM value, the sign-in entries that start this installation, of every account that is signed in
+  (the value `Lightswitch` below
   `HKEY_USERS\<account>\Software\Microsoft\Windows\CurrentVersion\Run`, and Windows' mark for it
   below `Explorer\StartupApproved\Run`), the program files, the shortcuts, the entry in Settings >
   Apps, the helper's note of the screen's port in HKLM and, after giving the fans back, the fans'
-  service and the `Fans` key. A program file still in
-  use, and the folder with it, is removed at the next restart.
-  The exit codes 2 and 7 (and 1 for a cancel) reach only a caller that runs
-  `Uninstall.exe _?=<install folder>` (with `/S` for a silent run), which waits for the
-  uninstaller. Settings > Apps and `Uninstall.exe /S` start a copy of the uninstaller in the
-  temporary folder and return at once, so their caller does not see them.
+  service and the `Fans` key. A program file still in use, and the folder with it, is removed at the
+  next restart. The exit codes (1 for a cancel, 2, 4, 5 when Lightswitch could not be closed, and 7)
+  reach only a caller that runs `Uninstall.exe _?=<install folder>` (with `/S` for a silent run),
+  which waits for the uninstaller. Settings > Apps and `Uninstall.exe /S` start a copy of the
+  uninstaller in the temporary folder and return at once, so their caller does not see them.
 - **The uninstaller does not delete your settings or the log.** It runs with administrator
   rights, and an administrator's program deleting files in a folder you can write to can be
   tricked into deleting something else. It tells you where they are: the registry key
