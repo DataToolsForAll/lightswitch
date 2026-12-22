@@ -18,6 +18,9 @@ inline constexpr wchar_t web_releases[] = L"https://github.com/DataToolsForAll/l
 /// HKLM, written only by an administrator (the memory sensor helper's "MemorySensors" value)
 inline constexpr wchar_t machine_key[] = L"SOFTWARE\\Lightswitch";
 
+/// HKLM: what the installer registers (its "InstallLocation" is the installed copy's folder)
+inline constexpr wchar_t uninstall_key[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Lightswitch";
+
 /// Value name under HKCU\Software\Microsoft\Windows\CurrentVersion\Run
 inline constexpr wchar_t run_value[] = L"Lightswitch";
 

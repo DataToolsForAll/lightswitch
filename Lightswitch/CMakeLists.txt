@@ -74,6 +74,7 @@ add_executable(Lightswitch
                SessionCore.hpp
                SessionWatch.hpp
                SessionWatch.cpp
+               SignInEntry.hpp
                Modal.hpp
                Lang.hpp
                Settings.cpp

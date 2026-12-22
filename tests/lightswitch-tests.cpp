@@ -1881,6 +1881,7 @@ static void WindowSizeTests()
 int BoardSensorTests(); // board-sensors-tests.cpp
 int FanTests(); // fan-tests.cpp
 int FanProcessTests(); // fan-process-tests.cpp
+int SignInTests(); // signin-tests.cpp
 
 int main()
 {
@@ -1938,6 +1939,7 @@ int main()
     failures += MusicTests();
     failures += SmartTests();
     failures += UpdateTests();
+    failures += SignInTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }

@@ -1,6 +1,6 @@
 ; Lightswitch Windows installer (NSIS 3). Built by tools/Build-Release.ps1, which passes:
 ;   /DVERSION=<product version>  /DVERSION4=<file version, four numbers>  /DSTAGE=<folder with the built files>
-;   /DSRC=<repository root>  /DOUTFILE=<installer path>
+;   /DSRC=<repository root>  /DOUTFILE=<installer path>  and /DSIGNED=1 when the files are signed
 ; By hand, from the repository root after a build in out\ (files staged in out\stage):
 ;   makensis /DVERSION=0.9.0 /DVERSION4=0.9.0.0 "/DSTAGE=$PWD\out\stage" "/DSRC=$PWD" "/DOUTFILE=$PWD\out\Lightswitch-0.9.0-Setup.exe" installer\Lightswitch.nsi
 ; (PowerShell; full paths, because makensis resolves relative ones from the script's folder)
@@ -27,12 +27,14 @@
 ;  - The install folder gets an explicit access list: SYSTEM and Administrators full control,
 ;    Users and app packages read and run; owner Administrators.
 ;
-; Exit codes (a silent run has no other way to say what happened): 0 installed, 1 cancelled,
-; 2 the folder was refused, 5 Lightswitch was still running and could not be closed, 6 installed,
-; but the sensor helper that was on before could not be installed again (Memory temperatures and
-; CPU fan stay off until it is switched on again in the menu), 8 a file was in use and could not be
-; replaced (some files may be the new version's: run it again). The uninstaller: 0 removed, 1
-; cancelled, 2 it is not the registered installation's (nothing was done), 5 as above, 7 the
+; Exit codes (a silent run has no other way to say what happened): 0 installed, 1 cancelled, 2
+; the folder was refused, 3 this Windows is too old or 32-bit, 4 another installer or uninstaller
+; of Lightswitch is open (nothing was done), 5 Lightswitch was still running and could not be
+; closed, 6 installed, but the sensor helper that was on before could not be installed again
+; (Memory temperatures and CPU fan stay off until it is switched on again in the menu), 8 a file
+; was in use or could not be written (what was there before is there again, whole), 9 not enough
+; room on the drive (nothing was changed). The uninstaller: 0 removed, 1
+; cancelled, 2 it is not the registered installation's (nothing was done), 4 and 5 as above, 7 the
 ; sensor helper's task could not be removed (nothing was removed; it can be run again). These
 ; reach only a caller that runs it as "Uninstall.exe /S _?=<install folder>", which waits:
 ; started without _?= (as Settings > Apps and QuietUninstallString do), it starts a copy of
@@ -57,6 +59,14 @@ RequestExecutionLevel admin
 !define WINDOW_CLASS "LightswitchWindow"
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 !define RUN_VALUE "Lightswitch"
+; Where Task Manager marks a Run entry as switched off
+!define STARTUP_KEY "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+; What comes before an account's key in HKEY_USERS (nothing)
+!define USERS_KEY ""
+; Held while an installer or uninstaller of Lightswitch is open, in any session
+!define SETUP_MUTEX "Global\LightswitchSetup"
+; The first build of Windows 10 version 1803 (winbuild::Minimum in common/WinBuild.h)
+!define WINDOWS_BUILD 17134
 ; The tray program's Quit command (CMD_QUIT in Lightswitch/ResourceIds.h)
 !define CMD_QUIT 0x4001
 
@@ -80,6 +90,7 @@ VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 Data Tools for All and Ligh
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
+!include "WinVer.nsh"
 !include "FileFunc.nsh"
 !include "StrFunc.nsh"
 ${StrStr}
@@ -88,25 +99,55 @@ ${UnStrStr}
 !define MUI_ICON "${SRC}\Lightswitch\icons\app.ico"
 !define MUI_UNICON "${SRC}\Lightswitch\icons\app.ico"
 !define MUI_ABORTWARNING
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${SRC}\installer\side.bmp"
 !define MUI_WELCOMEPAGE_TITLE "Welcome to ${NAME} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "${NAME} puts HDR, monitor brightness and your PC's lighting in the notification area.$\r$\n$\r$\nNothing about your lighting changes until you switch a device on, and the program never runs with administrator rights.$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "$WelcomeText"
 !define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_FUNCTION LaunchAsDesktopUser
+!define MUI_FINISHPAGE_RUN_FUNCTION StartNow
 !define MUI_FINISHPAGE_RUN_TEXT "Start ${NAME} now"
-!define MUI_FINISHPAGE_TEXT "${NAME} has been installed.$\r$\n$\r$\nIt lives in the notification area: click its icon for the flyout (HDR, brightness, lighting), middle-click to switch HDR, right-click for the menu. ${CLI}, the command-line tool, is in the installation folder. A Lian Li Universal Screen gets its own Screen tab."
+!define MUI_FINISHPAGE_TEXT_LARGE
+!define MUI_FINISHPAGE_TEXT "${NAME} ${VERSION} is installed. It lives next to the clock; if its sun isn't there, click the small arrow beside the clock.$\r$\n$\r$\nClick the sun for brightness, HDR, sound and lighting. Right-click it for the menu."
+!define MUI_DIRECTORYPAGE_TEXT_TOP "${NAME} is installed for everyone who uses this PC, in a folder of its own directly inside Program Files.$\r$\n$\r$\nYou can click Install once the folder below is one that doesn't exist yet."
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "${NAME} will be removed from the folder below. Your settings and the log stay; at the end you are told where they are."
 
 !define MUI_COMPONENTSPAGE_NODESC
+!define MUI_COMPONENTSPAGE_TEXT_TOP "Tick the shortcuts you want. ${NAME} itself is always installed."
+
+; What the first page says (SetWelcomeText)
+Var WelcomeText
 
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW ComponentsShown
 !insertmacro MUI_PAGE_COMPONENTS
 ; Not shown on an upgrade (see SkipDirOnUpgrade)
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipDirOnUpgrade
 !insertmacro MUI_PAGE_DIRECTORY
+!define MUI_INSTFILESPAGE_ABORTHEADER_TEXT "Nothing was installed"
+!define MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT "Everything is as it was before. You can run this installer again."
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
+
+; Only one installer or uninstaller at a time: a second one (a double click too many, or winget's
+; while this one waits for an answer) would take the files the first is replacing for those of an
+; install that was cut off. Windows ends the hold with the process.
+!macro OnlyOne un
+Function ${un}OnlyOne
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "${SETUP_MUTEX}") p .r1 ?e'
+  Pop $0
+  ; ERROR_ALREADY_EXISTS; ERROR_ACCESS_DENIED: another account's
+  ${If} $0 = 183
+  ${OrIf} $0 = 5
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Another installer or uninstaller of ${NAME} is open. Finish or close that one first." /SD IDOK
+    SetErrorLevel 4
+    Abort
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro OnlyOne ""
+!insertmacro OnlyOne "un."
 
 ; Sets $0 to 1 when the installed Lightswitch.exe is running, in any session: an executable
 ; that is running cannot be opened for writing. (Decided by the file itself, so no other
@@ -134,26 +175,39 @@ FunctionEnd
 ; Set to 1 when AskToQuit has asked a running copy to quit (a silent upgrade starts it again)
 Var AskedToQuit
 
+; Looks through the windows of the program's class in this session: $3 is the next one after $3
+; (0 at first and at the end), $6 its process id and $7 the program file it belongs to
+!macro NextWindow un
+Function ${un}NextWindow
+  StrCpy $7 ""
+  FindWindow $3 "${WINDOW_CLASS}" "" 0 $3
+  ${If} $3 = 0
+    Return
+  ${EndIf}
+  System::Call 'user32::GetWindowThreadProcessId(p r3, *i .r6)'
+  System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r6) p.r5'
+  ${If} $5 P<> 0
+    System::Call 'kernel32::QueryFullProcessImageNameW(p r5, i 0, w .r7, *i ${NSIS_MAX_STRLEN})'
+    System::Call 'kernel32::CloseHandle(p r5)'
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro NextWindow ""
+!insertmacro NextWindow "un."
+
 ; Asks the copies of the installed Lightswitch.exe in this session to quit: only windows of its
 ; class whose process runs exactly that file
 !macro AskToQuit un
 Function ${un}AskToQuit
   StrCpy $3 0
   next:
-    FindWindow $3 "${WINDOW_CLASS}" "" 0 $3
+    Call ${un}NextWindow
     ${If} $3 = 0
       Return
     ${EndIf}
-    System::Call 'user32::GetWindowThreadProcessId(p r3, *i .r5)'
-    System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r5) p.r6'
-    ${If} $6 P<> 0
-      StrCpy $7 ""
-      System::Call 'kernel32::QueryFullProcessImageNameW(p r6, i 0, w .r7, *i ${NSIS_MAX_STRLEN})'
-      System::Call 'kernel32::CloseHandle(p r6)'
-      ${If} $7 == "$INSTDIR\${EXE}"
-        System::Call 'user32::PostMessageW(p r3, i 0x111, p ${CMD_QUIT}, p 0)'
-        StrCpy $AskedToQuit 1
-      ${EndIf}
+    ${If} $7 == "$INSTDIR\${EXE}"
+      System::Call 'user32::PostMessageW(p r3, i 0x111, p ${CMD_QUIT}, p 0)'
+      StrCpy $AskedToQuit 1
     ${EndIf}
     Goto next
 FunctionEnd
@@ -308,40 +362,245 @@ Function SkipDirOnUpgrade
   ${EndIf}
 FunctionEnd
 
+; Every file that is installed: the macro named is inserted once for each
+!macro EachFile DO
+  !insertmacro ${DO} "${EXE}"
+  !insertmacro ${DO} "${CLI}"
+  !insertmacro ${DO} "${HELPER}"
+  !insertmacro ${DO} "libusb-1.0.dll"
+  !insertmacro ${DO} "LICENSE.txt"
+  !insertmacro ${DO} "THIRD-PARTY-NOTICES.txt"
+  !insertmacro ${DO} "CREDITS.md"
+  !insertmacro ${DO} "README.txt"
+  !insertmacro ${DO} "Uninstall.exe"
+!macroend
+
+; The files are replaced all or none. The new ones are first written into the folder "update"
+; inside the install folder (as closed to users as that is), so a full disk or a scanner that
+; holds one stops the install before anything was touched. Then each old file is moved there
+; (<name>.old) and the new one takes its place; when one can't be, all are moved back.
+!define UPDATE "$INSTDIR\update"
+; A file there from the moment all are replaced until the old ones are deleted: an install that is
+; cut off in between must not bring back those of the old ones that are left
+!define ALL_REPLACED "${UPDATE}\all-replaced"
+
+; The new file named is on the disk, not only in Windows' cache: when the PC goes off a moment
+; later, the old one is gone already
+!macro FlushOne NAME
+  System::Call 'kernel32::CreateFileW(w "${UPDATE}\${NAME}", i 0x40000000, i 7, p 0, i 3, i 0x80, p 0) p.r1'
+  ${If} $1 P<> -1
+    System::Call 'kernel32::FlushFileBuffers(p r1)'
+    System::Call 'kernel32::CloseHandle(p r1)'
+  ${EndIf}
+!macroend
+
+; $0 = 1 when the file named $R1 is in its place now. One another program holds is tried for 10 s.
+Function PutInPlace
+  retry:
+  StrCpy $4 0
+  again:
+    ClearErrors
+    ${If} ${FileExists} "$INSTDIR\$R1"
+      ; (one that UndoUpdate couldn't move back is still the one to go back to)
+      ${If} ${FileExists} "${UPDATE}\$R1.old"
+        Delete "$INSTDIR\$R1"
+      ${Else}
+        Rename "$INSTDIR\$R1" "${UPDATE}\$R1.old"
+      ${EndIf}
+    ${EndIf}
+    ${IfNot} ${Errors}
+      Rename "${UPDATE}\$R1" "$INSTDIR\$R1"
+      ${IfNot} ${Errors}
+        StrCpy $0 1
+        Return
+      ${EndIf}
+    ${EndIf}
+    Sleep 250
+    IntOp $4 $4 + 1
+    IntCmp $4 40 0 again 0
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Another program is using $R1, so it can't be replaced.$\r$\n$\r$\nClose that program and click Retry, or click Cancel to keep things as they were." /SD IDCANCEL IDRETRY retry
+  StrCpy $0 0
+FunctionEnd
+
+; The file named $R1 is the old one again, when it was replaced, and the new one is gone
+Function PutBack
+  ${If} ${FileExists} "${UPDATE}\$R1.old"
+    StrCpy $4 0
+    again:
+      Rename "$INSTDIR\$R1" "${UPDATE}\$R1"
+      ClearErrors
+      Rename "${UPDATE}\$R1.old" "$INSTDIR\$R1"
+      ${If} ${Errors}
+        Sleep 250
+        IntOp $4 $4 + 1
+        IntCmp $4 40 0 again 0
+      ${EndIf}
+      ; (the old one can't be moved back: the new one is better than none)
+      ${IfNot} ${FileExists} "$INSTDIR\$R1"
+        Rename "${UPDATE}\$R1" "$INSTDIR\$R1"
+      ${EndIf}
+  ${EndIf}
+  Delete "${UPDATE}\$R1"
+FunctionEnd
+
+; The old file named $R1 goes for good. One still in use (${CLI} running in a console, say) goes
+; at the next restart; it has another name until then, so that nothing puts it back (a number of
+; its own: the one of the update before may be in use still).
+Function DropOld
+  Delete "${UPDATE}\$R1.old"
+  StrCpy $4 0
+  ${DoWhile} ${FileExists} "${UPDATE}\$R1.old"
+    IntOp $4 $4 + 1
+    ClearErrors
+    Rename "${UPDATE}\$R1.old" "${UPDATE}\$R1.$4.gone"
+    ${IfNot} ${Errors}
+      Delete /REBOOTOK "${UPDATE}\$R1.$4.gone"
+      ${ExitDo}
+    ${EndIf}
+    ; (a number that is taken, or a scanner that holds the file: at most 10 s)
+    ${If} $4 = 40
+      ${ExitDo}
+    ${EndIf}
+    Sleep 250
+  ${Loop}
+FunctionEnd
+
+!macro PutBackOne NAME
+  StrCpy $R1 "${NAME}"
+  Call PutBack
+!macroend
+; (used in a section: a file that can't be put in its place ends the install. What was there is
+; brought back now: with pages, .onInstFailed runs only when the user closes the window.)
+!macro PutInPlaceOne NAME
+  StrCpy $R1 "${NAME}"
+  Call PutInPlace
+  ${If} $0 = 0
+    Call TakeBack
+    Abort "${NAME} could not be replaced. Everything is as it was before."
+  ${EndIf}
+!macroend
+!macro DropOldOne NAME
+  StrCpy $R1 "${NAME}"
+  Call DropOld
+!macroend
+
+!macro DeleteUpdateOne NAME
+  Delete /REBOOTOK "${UPDATE}\${NAME}"
+  Delete /REBOOTOK "${UPDATE}\${NAME}.old"
+!macroend
+
+; Back to what was there before this install, or before one that was cut off (the PC went off)
+Function UndoUpdate
+  SetOutPath "$INSTDIR"
+  !insertmacro EachFile PutBackOne
+  Delete "${UPDATE}\*.gone"
+  RMDir "${UPDATE}"
+FunctionEnd
+
+; The new files are all in their places: the old ones go
+Function DropAllOld
+  !insertmacro EachFile DropOldOne
+  ; (one that couldn't even be renamed is still none to go back to)
+  ${IfNot} ${FileExists} "${UPDATE}\*.old"
+    Delete "${ALL_REPLACED}"
+  ${EndIf}
+  Delete "${UPDATE}\*.gone"
+  RMDir /REBOOTOK "${UPDATE}"
+  ; (what waits for a restart is an old file under another name: no reason to ask for one)
+  SetRebootFlag false
+FunctionEnd
+
+; On an upgrade the next page is the installing itself, so the button says so
+Function ComponentsShown
+  ReadRegStr $0 HKLM "${UNINST_KEY}" "InstallLocation"
+  ${If} $0 != ""
+    SendMessage $mui.ComponentsPage.Text ${WM_SETTEXT} 0 "STR:Tick the shortcuts you want. Click Install to start: ${NAME} is closed first if it is running."
+    GetDlgItem $0 $HWNDPARENT 1
+    SendMessage $0 ${WM_SETTEXT} 0 "STR:$(^InstallBtn)"
+  ${EndIf}
+FunctionEnd
+
 ; 1 while an upgrade has taken the sensor helper's task away and not put it back yet
 Var HelperWasOn
 
 ; 1 while the files are being replaced
 Var Replacing
 
-; The upgrade stopped in between, at a file another program holds: the helper that is there goes
-; on, rather than being off without a word (and off for the next upgrade too), and a silent run
-; starts the copy it closed again, as at the end of a whole one
-Function .onInstFailed
+; The install stopped in between, at a file another program holds or one that can't be written:
+; the old files are put back; the helper that is there goes on, rather than being off without a
+; word (and off for the next upgrade too); and the copy that was closed starts again. Of a first
+; install nothing stays, so the next one finds a new folder again. (May run twice: the second time
+; it only tries again what didn't work.)
+Function TakeBack
   ${If} $Replacing = 1
     SetErrorLevel 8
+    Call UndoUpdate
+    ReadRegStr $0 HKLM "${UNINST_KEY}" "DisplayVersion"
+    ${If} $0 == ""
+    ${AndIfNot} ${FileExists} "$INSTDIR\${EXE}"
+      DeleteRegKey HKLM "${UNINST_KEY}"
+      SetOutPath "$TEMP"
+      RMDir "$INSTDIR"
+    ${EndIf}
   ${EndIf}
   ${If} $HelperWasOn = 1
   ${AndIf} ${FileExists} "$INSTDIR\${HELPER}"
     ExecWait '"$INSTDIR\${HELPER}" install' $0
-  ${EndIf}
-  ${If} ${Silent}
-  ${AndIf} $AskedToQuit == 1
-  ${AndIf} ${FileExists} "$INSTDIR\${EXE}"
-    Call InServiceContext
-    ${If} $0 = 0
-      Call LaunchAsDesktopUser
+    ${If} $0 == 9 ; (as in the section below: no task is left while the menu says "off")
+      nsExec::Exec '"$SYSDIR\schtasks.exe" /Delete /TN "Lightswitch memory sensors" /F'
+      Pop $0
     ${EndIf}
+    StrCpy $HelperWasOn 0
+    DeleteRegValue HKLM "${UNINST_KEY}" "SensorsWereOn"
   ${EndIf}
+  ${If} $AskedToQuit == 1
+  ${AndIf} ${FileExists} "$INSTDIR\${EXE}"
+    ; (not one that never closed: a second start would only open its flyout)
+    StrCpy $3 0
+    ${Do}
+      Call NextWindow
+      ${If} $3 = 0
+        Call InServiceContext
+        ${If} $0 = 0
+          Call LaunchAsDesktopUser
+        ${EndIf}
+        ${ExitDo}
+      ${EndIf}
+    ${LoopUntil} $7 == "$INSTDIR\${EXE}"
+    StrCpy $AskedToQuit 0
+  ${EndIf}
+FunctionEnd
+
+Function .onInstFailed
+  Call TakeBack
+FunctionEnd
+
+; The first page: what this is, or what an upgrade does. Files that are not signed yet (see
+; docs/UNSIGNED-BUILDS.md) are said to be, with the way to check them.
+Function SetWelcomeText
+  ReadRegStr $0 HKLM "${UNINST_KEY}" "DisplayVersion"
+  ${If} $0 == ""
+    StrCpy $WelcomeText "${NAME} puts brightness, HDR, sound devices and your PC's lighting in the notification area, next to the clock.$\r$\n$\r$\nNothing about your lighting changes until you switch a device on. The program never runs with administrator rights; only this installer needs them."
+  ${ElseIf} $0 == "${VERSION}"
+    StrCpy $WelcomeText "${NAME} ${VERSION} is installed already. This installs it again in the same folder.$\r$\n$\r$\nYour settings and scenes stay as they are."
+  ${Else}
+    StrCpy $WelcomeText "${NAME} version $0 is installed. This replaces it with version ${VERSION} in the same folder.$\r$\n$\r$\nYour settings and scenes stay as they are."
+  ${EndIf}
+!ifndef SIGNED
+  StrCpy $WelcomeText "$WelcomeText$\r$\n$\r$\nThis file is not code-signed yet, so Windows shows its publisher as unknown. To check it, compare its SHA-256 with the one on the release page: github.com/DataToolsForAll/lightswitch/releases"
+!endif
 FunctionEnd
 
 Function .onInit
   StrCpy $HelperWasOn 0
   StrCpy $Replacing 0
   ${IfNot} ${RunningX64}
-    MessageBox MB_OK|MB_ICONSTOP "${NAME} needs 64-bit Windows."
+  ${OrIfNot} ${AtLeastBuild} ${WINDOWS_BUILD}
+    MessageBox MB_OK|MB_ICONSTOP "${NAME} needs 64-bit Windows 10, version 1803 or newer, or Windows 11." /SD IDOK
+    SetErrorLevel 3
     Abort
   ${EndIf}
+  Call OnlyOne
   SetShellVarContext all
   SetRegView 64
   ; Upgrade in place: the folder of the installed version
@@ -350,6 +609,7 @@ Function .onInit
     StrCpy $INSTDIR $0
   ${EndIf}
   Call ReadOptions
+  Call SetWelcomeText
 FunctionEnd
 
 ; Program Files only: a per-machine install in a folder users can write to would let any
@@ -405,6 +665,7 @@ Var FansKept
 ; With no record (lost, or an install that stopped before writing it), only a folder directly
 ; inside Program Files, as the installer itself requires.
 Function un.onInit
+  Call un.OnlyOne
   SetShellVarContext all
   SetRegView 64
   StrCpy $Registered 0
@@ -433,8 +694,44 @@ Function un.onInit
   ${EndIf}
 FunctionEnd
 
-; The finish page starts the program through Explorer, so it runs as the signed-in user
-; without the installer's administrator rights
+; "Start Lightswitch now" on the finish page. A copy run from another folder (the portable one)
+; would keep the new one from starting: only one runs at a time, and the second start would just
+; open the first one's flyout. So it is asked to quit first; settings are the same for both.
+Function StartNow
+  StrCpy $R2 0
+  StrCpy $3 0
+  next:
+    Call NextWindow
+    ${If} $3 = 0
+      Call LaunchAsDesktopUser
+      Return
+    ${EndIf}
+    StrLen $1 "\${EXE}"
+    StrCpy $1 $7 "" -$1
+    ${If} $1 == "\${EXE}"
+    ${AndIf} $7 != "$INSTDIR\${EXE}"
+      ; (SYNCHRONIZE, and at most 10 s for it to hand its devices back)
+      System::Call 'kernel32::OpenProcess(i 0x100000, i 0, i r6) p.r5'
+      System::Call 'user32::PostMessageW(p r3, i 0x111, p ${CMD_QUIT}, p 0)'
+      ${If} $5 P<> 0
+        System::Call 'kernel32::WaitForSingleObject(p r5, i 10000) i.r4'
+        System::Call 'kernel32::CloseHandle(p r5)'
+        ${If} $4 <> 0
+          StrCpy $R2 5 ; (it doesn't quit: this window has stood still long enough)
+        ${EndIf}
+      ${EndIf}
+      ; (its window is gone: the search starts again)
+      StrCpy $3 0
+      IntOp $R2 $R2 + 1
+      IntCmp $R2 5 0 next 0
+      Call LaunchAsDesktopUser
+      Return
+    ${EndIf}
+    Goto next
+FunctionEnd
+
+; The program is started through Explorer, so it runs as the signed-in user without the
+; installer's administrator rights
 Function LaunchAsDesktopUser
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\${EXE}"'
 FunctionEnd
@@ -482,24 +779,14 @@ Section "${NAME} (required)" SEC_MAIN
     SetErrorLevel 2
     Abort
   ${EndIf}
-  Call CloseRunning
-  ; The helper, when it is installed (the machine-wide opt-in in HKLM): stopped and its task
-  ; removed while its file is replaced, then installed again below. Only from the installed
-  ; version's folder, which an earlier install has already made administrators-only; a
-  ; helper found anywhere else is never run.
-  StrCpy $8 0
-  ReadRegDWORD $9 HKLM "${MACHINE_KEY}" "MemorySensors"
-  ReadRegStr $R0 HKLM "${UNINST_KEY}" "InstallLocation"
-  ${If} $9 = 1
-  ${AndIf} $R0 != ""
-  ${AndIf} $R0 == $INSTDIR
-  ${AndIf} ${FileExists} "$INSTDIR\${HELPER}"
-    StrCpy $8 1
-    StrCpy $HelperWasOn 1
-    ExecWait '"$INSTDIR\${HELPER}" uninstall' $0
-    StrCpy $R1 "$INSTDIR\${HELPER}"
-    Call WaitWritable
+  Call EnoughRoom
+  ${If} $0 = 0
+    ; ($1: the drive, $2: the megabytes it needs)
+    MessageBox MB_OK|MB_ICONSTOP "There isn't enough free space on $1. ${NAME} needs $2 MB.$\r$\n$\r$\nNothing was changed. Free up some space, then run this installer again." /SD IDOK
+    SetErrorLevel 9
+    Abort
   ${EndIf}
+  Call CloseRunning
   SetOutPath "$INSTDIR"
   ; Only administrators may change the program's folder, whatever the folder above allowed
   nsExec::Exec '"$SYSDIR\icacls.exe" "$INSTDIR" /setowner *S-1-5-32-544 /T /C /Q'
@@ -517,11 +804,21 @@ Section "${NAME} (required)" SEC_MAIN
   ${OrIf} $1 <> 0
     DetailPrint "The install folder's access list could not be set ($0, $1); Memory temperatures and CPU fan will refuse to install"
   ${EndIf}
-  SetOverwrite on
-  ; A file that can't be replaced stops the install: a silent one would otherwise leave the old
-  ; file and still count as the new version
-  AllowSkipFiles off
+  ; An install that was cut off may have left files between two places
+  ${If} ${FileExists} "${ALL_REPLACED}"
+    Call DropAllOld
+    ${If} ${FileExists} "${ALL_REPLACED}"
+      SetErrorLevel 8
+      Abort "Another program is using a file in ${UPDATE}. Close it, then run this installer again."
+    ${EndIf}
+  ${ElseIf} ${FileExists} "${UPDATE}\*.*"
+    Call UndoUpdate
+  ${EndIf}
   StrCpy $Replacing 1
+  SetOverwrite on
+  ; A file that can't be written stops the install: a silent one would otherwise go on without it
+  AllowSkipFiles off
+  SetOutPath "${UPDATE}"
   File "${STAGE}\${EXE}"
   File "${STAGE}\${CLI}"
   File "${STAGE}\${HELPER}"
@@ -530,8 +827,37 @@ Section "${NAME} (required)" SEC_MAIN
   File "${STAGE}\THIRD-PARTY-NOTICES.txt"
   File "${STAGE}\CREDITS.md"
   File "${STAGE}\README.txt"
+  WriteUninstaller "${UPDATE}\Uninstall.exe"
+  !insertmacro EachFile FlushOne
+  SetOutPath "$INSTDIR"
+  ; All are there: from here on it takes a moment
+  ; The helper, when it is installed (the machine-wide opt-in in HKLM): stopped and its task
+  ; removed while its file is replaced, then installed again below. Only from the installed
+  ; version's folder, which an earlier install has already made administrators-only; a
+  ; helper found anywhere else is never run.
+  ; ("SensorsWereOn": an install was cut off after it had taken the helper away)
+  StrCpy $8 0
+  ReadRegDWORD $9 HKLM "${MACHINE_KEY}" "MemorySensors"
+  ${If} $9 <> 1
+    ReadRegDWORD $9 HKLM "${UNINST_KEY}" "SensorsWereOn"
+  ${EndIf}
+  ReadRegStr $R0 HKLM "${UNINST_KEY}" "InstallLocation"
+  ${If} $9 = 1
+  ${AndIf} $R0 != ""
+  ${AndIf} $R0 == $INSTDIR
+  ${AndIf} ${FileExists} "$INSTDIR\${HELPER}"
+    StrCpy $8 1
+    StrCpy $HelperWasOn 1
+    WriteRegDWORD HKLM "${UNINST_KEY}" "SensorsWereOn" 1
+    ExecWait '"$INSTDIR\${HELPER}" uninstall' $0
+    StrCpy $R1 "$INSTDIR\${HELPER}"
+    Call WaitWritable
+  ${EndIf}
+  !insertmacro EachFile PutInPlaceOne
+  FileOpen $0 "${ALL_REPLACED}" w
+  FileClose $0
   StrCpy $Replacing 0
-  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  Call DropAllOld
 
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${NAME}"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
@@ -567,6 +893,7 @@ Section "${NAME} (required)" SEC_MAIN
       DetailPrint "Sensor helper (Memory temperatures and CPU fan) installed again"
     ${EndIf}
     StrCpy $HelperWasOn 0
+    DeleteRegValue HKLM "${UNINST_KEY}" "SensorsWereOn"
   ${EndIf}
 
   ; A silent upgrade (winget's) that closed a running copy starts it again, as the signed-in
@@ -580,21 +907,65 @@ Section "${NAME} (required)" SEC_MAIN
   ${EndIf}
 SectionEnd
 
-; On by default; silent installs can leave it out with /NOSTARTMENU.
+; On by default for a first install; silent installs can leave it out with /NOSTARTMENU.
 Section "Start menu shortcut" SEC_STARTMENU
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0 \
     SW_SHOWNORMAL "" "HDR, brightness and lighting control"
 SectionEnd
 
 ; Off by default: the program lives in the notification area, a desktop icon is optional.
-; Silent installs can turn it on with /DESKTOP.
+; Silent installs can turn it on with /DESKTOP. (For an upgrade, see ReadOptions.)
 Section /o "Desktop shortcut" SEC_DESKTOP
   CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0 \
     SW_SHOWNORMAL "" "HDR, brightness and lighting control"
 SectionEnd
 
-; Command-line options, read at start (declared after the sections so their indices exist)
+; A shortcut that is there and not wanted (its box unticked in an upgrade) goes
+Section "-Shortcuts not wanted"
+  ${IfNot} ${SectionIsSelected} ${SEC_STARTMENU}
+    Delete "$SMPROGRAMS\${NAME}.lnk"
+  ${EndIf}
+  ${IfNot} ${SectionIsSelected} ${SEC_DESKTOP}
+    Delete "$DESKTOP\${NAME}.lnk"
+  ${EndIf}
+SectionEnd
+
+; $0 = 1 when the drive has room for the files: twice their size (while an upgrade replaces them,
+; the old and the new ones are both there) and a little. Otherwise 0, with the drive in $1 and the
+; megabytes needed in $2. A drive that doesn't say how much is free counts as having enough.
+Function EnoughRoom
+  SectionGetSize ${SEC_MAIN} $2 ; (KB)
+  IntOp $2 $2 * 2
+  IntOp $2 $2 / 1024
+  IntOp $2 $2 + 5
+  ${GetRoot} "$INSTDIR" $1
+  StrCpy $0 1
+  StrCpy $R8 ""
+  System::Call 'kernel32::GetDiskFreeSpaceExW(w "$1\", *l .R8, p 0, p 0) i.r4'
+  ${If} $R8 != ""
+    System::Int64Op $R8 / 1048576
+    Pop $3
+    System::Int64Op $3 < $2
+    Pop $3
+    ${If} $3 = 1
+      StrCpy $0 0
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+; Command-line options, read at start (declared after the sections so their indices exist).
+; Of a version that is installed, the shortcuts that are there now are kept as they are: one the
+; user deleted doesn't come back with an upgrade. The options come before that.
 Function ReadOptions
+  ReadRegStr $0 HKLM "${UNINST_KEY}" "DisplayVersion" ; (written last: that install was a whole one)
+  ${If} $0 != ""
+    ${IfNot} ${FileExists} "$SMPROGRAMS\${NAME}.lnk"
+      SectionSetFlags ${SEC_STARTMENU} 0
+    ${EndIf}
+    ${If} ${FileExists} "$DESKTOP\${NAME}.lnk"
+      SectionSetFlags ${SEC_DESKTOP} ${SF_SELECTED}
+    ${EndIf}
+  ${EndIf}
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/DESKTOP" $1
@@ -606,6 +977,38 @@ Function ReadOptions
   ${IfNot} ${Errors}
     SectionSetFlags ${SEC_STARTMENU} 0
   ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/STARTMENU" $1
+  ${IfNot} ${Errors}
+    SectionSetFlags ${SEC_STARTMENU} ${SF_SELECTED}
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $0 "/NODESKTOP" $1
+  ${IfNot} ${Errors}
+    SectionSetFlags ${SEC_DESKTOP} 0
+  ${EndIf}
+FunctionEnd
+
+; The sign-in entries that start this installation, of every account that is signed in: the
+; uninstaller often runs as an administrator whose password was typed on a standard user's
+; desktop, and that user's entry would stay. (Values in the accounts' own registry; nothing in
+; their folders is touched. The registry of an account that isn't signed in is not loaded: its
+; entry stays and does nothing.)
+Function un.RemoveSignInEntries
+  StrCpy $R3 0
+  next:
+    EnumRegKey $R4 HKU "${USERS_KEY}" $R3
+    ${If} $R4 == ""
+      Return
+    ${EndIf}
+    IntOp $R3 $R3 + 1
+    ReadRegStr $R5 HKU "${USERS_KEY}$R4\${RUN_KEY}" "${RUN_VALUE}"
+    ${UnStrStr} $R6 $R5 "$INSTDIR\"
+    ${If} $R6 != ""
+      DeleteRegValue HKU "${USERS_KEY}$R4\${RUN_KEY}" "${RUN_VALUE}"
+      DeleteRegValue HKU "${USERS_KEY}$R4\${STARTUP_KEY}" "${RUN_VALUE}"
+    ${EndIf}
+    Goto next
 FunctionEnd
 
 Section "Uninstall"
@@ -666,13 +1069,7 @@ Section "Uninstall"
   ; uninstall, which an upgrade runs too)
   DeleteRegKey HKLM "${MACHINE_KEY}\ScreenPort"
   DeleteRegKey /ifempty HKLM "${MACHINE_KEY}"
-  ; This account's sign-in entry, when it starts this installation (a value in this account's
-  ; own registry; nothing in its folders is touched)
-  ReadRegStr $0 HKCU "${RUN_KEY}" "${RUN_VALUE}"
-  ${UnStrStr} $1 $0 "$INSTDIR\"
-  ${If} $1 != ""
-    DeleteRegValue HKCU "${RUN_KEY}" "${RUN_VALUE}"
-  ${EndIf}
+  Call un.RemoveSignInEntries
 
   ; A file still in use goes at the next restart, and the folder with it: a folder left behind
   ; with no InstallLocation would be refused by the next install as one that already exists
@@ -692,6 +1089,11 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\CREDITS.md"
   Delete /REBOOTOK "$INSTDIR\README.txt"
   Delete /REBOOTOK "$INSTDIR\Uninstall.exe"
+  ; What an update that was cut off, or that found an old file in use, left behind
+  !insertmacro EachFile DeleteUpdateOne
+  Delete /REBOOTOK "${UPDATE}\*.gone"
+  Delete /REBOOTOK "${ALL_REPLACED}"
+  RMDir /REBOOTOK "${UPDATE}"
   RMDir /REBOOTOK "$INSTDIR"
   Delete "$SMPROGRAMS\${NAME}.lnk"
   Delete "$DESKTOP\${NAME}.lnk"

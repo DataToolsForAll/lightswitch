@@ -28,6 +28,7 @@ add_executable(lightswitch-tests
                ../Lightswitch/UpdateFiles.hpp
                ../Lightswitch/UpdateNet.cpp
                ../Lightswitch/UpdateNet.hpp
+               signin-tests.cpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
@@ -52,6 +53,7 @@ add_executable(lightswitch-tests
                ../Lightswitch/Scrub.cpp
                ../Lightswitch/Scrub.hpp
                ../Lightswitch/SdrNotice.hpp
+               ../Lightswitch/SignInEntry.hpp
                ../Lightswitch/TrayTip.hpp
                ../Lightswitch/lighting/Environment.cpp
                ../Lightswitch/lighting/LianLi.cpp

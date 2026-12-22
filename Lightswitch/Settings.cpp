@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lightswitch contributors
 #include "Settings.hpp"
+#include "SignInEntry.hpp"
 
 #include "WinSdk.h"
 
@@ -600,6 +601,17 @@ void SetStartAtSignIn(bool enable)
     hdrlog::Write("Autostart: %s (Run entry)", enable ? "on" : "off");
 }
 
+/// This copy is the one the installer put there
+static bool IsInstalledCopy()
+{
+    wchar_t folder[MAX_PATH + 1] = {};
+    DWORD size = sizeof(folder);
+    return RegGetValueW(HKEY_LOCAL_MACHINE, app_ids::uninstall_key, L"InstallLocation", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr,
+                        folder, &size)
+        == ERROR_SUCCESS
+        && folder[0] && SamePath(std::wstring(folder) + L"\\Lightswitch.exe", ExePath());
+}
+
 void RepairSignInEntry()
 {
     std::wstring exe = ExePath();
@@ -621,8 +633,13 @@ void RepairSignInEntry()
         WriteRunEntry(true);
         return;
     }
-    if (!SamePath(run_exe, exe))
-        return; // another copy's entry
+    if (!SamePath(run_exe, exe)) { // another copy's entry
+        if (TakesOverSignIn(run_exe, IsInstalledCopy())) {
+            hdrlog::Write("Autostart: the Run entry started another copy; now the installed one");
+            WriteRunEntry(true);
+        }
+        return;
+    }
     if (run_value != SignInCommand())
         WriteRunEntry(true); // older form, without --autostart
 }
