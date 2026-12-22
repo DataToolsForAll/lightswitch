@@ -101,6 +101,15 @@ inline bool AlertShows(const std::optional<Group>& alert, Group group, const Loo
     return alert && (*alert == group || *alert == Group::Count) && look.effect != Effect::Off && look.brightness > 0;
 }
 
+/// Whether a level turned on a device itself is taken for its look. Not while its lights are out
+/// (`dark`: all of them are off, or nobody is looking; `held`: it is switched off and kept dark): it
+/// is at 0 then whatever its look says, and a key up would save a level counted from there. Nor
+/// while an alert or the Identify flash (`flashing`) shows on it, at full whatever its level.
+inline bool TakesDeviceLevel(bool dark, bool held, bool flashing)
+{
+    return !dark && !held && !flashing;
+}
+
 /// The groups a Razer device can be in: the only ones whose look the program ever made by itself
 inline bool CanBeAdopted(Group g)
 {

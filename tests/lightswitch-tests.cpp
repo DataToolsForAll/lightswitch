@@ -803,6 +803,10 @@ static void LookAdoptionTests()
     moved.brightness = 90;
     Check(SyncAdoptedOnMainLook(other_color, moved, group, adopted) && !group, "the main slider brings it back");
 
+    // Keys pressed while the lights are out would save a level counted from 0
+    Check(TakesDeviceLevel(false, false, false) && !TakesDeviceLevel(true, false, false) && !TakesDeviceLevel(false, true, false)
+              && !TakesDeviceLevel(false, false, true), "keys count only on a device that shows its own look");
+
     // The lowest levels share a brightness on the device: stepped away and back is back
     Look low = global;
     low.brightness = 10;
