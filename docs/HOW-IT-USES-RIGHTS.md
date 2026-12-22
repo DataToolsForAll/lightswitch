@@ -440,7 +440,7 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
 | `SceneTimesAudio` | The audio devices of the **Scenes by time** times that have any: the time, a tab, the sound device's id, a tab, the microphone's id (either may be empty); removed when there are none |
 | `SceneTimesApplied` | The date, time and scene of the time that was applied last, so that each comes on only once |
 | `SceneEvents` | The **Scenes by time and event** rules on events, one per line: the event, what it watches (a program's file name, or an audio device's id), the scene, the sound device's id and the microphone's id, tab between them; removed when there are none |
-| `MicMuteLight` | Which lights turn red while the microphone is muted by the hotkey (a group's number plus one, 14 for all, 0 for none); written when you change it (the keyboard when the value is missing) |
+| `MicMuteLight` | Which lights turn red while the microphone is muted (a group's number plus one, 14 for all, 0 for none); written when you change it (when the value is missing: the keyboard once that hotkey is set, none before) |
 
 ### Devices
 

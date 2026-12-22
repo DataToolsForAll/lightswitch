@@ -5,6 +5,7 @@
 
 #include "AppIds.h"
 #include "Modal.hpp"
+#include "Processes.hpp"
 #include "Settings.hpp"
 #include "WindowParts.hpp"
 #include "lighting/Log.hpp"
@@ -14,8 +15,6 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <dwmapi.h>
-#include <tlhelp32.h>
-#include <wtsapi32.h>
 
 namespace hdr_programs {
 
@@ -47,41 +46,6 @@ bool ScreenSaverRuns()
 {
     BOOL runs = FALSE;
     return SystemParametersInfoW(SPI_GETSCREENSAVERRUNNING, 0, &runs, 0) && runs;
-}
-
-/// Calls `each` with the id and file name of every running process, until it returns false
-template <typename F>
-void ForEachProcess(F each)
-{
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE)
-        return;
-    PROCESSENTRY32W entry {};
-    entry.dwSize = sizeof(entry);
-    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
-        if (!each(entry.th32ProcessID, entry.szExeFile))
-            break;
-    CloseHandle(snapshot);
-}
-
-/// Calls `each` with the file name of every running process in this program's own Windows
-/// session, until it returns false: another signed-in user's programs do not count. Windows says
-/// each process's session without opening it, so one run as administrator or by the system in
-/// this session counts too. When it does not say, every process counts.
-template <typename F>
-void ForEachOwnProcess(F each)
-{
-    DWORD own = 0;
-    WTS_PROCESS_INFOW* list = nullptr;
-    DWORD count = 0;
-    if (ProcessIdToSessionId(GetCurrentProcessId(), &own) && WTSEnumerateProcessesW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &list, &count)) {
-        for (DWORD i = 0; i < count; i++)
-            if (list[i].SessionId == own && list[i].pProcessName && !each(list[i].pProcessName))
-                break;
-        WTSFreeMemory(list);
-        return;
-    }
-    ForEachProcess([&each](DWORD, const wchar_t* file) { return each(file); });
 }
 
 } // namespace
@@ -175,7 +139,7 @@ std::optional<bool> Watcher::OnTimer(hdrctl::State hdr, bool switching)
         return std::nullopt;
     std::wstring seen;
     if (!names.empty())
-        ForEachOwnProcess([&](const wchar_t* file) {
+        processes::ForEachOwn([&](const wchar_t* file) {
             if (!Listed(names, file))
                 return true;
             seen = file;
@@ -382,14 +346,14 @@ struct Running
 /// another virtual desktop), with the file name of their program; this program's own left out
 std::vector<Running> RunningWindows()
 {
-    std::vector<std::pair<DWORD, std::wstring>> files;
-    ForEachProcess([&files](DWORD pid, const wchar_t* file) {
-        files.push_back({ pid, file });
+    std::map<DWORD, std::wstring> files;
+    processes::ForEach([&files](DWORD pid, const wchar_t* file) {
+        files[pid] = file;
         return true;
     });
     struct Search
     {
-        const std::vector<std::pair<DWORD, std::wstring>>* files;
+        const std::map<DWORD, std::wstring>* files;
         std::vector<Running> found;
     } search { &files, {} };
     EnumWindows(
@@ -407,11 +371,23 @@ std::vector<Running> RunningWindows()
             wchar_t title[256] = {};
             if (GetWindowTextW(w, title, int(std::size(title))) <= 0)
                 return TRUE;
-            for (const auto& [id, file] : *s->files)
-                if (id == pid) {
-                    s->found.push_back({ title, file });
-                    break;
-                }
+            // A Store app's window is Windows' frame, with the app's own window inside it
+            std::vector<DWORD> inside;
+            EnumChildWindows(
+                w,
+                [](HWND child, LPARAM list) -> BOOL {
+                    wchar_t name[64] = {};
+                    GetClassNameW(child, name, int(std::size(name)));
+                    if (wcscmp(name, L"Windows.UI.Core.CoreWindow") == 0) {
+                        DWORD id = 0;
+                        GetWindowThreadProcessId(child, &id);
+                        reinterpret_cast<std::vector<DWORD>*>(list)->push_back(id);
+                    }
+                    return TRUE;
+                },
+                reinterpret_cast<LPARAM>(&inside));
+            if (std::wstring file = processes::ProgramOf(pid, inside, *s->files); !file.empty())
+                s->found.push_back({ title, file });
             return TRUE;
         },
         reinterpret_cast<LPARAM>(&search));

@@ -5,6 +5,7 @@ add_executable(Lightswitch
                HdrWatch.hpp
                HdrWatch.cpp
                HdrPrograms.hpp
+               Processes.hpp
                HdrPrograms.cpp
                Hotkeys.hpp
                Hotkeys.cpp
@@ -60,6 +61,7 @@ add_executable(Lightswitch
                lighting/Lighting.hpp
                lighting/LookAdoption.hpp
                lighting/SlowBus.hpp
+               lighting/SceneKeys.hpp
                lighting/Lighting.cpp
                lighting/Environment.hpp
                lighting/Environment.cpp

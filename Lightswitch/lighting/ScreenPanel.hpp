@@ -37,6 +37,9 @@ enum class Rotation : int
 const wchar_t* RotationName(Rotation r);
 const wchar_t* ModeName(Mode m);
 
+/// A temperature nobody has read yet (-1 is one that no source has)
+constexpr int temperature_not_read = -2;
+
 /// The CPU's temperature from the same sources as the stats page: the sensor helper, then MSI
 /// Afterburner, then LibreHardwareMonitor or Open Hardware Monitor. It reads on its own thread
 /// (in its own COM apartment), every two seconds while it is asked, so Read never waits.
@@ -47,7 +50,8 @@ public:
     ~CpuTemperatureReader();
     CpuTemperatureReader(const CpuTemperatureReader&) = delete;
     CpuTemperatureReader& operator=(const CpuTemperatureReader&) = delete;
-    /// Degrees C from the latest reading, -1 for none yet. Reading stops 10 s after the last call.
+    /// Degrees C from the latest reading, -1 when no source has one, temperature_not_read until the first
+    /// reading is there. Reading stops 10 s after the last call.
     int Read();
 
 private:

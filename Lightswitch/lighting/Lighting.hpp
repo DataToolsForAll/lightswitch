@@ -77,6 +77,9 @@ inline bool UsesTwoColors(Effect e) { return e == Effect::Gradient || e == Effec
 /// range the user can set them in (at least heat_min_gap apart)
 constexpr int heat_cool_celsius = 40, heat_hot_celsius = 70;
 constexpr int heat_min_celsius = 20, heat_max_celsius = 100, heat_min_gap = 5;
+/// The temperature is not read at the moment (see EngineStatus::heat_celsius)
+constexpr int heat_not_read = screen::temperature_not_read;
+
 struct HeatRange
 {
     int cool = heat_cool_celsius; ///< the first color at this and below
@@ -195,7 +198,7 @@ struct Status
     bool openrgb_service = false;       ///< Installed as a Windows service
     bool openrgb_unresponsive = false;  ///< Connected but not answering (hung)
     bool openrgb_restarting = false;    ///< A restart was asked for and is under way (openrgb_status says how far)
-    int heat_celsius = -1;              ///< What the Heat effect follows, while a look uses it (-1: no reading, or not in use)
+    int heat_celsius = heat_not_read;   ///< What the Heat effect follows (-1: there is no temperature; heat_not_read: not read now)
     bool screen_can_reconnect = false;  ///< The Universal Screen's hub is known: ReconnectScreen has something to restart
     /// ... and that restart was asked for a moment ago: until the ring or LCD is back, half a
     /// minute at most

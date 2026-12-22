@@ -16,6 +16,8 @@
 #include "Audio.hpp"
 #include "lighting/Lighting.hpp"
 
+#include <algorithm>
+#include <cwchar>
 #include <functional>
 #include <set>
 #include <string>
@@ -54,6 +56,24 @@ struct AudioDevices
 /// most one for each event)
 std::vector<Rule> Load();
 void Save(const std::vector<Rule>& rules);
+
+/// The rules follow a scene that was given another name; true when any used it
+inline bool RenameIn(std::vector<Rule>& rules, const std::wstring& from, const std::wstring& to)
+{
+    bool changed = false;
+    for (Rule& r : rules)
+        if (!r.scene.empty() && _wcsicmp(r.scene.c_str(), from.c_str()) == 0 && r.scene != to) {
+            r.scene = to;
+            changed = true;
+        }
+    return changed;
+}
+/// The same for the stored rules (then Scheduler::RulesChanged is to be called)
+bool RenameScene(const std::wstring& from, const std::wstring& to);
+
+/// Whether the occurrence applied last ("2026-11-27 07:00 Day") is still ahead of `now` by up to
+/// three hours: the clock went back (summer time ended), and what came on must not come on again
+bool StillAhead(const std::wstring& applied, const SYSTEMTIME& now);
 
 /**
  * Looks once a minute, while there are rules, whether another rule has come into force, and

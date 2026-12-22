@@ -5,6 +5,7 @@
 
 #include "AppIds.h"
 #include "Modal.hpp"
+#include "Processes.hpp"
 #include "Settings.hpp"
 #include "WindowParts.hpp"
 #include "lighting/Log.hpp"
@@ -14,7 +15,6 @@
 #include <cwctype>
 
 #include <commctrl.h>
-#include <tlhelp32.h>
 
 namespace scene_times {
 
@@ -268,6 +268,34 @@ void Save(const std::vector<Rule>& all)
         WriteText(kAudioValue, REG_MULTI_SZ, audio);
 }
 
+bool RenameScene(const std::wstring& from, const std::wstring& to)
+{
+    std::vector<Rule> rules = Load();
+    if (!RenameIn(rules, from, to))
+        return false;
+    Save(rules);
+    return true;
+}
+
+bool StillAhead(const std::wstring& applied, const SYSTEMTIME& now)
+{
+    unsigned year = 0, month = 0, day = 0, hour = 0, minute = 0;
+    if (swscanf(applied.c_str(), L"%4u-%2u-%2u %2u:%2u", &year, &month, &day, &hour, &minute) != 5)
+        return false;
+    SYSTEMTIME then = {};
+    then.wYear = WORD(year);
+    then.wMonth = WORD(month);
+    then.wDay = WORD(day);
+    then.wHour = WORD(hour);
+    then.wMinute = WORD(minute);
+    FILETIME a, b;
+    if (!SystemTimeToFileTime(&then, &a) || !SystemTimeToFileTime(&now, &b))
+        return false;
+    ULONGLONG at = ULARGE_INTEGER { { a.dwLowDateTime, a.dwHighDateTime } }.QuadPart;
+    ULONGLONG is = ULARGE_INTEGER { { b.dwLowDateTime, b.dwHighDateTime } }.QuadPart;
+    return at > is && at - is <= 3ull * 60 * 60 * 10000000;
+}
+
 //---------------------------------------------------------------------------------------------
 // Applying
 
@@ -355,7 +383,10 @@ bool Scheduler::Check(lighting::Engine& engine, audio::Service* audio)
         return false;
     Occurrence o = InForce(rules);
     std::wstring key = Key(o);
-    if (_wcsicmp(key.c_str(), ReadText(kAppliedValue, RRF_RT_REG_SZ).c_str()) == 0)
+    std::wstring applied = ReadText(kAppliedValue, RRF_RT_REG_SZ);
+    SYSTEMTIME now;
+    GetLocalTime(&now);
+    if (_wcsicmp(key.c_str(), applied.c_str()) == 0 || StillAhead(applied, now))
         return false;
     // Taken as done whatever happens next: a scene that fails isn't tried every minute
     WriteText(kAppliedValue, REG_SZ, key);
@@ -407,15 +438,15 @@ bool Scheduler::LookAtPrograms(lighting::Engine& engine, audio::Service* audio)
     if (watched.empty())
         return false;
     std::set<std::wstring> now;
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE)
-        return false;
-    PROCESSENTRY32W entry {};
-    entry.dwSize = sizeof(entry);
-    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
-        if (std::wstring name = Lower(entry.szExeFile); watched.count(name))
+    bool any = false; // (none at all: Windows didn't say, which is no program closing)
+    processes::ForEachOwn([&](const wchar_t* file) {
+        any = true;
+        if (std::wstring name = Lower(file); watched.count(name))
             now.insert(name);
-    CloseHandle(snapshot);
+        return true;
+    });
+    if (!any)
+        return false;
     // The first look only learns what runs: a program running already hasn't just started
     if (!looked) {
         looked = true;

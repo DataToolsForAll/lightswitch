@@ -1083,7 +1083,7 @@ void Controller::AudioChanged()
      * reads about 30 times a second see no change and would not redraw it. */
     unsigned bits = audio->Update();
     AudioRetryFollows();
-    if (bits & audio::kDevices)
+    if (bits & (audio::kDevices | audio::kHeadset))
         SceneDevicesChanged();
     if (bits & (audio::kDevices | audio::kHeadset)) {
         AudioShown();
@@ -1556,7 +1556,7 @@ void Controller::Command(UINT id)
         // A preset changes what the Lighting page shows; naming one opens a small dialog
         if (presets_ui::OpensDialog(id))
             HideFlyouts();
-        presets_ui::Handle(id, window, *lighting);
+        presets_ui::Handle(id, window, *lighting, [this] { scenes_by_time.RulesChanged(); });
         LightingShown();
         lighting_setup::Refresh();
         return;
@@ -1678,6 +1678,7 @@ void Controller::Command(UINT id)
     case CMD_HOTKEYS:
         hide_flyout();
         hotkeys::Show(window);
+        MicIndicatorFollows(); // (a mute hotkey set or taken away: see GetMicMuteLight)
         break;
     case CMD_EXPORT_SETTINGS:
         hide_flyout();
@@ -1818,7 +1819,7 @@ void Controller::SceneDevicesChanged()
     std::set<std::wstring> now;
     for (const auto* list : { &audio->Get().outputs, &audio->Get().inputs })
         for (const auto& d : *list)
-            if (d.state == audio::State::Active)
+            if (d.state == audio::State::Active && !audio->SwitchedOff(d.id))
                 now.insert(d.id);
     // (the first look only learns what is there; Windows Audio not answering is no look)
     if (!audio->Get().available)

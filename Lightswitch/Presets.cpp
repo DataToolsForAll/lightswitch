@@ -3,6 +3,7 @@
 #include "Presets.hpp"
 
 #include "Modal.hpp"
+#include "SceneTimes.hpp"
 #include "WindowParts.hpp"
 
 #include <commctrl.h>
@@ -182,7 +183,7 @@ HMENU BuildMenu(lighting::Engine& engine)
     return menu;
 }
 
-bool Handle(UINT id, HWND owner, lighting::Engine& engine)
+bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<void()>& rules_changed)
 {
     if (id < first_id || id > last_id)
         return false;
@@ -217,7 +218,8 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine)
                 && Ask(owner, L"A scene named “" + other + L"” already exists. Replace it?", MB_OKCANCEL | MB_ICONQUESTION)
                     != IDOK)
                 return true;
-            engine.RenamePreset(name, to);
+            if (engine.RenamePreset(name, to) && scene_times::RenameScene(name, lighting::Engine::CleanPresetName(to)) && rules_changed)
+                rules_changed();
         }
     } else if (id >= update_base && id < update_base + max_listed) {
         if (const auto* name = pick(update_base))

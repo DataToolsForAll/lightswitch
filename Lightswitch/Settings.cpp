@@ -6,6 +6,7 @@
 
 #include "AppIds.h"
 #include "MemorySensors.h"
+#include "MicMute.hpp"
 #include "PathTrust.h"
 #include "lighting/Log.hpp"
 
@@ -148,8 +149,10 @@ void SetAudioRemember(bool on)
 
 int GetMicMuteLight()
 {
-    DWORD v = ReadDword(L"MicMuteLight", 7); // (the keyboard: lighting::Group::Keyboard + 1)
-    return v <= DWORD(mic_light_everything) ? int(v) : 7;
+    constexpr int keyboard = 7; // (lighting::Group::Keyboard + 1)
+    DWORD v = ReadDword(L"MicMuteLight", 0xFFFFFFFF), key = ReadDword(L"HotkeyMicMute", 0);
+    unsigned stored = v;
+    return mic_mute::LightChoice(v == 0xFFFFFFFF ? nullptr : &stored, key != 0, keyboard, mic_light_everything);
 }
 
 void SetMicMuteLight(int value)

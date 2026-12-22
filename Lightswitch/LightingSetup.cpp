@@ -1363,6 +1363,12 @@ struct Window
         case ID_SWITCH:
             if (r && r->supported) {
                 bool on = !(r->device_on && r->zone_on);
+                // A device that was off comes on with only the zone asked for: its others may be
+                // stored as on from before it was switched off
+                if (on && !r->device_on)
+                    for (const Row& other : rows)
+                        if (other.device == r->device && other.zone != r->zone && other.zone_on)
+                            engine->SetZoneOn(other.zone, false);
                 engine->SetZoneOn(r->zone, on);
                 SetTimer(hwnd, 1, 1200, nullptr);
             }

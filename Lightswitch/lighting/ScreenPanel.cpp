@@ -4041,7 +4041,7 @@ struct CpuTemperatureReader::Impl
     std::thread thread;
     bool quit = false;
     uint64_t asked = 0;
-    std::atomic<int> celsius { -1 };
+    std::atomic<int> celsius { temperature_not_read };
 
     void Run()
     {
@@ -4055,7 +4055,7 @@ struct CpuTemperatureReader::Impl
             std::unique_lock lock(mutex);
             while (!quit) {
                 if (GetTickCount64() - asked > 10000) {
-                    celsius = -1;
+                    celsius = temperature_not_read;
                     cond.wait(lock, [&] { return quit || GetTickCount64() - asked <= 10000; });
                     continue;
                 }

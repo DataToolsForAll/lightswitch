@@ -439,6 +439,7 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
         heat_row(Field::HeatHot, L"Second color at");
         const wchar_t* what = heat_source == lighting::HeatSource::Cpu ? L"CPU" : L"GPU";
         std::wstring text = status.heat_celsius >= 0 ? std::wstring(what) + L" now: " + std::to_wstring(status.heat_celsius) + L" °C"
+            : status.heat_celsius == lighting::heat_not_read ? std::wstring(what) + L" now: –" // (its first reading, or the lights with it are off)
             : heat_source == lighting::HeatSource::Cpu
                 ? std::wstring(L"No CPU temperature available. It needs the sensor helper, MSI Afterburner or LibreHardwareMonitor.")
                 : std::wstring(L"No GPU temperature available.");
@@ -1689,7 +1690,7 @@ void LightingPanel::Activate(const Element& e)
     case Kind::HeatSource:
         heat_source = e.index == 1 ? lighting::HeatSource::Cpu : lighting::HeatSource::Gpu;
         engine.SetHeatSource(heat_source);
-        status.heat_celsius = -1; // (until the new source's first reading)
+        status.heat_celsius = lighting::heat_not_read; // (until the new source's first reading)
         Changed(true);
         break;
     case Kind::ModePrev:

@@ -2512,6 +2512,11 @@ const Device* Service::Find(const std::wstring& id) const
     return impl->Find(id);
 }
 
+bool Service::SwitchedOff(const std::wstring& id) const
+{
+    return impl->headset_power.off.count(id) != 0;
+}
+
 bool Service::SetDefault(const std::wstring& id, Role role)
 {
     return impl->SetDefault(id, role);

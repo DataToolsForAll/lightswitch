@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -30,6 +31,7 @@ struct Grid
     uint32_t overall = 0;
     /// The color of the picture at `x` from its left edge (0) to its right (1): that column, top to bottom
     uint32_t At(float x) const;
+    bool operator==(const Grid&) const = default;
 };
 
 /// Pure parts, for the tests: a grid of linear-light colors (0-1 each) made into the Grid the
@@ -39,6 +41,17 @@ struct Linear
     float r = 0, g = 0, b = 0;
 };
 Grid Summarize(unsigned columns, unsigned rows, const std::vector<Linear>& cells);
+/// Which way the display is turned, clockwise (DXGI hands out the picture as the panel has it, so
+/// that of a turned display lies on its side)
+enum class Turn
+{
+    None,
+    Quarter,
+    Half,
+    ThreeQuarters,
+};
+/// The cells as they are seen on a turned display; `columns` and `rows` become those of the result
+void Upright(Turn turn, std::vector<Linear>& cells, unsigned& columns, unsigned& rows);
 /// sRGB 0-255 to linear light, and back
 float ToLinear(uint8_t v);
 uint8_t ToSrgb(float linear);
@@ -56,7 +69,7 @@ public:
     bool Running() const { return thread.joinable(); }
     /// The latest grid, eased; nullptr until the first picture
     std::shared_ptr<const Grid> Latest() const;
-    /// Changes every time a new grid is there (for the caller to render again)
+    /// Changes every time a grid with other colors is there (for the caller to render again)
     uint64_t Generation() const { return generation; }
 
 private:

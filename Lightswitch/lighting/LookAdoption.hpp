@@ -88,6 +88,34 @@ inline bool DropIfMatchesGlobal(const Look& global, std::optional<Look>& group, 
     return true;
 }
 
+/// Whether an alert (see Engine::SetAlert) shows on a zone of `group` with this look: only on what
+/// is lit, so a group kept dark at brightness 0 stays dark
+inline bool AlertShows(const std::optional<Group>& alert, Group group, const Look& look)
+{
+    return alert && (*alert == group || *alert == Group::Count) && look.effect != Effect::Off && look.brightness > 0;
+}
+
+/// The groups a Razer device can be in: the only ones whose look the program ever made by itself
+inline bool CanBeAdopted(Group g)
+{
+    return g == Group::Keyboard || g == Group::Mouse || g == Group::Mousemat || g == Group::Headset || g == Group::Other;
+}
+
+/// The step of `steps` that Heat shows at a temperature (`celsius` below 0: none, so the first
+/// color). On the edge of two steps the one shown (`was`) is kept until the temperature is two
+/// degrees past that edge, so that the lights do not change with every reading; the coolest and
+/// the hottest step are taken at once, as the Heat note on the Lighting page says.
+inline int HeatStep(int celsius, int was, const HeatRange& range, int steps)
+{
+    if (celsius < 0)
+        return 0;
+    auto at = [&](int c) { return std::clamp((c - range.cool) * steps / (range.hot - range.cool), 0, steps); };
+    int step = at(celsius);
+    if (step != 0 && step != steps && at(celsius - 2) <= was && was <= at(celsius + 2))
+        return was;
+    return step;
+}
+
 } // namespace lighting::adoption
 
 #endif // LIGHTING_LOOKADOPTION_HPP_

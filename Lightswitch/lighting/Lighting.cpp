@@ -16,6 +16,7 @@
  * own built-in modes instead. */
 #include "Lighting.hpp"
 #include "LookAdoption.hpp"
+#include "SceneKeys.hpp"
 #include "SlowBus.hpp"
 #include "../Settings.hpp"
 #include "../ShellRun.hpp"
@@ -651,11 +652,7 @@ static std::vector<SplitPart> DecodeSplit(const std::wstring& text)
     return parts;
 }
 
-/// The key of part `number` (from 1) of a zone: where its switch and color are stored
-static std::string PartKey(const std::string& whole, size_t number)
-{
-    return whole + "|part " + std::to_string(number);
-}
+using scene_keys::PartKey;
 
 //---------------------------------------------------------------------------
 
@@ -921,7 +918,7 @@ struct Engine::Impl
      * not with every degree (some devices take an upload per change). */
     static constexpr int heat_steps = 15;
     std::atomic<int> heat_step { 0 };
-    std::atomic<int> heat_celsius { -1 };
+    std::atomic<int> heat_celsius { heat_not_read };
     std::atomic<uint64_t> next_heat { 0 }; // (SetHeatSource clears it from the UI thread)
     /// Screen: the main display's colors, copied while a look uses the effect and somebody looks
     screen_colors::Sampler screen_sampler;
@@ -1116,7 +1113,7 @@ struct Engine::Impl
         bool cleaned = false;
         for (int g = 0; g < GroupCount; g++) {
             group_adopted[g] = group_look[g].has_value() && ((adopted_mask & (1u << g)) != 0);
-            if ((scheme < 3 || group_adopted[g]) && adoption::DropIfMatchesGlobal(global, group_look[g], group_adopted[g])) {
+            if (((scheme < 3 && adoption::CanBeAdopted(Group(g))) || group_adopted[g]) && adoption::DropIfMatchesGlobal(global, group_look[g], group_adopted[g])) {
                 SaveGroupLook(Group(g));
                 hdrlog::Write("Lighting: cleared redundant group look for %ls (matched the main colors)", GroupName(Group(g)));
                 cleaned = true;
@@ -1715,7 +1712,7 @@ struct Engine::Impl
         /// Whether a group's alert shows on a zone with this look (see Engine::SetAlert)
         bool Alerting(Group g, const Look& look) const
         {
-            return alert_group && (*alert_group == g || *alert_group == Group::Count) && look.effect != Effect::Off;
+            return adoption::AlertShows(alert_group, g, look);
         }
         /// Color of LED i of n in a zone. `full_level`: at full level whatever the look's level
         /// (still black at level 0), for a device that is sent the level apart from its colors
@@ -3459,18 +3456,21 @@ struct Engine::Impl
         vendor_apps = std::move(apps);
     }
 
+    /// Whether a look with this effect lights anything (mutex held)
+    bool EffectLitLocked(Effect effect) const
+    {
+        auto lit = [effect](const Look& look) { return look.effect == effect && look.brightness > 0; };
+        return lit(global) || std::any_of(group_look.begin(), group_look.end(), [&](const auto& g) { return g && lit(*g); })
+            || std::any_of(zone_look.begin(), zone_look.end(), [&](const auto& z) { return lit(z.second); });
+    }
+
     /// Screen: the display is copied only while a look uses the effect and somebody is looking (lighting thread)
     void UpdateScreenColors()
     {
         bool used;
         {
             std::lock_guard lock(mutex);
-            used = global.effect == Effect::Screen;
-            for (const auto& g : group_look)
-                used |= g && g->effect == Effect::Screen;
-            for (const auto& [zone, look] : zone_look)
-                used |= look.effect == Effect::Screen;
-            used &= Outputs() && master && !away && drive_outputs;
+            used = Outputs() && master && !away && drive_outputs && EffectLitLocked(Effect::Screen);
         }
         if (used != screen_sampler.Running()) {
             screen_sampler.Run(used);
@@ -3492,19 +3492,23 @@ struct Engine::Impl
             std::lock_guard lock(mutex);
             source = heat_source;
             range = ValidHeatRange(heat_range);
-            used = global.effect == Effect::Heat;
-            for (const auto& g : group_look)
-                used |= g && g->effect == Effect::Heat;
-            for (const auto& [zone, look] : zone_look)
-                used |= look.effect == Effect::Heat;
+            used = Outputs() && master && EffectLitLocked(Effect::Heat);
         }
         if (!used) {
-            heat_celsius = -1;
+            next_heat = 0; // (read at once when the lights with it come on)
+            heat_celsius = heat_not_read;
             return;
         }
         nvddc::GpuStats gpu;
         if (source == HeatSource::Cpu) {
             gpu.temperature = cpu_temperature.Read();
+            if (gpu.temperature == heat_not_read) {
+                /* Its thread has only just been asked (the start, or somebody is back): the lights
+                 * stay as they are until it has an answer, rather than turn cold for a moment */
+                next_heat = now + 250;
+                heat_celsius = heat_not_read;
+                return;
+            }
         } else {
             if (!heat_gpu_known)
                 heat_gpu_known = screen::MainGpuIds(heat_gpu_vendor, heat_gpu_device);
@@ -3513,17 +3517,7 @@ struct Engine::Impl
                 amdgpu::GetGpuStats(gpu, heat_gpu_known ? heat_gpu_device : 0);
         }
         heat_celsius = gpu.temperature;
-        auto step_at = [&](int celsius) {
-            return std::clamp((celsius - range.cool) * heat_steps / (range.hot - range.cool), 0, heat_steps);
-        };
-        int step = gpu.temperature < 0 ? 0 : step_at(gpu.temperature);
-        /* A temperature on the edge of two steps keeps the step it has until it is two degrees
-         * past that edge, so that the lights do not change with every reading; the coolest and
-         * the hottest step are taken at once, as the Heat note on the Lighting page says */
-        int was = heat_step;
-        if (gpu.temperature >= 0 && step != 0 && step != heat_steps && step_at(gpu.temperature - 2) <= was
-            && was <= step_at(gpu.temperature + 2))
-            step = was;
+        int step = adoption::HeatStep(gpu.temperature, heat_step, range, heat_steps);
         if (step != heat_step.exchange(step)) {
             std::lock_guard lock(mutex);
             dirty = dirty_orgb = true; // (the caller's loop and the OpenRGB thread render again)
@@ -3994,6 +3988,12 @@ struct Engine::Impl
      * of its own (the main look with the new level), so the rest of the lights stay as they are.
      * Saved like any change of a look. Lighting thread.
      */
+    bool IdentifyingLocked(const std::string& key, uint64_t now) const
+    {
+        auto it = identify.find(key);
+        return it != identify.end() && it->second > now;
+    }
+
     void AdoptLevel(const std::string& id, int percent)
     {
         Group g = Group::Other;
@@ -4010,6 +4010,12 @@ struct Engine::Impl
             std::lock_guard lock(mutex);
             auto z = zone_look.find(zk);
             own = z != zone_look.end();
+            /* While an alert or the Identify flash shows, the device is at full whatever its level:
+             * a key pressed then turns that down, not the level kept for its own colors */
+            const uint64_t now = GetTickCount64();
+            const Look& look = own ? z->second : GroupLookLocked(g);
+            if (adoption::AlertShows(alert_group, g, look) || IdentifyingLocked("razer|" + id, now) || IdentifyingLocked(zk, now))
+                return;
             if (own) {
                 if (z->second.brightness == percent)
                     return;
@@ -5120,6 +5126,7 @@ struct PresetData
     bool master = false;
     Look global;
     std::array<std::optional<Look>, GroupCount> groups;
+    std::array<bool, GroupCount> adopted {}; ///< whose look came from a device's own brightness keys (earlier versions skip the line)
     std::map<std::string, Look> zone_look;
     std::map<std::string, bool> device_on, zone_on;
     std::map<std::string, std::wstring> device_mode;
@@ -5133,6 +5140,9 @@ struct PresetData
         for (int g = 0; g < GroupCount; g++)
             if (groups[g])
                 t += L"group\t" + std::wstring(GroupId(Group(g))) + L"\t" + LookText(*groups[g]) + L"\n";
+        for (int g = 0; g < GroupCount; g++)
+            if (groups[g] && adopted[g])
+                t += L"adopted\t" + std::wstring(GroupId(Group(g))) + L"\n";
         for (const auto& [k, l] : zone_look)
             t += L"zonelook\t" + Escape(Widen(k)) + L"\t" + LookText(l) + L"\n";
         for (const auto& [k, on] : device_on)
@@ -5172,6 +5182,10 @@ struct PresetData
                 for (int g = 0; g < GroupCount; g++)
                     if (f[1] == GroupId(Group(g)))
                         groups[g] = l;
+            } else if (f[0] == L"adopted" && f.size() >= 2) {
+                for (int g = 0; g < GroupCount; g++)
+                    if (f[1] == GroupId(Group(g)))
+                        adopted[g] = true;
             } else if (f[0] == L"zonelook" && f.size() >= 2 && ParseLook(f, 2, l))
                 zone_look[Narrow(f[1])] = l;
             else if (f[0] == L"device" && f.size() >= 3)
@@ -5259,6 +5273,7 @@ bool Engine::SavePreset(const std::wstring& raw_name)
         p.master = impl->master;
         p.global = impl->global;
         p.groups = impl->group_look;
+        p.adopted = impl->group_adopted;
         p.zone_look = impl->zone_look;
         p.device_on = impl->device_on;
         p.zone_on = impl->zone_on;
@@ -5286,6 +5301,12 @@ bool Engine::ApplyPreset(const std::wstring& name)
     {
         std::lock_guard lock(impl->mutex);
         auto& m = *impl;
+        // A header split, or made whole again, since the scene was saved
+        std::map<std::string, size_t> split;
+        for (const auto& [key, parts] : m.zone_split)
+            if (!parts.empty())
+                split[key] = parts.size() + 1; // (+1: the part made of what is left over)
+        scene_keys::Fit(split, p.zone_on, p.zone_look);
         // Switches first: what the preset doesn't name is off
         std::vector<std::string> devices_stored;
         auto apply_switches = [&](std::map<std::string, bool>& now, const std::map<std::string, bool>& wanted, bool device) {
@@ -5321,7 +5342,8 @@ bool Engine::ApplyPreset(const std::wstring& name)
                 m.SaveGroupLook(Group(g));
             }
         }
-        m.group_adopted.fill(false);
+        for (int g = 0; g < GroupCount; g++)
+            m.group_adopted[g] = p.adopted[g] && p.groups[g];
         m.SaveAdoptedGroups();
         std::vector<std::string> dropped;
         for (const auto& [k, l] : m.zone_look)

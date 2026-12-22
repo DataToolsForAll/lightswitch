@@ -15,9 +15,12 @@
 #include "MicMute.hpp"
 #include "NovaLiteProtocol.hpp"
 #include "lighting/LookAdoption.hpp"
+#include "lighting/SceneKeys.hpp"
 #include "lighting/ScreenColors.hpp"
 #include "lighting/SlowBus.hpp"
 #include "MemorySensors.h"
+#include "Processes.hpp"
+#include "SceneTimes.hpp"
 #include "ScreenPortMemory.h"
 #include "Scrub.hpp"
 #include "SdrNotice.hpp"
@@ -528,6 +531,27 @@ static void ScreenColorTests()
                                       Linear { -0.3f, -0.2f, -0.1f }, Linear { 1.f, 0.f, 0.f } });
     Check(poisoned.cells[0] == 0 && r(poisoned.cells[1]) > 200 && r(poisoned.overall) > 150,
           "non-finite or negative cells do not poison neighboring columns or overall");
+
+    // A turned display: the picture comes lying on its side. 3 x 2, numbered as the panel has it:
+    //   1 2 3        turned a quarter clockwise it is seen as   4 1
+    //   4 5 6                                                    5 2
+    //                                                            6 3
+    using namespace screen_colors;
+    auto seen = [](Turn turn, std::vector<int> want, unsigned want_columns) {
+        std::vector<Linear> cells;
+        for (int i = 1; i <= 6; i++)
+            cells.push_back({ float(i), 0.f, 0.f });
+        unsigned columns = 3, rows = 2;
+        Upright(turn, cells, columns, rows);
+        bool ok = columns == want_columns && columns * rows == 6;
+        for (size_t i = 0; i < 6; i++)
+            ok &= int(cells[i].r) == want[i];
+        return ok;
+    };
+    Check(seen(Turn::None, { 1, 2, 3, 4, 5, 6 }, 3), "an upright display is left as it is");
+    Check(seen(Turn::Quarter, { 4, 1, 5, 2, 6, 3 }, 2), "turned a quarter");
+    Check(seen(Turn::Half, { 6, 5, 4, 3, 2, 1 }, 3), "upside down");
+    Check(seen(Turn::ThreeQuarters, { 3, 6, 2, 5, 1, 4 }, 2), "turned three quarters");
 }
 
 /// The default audio devices chosen, as they come and go (AudioChoices.hpp)
@@ -686,6 +710,13 @@ static void MicMuteTests()
     Check(Notice(true, 0, 0, 1) == L"Couldn't mute the microphone", "the only microphone can't be read");
     Check(Notice(false, 1, 0) == L"Couldn't unmute the microphone", "unmuting refused");
 
+    // Which lights show it: none by themselves until the hotkey is set
+    unsigned none = 0, all = 14, damaged = 99;
+    using mic_mute::LightChoice;
+    Check(LightChoice(nullptr, false, 7, 14) == 0 && LightChoice(nullptr, true, 7, 14) == 7, "the keyboard once the hotkey is set");
+    Check(LightChoice(&none, true, 7, 14) == 0 && LightChoice(&all, false, 7, 14) == 14, "what was chosen stays");
+    Check(LightChoice(&damaged, false, 7, 14) == 7, "a damaged value reads as the keyboard, as before");
+
     // The red dot and lights: only when nobody can hear the user
     using mic_mute::ShownMuted;
     const bool muted = true, live = false;
@@ -836,6 +867,74 @@ static void SlowBusTests()
           "a zone that stopped asking is passed over");
 }
 
+static void HeatTests()
+{
+    using lighting::adoption::HeatStep;
+    const lighting::HeatRange range { 40, 70 };
+    Check(HeatStep(-1, 20, range, 30) == 0, "no temperature: the first color");
+    Check(HeatStep(40, 0, range, 30) == 0 && HeatStep(70, 0, range, 30) == 30 && HeatStep(95, 3, range, 30) == 30, "the two ends");
+    Check(HeatStep(56, 15, range, 30) == 15 && HeatStep(57, 15, range, 30) == 15 && HeatStep(58, 15, range, 30) == 18,
+          "a step is kept until two degrees past it");
+
+    // An alert shows only on what is lit
+    using lighting::Group;
+    using lighting::adoption::AlertShows;
+    lighting::Look lit, dark, off;
+    lit.effect = dark.effect = lighting::Effect::Static;
+    lit.brightness = 1;
+    dark.brightness = 0;
+    off.effect = lighting::Effect::Off;
+    Check(AlertShows(Group::Keyboard, Group::Keyboard, lit) && AlertShows(Group::Count, Group::Mouse, lit), "on its group, or on all");
+    Check(!AlertShows(Group::Keyboard, Group::Mouse, lit) && !AlertShows(std::nullopt, Group::Mouse, lit), "on no other");
+    Check(!AlertShows(Group::Count, Group::Keyboard, dark) && !AlertShows(Group::Count, Group::Keyboard, off), "never on what is kept dark");
+}
+
+static void SceneTests()
+{
+    // A scene saved whole, and the header split since; and the other way round
+    using lighting::scene_keys::Fit;
+    using lighting::scene_keys::PartKey;
+    using Switches = std::map<std::string, bool>;
+    using Looks = std::map<std::string, int>;
+    Switches on { { "a|0", true }, { "a|1", false }, { "b|0", true } };
+    Looks look { { "a|0", 7 } };
+    Fit(std::map<std::string, size_t> { { "a|0", 3 }, { "a|1", 2 } }, on, look);
+    Check(on.at(PartKey("a|0", 1)) && on.at(PartKey("a|0", 3)) && look.at(PartKey("a|0", 2)) == 7, "a header split since lights as it did");
+    Check(!on.at(PartKey("a|1", 2)) && !on.count(PartKey("b|0", 1)) && on.at("b|0"), "one that was off stays off, others are left alone");
+
+    on = { { "a|0", false }, { PartKey("a|0", 1), false }, { PartKey("a|0", 2), true } };
+    look = { { "a|0", 1 }, { PartKey("a|0", 1), 2 }, { PartKey("a|0", 2), 3 } };
+    Switches same = on;
+    Looks same_look = look;
+    Fit(std::map<std::string, size_t> { { "a|0", 3 } }, same, same_look);
+    Check(same == on && same_look == look, "still split: as saved");
+    Fit(std::map<std::string, size_t> {}, on, look);
+    Check(on == Switches { { "a|0", true } } && look == Looks { { "a|0", 3 } }, "whole again: on when a part was, with its look");
+
+    // The rules follow a renamed scene
+    using scene_times::Rule;
+    std::vector<Rule> rules(3);
+    rules[0].scene = L"Night";
+    rules[1].scene = L"night";
+    rules[1].trigger = scene_times::Trigger::ProgramStarts;
+    rules[2].scene = L"Day";
+    Check(scene_times::RenameIn(rules, L"Night", L"Evening") && rules[0].scene == L"Evening" && rules[1].scene == L"Evening"
+              && rules[2].scene == L"Day",
+          "rules by time and on events follow a new name");
+    Check(!scene_times::RenameIn(rules, L"Night", L"Evening"), "nothing left to change");
+    rules[2].scene.clear();
+    Check(!scene_times::RenameIn(rules, L"", L"x"), "a rule without a scene stays without");
+}
+
+static void ProcessTests()
+{
+    using processes::ProgramOf;
+    const std::map<DWORD, std::wstring> files { { 1, L"player.exe" }, { 2, L"applicationframehost.exe" }, { 3, L"Media.UI.exe" } };
+    Check(ProgramOf(1, {}, files) == L"player.exe", "a window is its own process's");
+    Check(ProgramOf(2, { 2, 3 }, files) == L"Media.UI.exe", "a Store app's is the app's, not Windows' frame around it");
+    Check(ProgramOf(2, {}, files).empty() && ProgramOf(9, {}, files).empty(), "nothing where it can't be told");
+}
+
 int main()
 {
     ScrubTests();
@@ -849,6 +948,9 @@ int main()
     NovaLiteKeyStepTests();
     ScreenColorTests();
     SlowBusTests();
+    HeatTests();
+    SceneTests();
+    ProcessTests();
     SensorTests();
     VendorTests();
     SdrNoticeTests();

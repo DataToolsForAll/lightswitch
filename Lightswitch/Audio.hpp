@@ -219,6 +219,8 @@ public:
     /// The default device for audio (Role::Audio) in that direction; nullptr where there is none
     const Device* Default(Flow flow, Role role = Role::Audio) const;
     const Device* Find(const std::wstring& id) const;
+    /// A headset Nova Lite says is switched off, though Windows still lists its devices as there
+    bool SwitchedOff(const std::wstring& id) const;
 
     /// Makes the device Windows' default for that role in its direction
     bool SetDefault(const std::wstring& id, Role role);

@@ -173,7 +173,8 @@ public:
             return false;
         DXGI_OUTPUT_DESC desc;
         output->GetDesc(&desc);
-        white = SdrWhite(desc.DeviceName);
+        display = desc.DeviceName;
+        ReadWhite();
         HRESULT hr = E_FAIL;
         ComPtr<IDXGIOutput5> output5;
         if (SUCCEEDED(output.As(&output5))) {
@@ -193,7 +194,19 @@ public:
             return false;
         }
         said_failed = false;
+        DXGI_OUTDUPL_DESC dd = {};
+        dup->GetDesc(&dd);
+        turn = dd.Rotation == DXGI_MODE_ROTATION_ROTATE90 ? Turn::Quarter
+            : dd.Rotation == DXGI_MODE_ROTATION_ROTATE180 ? Turn::Half
+            : dd.Rotation == DXGI_MODE_ROTATION_ROTATE270 ? Turn::ThreeQuarters
+                                                          : Turn::None;
         return true;
+    }
+
+    void ReadWhite()
+    {
+        white = SdrWhite(display.c_str());
+        white_at = GetTickCount64();
     }
 
     void Close()
@@ -234,6 +247,9 @@ private:
     {
         D3D11_TEXTURE2D_DESC fd;
         frame->GetDesc(&fd);
+        // (the SDR brightness slider moves white without the duplication being lost)
+        if (fd.Format == DXGI_FORMAT_R16G16B16A16_FLOAT && GetTickCount64() - white_at >= 1000)
+            ReadWhite();
         if (!mips || fd.Width != width || fd.Height != height || fd.Format != format) {
             width = fd.Width;
             height = fd.Height;
@@ -299,6 +315,7 @@ private:
             }
         }
         context->Unmap(staging.Get(), 0);
+        Upright(turn, cells, columns, rows);
         return true;
     }
 
@@ -309,11 +326,31 @@ private:
     ComPtr<ID3D11ShaderResourceView> srv;
     UINT width = 0, height = 0, mip_level = 0;
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+    std::wstring display;
     float white = 1.f;
+    uint64_t white_at = 0;
+    Turn turn = Turn::None;
     bool said_failed = false;
 };
 
 } // namespace
+
+void Upright(Turn turn, std::vector<Linear>& cells, unsigned& columns, unsigned& rows)
+{
+    if (turn == Turn::None || cells.size() != size_t(columns) * rows)
+        return;
+    const unsigned w = columns, h = rows; // the panel's
+    if (turn != Turn::Half)
+        std::swap(columns, rows);
+    std::vector<Linear> out(cells.size());
+    for (unsigned y = 0; y < rows; y++)
+        for (unsigned x = 0; x < columns; x++) {
+            unsigned from_x = turn == Turn::Quarter ? y : turn == Turn::Half ? w - 1 - x : w - 1 - y;
+            unsigned from_y = turn == Turn::Quarter ? h - 1 - x : turn == Turn::Half ? h - 1 - y : x;
+            out[size_t(y) * columns + x] = cells[size_t(from_y) * w + from_x];
+        }
+    cells = std::move(out);
+}
 
 uint32_t Grid::At(float x) const
 {
@@ -377,7 +414,7 @@ void Sampler::Loop()
     Capture capture;
     std::vector<Linear> cells, eased;
     unsigned columns = 0, rows = 0;
-    auto last = std::chrono::steady_clock::now();
+    auto last = std::chrono::steady_clock::now(), picture_at = last;
     while (!quit) {
         if (!capture.IsOpen() && !capture.Open()) {
             for (int i = 0; i < 20 && !quit; i++)
@@ -392,7 +429,10 @@ void Sampler::Loop()
         auto now = std::chrono::steady_clock::now();
         float dt = std::max(0.f, std::chrono::duration<float>(now - last).count());
         last = now;
-        if (got == Capture::Got::Picture || !eased.empty()) {
+        if (got == Capture::Got::Picture)
+            picture_at = now;
+        // (two seconds after the last picture the easing has long arrived: nothing to work out)
+        if (got == Capture::Got::Picture || (!eased.empty() && now - picture_at < std::chrono::seconds(2))) {
             if (eased.size() != cells.size())
                 eased = cells;
             // Eased toward the picture over about a tenth of a second
@@ -410,11 +450,12 @@ void Sampler::Loop()
                 step(eased[i].b, cells[i].b);
             }
             auto grid = std::make_shared<const Grid>(Summarize(columns, rows, eased));
-            {
-                std::lock_guard lock(mutex);
+            std::lock_guard lock(mutex);
+            // Only what looks different counts as new, so a still picture sends nothing to the lights
+            if (!latest || !(*latest == *grid)) {
                 latest = std::move(grid);
+                generation++;
             }
-            generation++;
         }
         // About 30 pictures a second at most
         auto spent = std::chrono::steady_clock::now() - now;
