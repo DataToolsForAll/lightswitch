@@ -4482,6 +4482,7 @@ struct Engine::Impl
             if (resend)
                 next_full = now + 10000;
             bool animating = false;
+            bool wireless_live = false; // a wireless device shows what happens now, at most once a second
             if (drive_outputs) {
                 animating = RenderFrame(s, was_dirty || music_was_turned || resend, resend);
                 std::string wireless;
@@ -4502,6 +4503,7 @@ struct Engine::Impl
                     }
                 }
                 uint64_t screen_gen = screen_sampler.Generation();
+                wireless_live = wireless_screen || (wireless_music && !s.no_sound && s.sound && s.sound->moving);
                 bool wireless_changed = was_dirty || wireless != last_wireless;
                 bool screen_refresh = wireless_screen && s.screen_grid
                     && (!wireless_screen_sent || (screen_gen != last_wireless_screen_gen && now >= next_wireless_screen));
@@ -4578,7 +4580,7 @@ struct Engine::Impl
                 SaveLooksLocked();
             uint64_t tick = GetTickCount64();
             bool brisk = !animating
-                && (trouble || openrgb_restarting || look_unsaved || !group_looks_unsaved.empty() || !zone_looks_unsaved.empty()
+                && (trouble || wireless_live || openrgb_restarting || look_unsaved || !group_looks_unsaved.empty() || !zone_looks_unsaved.empty()
                     || (next_heat && !away) || tick < screen_reconnect_until || tick < screen_back_until
                     || std::any_of(identify.begin(), identify.end(), [tick](const auto& i) { return i.second > tick; })
                     || Watched(tick));
