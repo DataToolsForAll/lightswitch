@@ -51,6 +51,7 @@
 #include <string>
 
 static int failures = 0;
+int RazerLevelTests();
 
 static void Check(bool ok, const char* what, const std::string& detail = {})
 {
@@ -790,6 +791,16 @@ static void LookAdoptionTests()
           "hardware key sets adopted level again");
     Check(AdoptGroupLevel(global, group, adopted, 100) == AdoptResult::ReturnedToMain && !adopted && !group,
           "hardware key returning to main brightness clears group look");
+
+    // Turned to 0 by its keys: dark like any other level, whatever else of the main look changes
+    Check(AdoptGroupLevel(global, group, adopted, 0) == AdoptResult::Adopted && adopted && group && group->brightness == 0,
+          "keys to 0 are a level");
+    Look other_color = global;
+    other_color.color = 0x112233;
+    Check(SyncAdoptedOnMainLook(global, other_color, group, adopted) && group && group->brightness == 0, "another color keeps it dark");
+    Look moved = other_color;
+    moved.brightness = 90;
+    Check(SyncAdoptedOnMainLook(other_color, moved, group, adopted) && !group, "the main slider brings it back");
 
     // Main color/effect/speed change (brightness unchanged) syncs into adopted look while keeping brightness
     AdoptGroupLevel(global, group, adopted, 40);
@@ -1738,14 +1749,6 @@ static void BrightnessKeyTests()
     Check(stable, "a level that was set, or taken from the device, counts as reached");
     Check(!At(41, 45), "another doesn't");
     Check(Raw(0) == 0 && Raw(1) == 1 && Raw(100) == 255, "the ends of the scale");
-    Check(KeyStep(52, 41, 255, true), "a key's step");
-    Check(KeyStep(16, 41, 255, true), "two at once, down");
-    Check(!KeyStep(255, 41, 255, true), "back to the device's own level");
-    Check(!KeyStep(114, 41, 255, true), "a jump");
-    Check(!KeyStep(50, 41, 50, true), "a small step that ends at the device's own level");
-    Check(!KeyStep(52, 41, 255, false), "nothing before Lightswitch's level was there");
-    Check(!KeyStep(0, 13, 255, true), "dark");
-    Check(!KeyStep(41, 41, 255, true), "no change");
 }
 
 static void GpuCounterTests()
@@ -1791,6 +1794,7 @@ int main()
     ClockBackTests();
     DdcTests();
     BrightnessKeyTests();
+    failures += RazerLevelTests();
     GpuCounterTests();
     WindowSizeTests();
     MicMuteTests();

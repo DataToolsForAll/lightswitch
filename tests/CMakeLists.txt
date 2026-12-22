@@ -4,11 +4,13 @@
 # Run: out\lightswitch-tests.exe (exit code = number of failures)
 add_executable(lightswitch-tests
                lightswitch-tests.cpp
+               razer-level-tests.cpp
                ../Lightswitch/Access.cpp
                ../Lightswitch/Access.hpp
                ../Lightswitch/AudioChoices.hpp
                ../Lightswitch/MicMute.hpp
                ../Lightswitch/NovaLiteProtocol.hpp
+               ../Lightswitch/lighting/BrightnessKeys.hpp
                ../Lightswitch/Scrub.cpp
                ../Lightswitch/Scrub.hpp
                ../Lightswitch/SdrNotice.hpp

@@ -12,6 +12,7 @@
 #include "Environment.hpp"
 #include "Log.hpp"
 #include "Timing.hpp"
+#include "../Processes.hpp"
 #include "../Settings.hpp"
 
 #include <setupapi.h>
@@ -72,6 +73,13 @@ constexpr auto reassert_window = std::chrono::minutes(3);
 /// brightness keys at once (one feature report, no frame; a device on USB itself: one reached
 /// through a dock is read with its half-minute check)
 constexpr auto level_check = std::chrono::milliseconds(250);
+/// ... while it is being turned (its steps tell keys from another program), and while it doesn't
+/// answer (each question then waits on a receiver's radio)
+constexpr auto level_check_moving = std::chrono::milliseconds(100);
+constexpr auto level_check_gone = std::chrono::seconds(2);
+/// How long a quit waits for a brightness to go back through the Mouse Dock Pro (a sleeping mouse
+/// keeps the dock waiting for about a second)
+constexpr int hand_back_ms = 1500;
 /// After a wireless device wakes up or is opened, how long a level it reads is taken to be
 /// Synapse's, not one turned on the device (see Dev::adopt_after)
 constexpr auto wake_settle = std::chrono::minutes(2);
@@ -265,6 +273,76 @@ static void SaveProfile(uint16_t pid, const std::wstring& name, const Profile& p
     RegCloseKey(key);
 }
 
+/* A device's own brightness, kept here for as long as Lightswitch's is on it: after a crash, or a
+ * quit while a wireless mouse slept, the next start would take Lightswitch's level for the device's
+ * own. Kept with what else was learned about the product; a mouse has one product id on its cable
+ * and another wirelessly, so both share the entry of the first one in the hint table. */
+static std::wstring OwnBrightnessKey(uint16_t pid)
+{
+    if (const Hint* hint = FindHint(pid))
+        for (const auto& h : hints)
+            if (wcscmp(h.name, hint->name) == 0)
+                return CacheKey(h.pid);
+    return CacheKey(pid);
+}
+
+static int KeptBrightness(uint16_t pid)
+{
+    DWORD v = 0, size = sizeof(v);
+    if (RegGetValueW(settings::UserHive(), OwnBrightnessKey(pid).c_str(), L"OwnBrightness", RRF_RT_REG_DWORD, nullptr, &v, &size)
+            != ERROR_SUCCESS
+        || v < 1 || v > 255)
+        return -1;
+    return int(v);
+}
+
+/// `value` 0-255; -1: nothing is owed to the device any more
+static void KeepBrightness(uint16_t pid, int value)
+{
+    const std::wstring path = OwnBrightnessKey(pid);
+    if (value < 0) {
+        RegDeleteKeyValueW(settings::UserHive(), path.c_str(), L"OwnBrightness");
+        return;
+    }
+    DWORD v = DWORD(value);
+    RegSetKeyValueW(settings::UserHive(), path.c_str(), L"OwnBrightness", REG_DWORD, &v, sizeof(v));
+}
+
+/// Milliseconds on the clock the brightness keys are judged by
+static int64_t NowMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(clock::now().time_since_epoch()).count();
+}
+
+/// How long nobody has used the keyboard or the mouse
+static int64_t IdleMs()
+{
+    LASTINPUTINFO input = { sizeof(input), 0 };
+    if (!GetLastInputInfo(&input))
+        return 0;
+    const DWORD idle = GetTickCount() - input.dwTime; // (right across the wrap of the 32-bit count)
+    return idle > 0x7FFFFFFF ? 0 : int64_t(idle);     // (an input between the two calls)
+}
+
+/// Whether Synapse runs, looked up at most every five seconds (only asked when a brightness
+/// changed in a way that may be its doing)
+static bool SynapseRuns()
+{
+    static std::mutex m;
+    static clock::time_point looked {};
+    static bool runs = false;
+    std::lock_guard lock(m);
+    if (looked == clock::time_point {} || clock::now() - looked >= std::chrono::seconds(5)) {
+        looked = clock::now();
+        runs = false;
+        processes::ForEach([](DWORD, const wchar_t* file) {
+            runs = brightness_keys::IsSynapse(file);
+            return !runs;
+        });
+    }
+    return runs;
+}
+
 static uint8_t Crc(const Report& r)
 {
     auto* p = reinterpret_cast<const uint8_t*>(&r);
@@ -364,35 +442,32 @@ struct Dev
     /* Its own brightness (what its brightness keys set) follows Lightswitch's level, so there is
      * one level and not two: the level wanted for it goes to the device as its brightness (not
      * stored: its own setting is back at its next power-up) with the colors at full, and a level
-     * turned on the device itself is read back (every few seconds) and Lightswitch's follows it.
+     * turned on the device itself is read back (see level_check) and Lightswitch's follows it.
      * A device whose brightness can't be read (or reads 0 whatever it is set to) has the colors
      * dimmed instead, as before. All this unit's thread's, except where it says mutex. */
     bool level_ok = false;        // its brightness reads a level: it follows Lightswitch's
     bool level_refused_said = false; // a level it didn't take was logged (said once)
     int wanted_level = -1;        // the level wanted for it, 0-100 (-1: none given); under mutex
     int fw_original = -1;         // its brightness when first read (0-255), put back when it is let go
-    int fw_written = -1;          // its brightness as last set or read here (0-255; -1: not yet)
     bool level_written = false;   // it took a brightness from here: its own goes back when it is let go
-    bool level_reached = false;   // while Synapse may be setting it up: it has been at Lightswitch's level
-    clock::time_point unread_since {}; // its brightness couldn't be read since then ({}: it could)
+    brightness_keys::Watch watch; // its readings: its keys, Synapse or the device starting anew
+    clock::time_point black_since {}; // only black is wanted for it since then ({}: colors are)
     int adopted = -1;             // a level turned on the device, for the lighting thread; under mutex
-    int adopted_pending = -1;     // ... not yet come back as the level wanted
     bool level_override = false;  // new level from caller after TakeAdopted; under mutex
-    /* A level written that it didn't read back at once: a reading of it a moment later is that
-     * write landing late, not a key press */
-    int fw_late = -1;
-    clock::time_point fw_late_until {};
-    /* A level it didn't read back: not written again before then unless the level wanted
-     * changes (a device that only reports its stored brightness was otherwise written every
-     * check); and the level that was */
-    clock::time_point write_after {};
-    int write_level = -1;
+    bool dark_logged = false;     // it went dark, and the log has said what comes of it
     /* Its brightness as shown now is read (asked without VARSTORE), which its brightness keys
      * and Lightswitch's writes (not stored) both change; the stored one, which Lightswitch's
      * writes leave alone, is the fallback for a device that refuses that: -1 not tried yet,
      * 1 it answers, 0 it doesn't */
     int live_read = -1;
     clock::time_point adopted_at {}, level_read_at {};
+    /* Its own brightness is still owed to it: it slept, or was out of reach, when it was let go.
+     * When to try again, and how often that has been (see HandBackOwed); under mutex */
+    clock::time_point hand_back_at {};
+    int hand_back_tries = 0;
+    /* Not a refusal: a device behind a dock that said nothing of its brightness. Asked again when
+     * it wakes, this often at most (each question goes over the dock's radio) */
+    int unreadable_wakes = 0;
     /* No level turned on the device is taken before then: a wireless device that has just woken
      * or been opened is being set up by Synapse, whose brightness that is (see reassert_until
      * for the devices on USB themselves); under mutex */
@@ -528,7 +603,9 @@ struct Unit
     std::map<std::wstring, std::wstring> on_cable;
     std::set<std::string> set_aside, not_on_cable; // device ids; this unit's thread and Woke, under mutex
     std::atomic<bool> stopping { false }; // quitting: the long retry loops give up early
+    clock::time_point stopped_at {};      // ... since then (of the threads that stop it, not its own)
     std::atomic<bool> finished { false }; // the thread is done (it is joined next)
+    std::atomic<bool> hand_back_over { false }; // quitting: no more waiting for a brightness to go back through the dock
     // A dock whose paired devices are to be asked for again (this unit's thread only)
     std::string pair_retry_id;
     int pair_retries = 0;
@@ -544,7 +621,8 @@ struct Unit
     /// Ask the thread to finish (without waiting for it)
     void Stop()
     {
-        stopping = true;
+        if (!stopping.exchange(true))
+            stopped_at = clock::now();
         {
             std::lock_guard lock(mutex);
             quit = true;
@@ -561,12 +639,18 @@ struct Unit
          * Every handle of this unit's on the dock is cancelled, also one still being connected
          * or asked for what is paired with it, and again every 10 ms until the thread is done:
          * a call it was just starting when the first cancel went out is caught by the next.
-         * Other devices' calls are left to finish; they take a few milliseconds. */
+         * Other devices' calls are left to finish; they take a few milliseconds.
+         *
+         * The last thing the thread does is to give a mouse behind the dock its own brightness
+         * back (see RestoreBrightness): those calls get hand_back_ms, then they are cancelled too. */
+        const auto patience = stopped_at + std::chrono::milliseconds(hand_back_ms);
         while (!finished) {
+            if (clock::now() >= patience)
+                hand_back_over = true;
             {
                 std::lock_guard lock(cut_mutex);
                 for (auto& [h, stop] : cut_handles)
-                    if (stop == &stopping)
+                    if (stop == &stopping || (hand_back_over && stop == &hand_back_over))
                         CancelIoEx(h, nullptr);
             }
             timing::Pause(10);
@@ -817,6 +901,28 @@ struct Unit
         }
         return h;
     }
+
+    /// While it lives, commands on this handle go on until `over`, not until the unit is stopping
+    /// (nothing changes for a handle that isn't cut)
+    struct Until
+    {
+        HANDLE h;
+        const std::atomic<bool>* before = nullptr;
+        Until(HANDLE handle, const std::atomic<bool>& over) : h(handle)
+        {
+            std::lock_guard lock(cut_mutex);
+            if (auto it = cut_handles.find(h); it != cut_handles.end())
+                before = std::exchange(it->second, &over);
+        }
+        ~Until()
+        {
+            std::lock_guard lock(cut_mutex);
+            if (auto it = cut_handles.find(h); before && it != cut_handles.end())
+                it->second = before;
+        }
+        Until(const Until&) = delete;
+        Until& operator=(const Until&) = delete;
+    };
 
     static void Close(HANDLE h)
     {
@@ -1750,6 +1856,11 @@ struct Unit
         Report br {};
         int read_status = read(br);
         d.level_read_at = clock::now();
+        if (read_status == STATUS_SUCCESS && d.level_ok) {
+            FollowLevel(d, br.args[2], level); // (what a 0 means too)
+            timing::Pause(2);
+            return;
+        }
         if (read_status == STATUS_SUCCESS) {
             const bool dark = br.args[2] == 0;
             if (!dark) {
@@ -1758,31 +1869,20 @@ struct Unit
             }
             if (first || (dark && !d.dark_said))
                 hdrlog::Write("Razer direct: %ls brightness %u/255", d.info.name.c_str(), br.args[2]);
-            if (!dark && !d.level_ok) {
-                d.level_ok = true;
-                if (d.fw_original < 0)
-                    d.fw_original = br.args[2];
-                hdrlog::Write("Razer direct: %ls brightness follows Lightswitch's level (its colors go at full), and a "
-                              "level turned on the device is Lightswitch's too", d.info.name.c_str());
-            }
             if (!dark) {
-                FollowLevel(d, br.args[2], level, read);
+                StartFollowing(d, br.args[2]);
+                FollowLevel(d, br.args[2], level);
                 timing::Pause(2);
                 return;
             }
             if (dark) {
                 timing::Pause(2);
-                // (one that follows Lightswitch's level is turned up to that level)
-                int up = d.level_ok && level > 0 ? brightness_keys::Raw(level) : 0xFF;
+                const int up = 0xFF;
                 Report st = Make(d, 0x0F, 0x04, 0x03);
                 st.args[0] = 0x00; // NOSTORE: not kept by the device (0x01, VARSTORE, would be)
                 st.args[1] = 0x00;
                 st.args[2] = uint8_t(up);
                 bool ok = Transact(d.handle, st, true);
-                if (ok && d.level_ok) {
-                    d.fw_written = up; // (so its next reading isn't taken for one turned on the device)
-                    d.level_written = true;
-                }
                 if (!d.dark_said)
                     hdrlog::Write("Razer direct: %ls brightness set to %d (not stored): %s", d.info.name.c_str(), up,
                                   ok ? "ok" : "refused");
@@ -1794,7 +1894,19 @@ struct Unit
                  * again every half minute, and the log says so once until it reads a level again. */
                 timing::Pause(2);
                 Report again {};
-                bool still_dark = !ok || (read(again) == STATUS_SUCCESS && again.args[2] == 0);
+                const bool reads = ok && read(again) == STATUS_SUCCESS;
+                if (reads && again.args[2] > 0) {
+                    // It has a brightness that can be read: it follows Lightswitch's level from now on
+                    d.brightness_seen = true;
+                    d.dark_said = false;
+                    d.level_written = true;
+                    StartFollowing(d, 0);
+                    KeepBrightness(d.info.pid, d.fw_original);
+                    FollowLevel(d, again.args[2], level);
+                    timing::Pause(2);
+                    return;
+                }
+                bool still_dark = !ok || reads;
                 if (still_dark && !d.brightness_seen) {
                     d.brightness_unreadable = true; // no second try every half minute
                     if (ok)
@@ -1818,6 +1930,8 @@ struct Unit
             bool refused = read_status == STATUS_FAILURE || read_status == STATUS_UNSUPPORTED;
             if (refused || (d.relayed && br.status != STATUS_NEW))
                 d.brightness_unreadable = true;
+            if (refused)
+                d.unreadable_wakes = 3; // (it won't say when it wakes either)
             if (first)
                 hdrlog::Write("Razer direct: %ls brightness read %s (status %d)", d.info.name.c_str(),
                               refused                   ? "refused"
@@ -1828,69 +1942,97 @@ struct Unit
         timing::Pause(2);
     }
 
+    /// The device's stored brightness, the one it starts with (-1: it doesn't say)
+    int StoredBrightness(Dev& d)
+    {
+        Report b = Make(d, 0x0F, 0x84, 0x03), br {};
+        b.args[0] = 0x01; // VARSTORE
+        b.args[1] = 0x00;
+        return Exchange(d.handle, b, true, &br) == STATUS_SUCCESS ? br.args[2] : -1;
+    }
+
+    /// The device's brightness was read (at `raw`; 0: it was dark and has just been turned up): it
+    /// follows Lightswitch's level from now on, and what it had before is kept for when it is let go
+    void StartFollowing(Dev& d, int raw)
+    {
+        d.level_ok = true;
+        d.hand_back_tries = 0;
+        if (d.fw_original < 0) {
+            d.fw_original = raw;
+            const int kept = KeptBrightness(d.info.pid);
+            /* Lightswitch's level may still be on it from an earlier run (see OwnBrightnessKey),
+             * unless it has started anew since: then it shows its stored brightness. (One that
+             * only says its stored brightness says its own.) */
+            const int stored = (raw == 0 || kept > 0) && d.live_read == 1 ? StoredBrightness(d) : -1;
+            if (raw == 0)
+                d.fw_original = kept > 0 ? kept : stored > 0 ? stored : 0xFF;
+            else if (kept > 0 && d.live_read == 1 && stored != raw) {
+                d.fw_original = kept;
+                d.level_written = true;
+            } else if (kept > 0) {
+                KeepBrightness(d.info.pid, -1);
+            }
+        }
+        hdrlog::Write("Razer direct: %ls brightness follows Lightswitch's level (its colors go at full), and a level turned "
+                      "on the device is Lightswitch's too", d.info.name.c_str());
+    }
+
     /**
-     * A device whose brightness follows Lightswitch's level (Dev::level_ok), read at `raw` (above
-     * 0; a dark one is Prepare's), with `level` wanted (0-100, -1: none given). A brightness other
-     * than the one last set or read here was turned on the device itself (its brightness keys):
-     * Lightswitch's level follows it (Dev::adopted, taken by the lighting thread), and nothing is
-     * written until that level comes back as the one wanted. Otherwise the device is set to the
-     * level wanted, and read back: what it reads is what the next check compares against, so a
-     * write it ignored (busy, asleep) is tried again rather than taken for a key press. Nothing is
-     * taken from the device while Lightswitch shows it dark (level 0). While Synapse sets it up
-     * (opened, woken, somebody back) a new brightness is Synapse's doing, but for a small step
-     * from Lightswitch's own level, which is a key press.
+     * A device whose brightness follows Lightswitch's level (Dev::level_ok), read at `raw`, with
+     * `level` wanted (0-100, -1: none given). What the reading means is brightness_keys::Watch's to
+     * say: turned on the device itself (its brightness keys, down to 0 too), Lightswitch's level
+     * follows it (Dev::adopted, taken by the lighting thread) and nothing is written until that
+     * level comes back as the one wanted; else the device is set to the level wanted, and read
+     * back: what it reads is what the next check compares against.
      */
-    template <class Read> void FollowLevel(Dev& d, int raw, int level, Read& read)
+    void FollowLevel(Dev& d, int raw, int level)
     {
         auto now = clock::now();
-        bool settling;
+        brightness_keys::Watch::Now n;
+        n.ms = NowMs();
+        n.input = n.ms - IdleMs();
+        n.level = level;
+        n.original = d.fw_original;
         {
             std::lock_guard g(mutex); // (Reassert sets the window from the lighting thread)
-            settling = now < d.reassert_until || now < d.adopt_after;
+            n.settling = now < d.reassert_until || now < d.adopt_after;
+            if (std::any_of(d.wanted.begin(), d.wanted.end(), [](uint32_t c) { return c != 0; }))
+                d.black_since = {};
+            else if (d.black_since == clock::time_point {})
+                d.black_since = now;
         }
-        if (d.adopted_pending >= 0 && (level == d.adopted_pending || now - d.adopted_at > std::chrono::seconds(10)))
-            d.adopted_pending = -1;
-        if (level <= 0) {
-            d.fw_written = raw; // (dark here: nothing taken, nothing set)
-            return;
-        }
-        if (d.fw_late >= 0 && (raw == d.fw_late || now >= d.fw_late_until)) {
-            if (raw == d.fw_late)
-                d.fw_written = raw; // (the write landed)
-            d.fw_late = -1;
-        }
-        if (!settling)
-            d.level_reached = false;
-        const bool key = d.fw_written >= 0
-            && (!settling || brightness_keys::KeyStep(raw, d.fw_written, d.fw_original, d.level_reached));
-        if (!key)
-            d.fw_written = raw; // (its first reading, or Synapse's: set to Lightswitch's level below)
-        if (raw != d.fw_written) {
+        // (an effect passes through black too, but not for a second)
+        n.lit = d.black_since == clock::time_point {} || now - d.black_since < std::chrono::seconds(1);
+        const int before = d.watch.Last();
+        const bool doubt = d.watch.InDoubt();
+        const auto action = d.watch.Read(raw, n, SynapseRuns);
+        if (raw > 0)
+            d.dark_logged = false;
+        else if (before > 0 && !std::exchange(d.dark_logged, true) && action.what != brightness_keys::Action::Adopt)
+            hdrlog::Write("Razer direct: %ls brightness 0/255 (was %d), %s", d.info.name.c_str(), before,
+                          d.watch.InDoubt() ? "left dark until it is clear whether its keys did that" : "not by its keys");
+        if (action.what == brightness_keys::Action::Adopt) {
             // (a key held or pressed again and again: said once, then not again for a few seconds)
-            bool said = d.adopted_at != clock::time_point {} && now - d.adopted_at < std::chrono::seconds(3);
-            d.fw_written = raw;
-            d.fw_late = -1;
-            d.adopted_pending = brightness_keys::Percent(raw);
+            bool said = raw > 0 && d.adopted_at != clock::time_point {} && now - d.adopted_at < std::chrono::seconds(3);
             d.adopted_at = now;
             {
                 std::lock_guard g(mutex);
-                d.adopted = d.adopted_pending;
+                d.adopted = action.value;
                 d.level_override = false; // (a level that came before this key press doesn't undo it)
             }
             if (!said)
                 hdrlog::Write("Razer direct: %ls brightness turned to %d/255 on the device; Lightswitch's level follows (%d%%)",
-                              d.info.name.c_str(), raw, d.adopted_pending);
+                              d.info.name.c_str(), raw, action.value);
             shared.LevelChanged();
             return;
         }
-        if (d.adopted_pending >= 0 || brightness_keys::At(raw, level)) {
-            d.fw_written = raw;
-            d.level_reached |= settling && brightness_keys::At(raw, level);
+        if (action.what != brightness_keys::Action::Set)
             return;
-        }
-        if (level == d.write_level && now < d.write_after)
-            return; // (it didn't read back the last time: see Dev::write_after)
-        int want = brightness_keys::Raw(level);
+        const int want = action.value;
+        if (doubt && level > 0)
+            hdrlog::Write("Razer direct: %ls brightness is back at Lightswitch's level (its keys didn't change it)", d.info.name.c_str());
+        if (!d.level_written && d.live_read == 1)
+            KeepBrightness(d.info.pid, d.fw_original); // (first: this run may not get to put it back)
         Report st = Make(d, 0x0F, 0x04, 0x03);
         st.args[0] = 0x00; // NOSTORE: the device's own setting is back at its next power-up
         st.args[1] = 0x00;
@@ -1899,42 +2041,24 @@ struct Unit
         bool ok = Transact(d.handle, st, true);
         timing::Pause(2);
         Report again {};
-        int now_raw = read(again) == STATUS_SUCCESS ? again.args[2] : -1;
+        int now_raw = ReadBrightness(d, again) == STATUS_SUCCESS ? again.args[2] : -1;
         d.level_written |= ok;
-        d.fw_written = now_raw > 0 ? now_raw : raw;
-        if (ok && now_raw != want) {
-            d.fw_late = want; // (it may still show it: see Dev::fw_late)
-            d.fw_late_until = clock::now() + std::chrono::seconds(2);
-            d.write_level = level;
-            d.write_after = clock::now() + std::chrono::seconds(30);
-        }
+        d.watch.Wrote(ok, want, now_raw, level, NowMs());
         if ((!ok || now_raw != want) && !d.level_refused_said && !stopping) {
             d.level_refused_said = true;
-            hdrlog::Write("Razer direct: %ls didn't take brightness %d for level %d%% (%s, reads %d); tried again with the "
-                          "next check (said once)", d.info.name.c_str(), want, level, ok ? "taken" : "refused", now_raw);
+            hdrlog::Write("Razer direct: %ls didn't take brightness %d for level %d%% (%s, reads %d); tried again after a while "
+                          "(said once)", d.info.name.c_str(), want, level, ok ? "taken" : "refused", now_raw);
         }
     }
 
-    /// Reads a device's brightness (AskBrightness). One that couldn't be read for five seconds was
-    /// off, asleep or out of reach (a keyboard on its own receiver, say): what it reads first when
-    /// it is back is the brightness it starts with, not a key press.
+    /// Reads a device's brightness (AskBrightness), and tells its watch when that failed: one that
+    /// couldn't be read for a while was off, asleep or out of reach (a keyboard on its own
+    /// receiver, say), and what it reads first when it is back is no key press.
     int ReadBrightness(Dev& d, Report& br)
     {
         int st = AskBrightness(d, br);
-        auto now = clock::now();
-        if (st != STATUS_SUCCESS) {
-            if (d.unread_since == clock::time_point {})
-                d.unread_since = now;
-        } else if (d.unread_since != clock::time_point {}) {
-            if (now - d.unread_since >= std::chrono::seconds(5)) {
-                d.fw_written = -1;
-                d.fw_late = -1;
-                d.level_reached = false;
-                std::lock_guard g(mutex);
-                d.adopt_after = std::max(d.adopt_after, now + std::chrono::seconds(15));
-            }
-            d.unread_since = {};
-        }
+        if (st != STATUS_SUCCESS)
+            d.watch.Unread(NowMs(), st < 0);
         return st;
     }
 
@@ -1968,47 +2092,77 @@ struct Unit
     }
 
     /// Reads a device whose brightness follows Lightswitch's level, for its brightness keys (see
-    /// level_check). A reading of 0 is left to the half-minute check (Prepare), which knows what
-    /// a dark device means. On this unit's thread, without the mutex.
+    /// level_check). On this unit's thread, without the mutex.
     void CheckLevel(Dev& d, int level)
     {
-        auto read = [&](Report& br) { return ReadBrightness(d, br); };
         Report br {};
-        if (read(br) == STATUS_SUCCESS && br.args[2] > 0)
-            FollowLevel(d, br.args[2], level, read);
+        if (ReadBrightness(d, br) == STATUS_SUCCESS)
+            FollowLevel(d, br.args[2], level);
         d.level_read_at = clock::now();
+    }
+
+    /// When a device's brightness is read again (see level_check)
+    static clock::duration LevelCheckAfter(const Dev& d)
+    {
+        const int64_t now = NowMs();
+        if (d.watch.Gone(now))
+            return level_check_gone;
+        return d.watch.Moving(now) ? clock::duration(level_check_moving) : clock::duration(level_check);
     }
 
     /// The brightness a device had when it was first read, back on it (it followed Lightswitch's
     /// level until now: see Dev::level_ok). Not stored by the device either way. On this unit's
-    /// thread, without the mutex; the device lock is taken as for a frame.
+    /// thread, without the mutex; the device lock is taken as for a frame. One that doesn't take
+    /// it (a mouse asleep behind its dock) is still owed it: see HandBackOwed.
     void RestoreBrightness(Dev& d)
     {
-        int original = std::exchange(d.fw_original, -1);
-        int written = std::exchange(d.fw_written, -1);
         // (a device that only says its stored brightness reads the same after a write from here)
-        bool changed = std::exchange(d.level_written, false) || written != original;
+        const bool changed = d.level_written || (d.watch.Last() >= 0 && d.watch.Last() != d.fw_original);
         d.level_ok = false;
-        d.adopted_pending = -1;
-        if (original <= 0 || written < 0 || !changed || d.handle == INVALID_HANDLE_VALUE)
+        bool ok = false;
+        if (d.fw_original > 0 && changed && d.handle != INVALID_HANDLE_VALUE) {
+            HANDLE guard = shared.guard;
+            bool held = shared.holding, locked = false;
+            if (!held && guard) {
+                DWORD w = WaitForSingleObject(guard, 500);
+                locked = w == WAIT_OBJECT_0 || w == WAIT_ABANDONED;
+            }
+            if (held || locked || !guard) {
+                Until until(d.handle, hand_back_over); // (a quit waits for this one, for a moment)
+                Report st = Make(d, 0x0F, 0x04, 0x03);
+                st.args[0] = 0x00; // NOSTORE
+                st.args[1] = 0x00;
+                st.args[2] = uint8_t(d.fw_original);
+                int status = Exchange(d.handle, st, true);
+                ok = status == STATUS_SUCCESS;
+                if (ok || d.hand_back_tries == 0)
+                    hdrlog::Write("Razer direct: %ls brightness back to its own %d/255: %s", d.info.name.c_str(), d.fw_original,
+                                  ok                                                              ? "ok"
+                                  : status == STATUS_FAILURE || status == STATUS_UNSUPPORTED ? "refused"
+                                  : stopping ? "no answer (quitting); its own is kept for the next start"
+                                             : "no answer; tried again when it wakes, and after a while");
+                if (status == STATUS_FAILURE || status == STATUS_UNSUPPORTED)
+                    ok = true; // (nothing more to try)
+            }
+            if (locked)
+                ReleaseMutex(guard);
+        } else {
+            ok = true;
+        }
+        std::lock_guard g(mutex); // (Woke looks at the tries, and brings the next one forward)
+        if (!ok) {
+            // Half a minute, a minute, two... half an hour; given up after a dozen
+            d.level_written = true;
+            d.hand_back_at = clock::now() + std::chrono::seconds(std::min(30 << std::min(d.hand_back_tries, 6), 1800));
+            d.hand_back_tries++;
             return;
-        HANDLE guard = shared.guard;
-        bool held = shared.holding, locked = false;
-        if (!held && guard) {
-            DWORD w = WaitForSingleObject(guard, 500);
-            locked = w == WAIT_OBJECT_0 || w == WAIT_ABANDONED;
         }
-        if (held || locked || !guard) {
-            Report st = Make(d, 0x0F, 0x04, 0x03);
-            st.args[0] = 0x00; // NOSTORE
-            st.args[1] = 0x00;
-            st.args[2] = uint8_t(original);
-            bool ok = Transact(d.handle, st, true);
-            hdrlog::Write("Razer direct: %ls brightness back to its own %d/255: %s", d.info.name.c_str(), original,
-                          ok ? "ok" : stopping ? "not sent (quitting)" : "refused");
-        }
-        if (locked)
-            ReleaseMutex(guard);
+        if (d.level_written)
+            KeepBrightness(d.info.pid, -1);
+        d.fw_original = -1;
+        d.level_written = false;
+        d.hand_back_tries = 0;
+        d.watch = {};
     }
 
     /// Let go of a device. Nothing to send but its own brightness: the device mode was never
@@ -2021,6 +2175,15 @@ struct Unit
         d.prepared = false;
         d.mode_logged = false;
         d.shown.clear();
+    }
+
+    /// Whether a device that nothing is wanted of any more (switched off in the list while the dock
+    /// it is reached through stays, or nothing is driven) still has Lightswitch's brightness, and
+    /// is to be tried now. Under mutex, on this unit's thread.
+    bool HandBackOwed(const std::string& id, const Dev& d, clock::time_point now) const
+    {
+        return (d.level_written || d.level_ok) && (!enabled || d.wanted.empty()) && d.hand_back_tries < 12 && now >= d.hand_back_at
+            && d.handle != INVALID_HANDLE_VALUE && !set_aside.count(id);
     }
 
     /// Sets aside the devices reached through this one whose model is on USB by a cable of its
@@ -2067,9 +2230,13 @@ struct Unit
                 for (auto& [id, d] : devices)
                     any |= d.prepared;
                 if (any) {
+                    const auto aside = set_aside;
                     lock.unlock();
                     for (auto& [id, d] : devices)
-                        Release(d);
+                        if (!aside.count(id))
+                            Release(d);
+                        else
+                            d.prepared = false;
                     lock.lock();
                     hdrlog::Write("Razer direct: %ls handed back to Synapse", label.c_str());
                 }
@@ -2096,6 +2263,7 @@ struct Unit
                         fresh->second.wanted_level = d.wanted_level;
                         fresh->second.fw_original = d.fw_original;
                         fresh->second.level_written = d.level_written;
+                        fresh->second.hand_back_tries = d.hand_back_tries;
                     } else {
                         hdrlog::Write("Razer direct: %ls gone", d.info.name.c_str());
                     }
@@ -2214,7 +2382,7 @@ struct Unit
                     if (std::exchange(d.reprepare, false))
                         d.prepared = false;
                     if (std::exchange(d.level_override, false))
-                        d.adopted_pending = -1;
+                        d.watch.LevelGiven();
                     if (std::exchange(d.reassert_brightness, false)) {
                         d.prepared = false;
                         // (the dock's reading means nothing: its brightness is set again without one)
@@ -2336,6 +2504,10 @@ struct Unit
                                           d.moved ? "; it moved" : "");
                             // Woken up: Synapse may have dimmed it again; check on the next frame
                             d.prepared = false;
+                            if (d.unreadable_wakes < 3) {
+                                d.unreadable_wakes++; // (it may have been half asleep when it was asked)
+                                d.brightness_unreadable = false;
+                            }
                             d.adopt_after = clock::now() + wake_settle;
                         } else if (d.failures >= 3) {
                             hdrlog::Write("Razer direct: %ls answering again", d.info.name.c_str());
@@ -2391,6 +2563,15 @@ struct Unit
                 if (dirty)
                     next_wake = std::min(next_wake, clock::now() + std::chrono::milliseconds(100));
             }
+            // A device let go of while others of this unit stay (its brightness wasn't given back yet)
+            for (auto& [id, d] : devices) {
+                if (quit || !HandBackOwed(id, d, clock::now()))
+                    continue;
+                lock.unlock();
+                Release(d);
+                lock.lock();
+                d.sent.clear();
+            }
             /* The brightness keys: a device whose brightness follows Lightswitch's level is read
              * every level_check between frames, so a level turned on it shows in Lightswitch at
              * once. Only a device on USB itself that is driven; not while another program holds
@@ -2399,7 +2580,7 @@ struct Unit
                 for (auto& [id, d] : devices) {
                     if (!d.level_ok || d.relayed || d.handle == INVALID_HANDLE_VALUE || d.wanted.empty() || set_aside.count(id))
                         continue;
-                    auto due = d.level_read_at + level_check;
+                    auto due = d.level_read_at + LevelCheckAfter(d);
                     if (clock::now() < due) {
                         next_wake = std::min(next_wake, due);
                         continue;
@@ -2419,7 +2600,7 @@ struct Unit
                     if (locked)
                         ReleaseMutex(guard);
                     lock.lock();
-                    next_wake = std::min(next_wake, d.level_read_at + level_check);
+                    next_wake = std::min(next_wake, d.level_read_at + LevelCheckAfter(d));
                     if (quit)
                         break;
                 }
@@ -2433,9 +2614,11 @@ struct Unit
                     dirty |= !d.wanted.empty() && d.wanted != d.sent && !set_aside.count(id);
             }
         }
+        const auto aside = set_aside;
         lock.unlock();
         for (auto& [id, d] : devices)
-            Release(d);
+            if (!aside.count(id)) // (it is on its cable; its own is kept for the next start)
+                Release(d);
     }
 
     // ---- What the coordinator asks of a unit
@@ -2530,6 +2713,8 @@ struct Unit
                 } else if (d.failures >= 3) {
                     d.moved = true; // (said when it answers again)
                 }
+                if (d.hand_back_tries)
+                    d.hand_back_at = std::min(d.hand_back_at, now + std::chrono::seconds(1));
                 // (a second first: the radio link takes a moment after the wake)
                 d.wake_resends = { now + std::chrono::seconds(1), now + std::chrono::seconds(4), now + std::chrono::seconds(10),
                                    now + std::chrono::seconds(25) };
