@@ -94,18 +94,20 @@ they are unless one of these, or `/STARTMENU` or `/NODESKTOP`, says otherwise.
 ## First start
 
 Lightswitch appears as an icon in the notification area (you may need to open the arrow next to
-the clock to see it). The icon is a yellow sun while HDR is on and the same sun in grey while
-it is off.
+the clock to see it). The icon is a yellow sun while HDR is on and the same sun in grey
+otherwise.
 
-- **Click** the icon to open the flyout. The **Display** page has the brightness sliders,
-  Link displays and Redetect. The **Lighting** page lists the lighting devices that were found.
+- **Click** the icon to open the flyout. The **Display** page has the brightness sliders and
+  Redetect, and Link displays on a PC that has had more than one display. The **Lighting** page
+  lists the lighting devices that were found. Its colors, effects and scenes are there from the
+  first device on.
   The **Audio** page has the volume, devices and apps (see [The Audio tab](#the-audio-tab)).
   A **Screen** tab appears while a Lian Li Universal Screen is on USB (see
   [The Screen tab](#the-screen-tab)). The bar at the bottom has the HDR, Night light and
   Lighting switches, a button for Windows' display settings and the gear, which opens the
   settings menu. The HDR and Lighting switches are there once Lightswitch has seen an HDR display
   or a lighting device on this PC.
-- **Middle-click** switches HDR on or off.
+- **Middle-click** switches HDR on or off. Without an HDR display it says so.
 - **The mouse wheel** over the icon sets the brightness of every display, as Link displays does
   (SDR content where HDR is on, the monitor backlight where it is off), 5% a notch. The sun is
   drawn brighter or dimmer with the primary display's brightness.
@@ -140,13 +142,19 @@ saved-color slot, the gear) and a tooltip says what it does.
   display's name is a tag with its HDR state and, with more than one display, Primary or Secondary.
   **Link displays** at the foot of the Display page sets all displays with one slider of each kind;
   with HDR on for some displays and off for others, SDR content sets those with HDR on and Monitor
-  backlight those with it off. **Redetect** looks for displays again.
+  backlight those with it off. A display that can't be set is named under the slider, with the
+  reason. **Redetect** looks for displays again, and is greyed while it does.
+  If a display's note asks for DDC/CI: open the monitor's own menu with the buttons on the monitor, switch
+  **DDC/CI** on (often under System or Other), then click **Redetect**. Some docks and adapters don't
+  pass it on; try a direct cable then.
 - **Night light switch** in the flyout's bottom bar, for the Night light built into
   Windows. Windows has no documented way to switch it, so Lightswitch reads and writes the
   state Windows keeps in an undocumented registry value (CloudStore
   `bluelightreductionstate`). It only touches the value when it matches the layout known from
   Windows 11, and hides the switch otherwise, so a future Windows update may make the switch
-  disappear. On some displays Night light has no visible effect while HDR is on.
+  disappear. **Not available on this PC** in the settings menu then says so. If Night light was
+  never used on the PC, switch it on once in Windows' own settings first. On some displays Night
+  light has no visible effect while HDR is on.
 - **Audio.** The volume of the default output and microphone, default devices, enhancements,
   spatial sound and each app's volume, on the Audio tab or in an icon of its own (see
   [The Audio tab](#the-audio-tab)).
@@ -396,7 +404,8 @@ written back to it. Lightswitch keeps only which devices you chose and their vol
 
 - **Output.** The heading has an **Enhancements** and a **Spatial** button. Under it, the volume,
   mute button and the name of the default output device. Below that, every output device, named
-  by its hardware ("Arctis Nova Pro Wireless") where Windows' own name only says what kind it is,
+  by its hardware ("Arctis Nova Pro Wireless") where Windows' own name only says what kind it is
+  (speakers and headphones on one sound chip keep their own names),
   with a level bar along its bottom while sound goes through it. A click on a device makes it the
   default (the one sound plays through). Its icon mutes it when it is the default or the
   communications device, or is muted; on another device it makes it the default. The **star**
@@ -415,8 +424,8 @@ written back to it. Lightswitch keeps only which devices you chose and their vol
   into one line under the others. Opened, a disabled one has **Enable**.
 - **Input.** The same for microphones. While the page is open, Lightswitch listens to each
   microphone so its level shows what it hears (Windows shows its microphone-in-use icon
-  meanwhile). Bluetooth microphones are left alone: listening would switch the headset to call
-  quality.
+  meanwhile). It records nothing. Bluetooth microphones are left alone: listening would switch the
+  headset to call quality.
 - **Volume mixer.** Each app playing sound, with its volume and mute. A right-click on an app
   has **Play through** and **Record from**, to send that app to another device than the
   default, or back. Windows keeps the choice for the program, as its own "App volume and device
@@ -556,9 +565,10 @@ The gear in the flyout's bottom bar opens the settings menu:
 [Settings](#settings) explains each one.
 
 Items for something this PC has never had (an HDR display, lighting, a Lian Li Universal Screen, the
-sensor helper of an installed copy) are under **Not available on this PC**. Click one to read what it
-needs. It appears in its place once Lightswitch sees such a device. Something that was there before
-and isn't now, such as a monitor that is switched off, stays in its place, greyed, and says why.
+sensor helper of an installed copy), and Night light where Windows' setting can't be read, are under
+**Not available on this PC**. Click one to read what it needs. It appears in its place once
+Lightswitch sees such a device. Something that was there before and isn't now, such as a monitor that
+is switched off, stays in its place, greyed, and says why.
 
 A right-click on the tray icon opens the icon's menu: **Use HDR**, **Lighting…** (the flyout at
 its Lighting page), **Scenes**, **Audio…** (its Audio page, while audio has no icon of its own),
@@ -673,7 +683,8 @@ devices.
 
 OpenRGB is not included. If Lightswitch finds hardware that only OpenRGB can reach and OpenRGB is
 missing, the Lighting page offers **Install OpenRGB**. After you confirm, it runs
-`winget install OpenRGB.OpenRGB` (or opens openrgb.org if winget is not there). If OpenRGB is
+`winget install OpenRGB.OpenRGB` (or opens openrgb.org if winget is not there). If that fails, the
+page says so. If OpenRGB is
 already running, Lightswitch connects to it. If it is installed under Program Files but not
 running, Lightswitch starts it in the background, without a window, once you switch lighting on,
 and stops that copy when Lightswitch quits (at sign-out or shut-down Windows ends it). That copy

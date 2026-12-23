@@ -49,6 +49,14 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 
 - **Shorter menus.** The settings menu has submenus for lighting, audio, export and help. What your
   PC never had is under **Not available on this PC**, which says what each item needs.
+- **Only what your PC can use.** A PC that never had a light sees no colors and effects on the
+  Lighting page, and one that never had a second display sees no **Link displays**. Both appear with
+  the first one.
+- **Link displays** names a display that can't be set, with the reason.
+- **Speakers and headphones on one sound chip** go by their own names on the Audio page. Before, both
+  were called "Realtek(R) Audio".
+- **Redetect** is greyed while it looks. A middle click or the HDR hotkey says so when there is no HDR
+  display.
 - **Switch on all** on the Lighting page, while no device is switched on yet.
 - **Scenes:** **Save a copy**, and **Also remember which devices are on** can be unticked, so that a
   scene changes colors only.

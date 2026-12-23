@@ -21,8 +21,8 @@ The Lighting page and Lighting setup show the developer's own PC.
 
 - **HDR switch** in the flyout, or middle-click the tray icon. **HDR for programs** turns HDR
   on while a program you list runs.
-- **Brightness for every display.** Laptop screens, and monitors with DDC/CI. One slider each,
-  or one for all.
+- **Brightness for every display.** Laptop screens, and most monitors (they need DDC/CI, a setting
+  in the monitor's own menu that is usually on). One slider each, or one for all.
 - **Night light switch** for the Night light built into Windows.
 - **Audio in the tray.** Volume, mute, default devices (remembered when they reconnect), per-app
   device routing, enhancements, spatial sound and each app's volume. In the flyout or in an icon of
@@ -67,8 +67,8 @@ The stats page, with sample readings.
 Get it from the [Releases page](../../releases/latest). It needs 64-bit Windows 10 (version 1803
 or newer) or Windows 11.
 
-- **`Lightswitch-<version>-Setup.exe`** installs for all users and asks for administrator rights
-  once. It upgrades an earlier version in place.
+- **`Lightswitch-<version>-Setup.exe`** is the one to take if you are not sure. It installs for all
+  users and asks for administrator rights once. It upgrades an earlier version in place.
 - **`Lightswitch-<version>-portable.zip`** installs nothing: extract all its files to a folder
   and run `Lightswitch.exe`. It lacks only the sensor helper, which reads the memory and
   mainboard sensors for the stats page and resets the display's USB port when the
@@ -76,7 +76,8 @@ or newer) or Windows 11.
 
 **Windows will warn you.** The files are not code-signed yet, so SmartScreen shows "Windows
 protected your PC". Click **More info**, then **Run anyway**. It means Windows does not know the
-publisher, not that anything bad was found.
+publisher, not that anything bad was found. Your browser may hold the download back for the same
+reason; in Edge, choose **Keep** in the download's **…** menu.
 
 To check a file, compare `Get-FileHash .\Lightswitch-<version>-Setup.exe` (in PowerShell) with
 `SHA256SUMS.txt` on the release page, or [build it yourself](docs/BUILDING.md).
@@ -87,8 +88,14 @@ about new versions**. [How to update](docs/GUIDE.md#install-and-update).
 
 ## First start
 
-Lightswitch sits in the notification area: a yellow sun while HDR is on, grey while it is off.
-Click it for the flyout, middle-click to switch HDR, right-click for the menu.
+Lightswitch sits in the notification area: a yellow sun while HDR is on, grey otherwise.
+Windows 11 puts it behind the **^** arrow next to the clock at first; drag it onto the taskbar to
+keep it in sight.
+
+- **Click** it for the brightness sliders, sound and lighting.
+- **Turn the mouse wheel** over it to set the brightness of all displays at once.
+- **Right-click** it for the menu.
+- **Middle-click** it to switch HDR, on a PC with an HDR display.
 
 **Nothing changes until you switch it on.** At first every lighting switch is off and each
 device keeps its own lighting. Switch on the ones you want Lightswitch to drive.
@@ -145,6 +152,9 @@ to you, please consider supporting OpenRGB, whose developers do the device work.
 It sends nothing about you or your PC, and there are no usage statistics or crash reports.
 Pages open in your browser, and OpenRGB is downloaded by Windows' winget, only when you click for
 it. The full list is in [HOW-IT-USES-RIGHTS.md](docs/HOW-IT-USES-RIGHTS.md#what-it-connects-to).
+
+While the Audio page is open, Windows shows Lightswitch as using your microphone: the page shows
+how loud each one is. It records nothing, and stops when the page closes.
 
 ## Administrator rights
 
