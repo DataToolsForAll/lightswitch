@@ -250,6 +250,16 @@ private:
     void ApplyLook(Scope scope, lighting::Group group, const std::string& key, const lighting::Look& look);
     /// The brightness alone: a group or zone goes on following its parent's colors
     void ApplyLevel(Scope scope, lighting::Group group, const std::string& key, int percent);
+    /// The only zone there is to color in a group (one keyboard, say): the group and it are the same
+    /// lights, so their two editors work on one look, the group's. Null with none or several.
+    const lighting::ZoneView* SoleZone(lighting::Group group) const;
+    /// The scope an editor works on: the group for its sole zone
+    void Unite(Scope& scope, lighting::Group& group, std::string& key) const;
+    std::string IdOf(const Element& e) const;
+    /// A sole zone's own look goes: its group's shows it from now on
+    void DropSoleZoneLook(lighting::Group group);
+    /// Whether an editor's group or zone has a look of its own to give up
+    bool HasOwnLook(Scope scope, lighting::Group group, const std::string& key) const;
     /// Whether an editor's group or zone has colors of its own, not only a brightness
     bool HasOwnColors(Scope scope, lighting::Group group, const std::string& key) const;
     const lighting::DeviceView* FindDevice(const std::string& key) const;

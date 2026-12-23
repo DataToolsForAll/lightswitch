@@ -52,6 +52,9 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 - **Only what your PC can use.** A PC that never had a light sees no colors and effects on the
   Lighting page, and one that never had a second display sees no **Link displays**. Both appear with
   the first one. **Lighting setup** names Razer, Lian Li and OpenRGB only on a PC that has them.
+- **Clearer effect buttons**, each with a small picture of what it does in the colors you chose.
+- **A group with a single light acts as one.** Its color, effect and brightness are the same whether
+  you change them for the group or for the light. Collapsing a group closes its color editor.
 - **The settings windows follow Windows' dark theme**, and change with it while they are open.
 - **Link displays** names a display that can't be set, with the reason.
 - **Speakers and headphones on one sound chip** go by their own names on the Audio page. Before, both

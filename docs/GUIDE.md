@@ -231,7 +231,8 @@ device and zone has its own switch. A Razer keyboard can also be turned to 0 wit
 brightness keys: Lightswitch's level for it goes to 0 too, and a key up or the slider lights it
 again. A group's or a zone's color dot opens a color editor for
 it alone; a small dot on it means it has a color of its own. Its brightness slider alone gives it
-no color: it goes on following the main color and effect, at that brightness. The switches stay as you set them
+no color: it goes on following the main color and effect, at that brightness. In a group with a
+single light, the group's editor and the light's change the same thing. The switches stay as you set them
 when Windows numbers a USB device anew (after it goes into another port, or a hub or driver
 above it changes).
 

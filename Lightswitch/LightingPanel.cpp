@@ -152,14 +152,59 @@ const ZoneView* LightingPanel::FindZone(const std::string& key) const
     return nullptr;
 }
 
+const ZoneView* LightingPanel::SoleZone(Group group) const
+{
+    const ZoneView* sole = nullptr;
+    for (const auto& d : status.devices) {
+        if (d.zones.empty() && d.group == group)
+            return nullptr; // (its zones aren't known yet)
+        for (const auto& z : d.zones)
+            if (z.group == group && !z.backlight) {
+                if (sole)
+                    return nullptr;
+                sole = &z;
+            }
+    }
+    return sole;
+}
+
+void LightingPanel::Unite(Scope& scope, Group& group, std::string& key) const
+{
+    if (scope != Scope::Zone)
+        return;
+    const auto* z = FindZone(key);
+    if (z && SoleZone(z->group) == z) {
+        scope = Scope::Group;
+        group = z->group;
+        key.clear();
+    }
+}
+
+void LightingPanel::DropSoleZoneLook(Group group)
+{
+    const auto* sole = SoleZone(group);
+    if (!sole || !sole->look)
+        return;
+    const std::string key = sole->key;
+    for (auto& d : status.devices)
+        for (auto& z : d.zones)
+            if (z.key == key)
+                z.look.reset();
+    engine.SetZoneLook(key, std::nullopt);
+}
+
 Look LightingPanel::LookOf(Scope scope, Group group, const std::string& key) const
 {
     switch (scope) {
     case Scope::Group:
+        // (a look its sole zone was given, before there was one for both, is what shows)
+        if (const auto* sole = SoleZone(group); sole && sole->look)
+            return LookOf(Scope::Zone, group, sole->key);
         return group_looks[int(group)] ? lighting::adoption::Over(*group_looks[int(group)], main_look) : main_look;
     case Scope::Zone:
         if (const auto* z = FindZone(key)) {
-            const Look parent = LookOf(Scope::Group, z->group, {});
+            const auto& own = group_looks[int(z->group)];
+            const Look parent = own ? lighting::adoption::Over(*own, main_look) : main_look;
             return z->look ? lighting::adoption::Over(*z->look, parent) : parent;
         }
         return main_look;
@@ -168,16 +213,34 @@ Look LightingPanel::LookOf(Scope scope, Group group, const std::string& key) con
     }
 }
 
-bool LightingPanel::HasOwnColors(Scope scope, Group group, const std::string& key) const
+bool LightingPanel::HasOwnLook(Scope scope, Group group, const std::string& for_key) const
 {
-    if (scope == Scope::Group)
-        return group_looks[int(group)] && !group_looks[int(group)]->level_only;
+    std::string key = for_key;
+    Unite(scope, group, key);
+    if (scope == Scope::Group) {
+        const auto* sole = SoleZone(group);
+        return group_looks[int(group)] || (sole && sole->look);
+    }
+    const auto* z = scope == Scope::Zone ? FindZone(key) : nullptr;
+    return z && z->look;
+}
+
+bool LightingPanel::HasOwnColors(Scope scope, Group group, const std::string& for_key) const
+{
+    std::string key = for_key;
+    Unite(scope, group, key);
+    if (scope == Scope::Group) {
+        const auto* sole = SoleZone(group);
+        return (group_looks[int(group)] && !group_looks[int(group)]->level_only) || (sole && sole->look && !sole->look->level_only);
+    }
     const auto* z = FindZone(key);
     return z && z->look && !z->look->level_only;
 }
 
-void LightingPanel::ApplyLevel(Scope scope, Group group, const std::string& key, int percent)
+void LightingPanel::ApplyLevel(Scope scope, Group group, const std::string& for_key, int percent)
 {
+    std::string key = for_key;
+    Unite(scope, group, key);
     Look look = LookOf(scope, group, key);
     if (look.brightness == percent)
         return;
@@ -192,6 +255,7 @@ void LightingPanel::ApplyLevel(Scope scope, Group group, const std::string& key,
         first = !group_looks[int(group)];
         group_looks[int(group)] = look;
         engine.SetGroupLevel(group, percent);
+        DropSoleZoneLook(group);
     } else {
         for (auto& d : status.devices)
             for (auto& z : d.zones)
@@ -204,8 +268,10 @@ void LightingPanel::ApplyLevel(Scope scope, Group group, const std::string& key,
     Changed(first);
 }
 
-void LightingPanel::ApplyLook(Scope scope, Group group, const std::string& key, const Look& new_look)
+void LightingPanel::ApplyLook(Scope scope, Group group, const std::string& for_key, const Look& new_look)
 {
+    std::string key = for_key;
+    Unite(scope, group, key);
     Look before = LookOf(scope, group, key);
     Look look = new_look;
     look.level_only = false;
@@ -217,9 +283,10 @@ void LightingPanel::ApplyLook(Scope scope, Group group, const std::string& key, 
         || lighting::IsMusic(before.effect) != lighting::IsMusic(look.effect);
     switch (scope) {
     case Scope::Group:
-        relayout |= !group_looks[int(group)].has_value();
+        relayout |= !HasOwnLook(scope, group, key);
         group_looks[int(group)] = look;
         engine.SetGroupLook(group, look);
+        DropSoleZoneLook(group);
         break;
     case Scope::Zone:
         for (auto& d : status.devices)
@@ -369,16 +436,17 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     y += 14.f + 12.f;
 
     // Effects, three to a row: Static, Breathing, Color cycle / Rainbow, Gradient, Heat / Screen, Beat, Spectrum
-    float chip_w = (right - left) / effects_per_row;
+    constexpr float tile_h = 30.f, tile_gap = 5.f;
+    float tile_w = (right - left - tile_gap * (effects_per_row - 1)) / effects_per_row;
     for (int i = 0; i < num_effects; i++) {
-        float cx = left + (i % effects_per_row) * chip_w, cy = y + (i / effects_per_row) * 28.f;
-        Element e { Kind::Effect, D2D1::RectF(cx, cy, cx + chip_w, cy + 28.f), scope, group, key };
+        float cx = left + (i % effects_per_row) * (tile_w + tile_gap), cy = y + (i / effects_per_row) * (tile_h + tile_gap);
+        Element e { Kind::Effect, D2D1::RectF(cx, cy, cx + tile_w, cy + tile_h), scope, group, key };
         e.index = i;
         e.text = lighting::EffectShortName(lighting::effect_order[i]);
         e.interactive = true;
         elements.push_back(e);
     }
-    y += 28.f * ((num_effects + effects_per_row - 1) / effects_per_row) + 4.f;
+    y += (tile_h + tile_gap) * ((num_effects + effects_per_row - 1) / effects_per_row) + 3.f;
     if (look.effect == Effect::Heat) {
         // What Heat follows (two chips, as the effects), then the range and the reading now
         float source_w = (right - left) / 2;
@@ -470,15 +538,16 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
         slider_row(Field::Speed, speed_label, nullptr);
 
     // Back to the parent's look
-    bool own = scope == Scope::Group ? group_looks[int(group)].has_value()
-        : scope == Scope::Zone       ? (FindZone(key) && FindZone(key)->look.has_value())
-                                     : false;
-    if (own) {
+    if (HasOwnLook(scope, group, key)) {
+        Scope parent_of = scope;
+        Group united_group = group;
+        std::string united_key = key;
+        Unite(parent_of, united_group, united_key);
         Element link { Kind::Link, D2D1::RectF(left, y, right, y + 22.f), scope, group, key };
         link.action = Action::UseParent;
         link.text = !HasOwnColors(scope, group, key)
-            ? (scope == Scope::Group ? T(L"Use the main brightness") : T(L"Use the group's brightness"))
-            : (scope == Scope::Group ? T(L"Use the main colors") : T(L"Use the group's colors"));
+            ? (parent_of == Scope::Group ? T(L"Use the main brightness") : T(L"Use the group's brightness"))
+            : (parent_of == Scope::Group ? T(L"Use the main colors") : T(L"Use the group's colors"));
         link.interactive = true;
         elements.push_back(link);
         y += 26.f;
@@ -991,6 +1060,90 @@ void LightingPanel::Draw(const UiContext& ui)
         // (a ring that shows on both themes, white included)
         ui.StrokeCircle(x, cy, r + 0.5f, UiAlpha(c.text_secondary, 0.6f));
     };
+    // A circle or bar blended from one color to another, left to right or (`up`) bottom to top
+    auto blend = [&](const D2D1_RECT_F& r, float radius, uint32_t from, uint32_t to, bool up) {
+        D2D1_GRADIENT_STOP s[2] = { { 0.f, UiRGB(from) }, { 1.f, UiRGB(to) } };
+        ID2D1GradientStopCollection* ramp = nullptr;
+        ID2D1LinearGradientBrush* b = nullptr;
+        auto props = up ? D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, r.bottom), D2D1::Point2F(0, r.top))
+                        : D2D1::LinearGradientBrushProperties(D2D1::Point2F(r.left, 0), D2D1::Point2F(r.right, 0));
+        if (SUCCEEDED(ui.rt->CreateGradientStopCollection(s, 2, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &ramp))
+            && SUCCEEDED(ui.rt->CreateLinearGradientBrush(&props, nullptr, ramp, &b))) {
+            auto rr = D2D1::RoundedRect(r, radius, radius);
+            ui.rt->FillRoundedRectangle(&rr, b);
+        }
+        if (b)
+            b->Release();
+        if (ramp)
+            ramp->Release();
+    };
+    // What an effect does, 12 wide and high around x, cy
+    auto effect_icon = [&](float x, float cy, Effect effect, const Look& look) {
+        const auto edge = UiAlpha(c.text_secondary, 0.6f);
+        const auto color = UiRGB(look.color);
+        auto box = D2D1::RectF(x - 6.f, cy - 6.f, x + 6.f, cy + 6.f);
+        auto bars = [&](std::initializer_list<float> heights, bool two) {
+            float left = x - 6.f;
+            int i = 0;
+            for (float h : heights) {
+                auto r = D2D1::RectF(left, cy + 5.5f - h, left + 2.2f, cy + 5.5f);
+                ui.FillRound(r, 1.f, two && i >= 2 ? UiRGB(look.color2) : color);
+                ui.StrokeRound(r, 1.f, edge, 0.5f);
+                left += 3.3f;
+                i++;
+            }
+        };
+        switch (effect) {
+        case Effect::Breathing: // a glow that comes and goes
+            ui.FillCircle(x, cy, 6.f, UiAlpha(color, 0.25f));
+            ui.FillCircle(x, cy, 4.2f, UiAlpha(color, 0.5f));
+            ui.FillCircle(x, cy, 2.4f, color);
+            ui.StrokeCircle(x, cy, 6.f, UiAlpha(c.text_secondary, 0.35f));
+            break;
+        case Effect::ColorCycle: // one color after the other
+            ui.FillCircle(x, cy - 2.6f, 3.f, UiRGB(0xFF3B30));
+            ui.FillCircle(x + 2.9f, cy + 2.4f, 3.f, UiRGB(0x34C759));
+            ui.FillCircle(x - 2.9f, cy + 2.4f, 3.f, UiRGB(0x0A84FF));
+            break;
+        case Effect::Rainbow: // all of them side by side
+            if (auto* b = rainbow_brush(box)) {
+                auto el = D2D1::Ellipse(D2D1::Point2F(x, cy), 6.f, 6.f);
+                ui.rt->FillEllipse(&el, b);
+                b->Release();
+            }
+            ui.StrokeCircle(x, cy, 6.f, edge);
+            break;
+        case Effect::Gradient: // from one color to the other
+            blend(box, 6.f, look.color, look.color2, false);
+            ui.StrokeCircle(x, cy, 6.f, edge);
+            break;
+        case Effect::Heat: // a thermometer
+            blend(D2D1::RectF(x - 1.7f, cy - 6.5f, x + 1.7f, cy + 4.f), 1.7f, 0x3AA0FF, 0xFF3B30, true);
+            ui.FillCircle(x, cy + 3.6f, 3.1f, UiRGB(0x3AA0FF));
+            break;
+        case Effect::Screen: // a display
+            blend(D2D1::RectF(x - 6.5f, cy - 5.f, x + 6.5f, cy + 3.f), 1.5f, 0x5E5CE6, 0x32D7E0, false);
+            ui.StrokeRound(D2D1::RectF(x - 6.5f, cy - 5.f, x + 6.5f, cy + 3.f), 1.5f, c.text_secondary);
+            ui.FillRound(D2D1::RectF(x - 3.f, cy + 4.6f, x + 3.f, cy + 5.8f), 0.6f, c.text_secondary);
+            break;
+        case Effect::Beat: // a pulse
+            {
+                const D2D1_POINT_2F line[] = { { x - 6.5f, cy + 0.5f }, { x - 3.f, cy + 0.5f }, { x - 1.2f, cy - 5.f },
+                                               { x + 1.4f, cy + 5.f }, { x + 3.f, cy + 0.5f }, { x + 6.5f, cy + 0.5f } };
+                ui.Color(c.text);
+                for (size_t i = 1; i < std::size(line); i++)
+                    ui.rt->DrawLine(line[i - 1], line[i], ui.brush, 1.3f);
+            }
+            break;
+        case Effect::Spectrum: // low to high notes
+            bars({ 5.f, 10.f, 7.f, 11.f }, true);
+            break;
+        default:
+            ui.FillCircle(x, cy, 6.f, color);
+            ui.StrokeCircle(x, cy, 6.f, edge);
+            break;
+        }
+    };
     auto focusable = Focusable();
     int focused = show_focus && focus >= 0 && focus < int(focusable.size()) ? focusable[focus] : -1;
 
@@ -1216,20 +1369,19 @@ void LightingPanel::Draw(const UiContext& ui)
             break;
         case Kind::Effect:
             {
+                // A button each, with a small picture of what the effect does in the look's own colors
                 bool selected = EffectIndex(look.effect) == e.index;
-                float radius = 4.f;
-                if (e.index % effects_per_row == 0) {
-                    int in_row = std::min(effects_per_row, num_effects - e.index);
-                    auto track = D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + (e.rect.right - e.rect.left) * in_row,
-                                             e.rect.bottom);
-                    ui.Well(track, radius + 2.f);
+                ui.Button(e.rect, hot, down);
+                if (selected) {
+                    ui.FillRound(e.rect, 6.f, UiAlpha(c.accent, 0.16f));
+                    ui.StrokeRound(D2D1::RectF(e.rect.left + 0.75f, e.rect.top + 0.75f, e.rect.right - 0.75f, e.rect.bottom - 0.75f), 5.25f,
+                                   c.accent, 1.5f);
                 }
-                auto chip = D2D1::RectF(e.rect.left + 2.f, e.rect.top + 2.f, e.rect.right - 2.f, e.rect.bottom - 2.f);
-                if (selected)
-                    ui.FillRound(chip, radius - 1.f, c.accent);
-                else
-                    ui.ButtonBack(chip, hot, down, radius - 1.f);
-                ui.Text(e.text, ui.fmt_small, e.rect, selected ? c.text_on_accent : c.text);
+                constexpr float icon_x = 15.f, text_x = 26.f; // (the picture's middle, and where the name starts)
+                effect_icon(e.rect.left + icon_x, cy, lighting::effect_order[e.index], look);
+                float text_w = std::min(ui.Measure(e.text, ui.fmt_small) + 1.f, e.rect.right - e.rect.left - text_x - 2.f);
+                ui.Text(e.text, ui.fmt_small, D2D1::RectF(e.rect.left + text_x, e.rect.top, e.rect.left + text_x + text_w, e.rect.bottom),
+                        c.text);
             }
             break;
         case Kind::ModePrev:
@@ -1399,9 +1551,18 @@ void LightingPanel::MouseLeave()
     }
 }
 
+std::string LightingPanel::IdOf(const Element& e) const
+{
+    Scope scope = e.scope;
+    Group group = e.group;
+    std::string key = e.key;
+    Unite(scope, group, key);
+    return EditorId(int(scope), int(group), key);
+}
+
 bool LightingPanel::OnSecond(const Element& e, const Look& look) const
 {
-    return lighting::UsesTwoColors(look.effect) && on_second.count(EditorId(int(e.scope), int(e.group), e.key)) != 0;
+    return lighting::UsesTwoColors(look.effect) && on_second.count(IdOf(e)) != 0;
 }
 
 void LightingPanel::SetEdited(const Element& e, Look& look, uint32_t color) const
@@ -1413,7 +1574,7 @@ void LightingPanel::SetEdited(const Element& e, Look& look, uint32_t color) cons
 
 std::string LightingPanel::MemoId(const Element& e) const
 {
-    std::string id = EditorId(int(e.scope), int(e.group), e.key);
+    std::string id = IdOf(e);
     return OnSecond(e, LookOf(e.scope, e.group, e.key)) ? id + "|2" : id;
 }
 
@@ -1650,10 +1811,15 @@ void LightingPanel::Activate(const Element& e)
         else if (e.action == Action::Presets && callbacks.show_presets)
             callbacks.show_presets(e.rect.right - 200.f, e.rect.bottom);
         else if (e.action == Action::UseParent) {
-            if (e.scope == Scope::Group) {
-                group_looks[int(e.group)].reset();
-                engine.SetGroupLook(e.group, std::nullopt);
-            } else if (e.scope == Scope::Zone) {
+            Scope scope = e.scope;
+            Group group = e.group;
+            std::string key = e.key;
+            Unite(scope, group, key);
+            if (scope == Scope::Group) {
+                group_looks[int(group)].reset();
+                engine.SetGroupLook(group, std::nullopt);
+                DropSoleZoneLook(group);
+            } else if (scope == Scope::Zone) {
                 for (auto& d : status.devices)
                     for (auto& z : d.zones)
                         if (z.key == e.key)
@@ -1668,13 +1834,16 @@ void LightingPanel::Activate(const Element& e)
         break;
     case Kind::ColorPick:
         if (e.index == 1)
-            on_second.insert(EditorId(int(e.scope), int(e.group), e.key));
+            on_second.insert(IdOf(e));
         else
-            on_second.erase(EditorId(int(e.scope), int(e.group), e.key));
+            on_second.erase(IdOf(e));
         Changed(false);
         break;
     case Kind::Chevron:
         expanded[int(e.group)] = !expanded[int(e.group)];
+        // (closed is closed: the color editor of the group, or of one of its lights, goes too)
+        if (!expanded[int(e.group)] && editor_scope != Scope::None && editor_group == e.group)
+            editor_scope = Scope::None;
         Changed(true);
         break;
     case Kind::Toggle:
