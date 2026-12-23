@@ -58,7 +58,7 @@ std::string CleanId(std::string_view id);
 /// A light's name for the screen: control and direction characters out, at most 60 characters
 std::wstring CleanName(std::string_view utf8);
 /// Four characters that tell two lights apart in the log, and say nothing about which they are
-/// (16 bits of a hash: far too few to find the id again)
+/// (16 bits of a hash: far too few to find the id again). A light and its zone have the same ones.
 std::string Tag(std::string_view key);
 
 //---------------------------------------------------------------------------------------------

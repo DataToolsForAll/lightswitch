@@ -102,6 +102,7 @@ void TextTests()
               && CleanId(std::string(65, 'a')).empty(),
           "ids");
     Check(Tag("net|wled|aabbccddeeff").size() == 4 && Tag("a") != Tag("b"), "tags");
+    Check(Tag("net|wled|aabbccddeeff|light") == Tag("net|wled|aabbccddeeff"), "a light's zone tells nothing more about its address");
 }
 
 void ColorTests()

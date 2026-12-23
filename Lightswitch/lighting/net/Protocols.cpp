@@ -137,6 +137,9 @@ std::wstring CleanName(std::string_view s)
 
 std::string Tag(std::string_view key)
 {
+    // (a light's one zone, "<key>|light", has its light's: a second hash of the same address would give it away)
+    if (key.ends_with("|light"))
+        key.remove_suffix(6);
     uint32_t h = 2166136261u;
     for (char c : key)
         h = (h ^ uint8_t(c)) * 16777619u;
