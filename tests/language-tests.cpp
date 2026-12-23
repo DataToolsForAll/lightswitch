@@ -4,8 +4,11 @@
  * stranger's (Lightswitch/LangFile.hpp), choosing one by Windows' own, and the language files
  * themselves: a translation that loses a value or has a broken place fails here. */
 
+#include "Access.hpp"
+#include "Brightness.hpp"
 #include "Lang.hpp"
 #include "LangFile.hpp"
+#include "MicMute.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -61,6 +64,34 @@ void Lookup()
     lang::current.store(nullptr);
     Check(lang::List({ L"a", L"b", L"c" }) == L"a, b, c" && lang::List({}).empty(), "a list");
     Check(lang::Percent(40) == L"40%", "a percentage");
+}
+
+/// Texts made elsewhere in English, or of several forms, that are translated where they are shown
+void ShownElsewhere()
+{
+    using brightness::ShownName;
+    for (const wchar_t* name : { L"Built-in display", L"Display", L"Display 2", L"Display X", L"Display ", L"AW3225QF", L"" })
+        Check(ShownName(name) == name, "a display's name stays as it is in English");
+    static lang::Table table;
+    table.code = "de";
+    auto add = [](const wchar_t* english, const wchar_t* text) { table.entries.push_back({ lang::Hash(english), text }); };
+    add(L"Built-in display", L"Eingebauter Bildschirm");
+    add(L"monitor##Display", L"Bildschirm");
+    add(L"Display %1", L"Bildschirm %1");
+    add(L"%1 microphone is still on|%1 microphones are still on", L"%1 Mikrofon ist noch an|%1 Mikrofone sind noch an");
+    add(L"light blue", L"hellblau");
+    add(L"black", L"schwarz");
+    table.Sort();
+    lang::current.store(&table);
+    Check(ShownName(L"Built-in display") == L"Eingebauter Bildschirm" && ShownName(L"Display") == L"Bildschirm"
+              && ShownName(L"Display 12") == L"Bildschirm 12",
+          "a display without a name of its own, in another language");
+    Check(ShownName(L"Display X") == L"Display X" && ShownName(L"AW3225QF") == L"AW3225QF", "a display's own name is never translated");
+    Check(mic_mute::Notice(true, 3, 0) == L"3 Mikrofone sind noch an" && mic_mute::Notice(true, 3, 2) == L"1 Mikrofon ist noch an",
+          "the microphones left on, in another language");
+    Check(reader::ColorName(0x8CB0FF) == L"hellblau" && reader::ColorName(0x000000) == L"schwarz" && reader::ColorName(0xFF0000) == L"red",
+          "a color in words, in another language (or English where that lacks it)");
+    lang::current.store(nullptr);
 }
 
 void Plurals()
@@ -268,6 +299,7 @@ void Files()
 int LanguageTests()
 {
     Lookup();
+    ShownElsewhere();
     Plurals();
     Reading();
     Checking();

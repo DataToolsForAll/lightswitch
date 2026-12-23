@@ -95,7 +95,7 @@ void Fit(HMENU menu, const Shape& shape)
         drop(CMD_HDR_PROGRAMS);
         drop(CMD_BACKLIGHT_IN_HDR);
     } else if (shape.hdr == State::Away) {
-        SetItem(menu, CMD_HDR, T(L"Use &HDR: the HDR display is off or not connected"), MFS_DISABLED);
+        SetItem(menu, CMD_HDR, T(L"Use &HDR: the HDR display is off or not connected"), MFS_DISABLED); // lang: menu tray; place hdr
     } else {
         CheckMenuItem(menu, CMD_HDR, MF_BYCOMMAND | (shape.hdr_on ? MF_CHECKED : MF_UNCHECKED));
         EnableMenuItem(menu, CMD_HDR, MF_BYCOMMAND | (shape.hdr_switching ? MF_GRAYED : MF_ENABLED));
@@ -104,7 +104,7 @@ void Fit(HMENU menu, const Shape& shape)
     if (shape.screen == State::Never)
         drop(CMD_SCREEN_STATS);
     else if (shape.screen == State::Away)
-        SetItem(menu, CMD_SCREEN_STATS, T(L"St&ats page: the Universal Screen isn't connected"), MFS_DISABLED);
+        SetItem(menu, CMD_SCREEN_STATS, T(L"St&ats page: the Universal Screen isn't connected"), MFS_DISABLED); // lang: menu settings; place stats
 
     // (Lighting setup stays: it is where devices are looked for)
     if (shape.lights == State::Never) {
@@ -134,7 +134,7 @@ HMENU MissingMenu(const Shape& shape)
 void AppendMissing(HMENU to, const Shape& shape)
 {
     if (HMENU missing = MissingMenu(shape))
-        AppendMenuW(to, MF_POPUP, reinterpret_cast<UINT_PTR>(missing), T(L"&Not available on this PC"));
+        AppendMenuW(to, MF_POPUP, reinterpret_cast<UINT_PTR>(missing), T(L"&Not available on this PC")); // lang: menu settings
 }
 
 } // namespace
@@ -143,6 +143,7 @@ std::vector<Missing> NotAvailable(const Shape& shape)
 {
     std::vector<Missing> list;
     if (shape.hdr == State::Never)
+        // lang: menu not available
         list.push_back({ CMD_MISSING_HDR, T(L"&HDR: no display with HDR found (some have it switched off in their own menu)"),
                          T(L"Windows hasn't reported a display with HDR on this PC.\n\n"
                            L"Many monitors have HDR switched off in their own menu. Switch it on there, then choose Redetect on the "
@@ -150,19 +151,21 @@ std::vector<Missing> NotAvailable(const Shape& shape)
                            L"Use HDR, HDR for programs and Monitor backlight while HDR is on then appear in the menu, and the HDR switch "
                            L"in the window.") });
     if (shape.lighting && shape.lights == State::Never)
+        // lang: menu not available
         list.push_back({ CMD_MISSING_LIGHTS, T(L"&Lighting: no lighting device found (connect one, or install OpenRGB)"),
                          T(L"Lightswitch hasn't found a lighting device on this PC.\n\n"
                            L"Connect one, or install OpenRGB, which adds support for many mainboards, graphics cards and memory. The "
                            L"Lighting page finds new devices by itself and says what to do.\n\n"
                            L"The lighting switch, scenes and lighting options then appear.") });
     if (shape.lighting && shape.screen == State::Never)
+        // lang: menu not available
         list.push_back({ CMD_MISSING_SCREEN, T(L"&Stats page: needs a Lian Li Universal Screen on USB"),
                          T(L"The stats page is shown on a Lian Li Universal Screen (8.8 inch), and none has been found on USB.\n\n"
                            L"When one is connected, the Screen tab and the Stats page item appear.") });
     if (shape.sensors_missing && !(shape.lights == State::Never && shape.screen == State::Never))
         list.push_back({ CMD_MISSING_SENSORS,
-                         shape.sensors_untrusted ? T(L"&Memory temperatures and CPU fan: the program folder isn't protected")
-                                                 : T(L"&Memory temperatures and CPU fan: needs the installed version"),
+                         shape.sensors_untrusted ? T(L"&Memory temperatures and CPU fan: the program folder isn't protected") // lang: menu not available; place sensors
+                                                 : T(L"&Memory temperatures and CPU fan: needs the installed version"), // lang: menu not available; place sensors
                          shape.sensors_untrusted
                              ? T(L"Reading them needs a helper with administrator rights. It is only used from a folder that other users "
                                  L"and programs can't change, and this one can be changed.\n\n"
@@ -217,7 +220,7 @@ HMENU ForIcon(HMENU source, const Shape& shape, HMENU scenes)
         for (int i = 0, n = GetMenuItemCount(menu); i < n; i++)
             if (GetMenuItemID(menu, i) == CMD_LIGHTING_PAGE)
                 after = i + 1;
-        InsertMenuW(menu, UINT(after), MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(scenes), L"S&cenes");
+        InsertMenuW(menu, UINT(after), MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(scenes), T(L"S&cenes")); // lang: menu tray
     }
     if (int at = PlaceOfSubmenuWith(menu, CMD_HOTKEYS); at >= 0) {
         AppendMenuW(GetSubMenu(menu, at), MF_SEPARATOR, 0, nullptr);

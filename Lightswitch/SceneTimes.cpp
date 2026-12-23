@@ -297,15 +297,15 @@ std::wstring WhenText(const Rule& rule, const std::function<std::wstring(const s
     case Trigger::Time:
         return TimeText(rule.minute);
     case Trigger::ProgramStarts:
-        return L"When " + rule.what + L" starts";
+        return lang::Fill(T(L"When %1 starts"), { rule.what }); // lang: %1 is a program, "game.exe"
     case Trigger::ProgramCloses:
-        return L"When " + rule.what + L" closes";
+        return lang::Fill(T(L"When %1 closes"), { rule.what }); // lang: %1 is a program, "game.exe"
     case Trigger::Locked:
-        return L"When the PC locks";
+        return T(L"When the PC locks");
     case Trigger::Unlocked:
-        return L"When the PC unlocks";
+        return T(L"When the PC unlocks");
     case Trigger::DeviceConnects:
-        return L"When " + device(rule.what) + L" connects";
+        return lang::Fill(T(L"When %1 connects"), { device(rule.what) }); // lang: %1 is a sound device
     }
     return {};
 }
@@ -529,7 +529,7 @@ struct Window
             for (const auto& d : *list)
                 if (d.first == id)
                     return d.second;
-        return L"a device not currently connected";
+        return T(L"a device not currently connected"); // lang: in place of a device's name: "When ... connects", "Sound: ..."
     }
 
     Trigger When() const
@@ -591,8 +591,8 @@ struct Window
         Begin(dlg, 560, 396);
         bool have_scenes = !scenes.empty();
         bool have_any = have_scenes || !devices.outputs.empty() || !devices.inputs.empty();
-        Child(L"STATIC", L"Each scene is applied at its time or event, along with the sound device and microphone chosen "
-                         L"for it. Changes you make by hand stay until the next one.",
+        Child(L"STATIC", T(L"Each scene is applied at its time or event, along with the sound device and microphone chosen "
+                           L"for it. Changes you make by hand stay until the next one."),
               0, ID_INTRO);
         // Created in tab order
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER | WS_TABSTOP, ID_LIST,
@@ -602,11 +602,12 @@ struct Window
         col.mask = LVCF_WIDTH;
         col.cx = Scale(200);
         ListView_InsertColumn(list, 0, &col);
-        Child(WC_BUTTONW, L"Remove", BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
-        Child(L"STATIC", L"When:", SS_CENTERIMAGE, ID_TIME_LABEL);
+        Child(WC_BUTTONW, T(L"Remove"), BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
+        Child(L"STATIC", T(L"When:"), SS_CENTERIMAGE, ID_TIME_LABEL); // lang: before a list: "At a time", "When a program starts"...; max 12
         HWND when = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_WHEN);
-        for (const wchar_t* text : { L"At a time", L"When a program starts", L"When a program closes", L"When the PC locks",
-                                     L"When the PC unlocks", L"When a device connects" })
+        // lang: what a scene is applied at; max 34
+        for (const wchar_t* text : { T(L"At a time"), T(L"When a program starts"), T(L"When a program closes"), T(L"When the PC locks"),
+                                     T(L"When the PC unlocks"), T(L"When a device connects") }) // lang: max 34
             SendMessageW(when, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));
         SendMessageW(when, CB_SETCURSEL, 0, 0);
         HWND time = Child(DATETIMEPICK_CLASSW, L"", DTS_TIMEFORMAT | DTS_UPDOWN | WS_TABSTOP, ID_TIME);
@@ -631,14 +632,14 @@ struct Window
             SendMessageW(program, CB_SETCUEBANNER, 0, reinterpret_cast<LPARAM>(L"game.exe"));
         }
         HWND device = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_DEVICE);
-        for (const auto& [list, prefix] : { std::pair { &devices.outputs, L"Sound: " }, std::pair { &devices.inputs, L"Mic: " } })
+        for (const auto& [list, kind] : { std::pair { &devices.outputs, T(L"Sound: %1") }, std::pair { &devices.inputs, T(L"Mic: %1") } }) // lang: %1 is a sound device, a microphone
             for (const auto& d : *list) {
-                std::wstring text = prefix + d.second;
+                std::wstring text = lang::Fill(kind, { d.second });
                 SendMessageW(device, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.c_str()));
                 device_ids.push_back(d.first);
             }
         SendMessageW(device, CB_SETCURSEL, 0, 0);
-        Child(L"STATIC", L"Scene:", SS_CENTERIMAGE, ID_SCENE_LABEL);
+        Child(L"STATIC", T(L"Scene:"), SS_CENTERIMAGE, ID_SCENE_LABEL); // lang: before a list; max 12
         // (in the order lists: the first entry leaves that part as it is)
         auto choices = [this](int id, const wchar_t* first, auto&& add) {
             HWND c = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, id);
@@ -646,26 +647,26 @@ struct Window
             add(c);
             return c;
         };
-        HWND combo = choices(ID_SCENE, L"No change", [this](HWND c) {
+        HWND combo = choices(ID_SCENE, T(L"No change"), [this](HWND c) {
             for (const auto& s : scenes)
                 SendMessageW(c, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(lighting::ready_scenes::Shown(s).c_str()));
         });
         SendMessageW(combo, CB_SETCURSEL, saved ? 1 : 0, 0);
-        Child(L"STATIC", L"Sound:", SS_CENTERIMAGE, ID_OUTPUT_LABEL);
-        HWND output = choices(ID_OUTPUT, L"No change", [this](HWND c) {
+        Child(L"STATIC", T(L"Sound:"), SS_CENTERIMAGE, ID_OUTPUT_LABEL); // lang: before a list of speakers and the like; max 12
+        HWND output = choices(ID_OUTPUT, T(L"No change"), [this](HWND c) {
             for (const auto& d : devices.outputs)
                 SendMessageW(c, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(d.second.c_str()));
         });
         SendMessageW(output, CB_SETCURSEL, 0, 0);
-        Child(L"STATIC", L"Mic:", SS_CENTERIMAGE, ID_INPUT_LABEL);
-        HWND input = choices(ID_INPUT, L"No change", [this](HWND c) {
+        Child(L"STATIC", T(L"Mic:"), SS_CENTERIMAGE, ID_INPUT_LABEL); // lang: before a list of microphones; max 12
+        HWND input = choices(ID_INPUT, T(L"No change"), [this](HWND c) {
             for (const auto& d : devices.inputs)
                 SendMessageW(c, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(d.second.c_str()));
         });
         SendMessageW(input, CB_SETCURSEL, 0, 0);
-        Child(WC_BUTTONW, L"Add", (have_any ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON) | WS_TABSTOP, ID_ADD);
+        Child(WC_BUTTONW, T(L"Add"), (have_any ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON) | WS_TABSTOP, ID_ADD);
         Child(L"STATIC", saved ? L"" : T(L"Save your own scenes with Scenes… on the Lighting page."), SS_CENTERIMAGE, ID_NOTE);
-        Child(WC_BUTTONW, L"Close", (have_any ? BS_PUSHBUTTON : BS_DEFPUSHBUTTON) | WS_TABSTOP, ID_CLOSE);
+        Child(WC_BUTTONW, T(L"Close"), (have_any ? BS_PUSHBUTTON : BS_DEFPUSHBUTTON) | WS_TABSTOP, ID_CLOSE);
         // Enter adds what was just picked; with nothing to pick it closes
         SendMessageW(hwnd, DM_SETDEFID, have_any ? ID_ADD : ID_CLOSE, 0);
         EnableWindow(combo, have_scenes);
@@ -703,6 +704,11 @@ struct Window
         for (int id : { ID_TIME_LABEL, ID_SCENE_LABEL, ID_OUTPUT_LABEL, ID_INPUT_LABEL })
             label_w = window_parts::WidthFor(hwnd, id, label_w);
         int what_right = w - 2 * m - bw;
+        // (as wide as its longest choice, with at least as much left for what comes after it)
+        // (and the list it drops shows them whole in any case)
+        int longest = window_parts::ListWidthFor(hwnd, ID_WHEN, when_w);
+        when_w = std::max(when_w, std::min(longest, (what_right - m - label_w - gap) / 2));
+        SendDlgItemMessageW(hwnd, ID_WHEN, CB_SETDROPPEDWIDTH, WPARAM(longest), 0);
         MoveWindow(GetDlgItem(hwnd, ID_TIME_LABEL), x, when_y, label_w, row, TRUE);
         x += label_w;
         MoveWindow(GetDlgItem(hwnd, ID_WHEN), x, when_y + Scale(1), when_w, Scale(200), TRUE);
@@ -754,13 +760,13 @@ struct Window
             auto part = [&parts](const std::wstring& p) { parts += (parts.empty() ? L"" : L"  ·  ") + p; };
             if (!r.scene.empty()) {
                 const std::wstring scene = lighting::ready_scenes::Resolve(scenes, r.scene);
-                part(scene.empty() ? (lighting::ready_scenes::IsReference(r.scene) ? r.scene.substr(1) : r.scene) + L" (scene deleted)"
+                part(scene.empty() ? lang::Fill(T(L"%1 (scene deleted)"), { lighting::ready_scenes::IsReference(r.scene) ? r.scene.substr(1) : r.scene }) // lang: %1 is a scene's name
                                    : lighting::ready_scenes::Shown(scene));
             }
             if (!r.output.empty())
-                part(L"Sound: " + name(devices.outputs, r.output));
+                part(lang::Fill(T(L"Sound: %1"), { name(devices.outputs, r.output) }));
             if (!r.input.empty())
-                part(L"Mic: " + name(devices.inputs, r.input));
+                part(lang::Fill(T(L"Mic: %1"), { name(devices.inputs, r.input) }));
             std::wstring text = WhenText(r, [this](const std::wstring& id) { return DeviceName(id); }) + L"  " + parts;
             LVITEMW item = {};
             item.mask = LVIF_TEXT;
@@ -969,7 +975,7 @@ void Show(HWND owner, const lighting::Engine& engine, const AudioDevices& device
         window.scenes.push_back(lighting::ready_scenes::Reference(ready));
     window.devices = devices;
     window.changed = &changed;
-    RunDialog(owner, L"Lightswitch — Scenes by time and event", WindowProc, &window);
+    RunDialog(owner, T(L"Lightswitch — Scenes by time and event"), WindowProc, &window);
 }
 
 } // namespace scene_times

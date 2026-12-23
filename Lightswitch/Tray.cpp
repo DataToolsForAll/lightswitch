@@ -414,9 +414,11 @@ void FillSettings(HMENU menu, bool helper_busy, bool with_mic_light)
                 int value;
                 const wchar_t* text;
             };
-            const Choice choices[] = { { 7, L"&Keyboard" },        { 8, L"&Mouse" },   { 9, L"Mouse m&at" },
-                                       { 10, L"&Headset" },        { 5, L"&Fans and strips" },
-                                       { settings::mic_light_everything, L"&All lighting" }, { 0, L"&None" } };
+            // lang: what lights up red while the microphone is muted; menu mic lights
+            const Choice choices[] = { { 7, T(L"&Keyboard") }, { 8, T(L"&Mouse") }, { 9, T(L"Mouse ma&t") }, { 10, T(L"&Headset") },
+                                       { 5, T(L"&Fans and strips") },                       // lang: menu mic lights
+                                       { settings::mic_light_everything, T(L"&All lighting") }, // lang: menu mic lights
+                                       { 0, T(L"&None") } };                                // lang: no light; menu mic lights
             for (const Choice& c : choices) {
                 if (c.value == 0)
                     AppendMenuW(lights, MF_SEPARATOR, 0, nullptr);
@@ -427,7 +429,7 @@ void FillSettings(HMENU menu, bool helper_busy, bool with_mic_light)
                 if (GetMenuItemID(target, i) == CMD_AUDIO_REMEMBER)
                     at = i + 1;
             if (!InsertMenuW(target, UINT(at), MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(lights),
-                             L"Light up when &microphone is muted")) {
+                             T(L"Light up when &microphone is muted"))) { // lang: menu audio options
                 DestroyMenu(lights);
                 lights = nullptr;
             }
@@ -449,7 +451,7 @@ void FillSettings(HMENU menu, bool helper_busy, bool with_mic_light)
 
     // A newer version that was found stays in sight here, after its one notice has gone
     std::wstring newer = update_watch::KnownVersion();
-    set_item(CMD_WEB_RELEASES, newer.empty() ? std::wstring(T(L"Look for a new &version…")) : lang::Fill(T(L"New &version: %1…"), { newer }), 0);
+    set_item(CMD_WEB_RELEASES, newer.empty() ? std::wstring(T(L"Look for a new &version…")) : lang::Fill(T(L"New &version: %1…"), { newer }), 0); // lang: menu help; place version
 
     if (HMENU settings_menu = HolderOf(menu, CMD_HOTKEYS))
         lang_menu::Add(settings_menu);
@@ -458,14 +460,15 @@ void FillSettings(HMENU menu, bool helper_busy, bool with_mic_light)
     // where there is none, or it can't be trusted, the item is greyed and says why
     switch (settings::SensorHelperAvailability()) {
     case settings::SensorHelper::Available:
-        set_item(CMD_MEMORY_TEMPS, L"Memory &temperatures and CPU fan (asks for administrator rights)",
+        // lang: menu lighting options; place temperatures
+        set_item(CMD_MEMORY_TEMPS, T(L"Memory &temperatures and CPU fan (asks for administrator rights)"),
                  (settings::MemorySensorsInstalled() ? MFS_CHECKED : MFS_UNCHECKED) | (helper_busy ? MFS_DISABLED : 0u));
         break;
     case settings::SensorHelper::Missing:
-        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures and CPU fan: needs the installed version", MFS_DISABLED);
+        set_item(CMD_MEMORY_TEMPS, T(L"Memory temperatures and CPU fan: needs the installed version"), MFS_DISABLED);
         break;
     case settings::SensorHelper::Untrusted:
-        set_item(CMD_MEMORY_TEMPS, L"Memory temperatures and CPU fan: unavailable, non-administrators can change the program folder",
+        set_item(CMD_MEMORY_TEMPS, T(L"Memory temperatures and CPU fan: unavailable, non-administrators can change the program folder"),
                  MFS_DISABLED);
         break;
     }
@@ -491,9 +494,9 @@ void FillFans(HMENU menu, const settings::FanControl& fans, bool sensors_on, boo
     if (!sub)
         return;
     const UINT state = helper_busy ? MF_GRAYED : MF_ENABLED, ours = sensors_on ? state : MF_GRAYED;
-    AppendMenuW(sub, MF_STRING | state, CMD_FANS_BOARD, T(L"&Board decides"));
-    AppendMenuW(sub, MF_STRING | ours, CMD_FANS_QUIETER, T(L"&Quieter"));
-    AppendMenuW(sub, MF_STRING | ours, CMD_FANS_COOLER, T(L"&Cooler"));
+    AppendMenuW(sub, MF_STRING | state, CMD_FANS_BOARD, T(L"&Board decides")); // lang: the mainboard sets the fans' speed; menu fans
+    AppendMenuW(sub, MF_STRING | ours, CMD_FANS_QUIETER, T(L"&Quieter")); // lang: the fans; menu fans
+    AppendMenuW(sub, MF_STRING | ours, CMD_FANS_COOLER, T(L"&Cooler"));   // lang: the fans run faster; menu fans
     CheckMenuRadioItem(sub, CMD_FANS_BOARD, CMD_FANS_COOLER, CMD_FANS_BOARD + UINT(sensors_on ? fans.profile : 0), MF_BYCOMMAND);
     // Why the board runs them although something else is chosen
     const wchar_t* why = !sensors_on                  ? T(L"Needs Memory temperatures and CPU fan")
@@ -504,7 +507,7 @@ void FillFans(HMENU menu, const settings::FanControl& fans, bool sensors_on, boo
         AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(sub, MF_STRING | MF_GRAYED, CMD_FANS_STATE, why);
     }
-    if (!InsertMenuW(target, UINT(at), MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(sub), T(L"Case and CP&U fans (asks for administrator rights)")))
+    if (!InsertMenuW(target, UINT(at), MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(sub), T(L"Case and CP&U fans (asks for administrator rights)"))) // lang: menu lighting options
         DestroyMenu(sub);
 }
 

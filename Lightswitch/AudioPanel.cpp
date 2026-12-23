@@ -3,6 +3,7 @@
 
 #include "AudioPanel.hpp"
 
+#include "Lang.hpp"
 #include "LangUse.hpp"
 #include "Modal.hpp"
 #include "NovaLiteProtocol.hpp"
@@ -494,11 +495,38 @@ struct AudioPanel::Impl
     /// What tells a device apart from others of the same name: "Speakers (Realtek(R) Audio)"
     static std::wstring Label(const Device& d) { return d.full_name.empty() ? d.name : d.full_name; }
 
+    /// One sentence after another
+    static std::wstring Sentences(const std::wstring& first, const std::wstring& next)
+    {
+        return lang::Fill(T(L"%1. %2"), { first, next }); // lang: two sentences, or a name and a sentence; neither has its full stop
+    }
+
+    /// A spatial format's name; the first is "off", which is ours to name
+    static std::wstring SpatialName(const Device& d, size_t option)
+    {
+        return option == 0 ? std::wstring(TC(L"spatial sound", L"Off")) : d.spatial_options[option].name; // lang: in the menu of the formats
+    }
+
+    /// A name in a menu: its "&" isn't an access key
+    static std::wstring ForMenu(const std::wstring& name)
+    {
+        std::wstring text;
+        for (wchar_t ch : name)
+            text += ch == L'&' ? std::wstring(L"&&") : std::wstring(1, ch);
+        return text;
+    }
+
     /// The device's Label by its id; empty where it is gone
     std::wstring LabelOf(const std::wstring& id) const
     {
         const Device* d = id.empty() ? nullptr : service.Find(id);
         return d ? Label(*d) : std::wstring();
+    }
+
+    /// An app's name; Windows' own sounds are ours to name
+    static std::wstring AppName(const audio::App& a)
+    {
+        return a.system_sounds ? std::wstring(T(L"System sounds")) : a.name; // lang: Windows' own sounds, as the volume mixer calls them
     }
 
     /// An app and the device it plays on, whole: "Spotify on Speakers (Steam Streaming Speakers)"
@@ -508,7 +536,7 @@ struct AudioPanel::Impl
         if (!a)
             return {};
         std::wstring device = LabelOf(a->device_id);
-        return device.empty() ? a->name : a->name + L" on " + device;
+        return device.empty() ? AppName(*a) : lang::Fill(T(L"%1 on %2"), { AppName(*a), device }); // lang: an app and the sound device it plays on
     }
 
     /// Whether a device's volume is muted, as shown (false where it has none)
@@ -738,7 +766,7 @@ struct AudioPanel::Impl
     /// one thing that tells two "Speakers" apart; its name where it has none
     static std::wstring MasterNameOf(const Device* def)
     {
-        return !def ? std::wstring(L"No device") : !def->adapter.empty() ? def->adapter : Label(*def);
+        return !def ? std::wstring(T(L"No device")) : !def->adapter.empty() ? def->adapter : Label(*def);
     }
 
     /**
@@ -792,8 +820,11 @@ struct AudioPanel::Impl
     {
         float right = width - pad_x;
         float top = y + (effect_h - chip_h) / 2, bottom = top + chip_h;
-        std::wstring enh = L"Enhancements";
+        std::wstring enh = T(L"Enhancements"); // lang: a button: Windows' audio enhancements, on or off; max 14
         float enh_w = 10.f + 16.f + 6.f + Measure(enh, fmt_line.p) + 14.f;
+        // (in a language with a long word for it, "Spatial" beside it keeps room for a few letters)
+        if (float both = right - right_inset - left - 8.f; flow == Flow::Output)
+            enh_w = std::min(enh_w, std::max(both - 150.f, both / 2));
         auto& e = Add(Kind::Enhancements, D2D1::RectF(left, top, left + enh_w, bottom));
         e.flow = flow;
         e.id = def.id;
@@ -805,16 +836,16 @@ struct AudioPanel::Impl
             int n = int(def.spatial_options.size());
             // While Windows restarts the device's audio for a change, or after it said no (the
             // format's app isn't installed or licensed): said in place, the reason in the tooltip
-            std::wstring name = n <= 1                    ? std::wstring(L"not available")
-                : SwitchingSpatial(def.id)                ? std::wstring(L"switching…")
-                : RefusalFor(def.id)                      ? std::wstring(L"not allowed")
-                : def.spatial == 0                        ? std::wstring(L"off")
+            std::wstring name = n <= 1                    ? std::wstring(T(L"not available")) // lang: after "Spatial: "; max 14
+                : SwitchingSpatial(def.id)                ? std::wstring(T(L"switching…"))    // lang: after "Spatial: "; max 14
+                : RefusalFor(def.id)                      ? std::wstring(T(L"not allowed"))   // lang: after "Spatial: "; max 14
+                : def.spatial == 0                        ? std::wstring(T(L"off"))           // lang: after "Spatial: "; max 14
                 : def.spatial > 0 && def.spatial < n      ? ShortSpatialName(def.spatial_options[def.spatial].name)
-                                                          : std::wstring(L"unknown");
+                                                          : std::wstring(T(L"unknown")); // lang: after "Spatial: "; max 14
             auto& sp = Add(Kind::Spatial, D2D1::RectF(e.rect.right + 8.f, top, right - right_inset, bottom));
             sp.flow = flow;
             sp.id = def.id;
-            sp.text = L"Spatial: " + name;
+            sp.text = lang::Fill(T(L"Spatial: %1"), { name }); // lang: a button: Windows' spatial sound; %1 is "off" or a format's name; max 14
             sp.interactive = true;
             sp.enabled = n > 1;
             sp.busy = service.SpatialPending();
@@ -836,18 +867,18 @@ struct AudioPanel::Impl
     {
         switch (d.state) {
         case State::Disabled:
-            return L"Disabled";
+            return T(L"Disabled"); // lang: a sound device
         case State::Unplugged:
-            return L"Not plugged in";
+            return T(L"Not plugged in"); // lang: a sound device
         case State::Active:
             break;
         }
         if (d.default_audio && d.default_comms)
-            return L"Default, and for calls";
+            return T(L"Default, and for calls"); // lang: a sound device: the default one, also for calls
         if (d.default_audio)
-            return L"Default";
+            return T(L"Default"); // lang: a sound device: the default one
         if (d.default_comms)
-            return L"Default for calls";
+            return T(L"Default for calls"); // lang: a sound device: the default one for calls
         return {};
     }
 
@@ -860,7 +891,7 @@ struct AudioPanel::Impl
         float more_left = right - right_inset - button;
         float phone_left = more_left - 4.f - button;
         float use_left = phone_left - 4.f - button;
-        float enable_w = Measure(L"Enable", fmt_center.p) + 24.f;
+        float enable_w = Measure(T(L"Enable"), fmt_center.p) + 24.f; // lang: a button: switches a sound device on in Windows; max 14
         float enable_left = right - right_inset - enable_w;
         // (a disabled device has Enable; one with nothing plugged in only its "…": it can't take calls)
         float text_right = (disabled ? enable_left : active ? use_left : more_left) - 6.f;
@@ -893,12 +924,12 @@ struct AudioPanel::Impl
         // refused it until the flyout hides (the reason in the row's tooltip). After its roles,
         // not in their place: "Default for calls" stays.
         auto append = [&](const wchar_t* first, const wchar_t* after) {
-            status = status.empty() ? std::wstring(first) : status + after;
+            status = status.empty() ? std::wstring(first) : lang::Fill(after, { status });
         };
         if (active && !d.default_audio && SwitchingSpatial(d.id))
-            append(L"Switching spatial sound", L" · switching spatial sound");
+            append(T(L"Switching spatial sound"), T(L"%1 · switching spatial sound")); // lang: %1 is "Default for calls"
         if (active && !d.default_audio && RefusalFor(d.id))
-            append(L"Spatial sound refused", L" · spatial sound refused");
+            append(T(L"Spatial sound refused"), T(L"%1 · spatial sound refused")); // lang: %1 is "Default for calls"
         row.status = status;
         row.split = std::min(text_left + Measure(row.text, fmt_label.p) + 1.f, text_right);
         if (!d.adapter.empty() && row.text != d.adapter)
@@ -918,7 +949,7 @@ struct AudioPanel::Impl
             auto& enable = Add(Kind::Enable, D2D1::RectF(enable_left, cy - button / 2, right - right_inset, cy + button / 2));
             enable.flow = d.flow;
             enable.id = d.id;
-            enable.text = L"Enable";
+            enable.text = T(L"Enable");
             enable.interactive = true;
         } else {
             if (active) {
@@ -990,9 +1021,9 @@ struct AudioPanel::Impl
         /* The heading, with the default device's effect buttons beside it (the device in use is
          * the one marked in the list below). The buttons start in one column for both sections,
          * past the longer of the two words. */
-        float effects_left = pad_x + std::max(Measure(L"Output", fmt_heading.p), Measure(L"Input", fmt_heading.p)) + 14.f;
+        float effects_left = pad_x + std::max(Measure(T(L"Output"), fmt_heading.p), Measure(T(L"Input"), fmt_heading.p)) + 14.f;
         float heading_top = y;
-        AddHeading(y, flow, section, flow == Flow::Output ? L"Output" : L"Input", effect_h);
+        AddHeading(y, flow, section, flow == Flow::Output ? T(L"Output") : T(L"Input"), effect_h); // lang: a heading: sound out (speakers), sound in (microphones); max 10
         if (def && def->state == State::Active)
             AddEffects(heading_top, effects_left, flow, *def);
         AddMaster(y, flow, def);
@@ -1000,7 +1031,7 @@ struct AudioPanel::Impl
             AddHeadset(y);
         y += 4.f;
         if (devices.empty())
-            AddMessage(y, flow == Flow::Output ? L"No output devices" : L"No input devices");
+            AddMessage(y, flow == Flow::Output ? T(L"No output devices") : T(L"No input devices")); // lang: for sound
         /* Folded: only the device in use, with its calls button and menu, and under it a line
          * that shows the others. Open, the same line ends the list of usable devices. (Nothing to
          * fold where no other device can be used.) */
@@ -1013,8 +1044,7 @@ struct AudioPanel::Impl
             row.flow = flow;
             row.id = section;
             row.on = open;
-            row.text = open ? std::wstring(L"Show only the device in use")
-                            : std::to_wstring(others) + (others == 1 ? L" more device" : L" more devices");
+            row.text = open ? std::wstring(T(L"Show only the device in use")) : TN(L"%1 more device|%1 more devices", others);
             row.interactive = true;
             y += fold_h;
         };
@@ -1062,14 +1092,15 @@ struct AudioPanel::Impl
             return;
         bool open = unfolded[flow == Flow::Output ? 0 : 1];
         // (only devices just enabled left under it: say so rather than "Disabled (0)")
-        std::wstring text = disabled + unplugged == 0 ? L"Just enabled"
-                            : unplugged == 0          ? L"Disabled"
-                            : disabled == 0           ? L"Not plugged in"
-                                                      : L"Disabled or not plugged in";
+        // lang: a line that shows such sound devices; %1 is how many
+        const wchar_t* text = disabled + unplugged == 0 ? T(L"Just enabled (%1)")
+                              : unplugged == 0          ? T(L"Disabled (%1)")       // lang: sound devices; %1 is how many
+                              : disabled == 0           ? T(L"Not plugged in (%1)") // lang: sound devices; %1 is how many
+                                                        : T(L"Disabled or not plugged in (%1)");
         int count = disabled + unplugged == 0 ? folded : disabled + unplugged;
         auto& fold = Add(Kind::Fold, D2D1::RectF(pad_x, y, right, y + fold_h));
         fold.flow = flow;
-        fold.text = text + L" (" + std::to_wstring(count) + L")";
+        fold.text = lang::Fill(text, { std::to_wstring(count) });
         fold.on = open;
         fold.interactive = true;
         y += fold_h;
@@ -1102,14 +1133,14 @@ struct AudioPanel::Impl
         };
         std::vector<Cell> cells;
         if (h->on == false)
-            cells.push_back({ L"Headset off" });
+            cells.push_back({ T(L"Headset off") });
         else if (h->battery)
-            cells.push_back({ L"Headset " + std::to_wstring(*h->battery) + L"%", *h->battery, h->charging == true });
+            cells.push_back({ lang::Fill(T(L"Headset %1"), { lang::Percent(*h->battery) }), *h->battery, h->charging == true }); // lang: its battery: "Headset 80%"; max 14
         // The spare battery sits in the base station, which charges it
         if (h->spare)
-            cells.push_back({ L"Base Station " + std::to_wstring(*h->spare) + L"%", *h->spare, true });
+            cells.push_back({ lang::Fill(T(L"Base Station %1"), { lang::Percent(*h->spare) }), *h->spare, true }); // lang: SteelSeries' name for the headset's box; %1 is the spare battery's charge, "80%"; max 20
         else if (h->spare_empty)
-            cells.push_back({ L"No spare battery" });
+            cells.push_back({ T(L"No spare battery") }); // lang: max 22
         if (!cells.empty()) {
             constexpr float icon_w = 26.f, icon_gap = 8.f, cell_gap = 28.f, row = 30.f;
             std::vector<float> widths;
@@ -1133,8 +1164,14 @@ struct AudioPanel::Impl
         }
         if (h->on == false)
             return;
+        // lang: how much of the surroundings a headset lets through; a row's name; max 16
+        const wchar_t* noise = T(L"Noise control");
+        const wchar_t* sidetone = T(L"Sidetone"); // lang: one's own voice in the headset; a row's name; max 16
+        // (as wide as the longer name where a language needs more, but never half the row)
+        float label_w = 92.f;
+        for (const wchar_t* label : { h->anc ? noise : L"", h->sidetone ? sidetone : L"" })
+            label_w = std::max(label_w, std::min(Measure(label, fmt_line.p) + 8.f, block_w * 0.42f));
         auto choice = [&](const char* id, const wchar_t* label, std::vector<std::wstring> options, int chosen) {
-            float label_w = 92.f;
             auto& name = Add(Kind::HeadsetInfo, D2D1::RectF(left, y, left + label_w, y + 30.f));
             name.text = label;
             float x0 = left + label_w, x1 = right;
@@ -1161,10 +1198,17 @@ struct AudioPanel::Impl
         };
         if (h->anc) {
             int chosen = *h->anc == "off" ? 0 : *h->anc == "transparency" ? 1 : 2;
-            choice("anc", L"Noise control", { L"Off", L"Transparency", L"ANC" }, chosen);
+            choice("anc", noise,
+                   { TC(L"headset", L"Off"), // lang: noise control or sidetone; max 8
+                     T(L"Transparency"),     // lang: the headset lets the surroundings through; max 14
+                     T(L"ANC") },            // lang: active noise cancelling; max 6
+                   chosen);
         }
         if (h->sidetone)
-            choice("sidetone", L"Sidetone", { L"Off", L"Low", L"Medium", L"High" }, *h->sidetone);
+            choice("sidetone", sidetone,
+                   { TC(L"headset", L"Off"), TC(L"sidetone", L"Low"), // lang: how loud; max 8
+                     TC(L"sidetone", L"Medium"), TC(L"sidetone", L"High") }, // lang: how loud; max 8
+                   *h->sidetone);
     }
 
     void AddMixer(float& y)
@@ -1172,15 +1216,15 @@ struct AudioPanel::Impl
         const auto& snap = service.Get();
         float right = width - pad_x;
         bool open = SectionOpen(L"mixer");
-        std::wstring heading = L"Volume mixer";
+        std::wstring heading = T(L"Volume mixer");
         // (folded: how many apps it holds)
         if (!open && !snap.apps.empty())
-            heading += L" · " + std::to_wstring(snap.apps.size()) + (snap.apps.size() == 1 ? L" app" : L" apps");
+            heading += L" · " + TN(L"%1 app|%1 apps", static_cast<long long>(snap.apps.size()));
         AddHeading(y, Flow::Output, L"mixer", heading);
         if (!open)
             return;
         if (snap.apps.empty()) {
-            AddMessage(y, L"No apps are playing sound");
+            AddMessage(y, T(L"No apps are playing sound"));
             return;
         }
         const Device* def = service.Default(Flow::Output, Role::Audio);
@@ -1201,7 +1245,7 @@ struct AudioPanel::Impl
             }
             auto& name = Add(Kind::AppName, D2D1::RectF(text_left, y + 4.f, caption_left - 8.f, y + 22.f));
             name.id = a.key;
-            name.text = a.name;
+            name.text = AppName(a);
             // Second line: the icon (a mute button), the slider and the value
             float top = y + 22.f, cy = top + (app_h - 22.f) / 2;
             auto& mute = Add(Kind::AppMute, D2D1::RectF(pad_x + 6.f, cy - button / 2, pad_x + 6.f + button, cy + button / 2));
@@ -1222,7 +1266,7 @@ struct AudioPanel::Impl
         float right = width - pad_x;
         // Links in the accent color, as at the foot of the Lighting page
         auto measure = [&](const std::wstring& text) { return Measure(text, fmt_label.p) + 2.f; };
-        std::wstring settings = L"Sound settings";
+        std::wstring settings = T(L"Sound settings"); // lang: a link to Windows' own page
         float w1 = measure(settings);
         auto& s = Add(Kind::Foot, D2D1::RectF(pad_x, y, pad_x + w1, y + foot_h));
         s.text = settings;
@@ -1233,7 +1277,7 @@ struct AudioPanel::Impl
             y += foot_h;
             return;
         }
-        std::wstring move = L"Back into Lightswitch";
+        std::wstring move = T(L"Back into Lightswitch"); // lang: a link: the audio page goes back into the main window
         float w2 = measure(move);
         // Side by side where they fit, else one under the other
         if (w1 + 8.f + w2 > right - pad_x)
@@ -1271,7 +1315,7 @@ struct AudioPanel::Impl
         last_headset = last_nova_lite ? service.NovaHeadset() : std::nullopt;
         float y = 8.f;
         if (!snap.available) {
-            AddMessage(y, L"Windows Audio isn't running");
+            AddMessage(y, T(L"Windows Audio isn't running")); // lang: "Windows Audio" is the name of a Windows service
         } else {
             Carded(y, [&] { AddSection(y, Flow::Output, snap.outputs); });
             y += card_gap;
@@ -1746,19 +1790,20 @@ struct AudioPanel::Impl
         if (int level = LevelAt(x, y); level >= 0) {
             const auto& e = elements[level];
             if (e.flow == Flow::Output)
-                return L"Sound is going through this device now";
-            return service.Listening(e.id) ? L"Microphone input level" : L"An app is recording from this microphone";
+                return T(L"Sound is going through this device now");
+            return service.Listening(e.id) ? T(L"Microphone input level") : T(L"An app is recording from this microphone");
         }
         // The device in use, whole; for a microphone whose level only an app's recording shows,
         // why
         for (const auto& e : elements) {
             if (e.kind != Kind::MasterName || e.id.empty() || !UiContains(e.rect, x, y))
                 continue;
-            std::wstring tip = (e.flow == Flow::Output ? L"Sound plays through " : L"Apps record from ") + LabelOf(e.id);
+            // lang: %1 is a sound device
+            std::wstring tip = lang::Fill(e.flow == Flow::Output ? T(L"Sound plays through %1") : T(L"Apps record from %1"), { LabelOf(e.id) });
             if (const Device* d = service.Find(e.id); d && d->flow == Flow::Input && d->state == State::Active && !service.Listening(e.id))
-                tip += d->bluetooth
-                    ? L". The level shows only while an app uses it. Measuring it here would switch the headset to call quality"
-                    : L". The level shows only while an app uses it";
+                tip = Sentences(tip, d->bluetooth ? T(L"The level shows only while an app uses it. Measuring it here would switch the headset to "
+                                                      L"call quality") // lang: a microphone's input level
+                                                  : T(L"The level shows only while an app uses it")); // lang: a microphone's input level
             return tip;
         }
         int hit = HitTest(x, y);
@@ -1767,7 +1812,7 @@ struct AudioPanel::Impl
             // trim to the same "Speakers (Steam Strea…"): the tooltip has them whole
             for (const auto& e : elements)
                 if ((e.kind == Kind::AppName || e.kind == Kind::AppCaption) && UiContains(e.rect, x, y))
-                    return AppOn(e.id) + (service.AppDevicesSupported() ? L". Right-click to choose its devices" : L"");
+                    return service.AppDevicesSupported() ? Sentences(AppOn(e.id), T(L"Right-click to choose its devices")) : AppOn(e.id); // lang: an app's sound devices
             return {};
         }
         const auto& e = elements[hit];
@@ -1782,15 +1827,15 @@ struct AudioPanel::Impl
                     return {};
                 // (the master button acts on the default device, which may not be the row under
                 // it: named; an app by its name and its device's)
-                std::wstring tip = muted ? L"Unmute " : L"Mute ";
-                return tip + (e.kind == Kind::AppMute ? AppOn(e.id) : LabelOf(e.id));
+                // lang: %1 is an app or a sound device
+                return lang::Fill(muted ? T(L"Unmute %1") : T(L"Mute %1"), { e.kind == Kind::AppMute ? AppOn(e.id) : LabelOf(e.id) });
             }
         case Kind::MasterSlider:
             if (!e.enabled)
                 return {};
-            return L"Volume of " + LabelOf(e.id);
+            return lang::Fill(T(L"Volume of %1"), { LabelOf(e.id) }); // lang: %1 is an app or a sound device
         case Kind::AppSlider:
-            return L"Volume of " + AppOn(e.id);
+            return lang::Fill(T(L"Volume of %1"), { AppOn(e.id) });
         case Kind::Use:
             {
                 const Device* d = service.Find(e.id);
@@ -1798,12 +1843,13 @@ struct AudioPanel::Impl
                     return {};
                 bool out = d->flow == Flow::Output;
                 if (!d->default_audio)
-                    return out ? L"Set as the default output device"
-                               : L"Set as the default input device";
+                    return out ? T(L"Set as the default output device")
+                               : T(L"Set as the default input device");
                 if (const Device* target = service.UnsetTarget(e.id, Role::Audio))
-                    return std::wstring(L"Default device. Click to unset and move ") + (out ? L"sound" : L"recording") + L" to "
-                        + Label(*target);
-                return L"Default device";
+                    return lang::Fill(out ? T(L"Default device. Click to unset and move sound to %1") // lang: %1 is another sound device
+                                          : T(L"Default device. Click to unset and move recording to %1"), // lang: %1 is another microphone
+                                      { Label(*target) });
+                return T(L"Default device"); // lang: for sound
             }
         case Kind::Phone:
             {
@@ -1811,19 +1857,19 @@ struct AudioPanel::Impl
                 if (!d)
                     return {};
                 if (!d->default_comms)
-                    return L"Set as the default device for calls";
+                    return T(L"Set as the default device for calls");
                 // Windows always has one: a click gives the role to another device, named here as
                 // it may not be the one expected; with no other device to take it, it stays
                 if (const Device* target = service.UnsetTarget(e.id, Role::Communications))
-                    return L"Default device for calls. Click to unset and move calls to " + Label(*target);
-                return L"Default device for calls";
+                    return lang::Fill(T(L"Default device for calls. Click to unset and move calls to %1"), { Label(*target) }); // lang: %1 is another sound device
+                return T(L"Default device for calls");
             }
         case Kind::More:
             {
                 const Device* d = service.Find(e.id);
                 if (d && d->state == State::Unplugged)
-                    return L"More options: disable, properties";
-                return L"More options: defaults, mute, enhancements, spatial sound, disable, properties";
+                    return T(L"More options: disable, properties");
+                return T(L"More options: defaults, mute, enhancements, spatial sound, disable, properties");
             }
         case Kind::Device:
             {
@@ -1834,66 +1880,71 @@ struct AudioPanel::Impl
                 std::wstring name = Label(*d);
                 switch (d->state) {
                 case State::Disabled:
-                    return name + L". Disabled in Windows";
+                    return Sentences(name, T(L"Disabled in Windows"));
                 case State::Unplugged:
-                    return name + L". Not plugged in";
+                    return Sentences(name, T(L"Not plugged in"));
                 case State::Active:
                     break;
                 }
                 if (DeviceMuted(*d))
-                    name += L". Muted";
+                    name = Sentences(name, T(L"Muted")); // lang: a sound device
                 // (a spatial change Windows refused on a device that isn't the default output,
                 // whose controls aren't on the page: said here)
                 const std::wstring* why = d->default_audio ? nullptr : RefusalFor(d->id);
                 if (why)
-                    name += L". Windows didn't change its spatial sound. " + *why;
+                    name = Sentences(name, Sentences(T(L"Windows didn't change its spatial sound"), T(why->c_str())));
                 else if (!d->default_audio && SwitchingSpatial(d->id))
-                    name += L". Windows is switching its spatial sound";
+                    name = Sentences(name, T(L"Windows is switching its spatial sound"));
                 if (d->default_audio)
-                    return name + (d->flow == Flow::Output ? L". Sound plays through this device" : L". Apps record from this device");
-                return name + (d->flow == Flow::Output ? L". Click to play sound through this device" : L". Click to record from this device");
+                    return Sentences(name, d->flow == Flow::Output ? T(L"Sound plays through this device") : T(L"Apps record from this device"));
+                return Sentences(name, d->flow == Flow::Output ? T(L"Click to play sound through this device")
+                                                               : T(L"Click to record from this device"));
             }
         case Kind::Choice:
             if (e.id == L"anc")
-                return e.index == 0 ? L"Noise control off" : e.index == 1 ? L"Transparency: hear your surroundings" : L"Active noise cancelling";
-            return e.index == 0 ? L"Sidetone off: you don't hear your own voice"
-                                : L"Sidetone: how loudly you hear your own voice";
+                return e.index == 0 ? T(L"Noise control off")
+                    : e.index == 1  ? T(L"Transparency: hear your surroundings")
+                                    : T(L"Active noise cancelling");
+            return e.index == 0 ? T(L"Sidetone off: you don't hear your own voice")
+                                : T(L"Sidetone: how loudly you hear your own voice");
         case Kind::Fold:
-            return e.on ? L"Hide disabled and unplugged devices"
-                        : L"Show disabled and unplugged devices";
+            return e.on ? T(L"Hide disabled and unplugged devices")
+                        : T(L"Show disabled and unplugged devices");
         case Kind::Enable:
-            return L"Enable this device in Windows";
+            return T(L"Enable this device in Windows");
         case Kind::Heading:
-            return e.on ? L"Hide the volume mixer" : L"Show the volume mixer";
+            return e.on ? T(L"Hide the volume mixer") : T(L"Show the volume mixer");
         case Kind::ShowAll:
             if (e.on)
-                return L"Hide the other devices";
-            return e.flow == Flow::Output ? L"Show every output device" : L"Show every input device";
+                return T(L"Hide the other devices");
+            return e.flow == Flow::Output ? T(L"Show every output device") : T(L"Show every input device");
         case Kind::Enhancements:
             if (!e.enabled)
-                return LabelOf(e.id) + L" has no audio enhancements";
-            return std::wstring(e.on ? L"Audio enhancements are on for " : L"Audio enhancements are off for ") + LabelOf(e.id)
-                + L". Click to switch them " + (e.on ? L"off" : L"on");
+                return lang::Fill(T(L"%1 has no audio enhancements"), { LabelOf(e.id) }); // lang: %1 is a sound device
+            return lang::Fill(e.on ? T(L"Audio enhancements are on for %1. Click to switch them off")
+                                   : T(L"Audio enhancements are off for %1. Click to switch them on"),
+                              { LabelOf(e.id) });
         case Kind::Spatial:
             {
                 const Device* d = service.Find(e.id);
                 if (!e.enabled)
-                    return LabelOf(e.id) + L" has no spatial sound";
-                const std::wstring* current = d && d->spatial >= 0 && d->spatial < int(d->spatial_options.size())
-                    ? &d->spatial_options[d->spatial].name
-                    : nullptr;
+                    return lang::Fill(T(L"%1 has no spatial sound"), { LabelOf(e.id) }); // lang: %1 is a sound device
+                bool known = d && d->spatial >= 0 && d->spatial < int(d->spatial_options.size());
                 if (const std::wstring* why = RefusalFor(e.id))
-                    return L"Windows didn't change spatial sound. " + *why;
+                    return Sentences(T(L"Windows didn't change spatial sound"), T(why->c_str()));
                 if (SwitchingSpatial(e.id))
-                    return L"Windows is switching spatial sound on " + LabelOf(e.id);
-                std::wstring tip = L"Spatial sound for " + LabelOf(e.id) + (current ? L": " + *current : std::wstring());
+                    return lang::Fill(T(L"Windows is switching spatial sound on %1"), { LabelOf(e.id) }); // lang: %1 is a sound device
+                // lang: %1 is a sound device, %2 "Off" or the format's name
+                std::wstring tip = known ? lang::Fill(T(L"Spatial sound for %1: %2"), { LabelOf(e.id), SpatialName(*d, size_t(d->spatial)) })
+                                         : lang::Fill(T(L"Spatial sound for %1"), { LabelOf(e.id) });
                 if (service.SpatialPending())
-                    return tip + L". Waiting for Windows to finish switching spatial sound on " + LabelOf(service.SpatialPendingId());
+                    return Sentences(tip, lang::Fill(T(L"Waiting for Windows to finish switching spatial sound on %1"), // lang: %1 is a sound device
+                                                     { LabelOf(service.SpatialPendingId()) }));
                 return tip;
             }
         case Kind::Foot:
             if (e.action == Action::MoveBack)
-                return L"Put audio back into the Lightswitch flyout";
+                return T(L"Put audio back into the Lightswitch flyout"); // lang: the flyout is the program's main window
             return {};
         default:
             return {};
@@ -2030,11 +2081,12 @@ struct AudioPanel::Impl
         };
         std::vector<std::wstring> outputs, inputs;
         bool supported = service.AppDevicesSupported() && !system;
-        for (auto [flow, ids, base, title] : { std::tuple { Flow::Output, &outputs, UINT(cmd_output), L"&Play through" },
-                                               std::tuple { Flow::Input, &inputs, UINT(cmd_input), L"&Record from" } }) {
+        // lang: an app's menu; behind each is the list of devices; menu app
+        for (auto [flow, ids, base, title] : { std::tuple { Flow::Output, &outputs, UINT(cmd_output), T(L"&Play through") },
+                                               std::tuple { Flow::Input, &inputs, UINT(cmd_input), T(L"&Record from") } }) { // lang: menu app
             HMENU sub = CreatePopupMenu();
             std::wstring chosen = supported ? service.AppDevice(key, flow) : std::wstring();
-            AppendMenuW(sub, MF_STRING | (chosen.empty() ? MF_CHECKED : 0u), base, L"&Default device");
+            AppendMenuW(sub, MF_STRING | (chosen.empty() ? MF_CHECKED : 0u), base, T(L"&Default device")); // lang: for sound
             AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
             const auto& list = flow == Flow::Output ? snap.outputs : snap.inputs;
             for (const auto& d : list) {
@@ -2287,7 +2339,7 @@ struct AudioPanel::Impl
             return;
         constexpr UINT cmd_spatial = 100;
         for (UINT i = 0; i < n; i++)
-            AppendMenuW(menu, MF_STRING, cmd_spatial + i, d.spatial_options[i].name.c_str());
+            AppendMenuW(menu, MF_STRING, cmd_spatial + i, SpatialName(d, i).c_str());
         if (d.spatial >= 0 && UINT(d.spatial) < n)
             CheckMenuRadioItem(menu, cmd_spatial, cmd_spatial + n - 1, cmd_spatial + UINT(d.spatial), MF_BYCOMMAND);
         POINT pt = callbacks.to_screen(e.rect.left, e.rect.bottom + 2.f);
@@ -2334,25 +2386,22 @@ struct AudioPanel::Impl
         // While it has the role, the item takes it away; Windows always has a default, so the role
         // goes to another device, which the item names (it may not be the one expected). Greyed
         // where there is no other.
-        auto role_item = [&](UINT cmd, bool is_default, Role role, const wchar_t* set, const wchar_t* unset) {
+        auto role_item = [&](UINT cmd, bool is_default, Role role, const wchar_t* set, const wchar_t* unset, const wchar_t* unset_to) {
             if (!is_default) {
                 AppendMenuW(menu, MF_STRING, cmd, set);
                 return;
             }
-            std::wstring text = unset;
             const Device* target = service.UnsetTarget(d.id, role);
-            if (target) {
-                text += L" (moves to ";
-                for (wchar_t ch : Label(*target))
-                    text += ch == L'&' ? std::wstring(L"&&") : std::wstring(1, ch); // (no accelerator)
-                text += L")";
-            }
+            std::wstring text = target ? lang::Fill(unset_to, { ForMenu(Label(*target)) }) : std::wstring(unset);
             AppendMenuW(menu, MF_STRING | (target ? 0u : MF_GRAYED), cmd, text.c_str());
         };
         if (active) {
-            role_item(cmd_default, d.default_audio, Role::Audio, L"Use as the &default device", L"Stop using as &default");
-            role_item(cmd_comms, d.default_comms, Role::Communications, L"Use as the default &communications device",
-                      L"Stop using for &calls");
+            role_item(cmd_default, d.default_audio, Role::Audio, T(L"Use as the &default device"), // lang: menu device; place default
+                      T(L"Stop using as &default"),                                                // lang: a sound device; menu device; place default
+                      T(L"Stop using as &default (moves to %1)")); // lang: a sound device; menu device; place default; %1 is the one that takes its place
+            role_item(cmd_comms, d.default_comms, Role::Communications, T(L"Use as the default &communications device"), // lang: menu device; place calls
+                      T(L"Stop using for &calls"),                                                                       // lang: a sound device; menu device; place calls
+                      T(L"Stop using for &calls (moves to %1)")); // lang: a sound device; menu device; place calls; %1 is the one that takes its place
         }
         // Mute for any device, not only the default one the page's mute button acts on: the
         // headset's microphone used for calls can be muted without making it the default
@@ -2360,19 +2409,19 @@ struct AudioPanel::Impl
         if (active && (can_mute || d.has_enhancements || !d.spatial_options.empty()))
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         if (can_mute)
-            AppendMenuW(menu, MF_STRING, cmd_mute, DeviceMuted(d) ? L"Un&mute" : L"&Mute");
+            AppendMenuW(menu, MF_STRING, cmd_mute, DeviceMuted(d) ? T(L"Un&mute") : T(L"&Mute")); // lang: menu device; place mute
         if (active && d.has_enhancements)
-            AppendMenuW(menu, MF_STRING | (d.enhancements ? MF_CHECKED : 0u), cmd_enhancements, L"Audio &enhancements");
+            AppendMenuW(menu, MF_STRING | (d.enhancements ? MF_CHECKED : 0u), cmd_enhancements, T(L"Audio &enhancements")); // lang: menu device
         if (active && !d.spatial_options.empty()) {
             if (HMENU spatial = CreatePopupMenu()) {
                 UINT n = UINT(d.spatial_options.size());
                 for (UINT i = 0; i < n; i++)
-                    AppendMenuW(spatial, MF_STRING, cmd_spatial + i, d.spatial_options[i].name.c_str());
+                    AppendMenuW(spatial, MF_STRING, cmd_spatial + i, SpatialName(d, i).c_str());
                 if (d.spatial >= 0 && UINT(d.spatial) < n)
                     CheckMenuRadioItem(spatial, cmd_spatial, cmd_spatial + n - 1, cmd_spatial + UINT(d.spatial), MF_BYCOMMAND);
                 // (greyed while a change is under way: it would step from the old setting)
                 AppendMenuW(menu, MF_POPUP | (service.SpatialPending() ? MF_GRAYED : 0u), reinterpret_cast<UINT_PTR>(spatial),
-                            L"&Spatial sound");
+                            T(L"&Spatial sound")); // lang: menu device
             }
         }
         // The order the roles come back in (Remember): the list, this device ticked in it, and
@@ -2380,7 +2429,8 @@ struct AudioPanel::Impl
         bool order_items = false;
         if (service.Remembering()) {
             const Role roles[2] = { Role::Audio, Role::Communications };
-            const wchar_t* titles[2] = { L"Default device &order", L"Device orde&r for calls" };
+            // lang: which device takes over when one is unplugged; menu device; menu disabled device
+            const wchar_t* titles[2] = { T(L"Default device &order"), T(L"Device orde&r for calls") };
             for (int r = 0; r < 2; r++) {
                 std::vector<std::wstring> order = service.Choices(d.flow, roles[r]);
                 if (order.empty())
@@ -2395,23 +2445,22 @@ struct AudioPanel::Impl
                     const auto& same = d.flow == Flow::Output ? service.Get().outputs : service.Get().inputs;
                     std::wstring name = other ? DeviceRowName(*other, same) : service.NameOf(order[i]);
                     if (name.empty())
-                        name = L"Unknown device";
-                    std::wstring text = std::to_wstring(i + 1) + L".  ";
-                    for (wchar_t ch : name)
-                        text += ch == L'&' ? std::wstring(L"&&") : std::wstring(1, ch);
+                        name = T(L"Unknown device");
+                    std::wstring text = std::to_wstring(i + 1) + L".  " + ForMenu(name);
+                    // lang: %1 is a sound device
                     if (other && other->state != State::Active)
-                        text += other->state == State::Disabled ? L" (disabled)" : L" (not plugged in)";
+                        text = lang::Fill(other->state == State::Disabled ? T(L"%1 (disabled)") : T(L"%1 (not plugged in)"), { text });
                     else if (!other)
-                        text += L" (not connected)";
+                        text = lang::Fill(T(L"%1 (not connected)"), { text }); // lang: %1 is a device
                     bool self = order[i] == d.id;
                     AppendMenuW(sub, MF_STRING | (self ? MF_CHECKED : MF_GRAYED), 0, text.c_str());
                 }
                 AppendMenuW(sub, MF_SEPARATOR, 0, nullptr);
                 bool in = at != order.end();
                 UINT base = cmd_order + UINT(r) * 10;
-                AppendMenuW(sub, MF_STRING | (in && at != order.begin() ? 0u : MF_GRAYED), base + 0, L"Move &up");
-                AppendMenuW(sub, MF_STRING | (in && at + 1 != order.end() ? 0u : MF_GRAYED), base + 1, L"Move &down");
-                AppendMenuW(sub, MF_STRING | (in ? 0u : MF_GRAYED), base + 2, L"&Forget this device");
+                AppendMenuW(sub, MF_STRING | (in && at != order.begin() ? 0u : MF_GRAYED), base + 0, T(L"Move &up")); // lang: in the order; menu order
+                AppendMenuW(sub, MF_STRING | (in && at + 1 != order.end() ? 0u : MF_GRAYED), base + 1, T(L"Move &down")); // lang: in the order; menu order
+                AppendMenuW(sub, MF_STRING | (in ? 0u : MF_GRAYED), base + 2, T(L"&Forget this device")); // lang: menu order
                 if (!order_items && active)
                     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
                 AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sub), titles[r]);
@@ -2420,8 +2469,9 @@ struct AudioPanel::Impl
         }
         if (active || order_items)
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, cmd_enable, enabled ? L"D&isable" : L"&Enable");
-        AppendMenuW(menu, MF_STRING, cmd_properties, L"&Properties…");
+        AppendMenuW(menu, MF_STRING, cmd_enable, enabled ? T(L"D&isable")   // lang: a sound device, in Windows; menu device
+                                                             : T(L"&Enable")); // lang: a sound device, in Windows; menu disabled device
+        AppendMenuW(menu, MF_STRING, cmd_properties, T(L"&Properties…")); // lang: Windows' own window about a device; menu device; menu disabled device
 
         POINT pt = from_button ? callbacks.to_screen(e.rect.right, e.rect.bottom + 2.f) : callbacks.to_screen(x, y);
         UINT align = from_button ? TPM_RIGHTALIGN : TPM_LEFTALIGN;
@@ -2604,61 +2654,66 @@ struct AudioPanel::Impl
                 break;
             case Kind::ShowAll:
                 item.role = Role::Fold;
-                item.name = e.flow == Flow::Output ? L"All output devices" : L"All input devices";
+                item.name = e.flow == Flow::Output ? T(L"All output devices") : T(L"All input devices"); // lang: for a screen reader; sound devices
                 break;
             case Kind::MasterMute:
             case Kind::DeviceMute:
             case Kind::AppMute:
                 item.role = Role::Switch;
-                item.name = L"Mute " + (e.kind == Kind::AppMute ? AppOn(e.id) : device);
+                item.name = lang::Fill(T(L"Mute %1"), { e.kind == Kind::AppMute ? AppOn(e.id) : device });
                 item.on = muted;
                 break;
             case Kind::MasterSlider:
             case Kind::AppSlider:
                 item.role = Role::Slider;
-                item.name = (e.kind == Kind::AppSlider ? L"Volume of " + AppOn(e.id)
-                             : e.flow == Flow::Output  ? L"Output volume, " + device
-                                                       : L"Input volume, " + device);
+                item.name = e.kind == Kind::AppSlider ? lang::Fill(T(L"Volume of %1"), { AppOn(e.id) })
+                    : e.flow == Flow::Output          ? lang::Fill(T(L"Output volume, %1"), { device }) // lang: for a screen reader; %1 is a sound device
+                                                      : lang::Fill(T(L"Input volume, %1"), { device }); // lang: for a screen reader; %1 is a microphone
                 item.number = volume;
                 break;
             case Kind::Enhancements:
                 item.role = Role::Switch;
-                item.name = L"Audio enhancements, " + device;
+                item.name = lang::Fill(T(L"Audio enhancements, %1"), { device }); // lang: for a screen reader; %1 is a sound device
                 break;
             case Kind::Spatial:
                 item.role = Role::Button;
-                item.name = e.text + L", " + device;
+                item.name = lang::List({ e.text, device });
                 break;
             case Kind::Device:
                 item.role = Role::Choice;
-                item.name = device + (e.status.empty() ? L"" : L", " + e.status) + (muted ? L", muted" : L"");
+                item.name = device;
+                if (!e.status.empty())
+                    item.name = lang::List({ item.name, e.status });
+                if (muted)
+                    item.name = lang::List({ item.name, T(L"muted") }); // lang: a sound device; after its name and a comma
                 break;
             case Kind::Use:
                 item.role = Role::Switch;
-                item.name = L"Default device, " + device;
+                item.name = lang::Fill(T(L"Default device, %1"), { device }); // lang: for a screen reader: a switch; %1 is a sound device
                 break;
             case Kind::Phone:
                 item.role = Role::Switch;
-                item.name = L"Default device for calls, " + device;
+                item.name = lang::Fill(T(L"Default device for calls, %1"), { device }); // lang: for a screen reader: a switch; %1 is a sound device
                 break;
             case Kind::More:
                 item.role = Role::Button;
-                item.name = L"More options, " + device;
+                item.name = lang::Fill(T(L"More options, %1"), { device }); // lang: for a screen reader: a button; %1 is a sound device
                 break;
             case Kind::Enable:
                 item.role = Role::Button;
-                item.name = L"Enable " + device;
+                item.name = lang::Fill(T(L"Enable %1"), { device }); // lang: for a screen reader: a button; %1 is a sound device
                 break;
             case Kind::Choice:
                 item.role = Role::Choice;
-                item.name = (e.id == L"anc" ? L"Noise control " : L"Sidetone ") + e.text;
+                // lang: for a screen reader; %1 is "Off", "Low"...
+                item.name = lang::Fill(e.id == L"anc" ? T(L"Noise control %1") : T(L"Sidetone %1"), { e.text });
                 break;
             case Kind::Message:
             case Kind::HeadsetInfo:
             case Kind::Battery:
                 item.role = Role::Text;
                 item.id += e.kind == Kind::Battery ? std::to_wstring(i) : e.text;
-                item.name = e.text + (e.kind == Kind::Battery && e.on ? L", charging" : L"");
+                item.name = e.kind == Kind::Battery && e.on ? lang::List({ e.text, T(L"charging") }) : e.text; // lang: a battery; after "Headset 80%" and a comma
                 item.on = false;
                 break;
             default:

@@ -100,35 +100,71 @@ ${UnStrStr}
 !define MUI_UNICON "${SRC}\Lightswitch\icons\app.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEFINISHPAGE_BITMAP "${SRC}\installer\side.bmp"
-!define MUI_WELCOMEPAGE_TITLE "Welcome to ${NAME} ${VERSION}"
+!define MUI_WELCOMEPAGE_TITLE "$(WelcomeTitle)"
 !define MUI_WELCOMEPAGE_TEXT "$WelcomeText"
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_FUNCTION StartNow
-!define MUI_FINISHPAGE_RUN_TEXT "Start ${NAME} now"
+!define MUI_FINISHPAGE_RUN_TEXT "$(FinishStart)"
 !define MUI_FINISHPAGE_TEXT_LARGE
-!define MUI_FINISHPAGE_TEXT "${NAME} ${VERSION} is installed. It lives next to the clock; if its sun isn't there, click the small arrow beside the clock.$\r$\n$\r$\nClick the sun for brightness, HDR, sound and lighting. Right-click it for the menu."
-!define MUI_DIRECTORYPAGE_TEXT_TOP "${NAME} is installed for everyone who uses this PC, in a folder of its own directly inside Program Files.$\r$\n$\r$\nYou can click Install once the folder below is one that doesn't exist yet."
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "${NAME} will be removed from the folder below. Your settings and the log stay; at the end you are told where they are."
+!define MUI_FINISHPAGE_TEXT "$(FinishText)"
+!define MUI_DIRECTORYPAGE_TEXT_TOP "$(DirectoryTop)"
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "$(UninstallTop)"
 
 !define MUI_COMPONENTSPAGE_NODESC
-!define MUI_COMPONENTSPAGE_TEXT_TOP "Tick the shortcuts you want. ${NAME} itself is always installed."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "$(ComponentsTop)"
 
 ; What the first page says (SetWelcomeText)
 Var WelcomeText
 
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SetWelcomeText
 !insertmacro MUI_PAGE_WELCOME
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW ComponentsShown
 !insertmacro MUI_PAGE_COMPONENTS
 ; Not shown on an upgrade (see SkipDirOnUpgrade)
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipDirOnUpgrade
 !insertmacro MUI_PAGE_DIRECTORY
-!define MUI_INSTFILESPAGE_ABORTHEADER_TEXT "Nothing was installed"
-!define MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT "Everything is as it was before. You can run this installer again."
+!define MUI_INSTFILESPAGE_ABORTHEADER_TEXT "$(StoppedTitle)"
+!define MUI_INSTFILESPAGE_ABORTHEADER_SUBTEXT "$(StoppedText)"
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
-!insertmacro MUI_LANGUAGE "English"
+
+; The languages: NSIS' own texts and ours, from lang\<language>.nsh. It takes the one Windows shows,
+; and the first here where that isn't one of them; of two Chinese the first is for a region without its own.
+; (A text that a file lacks stops the build. How to translate: the top of each file.)
+!pragma warning error 6040
+!macro SetupText ID WORDS
+  LangString ${ID} ${LANG_${SETUP_LANGUAGE}} "${WORDS}"
+!macroend
+!define Text "!insertmacro SetupText"
+!macro SetupLanguage LANGUAGE
+  !insertmacro MUI_LANGUAGE "${LANGUAGE}"
+  !define /redef SETUP_LANGUAGE "${LANGUAGE}"
+  !include /CHARSET=UTF8 "${SRC}\installer\lang\${LANGUAGE}.nsh"
+!macroend
+!insertmacro SetupLanguage "English"
+!insertmacro SetupLanguage "German"
+!insertmacro SetupLanguage "French"
+!insertmacro SetupLanguage "Spanish"
+!insertmacro SetupLanguage "PortugueseBR"
+!insertmacro SetupLanguage "Italian"
+!insertmacro SetupLanguage "Dutch"
+!insertmacro SetupLanguage "Polish"
+!insertmacro SetupLanguage "Turkish"
+!insertmacro SetupLanguage "Ukrainian"
+!insertmacro SetupLanguage "Russian"
+!insertmacro SetupLanguage "Japanese"
+!insertmacro SetupLanguage "Korean"
+!insertmacro SetupLanguage "TradChinese"
+!insertmacro SetupLanguage "SimpChinese"
+
+; A silent run shows nothing, and what it leaves behind (the shortcuts' comments) is the same on every PC
+!macro SilentIsEnglish
+  ${If} ${Silent}
+    StrCpy $LANGUAGE ${LANG_ENGLISH}
+  ${EndIf}
+!macroend
 
 ; Only one installer or uninstaller at a time: a second one (a double click too many, or winget's
 ; while this one waits for an answer) would take the files the first is replacing for those of an
@@ -140,7 +176,7 @@ Function ${un}OnlyOne
   ; ERROR_ALREADY_EXISTS; ERROR_ACCESS_DENIED: another account's
   ${If} $0 = 183
   ${OrIf} $0 = 5
-    MessageBox MB_OK|MB_ICONEXCLAMATION "Another installer or uninstaller of ${NAME} is open. Finish or close that one first." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(OnlyOneOpen)" /SD IDOK
     SetErrorLevel 4
     Abort
   ${EndIf}
@@ -224,7 +260,7 @@ Function ${un}CloseRunning
     Return
   ${EndIf}
   ${IfNot} ${Silent}
-    MessageBox MB_OKCANCEL|MB_ICONINFORMATION "${NAME} is running. Click OK to close it and continue." IDOK +3
+    MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(CloseIt)" IDOK +3
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -243,7 +279,7 @@ Function ${un}CloseRunning
     SetErrorLevel 5
     Abort
   ${EndIf}
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${NAME} is still running (perhaps for another user of this PC).$\r$\n$\r$\nQuit it from its icon's menu, then click Retry." IDRETRY retry
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(StillRunning)" IDRETRY retry
   SetErrorLevel 1
   Abort
 FunctionEnd
@@ -418,7 +454,7 @@ Function PutInPlace
     Sleep 250
     IntOp $4 $4 + 1
     IntCmp $4 40 0 again 0
-  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Another program is using $R1, so it can't be replaced.$\r$\n$\r$\nClose that program and click Retry, or click Cancel to keep things as they were." /SD IDCANCEL IDRETRY retry
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(FileInUse)" /SD IDCANCEL IDRETRY retry
   StrCpy $0 0
 FunctionEnd
 
@@ -476,7 +512,8 @@ FunctionEnd
   Call PutInPlace
   ${If} $0 = 0
     Call TakeBack
-    Abort "${NAME} could not be replaced. Everything is as it was before."
+    StrCpy $R1 "${NAME}" ; (it went through all the files)
+    Abort "$(FileNotReplaced)"
   ${EndIf}
 !macroend
 !macro DropOldOne NAME
@@ -514,7 +551,7 @@ FunctionEnd
 Function ComponentsShown
   ReadRegStr $0 HKLM "${UNINST_KEY}" "InstallLocation"
   ${If} $0 != ""
-    SendMessage $mui.ComponentsPage.Text ${WM_SETTEXT} 0 "STR:Tick the shortcuts you want. Click Install to start: ${NAME} is closed first if it is running."
+    SendMessage $mui.ComponentsPage.Text ${WM_SETTEXT} 0 "STR:$(ComponentsTopUpdate)"
     GetDlgItem $0 $HWNDPARENT 1
     SendMessage $0 ${WM_SETTEXT} 0 "STR:$(^InstallBtn)"
   ${EndIf}
@@ -580,23 +617,24 @@ FunctionEnd
 Function SetWelcomeText
   ReadRegStr $0 HKLM "${UNINST_KEY}" "DisplayVersion"
   ${If} $0 == ""
-    StrCpy $WelcomeText "${NAME} puts brightness, HDR, sound devices and your PC's lighting in the notification area, next to the clock.$\r$\n$\r$\nNothing about your lighting changes until you switch a device on. The program never runs with administrator rights; only this installer needs them."
+    StrCpy $WelcomeText "$(WelcomeNew)"
   ${ElseIf} $0 == "${VERSION}"
-    StrCpy $WelcomeText "${NAME} ${VERSION} is installed already. This installs it again in the same folder.$\r$\n$\r$\nYour settings and scenes stay as they are."
+    StrCpy $WelcomeText "$(WelcomeSame)"
   ${Else}
-    StrCpy $WelcomeText "${NAME} version $0 is installed. This replaces it with version ${VERSION} in the same folder.$\r$\n$\r$\nYour settings and scenes stay as they are."
+    StrCpy $WelcomeText "$(WelcomeUpdate)"
   ${EndIf}
 !ifndef SIGNED
-  StrCpy $WelcomeText "$WelcomeText$\r$\n$\r$\nThis file is not code-signed yet, so Windows shows its publisher as unknown. To check it, compare its SHA-256 with the one on the release page: github.com/DataToolsForAll/lightswitch/releases"
+  StrCpy $WelcomeText "$WelcomeText$\r$\n$\r$\n$(WelcomeUnsigned)"
 !endif
 FunctionEnd
 
 Function .onInit
+  !insertmacro SilentIsEnglish
   StrCpy $HelperWasOn 0
   StrCpy $Replacing 0
   ${IfNot} ${RunningX64}
   ${OrIfNot} ${AtLeastBuild} ${WINDOWS_BUILD}
-    MessageBox MB_OK|MB_ICONSTOP "${NAME} needs 64-bit Windows 10, version 1803 or newer, or Windows 11." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(WindowsTooOld)" /SD IDOK
     SetErrorLevel 3
     Abort
   ${EndIf}
@@ -609,7 +647,6 @@ Function .onInit
     StrCpy $INSTDIR $0
   ${EndIf}
   Call ReadOptions
-  Call SetWelcomeText
 FunctionEnd
 
 ; Program Files only: a per-machine install in a folder users can write to would let any
@@ -665,6 +702,7 @@ Var FansKept
 ; With no record (lost, or an install that stopped before writing it), only a folder directly
 ; inside Program Files, as the installer itself requires.
 Function un.onInit
+  !insertmacro SilentIsEnglish
   Call un.OnlyOne
   SetShellVarContext all
   SetRegView 64
@@ -679,7 +717,7 @@ Function un.onInit
     Call un.FolderForm
     Pop $R2
     ${If} $R1 != $R2
-      MessageBox MB_OK|MB_ICONSTOP "This uninstaller does not belong to the ${NAME} installed in $R0, so it does nothing.$\r$\n$\r$\nTo uninstall ${NAME}, use Settings > Apps." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "$(WrongUninstaller)" /SD IDOK
       SetErrorLevel 2
       Abort
     ${EndIf}
@@ -687,7 +725,7 @@ Function un.onInit
   ${Else}
     Call un.InProgramFiles
     ${If} $0 = 0
-      MessageBox MB_OK|MB_ICONSTOP "${NAME} is not registered as installed, and this uninstaller is not in a folder directly inside Program Files, so it does nothing." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "$(NotRegistered)" /SD IDOK
       SetErrorLevel 2
       Abort
     ${EndIf}
@@ -765,24 +803,24 @@ Function InServiceContext
   System::Free $5
 FunctionEnd
 
-Section "${NAME} (required)" SEC_MAIN
+Section "$(SectionMain)" SEC_MAIN
   SectionIn RO
   Call InProgramFiles
   ${If} $0 = 0
-    MessageBox MB_OK|MB_ICONSTOP "${NAME} installs into its own folder directly inside a Program Files folder only.$\r$\n$\r$\nIf an earlier version is installed somewhere else, uninstall it first." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(FolderNotAllowed)" /SD IDOK
     SetErrorLevel 2
     Abort
   ${EndIf}
   Call NewOrInstalledFolder
   ${If} $0 = 0
-    MessageBox MB_OK|MB_ICONSTOP "$INSTDIR already exists. Choose a new folder for ${NAME}." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(FolderExists)" /SD IDOK
     SetErrorLevel 2
     Abort
   ${EndIf}
   Call EnoughRoom
   ${If} $0 = 0
     ; ($1: the drive, $2: the megabytes it needs)
-    MessageBox MB_OK|MB_ICONSTOP "There isn't enough free space on $1. ${NAME} needs $2 MB.$\r$\n$\r$\nNothing was changed. Free up some space, then run this installer again." /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "$(NoRoom)" /SD IDOK
     SetErrorLevel 9
     Abort
   ${EndIf}
@@ -802,14 +840,14 @@ Section "${NAME} (required)" SEC_MAIN
   ${EndIf}
   ${If} $0 <> 0
   ${OrIf} $1 <> 0
-    DetailPrint "The install folder's access list could not be set ($0, $1); Memory temperatures and CPU fan will refuse to install"
+    DetailPrint "$(AccessListNotSet)"
   ${EndIf}
   ; An install that was cut off may have left files between two places
   ${If} ${FileExists} "${ALL_REPLACED}"
     Call DropAllOld
     ${If} ${FileExists} "${ALL_REPLACED}"
       SetErrorLevel 8
-      Abort "Another program is using a file in ${UPDATE}. Close it, then run this installer again."
+      Abort "$(UpdateInUse)"
     ${EndIf}
   ${ElseIf} ${FileExists} "${UPDATE}\*.*"
     Call UndoUpdate
@@ -880,7 +918,7 @@ Section "${NAME} (required)" SEC_MAIN
     ExecWait '"$INSTDIR\${HELPER}" install' $0
     ${If} ${Errors}
     ${OrIf} $0 <> 0
-      DetailPrint "Sensor helper (Memory temperatures and CPU fan) could not be installed again ($0)"
+      DetailPrint "$(HelperNotBack)"
       ; 9: the helper registered its task, could not store its setting and could not remove the
       ; task again. Windows' own tool removes it, so that "off" is true and no task is left
       ; starting the helper while the menu shows it as off.
@@ -890,7 +928,7 @@ Section "${NAME} (required)" SEC_MAIN
       ${EndIf}
       SetErrorLevel 6
     ${Else}
-      DetailPrint "Sensor helper (Memory temperatures and CPU fan) installed again"
+      DetailPrint "$(HelperBack)"
     ${EndIf}
     StrCpy $HelperWasOn 0
     DeleteRegValue HKLM "${UNINST_KEY}" "SensorsWereOn"
@@ -908,16 +946,16 @@ Section "${NAME} (required)" SEC_MAIN
 SectionEnd
 
 ; On by default for a first install; silent installs can leave it out with /NOSTARTMENU.
-Section "Start menu shortcut" SEC_STARTMENU
+Section "$(SectionStartMenu)" SEC_STARTMENU
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0 \
-    SW_SHOWNORMAL "" "HDR, brightness and lighting control"
+    SW_SHOWNORMAL "" "$(ShortcutComment)"
 SectionEnd
 
 ; Off by default: the program lives in the notification area, a desktop icon is optional.
 ; Silent installs can turn it on with /DESKTOP. (For an upgrade, see ReadOptions.)
-Section /o "Desktop shortcut" SEC_DESKTOP
+Section /o "$(SectionDesktop)" SEC_DESKTOP
   CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0 \
-    SW_SHOWNORMAL "" "HDR, brightness and lighting control"
+    SW_SHOWNORMAL "" "$(ShortcutComment)"
 SectionEnd
 
 ; A shortcut that is there and not wanted (its box unticked in an upgrade) goes
@@ -1039,7 +1077,7 @@ Section "Uninstall"
     ; Still there: nothing is removed, so the installation stays registered and this uninstall
     ; can be run again
     ${If} $0 == 0
-      MessageBox MB_OK|MB_ICONEXCLAMATION "The sensor helper's scheduled task (Lightswitch memory sensors) could not be removed, so ${NAME} was not uninstalled: its files and its entry in Settings > Apps are kept.$\r$\n$\r$\nRun the uninstall again. If it fails again, remove the task in a command prompt run as administrator with$\r$\n  schtasks /Delete /TN $\"Lightswitch memory sensors$\" /F$\r$\nand then uninstall." /SD IDOK
+      MessageBox MB_OK|MB_ICONEXCLAMATION "$(TaskNotRemoved)" /SD IDOK
       SetErrorLevel 7
       Abort
     ${EndIf}
@@ -1061,7 +1099,7 @@ Section "Uninstall"
     Pop $1
   ${EndIf}
   ${If} $FansKept = 1
-    MessageBox MB_OK|MB_ICONEXCLAMATION "The mainboard's fan chip did not answer, so some fans may still run at the speed ${NAME} set.$\r$\n$\r$\nRestart the PC to give them back to the mainboard." /SD IDOK
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(FansMayStay)" /SD IDOK
   ${EndIf}
   DeleteRegKey HKLM "${MACHINE_KEY}\Fans"
   DeleteRegValue HKLM "${MACHINE_KEY}" "MemorySensors"
@@ -1102,6 +1140,6 @@ Section "Uninstall"
   ; Each account's settings and log stay: this uninstaller runs with administrator rights and
   ; deletes nothing in a place a user can write to. It says where they are.
   ${IfNot} ${Silent}
-    MessageBox MB_OK|MB_ICONINFORMATION "${NAME} has been removed.$\r$\n$\r$\nYour settings and the log were left in place. To remove them as well, delete:$\r$\n  - the registry key HKEY_CURRENT_USER\Software\Lightswitch$\r$\n  - the folder %LOCALAPPDATA%\Lightswitch$\r$\n  - if they exist, the folders %APPDATA%\Lightswitch (an Alienware key file you copied) and %TEMP%\Lightswitch (a self-test report)$\r$\n(for each account that used ${NAME})."
+    MessageBox MB_OK|MB_ICONINFORMATION "$(Removed)"
   ${EndIf}
 SectionEnd

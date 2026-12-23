@@ -93,17 +93,27 @@ constexpr size_t kMaxDataBytes = 1024 * 1024;
 constexpr const wchar_t* kNotMoved[] = { L"Lighting\\Razer", L"Lighting\\Stats", L"Brightness", L"Lighting\\SmartKeys",
                                          L"Lighting\\SmartBefore" };
 
-constexpr wchar_t kExportTitle[] = L"Lightswitch — Export settings";
-constexpr wchar_t kImportTitle[] = L"Lightswitch — Import settings";
+constexpr const wchar_t* kExportTitle = TLater(L"Lightswitch — Export settings");
+constexpr const wchar_t* kImportTitle = TLater(L"Lightswitch — Import settings");
 /// The settings an import replaced, in the log's folder (one file: each import writes it anew)
 constexpr wchar_t kBeforeImport[] = L"Settings before import.txt";
 
-constexpr wchar_t kCantOpen[] = L"That file can't be opened.";
-constexpr wchar_t kTooBig[] = L"That file is too big to be a Lightswitch settings file.";
-constexpr wchar_t kNotOurs[] = L"That file is not a Lightswitch settings file.";
-constexpr wchar_t kNewer[] = L"That file is from a newer version of Lightswitch and can't be read by this version.";
-constexpr wchar_t kTooMany[] = L"That file contains more settings than Lightswitch allows.";
-constexpr wchar_t kNoEnd[] = L"That file is incomplete: the last line, with the settings count, is missing.";
+constexpr const wchar_t* kCantOpen = TLater(L"That file can't be opened.");
+constexpr const wchar_t* kTooBig = TLater(L"That file is too big to be a Lightswitch settings file.");
+constexpr const wchar_t* kNotOurs = TLater(L"That file is not a Lightswitch settings file.");
+constexpr const wchar_t* kNewer = TLater(L"That file is from a newer version of Lightswitch and can't be read by this version.");
+constexpr const wchar_t* kTooMany = TLater(L"That file contains more settings than Lightswitch allows.");
+constexpr const wchar_t* kNoEnd = TLater(L"That file is incomplete: the last line, with the settings count, is missing.");
+
+/// Why a file isn't taken: in the language in use, and in English for the log
+struct Problem
+{
+    std::wstring shown, logged;
+
+    Problem() = default;
+    Problem(const wchar_t* text) : shown(T(text)), logged(text) {}
+    Problem(std::wstring shown_, std::wstring logged_) : shown(std::move(shown_)), logged(std::move(logged_)) {}
+};
 
 constexpr char kEnd[] = "End of the settings: ";
 
@@ -478,7 +488,7 @@ bool WriteWhole(const std::wstring& path, const std::string& text)
 //---------------------------------------------------------------------------
 // Import
 
-std::optional<std::string> ReadWhole(const std::wstring& path, std::wstring& problem)
+std::optional<std::string> ReadWhole(const std::wstring& path, Problem& problem)
 {
     HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
@@ -503,13 +513,14 @@ std::optional<std::string> ReadWhole(const std::wstring& path, std::wstring& pro
     return text;
 }
 
-std::wstring BadLine(size_t line)
+Problem BadLine(size_t line)
 {
-    return L"Line " + std::to_wstring(line) + L" of that file isn't in the Lightswitch format.";
+    const wchar_t* text = TLater(L"Line %1 of that file isn't in the Lightswitch format."); // lang: %1 is the line's number
+    return { lang::Fill(T(text), { std::to_wstring(line) }), lang::Fill(text, { std::to_wstring(line) }) };
 }
 
 /// The first line: the program's name and a format this version reads, which goes to `format`
-bool CheckHeader(std::string_view line, int& format, std::wstring& problem)
+bool CheckHeader(std::string_view line, int& format, Problem& problem)
 {
     std::string_view header = kHeader;
     std::string_view version = line.substr(std::min(line.size(), header.size()));
@@ -715,7 +726,7 @@ bool IsPicture(const std::wstring& key, const Value& v)
     return false;
 }
 
-std::optional<Contents> Parse(std::string_view text, std::wstring& problem)
+std::optional<Contents> Parse(std::string_view text, Problem& problem)
 {
     if (text.substr(0, 3) == "\xEF\xBB\xBF")
         text.remove_prefix(3); // a byte order mark, as some editors add
@@ -801,16 +812,22 @@ std::optional<Contents> Parse(std::string_view text, std::wstring& problem)
         return std::nullopt;
     }
     if (counted && (counted->keys != contents.keys.size() || counted->values != listed)) {
-        auto count = [](size_t n, const wchar_t* one, const wchar_t* more) { return std::to_wstring(n) + (n == 1 ? one : more); };
-        problem = L"That file is incomplete or was edited: its last line lists " + count(counted->keys, L" key", L" keys")
-            + L" and " + count(counted->values, L" value", L" values") + L", but it contains "
-            + count(contents.keys.size(), L" key", L" keys") + L" and " + count(listed, L" value", L" values") + L".";
+        // lang: %1 and %3 are "3 keys", %2 and %4 are "20 values"
+        const wchar_t* text = TLater(L"That file is incomplete or was edited: its last line lists %1 and %2, but it contains %3 and %4.");
+        const wchar_t* keys = TLater(L"%1 key|%1 keys");         // lang: a part of a settings file: a group of settings, "3 keys"
+        const wchar_t* values = TLater(L"%1 value|%1 values"); // lang: a part of a settings file: one setting, "20 values"
+        auto shown = [](const wchar_t* forms, size_t n) { return lang::Fill(lang::Counted(forms, static_cast<long long>(n)).c_str(), { std::to_wstring(n) }); };
+        auto logged = [](const wchar_t* forms, size_t n) { return lang::Fill(lang::Form(forms, n == 1 ? 0 : 1).c_str(), { std::to_wstring(n) }); };
+        problem = { lang::Fill(T(text), { shown(keys, counted->keys), shown(values, counted->values), shown(keys, contents.keys.size()),
+                                          shown(values, listed) }),
+                    lang::Fill(text, { logged(keys, counted->keys), logged(values, counted->values), logged(keys, contents.keys.size()),
+                                       logged(values, listed) }) };
         return std::nullopt;
     }
     return contents;
 }
 
-std::optional<Contents> Load(const std::wstring& path, std::wstring& problem)
+std::optional<Contents> Load(const std::wstring& path, Problem& problem)
 {
     std::optional<std::string> text = ReadWhole(path, problem);
     if (!text)
@@ -903,10 +920,17 @@ bool Replace(const Contents& contents)
     return Store(contents) && cleared;
 }
 
+/// The kinds of file, for Windows' dialogs
+std::wstring FileKinds()
+{
+    // lang: a kind of file, in Windows' dialog
+    return std::wstring(T(L"Text files (*.txt)")) + L'\0' + L"*.txt" + L'\0' + T(L"All files") + L'\0' + L"*.*" + L'\0';
+}
+
 int Tell(HWND owner, const std::wstring& text, const wchar_t* title, UINT flags)
 {
     modal::Scope scope;
-    return MessageBoxW(owner, text.c_str(), title, flags | MB_SETFOREGROUND);
+    return MessageBoxW(owner, text.c_str(), T(title), flags | MB_SETFOREGROUND);
 }
 
 } // namespace
@@ -914,13 +938,14 @@ int Tell(HWND owner, const std::wstring& text, const wchar_t* title, UINT flags)
 void Export(HWND owner)
 {
     wchar_t file[1024] = L"Lightswitch settings.txt";
+    const std::wstring kinds = FileKinds();
     OPENFILENAMEW ofn {};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = owner;
-    ofn.lpstrFilter = L"Text files (*.txt)\0*.txt\0All files\0*.*\0";
+    ofn.lpstrFilter = kinds.c_str();
     ofn.lpstrFile = file;
     ofn.nMaxFile = 1024;
-    ofn.lpstrTitle = L"Export settings";
+    ofn.lpstrTitle = T(L"Export settings");
     ofn.lpstrDefExt = L"txt";
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
     {
@@ -934,16 +959,16 @@ void Export(HWND owner)
     hdrlog::Write("Settings: export %s, %zu keys and %zu values (%zu left out)", written ? "written" : "failed",
                   walk.contents.keys.size(), walk.contents.values, walk.left_out);
     if (!written) {
-        Tell(owner, L"The settings could not be written to that file.", kExportTitle, MB_OK | MB_ICONWARNING);
+        Tell(owner, T(L"The settings could not be written to that file."), kExportTitle, MB_OK | MB_ICONWARNING);
         return;
     }
     std::wstring name = file + ofn.nFileOffset;
     // Only values Lightswitch never writes itself can be left out (another type, or past a cap)
     std::wstring left_out;
     if (walk.left_out)
-        left_out = L"\n\n" + std::to_wstring(walk.left_out)
-            + (walk.left_out == 1 ? L" item not created by Lightswitch was left out."
-                                  : L" items not created by Lightswitch were left out.");
+        left_out = L"\n\n"
+            + TN(L"%1 item not created by Lightswitch was left out.|%1 items not created by Lightswitch were left out.", // lang: settings
+                 static_cast<long long>(walk.left_out));
     // The lights are in the file, what lets Lightswitch control them isn't: said where there are any
     HKEY keys = nullptr;
     if (RegOpenKeyExW(settings::UserHive(), FullPath(L"Lighting\\SmartKeys").c_str(), 0, KEY_READ, &keys) == ERROR_SUCCESS) {
@@ -957,21 +982,25 @@ void Export(HWND owner)
         RegCloseKey(keys);
     }
     Tell(owner,
-         L"Settings saved to “" + name
-             + L"”.\n\nTo restore them after a reinstall or on another PC, choose Import settings… and select this file." + left_out,
+         // lang: %1 is a file's name; "Import settings…" as in the menu
+         lang::Fill(T(L"Settings saved to “%1”.\n\nTo restore them after a reinstall or on another PC, choose Import settings… and select "
+                      L"this file."),
+                    { name })
+             + left_out,
          kExportTitle, MB_OK | MB_ICONINFORMATION);
 }
 
 bool Import(HWND owner)
 {
     wchar_t file[1024] = {};
+    const std::wstring kinds = FileKinds();
     OPENFILENAMEW ofn {};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = owner;
-    ofn.lpstrFilter = L"Text files (*.txt)\0*.txt\0All files\0*.*\0";
+    ofn.lpstrFilter = kinds.c_str();
     ofn.lpstrFile = file;
     ofn.nMaxFile = 1024;
-    ofn.lpstrTitle = L"Import settings";
+    ofn.lpstrTitle = T(L"Import settings");
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
     {
         modal::Scope picker_loop;
@@ -979,21 +1008,22 @@ bool Import(HWND owner)
             return false;
     }
     // Checked here so a bad file is reported at once; the new copy checks it again before writing
-    std::wstring problem;
+    Problem problem;
     std::optional<Contents> contents = Load(file, problem);
     if (!contents) {
-        hdrlog::Write("Settings: import refused: %ls", problem.c_str());
-        Tell(owner, problem, kImportTitle, MB_OK | MB_ICONWARNING);
+        hdrlog::Write("Settings: import refused: %ls", problem.logged.c_str());
+        Tell(owner, problem.shown, kImportTitle, MB_OK | MB_ICONWARNING);
         return false;
     }
     std::wstring name = file + ofn.nFileOffset;
     std::wstring left_out;
     for (const std::wstring& picture : contents->pictures_left_out)
-        left_out += L"\n\nThe picture “" + Shown(picture)
-            + L"” isn't on a drive in this PC, so it will be skipped. You can choose it again after importing.";
+        left_out += L"\n\n"
+            + lang::Fill(T(L"The picture “%1” isn't on a drive in this PC, so it will be skipped. You can choose it again after importing."),
+                         { Shown(picture) });
     if (Tell(owner,
-             L"Replace the current settings with the ones in “" + name + L"”?" + left_out
-                 + L"\n\nLightswitch will restart to apply them.",
+             lang::Fill(T(L"Replace the current settings with the ones in “%1”?"), { name }) + left_out + L"\n\n" // lang: %1 is a file's name
+                 + T(L"Lightswitch will restart to apply them."), // lang: "them" are the settings
              kImportTitle, MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2)
         != IDOK)
         return false;
@@ -1003,7 +1033,7 @@ bool Import(HWND owner)
     std::wstring args = L"--import-settings " + std::to_wstring(GetCurrentProcessId()) + L" \"" + file + L"\"";
     if (!shell_run::OpenAsUser(exe, args, folder)) {
         hdrlog::Write("Settings: import checked, but the new copy could not be started");
-        Tell(owner, L"Lightswitch could not restart, so the settings were not imported.", kImportTitle, MB_OK | MB_ICONWARNING);
+        Tell(owner, T(L"Lightswitch could not restart, so the settings were not imported."), kImportTitle, MB_OK | MB_ICONWARNING);
         return false;
     }
     hdrlog::Write("Settings: import checked (%zu keys, %zu values, %zu pictures not on this PC left out); restarting to write it",
@@ -1026,11 +1056,11 @@ void WaitForOldCopy(DWORD pid)
 
 void ImportAtStart(const std::wstring& file)
 {
-    std::wstring problem;
+    Problem problem;
     std::optional<Contents> contents = Load(file, problem);
     if (!contents) {
-        hdrlog::Write("Settings: import refused: %ls", problem.c_str());
-        Tell(nullptr, problem, kImportTitle, MB_OK | MB_ICONWARNING);
+        hdrlog::Write("Settings: import refused: %ls", problem.logged.c_str());
+        Tell(nullptr, problem.shown, kImportTitle, MB_OK | MB_ICONWARNING);
         return;
     }
     /* What is replaced is kept: written to a file beside the log first, and held here to be put
@@ -1046,26 +1076,28 @@ void ImportAtStart(const std::wstring& file)
                   contents->values, contents->pictures_left_out.size(), ok ? "" : "; some could not be written");
     if (ok) {
         if (!saved)
-            Tell(nullptr, L"The settings were imported, but your previous settings couldn't be backed up to “" + backup + L"”.",
+            Tell(nullptr,
+                 lang::Fill(T(L"The settings were imported, but your previous settings couldn't be backed up to “%1”."), { backup }), // lang: %1 is a file
                  kImportTitle, MB_OK | MB_ICONWARNING);
         return;
     }
     bool restored = Replace(before.contents);
     hdrlog::Write("Settings: the settings before the import %s", restored ? "are put back" : "could not all be put back");
-    std::wstring text = restored ? L"Some settings couldn't be saved, so your previous settings were restored."
-                                 : L"Some settings couldn't be saved, and your previous settings couldn't be fully restored. "
-                                   L"Some settings may be back to their defaults.";
-    if (saved)
-        text += L"\n\nA backup of your previous settings is in “" + backup + L"”. Use Import settings… to restore it.";
-    else
-        text += L"\n\nYour previous settings couldn't be backed up to “" + backup + L"”.";
+    std::wstring text = restored ? T(L"Some settings couldn't be saved, so your previous settings were restored.")
+                                 : T(L"Some settings couldn't be saved, and your previous settings couldn't be fully restored. "
+                                     L"Some settings may be back to their defaults.");
+    // lang: %1 is a file; "Import settings…" as in the menu
+    text += L"\n\n"
+        + lang::Fill(saved ? T(L"A backup of your previous settings is in “%1”. Use Import settings… to restore it.")
+                           : T(L"Your previous settings couldn't be backed up to “%1”."),
+                     { backup });
     Tell(nullptr, text, kImportTitle, MB_OK | MB_ICONWARNING);
 }
 
 void ImportNotDone()
 {
     hdrlog::Write("Settings: another copy is running; nothing imported");
-    Tell(nullptr, L"Another copy of Lightswitch is still running, so the settings were not imported.", kImportTitle,
+    Tell(nullptr, T(L"Another copy of Lightswitch is still running, so the settings were not imported."), kImportTitle,
          MB_OK | MB_ICONWARNING);
 }
 

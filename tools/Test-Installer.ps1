@@ -133,6 +133,7 @@ function Remove-Branch {
 
 # The script with every place outside the test swapped for one of the test's own
 function Convert-Script([string]$Text) {
+    $Text = $Text -replace "`r?`n", "`r`n"
     $replace = [ordered]@{
         'RequestExecutionLevel admin'                       = 'RequestExecutionLevel user'
         '$PROGRAMFILES64'                                   = $programFiles
@@ -150,6 +151,9 @@ function Convert-Script([string]$Text) {
         ' HKU '                                             = ' HKCU '
         '"LightswitchWindow"'                               = '"LightswitchInstallerTestWindow"'
         '"Global\LightswitchSetup"'                         = '"Local\LightswitchInstallerTestSetup"'
+        # (the scenarios go by the English texts, whatever Windows speaks)
+        "Function .onInit`r`n"                              = "Function .onInit`r`n  StrCpy `$LANGUAGE 1033`r`n"
+        "Function un.onInit`r`n"                            = "Function un.onInit`r`n  StrCpy `$LANGUAGE 1033`r`n"
     }
     foreach ($from in $replace.Keys) { $Text = $Text.Replace($from, $replace[$from]) }
     $boxes = 0

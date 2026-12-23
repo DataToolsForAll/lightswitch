@@ -4,6 +4,7 @@
 #include "HdrPrograms.hpp"
 
 #include "AppIds.h"
+#include "Lang.hpp"
 #include "Modal.hpp"
 #include "Processes.hpp"
 #include "Settings.hpp"
@@ -374,10 +375,10 @@ struct Picker : Frame
     void Create(HWND dlg)
     {
         Begin(dlg, 520, 340);
-        Child(L"STATIC", L"Pick a program by one of its windows:", 0, ID_PICK_INTRO);
+        Child(L"STATIC", T(L"Pick a program by one of its windows:"), 0, ID_PICK_INTRO);
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, ID_PICK_LIST, WS_EX_CLIENTEDGE);
         ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
-        const wchar_t* headers[] = { L"Window", L"Program" };
+        const wchar_t* headers[] = { T(L"Window"), T(L"Program") }; // lang: the heading of a column: windows' titles, programs' file names; max 18
         for (int i = 0; i < 2; i++) {
             LVCOLUMNW col = {};
             col.mask = LVCF_TEXT | LVCF_WIDTH;
@@ -385,8 +386,8 @@ struct Picker : Frame
             col.cx = Scale(100);
             ListView_InsertColumn(list, i, &col);
         }
-        Child(WC_BUTTONW, L"Add", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_PICK_ADD);
-        Child(WC_BUTTONW, L"Cancel", BS_PUSHBUTTON | WS_TABSTOP, IDCANCEL);
+        Child(WC_BUTTONW, T(L"Add"), BS_DEFPUSHBUTTON | WS_TABSTOP, ID_PICK_ADD);
+        Child(WC_BUTTONW, T(L"Cancel"), BS_PUSHBUTTON | WS_TABSTOP, IDCANCEL);
         SendMessageW(hwnd, DM_SETDEFID, ID_PICK_ADD, 0);
         windows = RunningWindows();
         for (size_t i = 0; i < windows.size(); i++) {
@@ -506,7 +507,7 @@ struct ListWindow : Frame
     void Create(HWND dlg)
     {
         Begin(dlg, 460, 300);
-        Child(L"STATIC", L"HDR turns on while any of these programs is running, and goes back to its previous setting when they all close.",
+        Child(L"STATIC", T(L"HDR turns on while any of these programs is running, and goes back to its previous setting when they all close."),
               0, ID_INTRO);
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER | WS_TABSTOP, ID_LIST,
                      WS_EX_CLIENTEDGE);
@@ -515,10 +516,10 @@ struct ListWindow : Frame
         col.mask = LVCF_WIDTH;
         col.cx = Scale(200);
         ListView_InsertColumn(list, 0, &col);
-        Child(WC_BUTTONW, L"Add a running program…", BS_PUSHBUTTON | WS_TABSTOP, ID_ADD_RUNNING);
-        Child(WC_BUTTONW, L"Add a file…", BS_PUSHBUTTON | WS_TABSTOP, ID_ADD_FILE);
-        Child(WC_BUTTONW, L"Remove", BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
-        Child(WC_BUTTONW, L"Close", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_CLOSE);
+        Child(WC_BUTTONW, T(L"Add a running program…"), BS_PUSHBUTTON | WS_TABSTOP, ID_ADD_RUNNING);
+        Child(WC_BUTTONW, T(L"Add a file…"), BS_PUSHBUTTON | WS_TABSTOP, ID_ADD_FILE);
+        Child(WC_BUTTONW, T(L"Remove"), BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
+        Child(WC_BUTTONW, T(L"Close"), BS_DEFPUSHBUTTON | WS_TABSTOP, ID_CLOSE);
         SendMessageW(hwnd, DM_SETDEFID, ID_CLOSE, 0);
         names = Load();
         std::sort(names.begin(), names.end(), [](const auto& a, const auto& b) { return _wcsicmp(a.c_str(), b.c_str()) < 0; });
@@ -612,20 +613,21 @@ struct ListWindow : Frame
     void AddRunning()
     {
         Picker picker;
-        if (RunDialog(hwnd, L"Lightswitch — Add a running program", PickerProc, &picker) == IDOK)
+        if (RunDialog(hwnd, T(L"Lightswitch — Add a running program"), PickerProc, &picker) == IDOK)
             Add(picker.chosen);
     }
 
     void AddFile()
     {
         wchar_t file[2048] = {};
+        std::wstring filter = std::wstring(T(L"Programs (*.exe)")) + L'\0' + L"*.exe" + L'\0'; // lang: a kind of file, in Windows' dialog
         OPENFILENAMEW ofn {};
         ofn.lStructSize = sizeof(ofn);
         ofn.hwndOwner = hwnd;
-        ofn.lpstrFilter = L"Programs (*.exe)\0*.exe\0";
+        ofn.lpstrFilter = filter.c_str();
         ofn.lpstrFile = file;
         ofn.nMaxFile = DWORD(std::size(file));
-        ofn.lpstrTitle = L"Choose a program to use HDR for";
+        ofn.lpstrTitle = T(L"Choose a program to use HDR for");
         ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT;
         BOOL picked;
         {
@@ -708,7 +710,7 @@ void Show(HWND owner, const std::function<void()>& changed)
     }
     ListWindow window;
     window.changed = &changed;
-    RunDialog(owner, L"Lightswitch — HDR for programs", ListProc, &window);
+    RunDialog(owner, T(L"Lightswitch — HDR for programs"), ListProc, &window);
 }
 
 } // namespace hdr_programs

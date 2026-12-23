@@ -779,9 +779,9 @@ std::wstring Controller::Tooltip() const
         if (known_value(d.backlight)) {
             // Plain "40%" with HDR off, as ever; named beside the SDR content brightness
             if (d.hdr_state != hdrctl::State::On)
-                value = std::to_wstring(*d.backlight.percent) + L"%";
+                value = lang::Percent(*d.backlight.percent);
             else
-                value += (value.empty() ? L"" : L", ") + ui_text::WithNumber(TXT_TIP_BACKLIGHT, *d.backlight.percent);
+                value += (value.empty() ? L"" : T(L", ")) + ui_text::WithNumber(TXT_TIP_BACKLIGHT, *d.backlight.percent);
         }
         return value;
     };
@@ -789,9 +789,9 @@ std::wstring Controller::Tooltip() const
         return text + ui_text::Get(TXT_TIP_BRIGHTNESS_UNKNOWN);
     text += ui_text::Get(TXT_BRIGHTNESS);
     if (known.size() == 1)
-        return text + L": " + percent(known.front());
+        return lang::Fill(T(L"%1: %2"), { text, percent(known.front()) }); // lang: a name and its value
     for (const auto& display : known)
-        text += L"\n" + display.name + L": " + percent(display);
+        text += L"\n" + lang::Fill(T(L"%1: %2"), { brightness::ShownName(display.name), percent(display) });
     constexpr size_t kLimit = 127;
     if (text.size() > kLimit)
         text = text.substr(0, kLimit - 1) + L"…";
@@ -1193,9 +1193,9 @@ void Controller::MoveAudio(bool to_own_icon)
          * game). On the taskbar the flyout opening at the icon says it, and the balloon would
          * cover that flyout. */
         if (!audio_tray->Bounds())
-            audio_tray->Notify(L"Audio has its own icon",
-                               L"Audio now has its own notification icon. Windows put it under the ^ arrow. "
-                               L"Drag it onto the taskbar to keep it in view.",
+            audio_tray->Notify(T(L"Audio has its own icon"), // lang: the title of a notification; max 60
+                               T(L"Audio now has its own notification icon. Windows put it under the ^ arrow. "
+                                 L"Drag it onto the taskbar to keep it in view."), // lang: max 250
                                NIIF_INFO, true);
         // At the icon, or at the pointer while the icon is under the ^ arrow
         OpenAudioFlyout();
@@ -1235,11 +1235,11 @@ void Controller::AudioIconMenu(POINT at)
     HMENU menu = CreatePopupMenu();
     if (!menu)
         return;
-    AppendMenuW(menu, MF_STRING, CMD_AUDIO_TRAY, L"&Back into Lightswitch");
-    AppendMenuW(menu, MF_STRING, CMD_SOUND_SETTINGS, L"&Sound settings…");
-    AppendMenuW(menu, MF_STRING, CMD_VOLUME_MIXER, L"&Volume mixer…");
+    AppendMenuW(menu, MF_STRING, CMD_AUDIO_TRAY, T(L"&Back into Lightswitch")); // lang: the audio or lighting page goes back into the main window; menu audio icon; menu lighting icon
+    AppendMenuW(menu, MF_STRING, CMD_SOUND_SETTINGS, T(L"&Sound settings…")); // lang: Windows' own page; menu audio icon
+    AppendMenuW(menu, MF_STRING, CMD_VOLUME_MIXER, T(L"&Volume mixer…"));     // lang: Windows' own page; menu audio icon
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, CMD_QUIT, L"&Quit Lightswitch");
+    AppendMenuW(menu, MF_STRING, CMD_QUIT, T(L"&Quit Lightswitch")); // lang: menu audio icon; menu lighting icon
     UINT chosen = 0;
     {
         modal::Scope menu_loop;
@@ -1337,21 +1337,29 @@ std::wstring Controller::AudioTooltip() const
 {
     const audio::Device* output = audio ? audio->Default(audio::Flow::Output) : nullptr;
     if (!output)
-        return L"No output device";
-    std::wstring state;
-    if (output->muted)
-        state = L": muted";
-    else if (output->has_volume)
-        state = L": " + std::to_wstring(output->volume) + L"%";
+        return T(L"No output device"); // lang: for sound
     // Nova Lite's headset: its battery too
+    std::optional<std::wstring> battery;
+    bool charging = false;
     if (output->nova_lite)
-        if (auto h = audio->NovaHeadset(); h && h->station && h->on != false && h->battery)
-            state += L", battery " + std::to_wstring(*h->battery) + L"%" + (h->charging == true ? L" (charging)" : L"");
+        if (auto h = audio->NovaHeadset(); h && h->station && h->on != false && h->battery) {
+            battery = lang::Percent(*h->battery);
+            charging = h->charging == true;
+        }
+    auto line = [&](const std::wstring& name) {
+        std::wstring text = output->muted ? lang::Fill(T(L"%1: muted"), { name }) // lang: %1 is a sound device
+            : output->has_volume          ? lang::Fill(T(L"%1: %2"), { name, lang::Percent(output->volume) })
+                                          : name;
+        if (!battery)
+            return text;
+        return charging ? lang::Fill(T(L"%1, battery %2 (charging)"), { text, *battery }) // lang: after "Headset: 60%"; max 40
+                        : lang::Fill(T(L"%1, battery %2"), { text, *battery });            // lang: after "Headset: 60%"; max 30
+    };
     std::wstring name = output->full_name.empty() ? output->name : output->full_name;
     constexpr size_t kLimit = 127;
-    if (name.size() + state.size() > kLimit)
-        name = name.substr(0, kLimit - state.size() - 1) + L"…";
-    return name + state;
+    if (size_t rest = line(L"").size(); name.size() + rest > kLimit)
+        name = name.substr(0, rest < kLimit ? kLimit - rest - 1 : 0) + L"…";
+    return line(name);
 }
 
 bool Controller::MicMuted() const
@@ -1594,9 +1602,9 @@ void Controller::MoveLighting(bool to_own_icon)
         }
         BuildLightingIcon();
         if (!lighting_tray->Bounds())
-            lighting_tray->Notify(L"Lighting has its own icon",
-                                  L"Lighting now has its own notification icon. Windows put it under the ^ arrow. "
-                                  L"Drag it onto the taskbar to keep it in view.",
+            lighting_tray->Notify(T(L"Lighting has its own icon"), // lang: the title of a notification; max 60
+                                  T(L"Lighting now has its own notification icon. Windows put it under the ^ arrow. "
+                                    L"Drag it onto the taskbar to keep it in view."), // lang: max 250
                                   NIIF_INFO, true);
         OpenLightingFlyout();
         if (lighting_flyout)
@@ -1632,10 +1640,10 @@ void Controller::LightingIconMenu(POINT at)
     HMENU menu = CreatePopupMenu();
     if (!menu)
         return;
-    AppendMenuW(menu, MF_STRING, CMD_LIGHTING_TRAY, L"&Back into Lightswitch");
-    AppendMenuW(menu, MF_STRING, CMD_LIGHTING_SETUP, L"Lighting &setup…");
+    AppendMenuW(menu, MF_STRING, CMD_LIGHTING_TRAY, T(L"&Back into Lightswitch"));
+    AppendMenuW(menu, MF_STRING, CMD_LIGHTING_SETUP, T(L"Lighting &setup…")); // lang: opens a window; menu lighting icon
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, CMD_QUIT, L"&Quit Lightswitch");
+    AppendMenuW(menu, MF_STRING, CMD_QUIT, T(L"&Quit Lightswitch"));
     UINT chosen = 0;
     {
         modal::Scope menu_loop;
@@ -1683,10 +1691,10 @@ int Controller::LightingAlpha() const
 std::wstring Controller::LightingTooltip() const
 {
     if (!lighting)
-        return L"Lighting";
+        return T(L"Lighting");
     if (!lighting->GetMaster())
-        return L"Lighting: off";
-    return L"Lighting: on, " + std::to_wstring(lighting->GetLook().brightness) + L"%";
+        return T(L"Lighting: off");
+    return lang::Fill(T(L"Lighting: on, %1"), { lang::Percent(lighting->GetLook().brightness) }); // lang: %1 is its brightness, "80%"
 }
 
 //---------------------------------------------------------------------------------------------
@@ -2235,18 +2243,18 @@ void Controller::FansDone(int profile, bool started, unsigned long exit_code)
     sensor_helper_busy = false;
     hdrlog::Write("Fans: the helper's %s ended with %lu", profile == 0 ? "fans-board" : profile == 1 ? "fans-quieter" : "fans-cooler", exit_code);
     if (exit_code == 0) {
-        Balloon(profile == 0 ? T(L"The board runs its fans again.")
-                             : T(L"Lightswitch runs the fans from now on, by the CPU's temperature. The pump stays with the board."));
+        Balloon(profile == 0 ? T(L"The board runs its fans again.") // lang: max 250
+                             : T(L"Lightswitch runs the fans from now on, by the CPU's temperature. The pump stays with the board.")); // lang: max 250
         return;
     }
     // (the chip didn't answer while they were given back: only that calls for doing something)
-    const wchar_t* text = exit_code == 14 ? T(L"The fans may still run at the speed Lightswitch set. Restart the PC to give them back to the board.")
-        : exit_code == 13                 ? T(L"Switch on Memory temperatures and CPU fan first, then choose again.")
-        : exit_code == 11                 ? T(L"The board still runs the fans: none can be taken now. Close other programs that set fans, then choose again.")
-        : exit_code == 12                 ? T(L"The fans' service couldn't be changed. Choose again to retry.")
-        : exit_code == ~0ul && started    ? T(L"The sensor helper didn't finish within a minute. Check Case and CPU fans in the menu, then choose again.")
-        : exit_code == ~0ul               ? T(L"Nothing was changed. Administrator rights were not granted.")
-                                          : T(L"The fans couldn't be changed. Check the diagnostics log for details.");
+    const wchar_t* text = exit_code == 14 ? T(L"The fans may still run at the speed Lightswitch set. Restart the PC to give them back to the board.") // lang: max 250
+        : exit_code == 13                 ? T(L"Switch on Memory temperatures and CPU fan first, then choose again.") // lang: max 250
+        : exit_code == 11                 ? T(L"The board still runs the fans: none can be taken now. Close other programs that set fans, then choose again.") // lang: max 250
+        : exit_code == 12                 ? T(L"The fans' service couldn't be changed. Choose again to retry.") // lang: max 250
+        : exit_code == ~0ul && started    ? T(L"The sensor helper didn't finish within a minute. Check Case and CPU fans in the menu, then choose again.") // lang: max 250
+        : exit_code == ~0ul               ? T(L"Nothing was changed. Administrator rights were not granted.") // lang: max 250
+                                          : T(L"The fans couldn't be changed. Check the diagnostics log for details."); // lang: max 250
     Balloon(text, NIIF_WARNING);
 }
 
@@ -2258,7 +2266,7 @@ void Controller::SelfTestClicked()
         return;
     selftest_running = true;
     hdrlog::Write("Self-test: started from the menu");
-    Balloon(L"The self-test is running. It only reads data and doesn't change any device. The report opens in about 30 seconds.");
+    Balloon(T(L"The self-test is running. It only reads data and doesn't change any device. The report opens in about 30 seconds.")); // lang: max 250
     HWND reply_to = window;
     std::wstring exe = settings::ExePath();
     std::thread([reply_to, exe] {
@@ -2287,14 +2295,17 @@ void Controller::MemoryTemperaturesDone(bool wanted, bool started, unsigned long
     // Done only when the helper says so (exit code 0) and the setting it keeps in HKLM agrees
     if (exit_code == 0 && wanted == now_on) {
         // (said on every PC: these are the only places that use them)
-        Balloon(now_on ? L"Memory temperatures and CPU fan are on. The Lian Li Universal Screen's stats page and the Heat effect "
-                         L"(set to CPU) use them. The sensor helper also resets the screen's USB connection if it drops out."
-                       : L"Memory temperatures and CPU fan are off. The sensor helper and its scheduled task were removed.");
+        // lang: max 250
+        Balloon(now_on ? T(L"Memory temperatures and CPU fan are on. The Lian Li Universal Screen's stats page and the Heat effect "
+                           L"(set to CPU) use them. The sensor helper also resets the screen's USB connection if it drops out.")
+                       : T(L"Memory temperatures and CPU fan are off. The sensor helper and its scheduled task were removed.")); // lang: max 250
         return;
     }
     if (exit_code == ~0ul && started) {
-        Balloon(L"The sensor helper didn't finish within a minute. Memory temperatures and CPU fan may not have been "
-                L"switched " + std::wstring(wanted ? L"on." : L"off."),
+        Balloon(wanted ? T(L"The sensor helper didn't finish within a minute. Memory temperatures and CPU fan may not have been "
+                           L"switched on.") // lang: max 250
+                       : T(L"The sensor helper didn't finish within a minute. Memory temperatures and CPU fan may not have been "
+                           L"switched off."), // lang: max 250
                 NIIF_WARNING);
         return;
     }
@@ -2305,31 +2316,32 @@ void Controller::MemoryTemperaturesDone(bool wanted, bool started, unsigned long
     }
     // (install: the setting could not be stored, and the task it had registered could not be removed)
     if (exit_code == 9) {
-        Balloon(L"Memory temperatures and CPU fan couldn't be switched on. The setting couldn't be saved, and the sensor helper's "
-                L"scheduled task couldn't be removed. Choose it again to retry.",
+        Balloon(T(L"Memory temperatures and CPU fan couldn't be switched on. The setting couldn't be saved, and the sensor helper's "
+                  L"scheduled task couldn't be removed. Choose it again to retry."), // lang: max 250
                 NIIF_WARNING);
         return;
     }
     // (uninstall: the task is gone, but the setting that shows the tick could not be deleted)
     if (exit_code == 8 && !wanted) {
-        Balloon(L"The sensor helper's task was removed, but its setting couldn't be deleted, so the menu still shows Memory "
-                L"temperatures and CPU fan as on. Choose it again to retry.",
+        Balloon(T(L"The sensor helper's task was removed, but its setting couldn't be deleted, so the menu still shows Memory "
+                  L"temperatures and CPU fan as on. Choose it again to retry."), // lang: max 250
                 NIIF_WARNING);
         return;
     }
-    std::wstring reason = L"Administrator rights were not granted.";
+    std::wstring reason = T(L"Administrator rights were not granted.");
     if (exit_code == 4)
-        reason = L"The helper refused because non-administrators can change the program folder.";
+        reason = T(L"The helper refused because non-administrators can change the program folder.");
     else if (exit_code == 5)
-        reason = L"The Task Scheduler refused the change.";
+        reason = T(L"The Task Scheduler refused the change."); // lang: a part of Windows
     else if (exit_code == 8)
-        reason = L"The setting couldn't be saved.";
+        reason = T(L"The setting couldn't be saved.");
     else if (exit_code == 0)
-        reason = L"The setting didn't change.";
+        reason = T(L"The setting didn't change.");
     else if (exit_code != ~0ul)
-        reason = L"The sensor helper exited with code " + std::to_wstring(exit_code) + L".";
-    Balloon(std::wstring(now_on ? L"Memory temperatures and CPU fan are still on. " : L"Memory temperatures and CPU fan are still off. ")
-                + reason,
+        reason = lang::Fill(T(L"The sensor helper exited with code %1."), { std::to_wstring(exit_code) });
+    // lang: %1 is a sentence that says why
+    Balloon(lang::Fill(now_on ? T(L"Memory temperatures and CPU fan are still on. %1") : T(L"Memory temperatures and CPU fan are still off. %1"),
+                       { reason }),
             NIIF_WARNING);
 }
 
@@ -2535,7 +2547,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         if (wparam)
             shell_run::OpenAsUser((wparam == 2 ? SelfTestTempFolder() : hdrlog::Folder()) + L"\\selftest.txt");
         else
-            Balloon(L"The self-test didn't produce a report. Check the diagnostics log for details.", NIIF_WARNING);
+            Balloon(T(L"The self-test didn't produce a report. Check the diagnostics log for details."), NIIF_WARNING);
         return 0;
 
     case kMsgSensorHelper:
