@@ -224,10 +224,14 @@ inline bool HasKeyColors(const DeviceView& d, const ZoneView& z)
     return d.supported && d.direct && d.backend != Backend::RazerSdk && !z.backlight && z.leds > 1;
 }
 
-/// Whether its LEDs are called keys
+/// Whether its LEDs are called keys: not those of a keyboard with a few lights under all its keys,
+/// unless it is one whose keys over each light are known (keylayout::FromRazer: the Pro Type Ergo)
 inline bool HasKeys(const DeviceView& d, const ZoneView& z)
 {
-    return z.group == Group::Keyboard || d.kind == L"Keyboard" || d.kind == L"Keypad";
+    if (d.kind == L"Keypad")
+        return true;
+    return (z.group == Group::Keyboard || d.kind == L"Keyboard")
+        && (z.leds >= 40 || z.rows > 1 || d.key.find("pid_02c4") != std::string::npos || d.key.find("PID_02C4") != std::string::npos);
 }
 
 /// What the "Key colors" window works on

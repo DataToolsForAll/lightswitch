@@ -175,8 +175,41 @@ static void LayoutTests()
 
     l = keylayout::FromRazer(true, 0x1234, 6, 16);
     Check(!l.keys && l.cells.size() == 96, "an unknown matrix is a grid, every place of it");
-    l = keylayout::FromRazer(false, 0x0C05, 1, 19);
-    Check(l.cells.size() == 19 && l.height == 1 && l.cells[18].led == 18, "a mouse mat's LEDs in a row");
+    l = keylayout::FromRazer(false, 0x1234, 1, 19);
+    Check(l.cells.size() == 19 && l.height == 1 && l.cells[18].led == 18, "LEDs in a row");
+    // Lights that go around the device
+    for (auto [pid, columns, lights] : { std::tuple { 0x0C05, 19u, 19u }, { 0x00AA, 13u, 13u }, { 0x00AB, 13u, 13u }, { 0x00A4, 9u, 8u } }) {
+        l = keylayout::FromRazer(false, uint16_t(pid), 1, columns);
+        std::set<int> each;
+        for (const auto& c : l.cells)
+            each.insert(c.led);
+        Check(l.cells.size() == lights && each.size() == lights && *each.begin() == 0 && *each.rbegin() == int(lights) - 1 && l.height > 1,
+              "each light once, where it is");
+    }
+    Check(keylayout::FromRazer(false, 0x00AA, 1, 11).height == 1, "a Basilisk with other lights than expected: a row");
+    // The Pro Type Ergo: 19 lights under all its keys
+    l = keylayout::FromRazer(true, 0x02C4, 1, 19);
+    std::set<int> under;
+    for (const auto& c : l.cells) {
+        under.insert(c.led);
+        for (const auto& o : l.cells)
+            Check(&o == &c || o.x + o.w <= c.x || c.x + c.w <= o.x || o.y + o.h <= c.y || c.y + c.h <= o.y, "Ergo: no key lies on another");
+    }
+    Check(l.keys && l.shared && under.size() == 19 && *under.rbegin() == 18, "Ergo: a keyboard, and every light can be reached");
+    auto light = [&](unsigned scan) { int c = CellOf(l, uint16_t(scan)); return c < 0 ? -1 : l.cells[size_t(c)].led; };
+    Check(light(0x01) == 1 && light(0x1E) == 2 && light(0x10) == 2 && light(0x11) == 3 && light(0x1C) == 12 && light(0x4E) == 18, "Ergo: keys over their lights");
+    for (unsigned scan : { 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x145, 0x148, 0x150, 0x14B, 0x14D, 0x137, 0x52, 0x53 })
+        Check(light(scan) > 0, "Ergo: no key left out");
+    {
+        KeyEditor e(l, {});
+        const uint32_t red = 0xFF0000;
+        e.Select(size_t(CellOf(l, 0x1E))); // A
+        Check(e.Selected(size_t(CellOf(l, 0x10))) && !e.Selected(size_t(CellOf(l, 0x11))), "Ergo: Q goes with A, W does not");
+        e.Paint(red);
+        Check(e.ColorOf(size_t(CellOf(l, 0x02))) == red && e.Colors().size() == 3 && e.Colors()[2] == red, "and has its color: one light is stored");
+        e.Select(size_t(CellOf(l, 0x10)), false);
+        Check(e.SelectedCount() == 0, "taken out together too");
+    }
     Check(keylayout::FromRazer(true, 0, 0, 0).cells.empty(), "no layout known");
 
     // Chains

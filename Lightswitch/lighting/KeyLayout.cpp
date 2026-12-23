@@ -240,6 +240,99 @@ void Widen(Layout& l)
     }
 }
 
+/* Where the lights of some Razer devices are: each reports them as one row, though they go around a
+ * mouse, a mat or a dock. A grid of light numbers, -1 where there is none. */
+struct Placed
+{
+    uint16_t pids[7];
+    unsigned lights; ///< in the row the device reports
+    int width;
+    std::vector<int> grid;
+};
+const std::vector<Placed>& PlacedLights()
+{
+    static const std::vector<Placed> all {
+        // Strider Chroma: around the mat
+        { { 0x0C05 }, 19, 9, { -1, 17, 16, 15, 14, 13, 12, 11, 10,
+                               18, -1, -1, -1, -1, -1, -1, -1, -1,
+                               -1, -1, -1, -1, -1, -1, -1, -1, 9,
+                               0, -1, -1, -1, -1, -1, -1, -1, -1,
+                               -1, 1, 2, 3, 4, 5, 6, 7, 8 } },
+        // Basilisk V3 Pro, by cable and wireless: the wheel, the logo and the underglow
+        { { 0x00AA, 0x00AB, 0x00CC, 0x00CD, 0x00D6, 0x00D7 }, 13, 5, { 2, -1, 1, -1, 12,
+                                                                       -1, -1, -1, -1, 11,
+                                                                       3, -1, -1, -1, 10,
+                                                                       4, -1, -1, -1, -1,
+                                                                       5, -1, -1, -1, 9,
+                                                                       6, -1, 0, -1, 8,
+                                                                       -1, -1, 7, -1, -1 } },
+        // Mouse Dock Pro: around its foot (it takes a ninth color, and has eight lights)
+        { { 0x00A4 }, 9, 3, { -1, 5, -1, 6, -1, 4, 7, -1, 3, 0, -1, 2, -1, 1, -1 } },
+    };
+    return all;
+}
+
+/* Pro Type Ergo: 19 lights from left to right under a whole keyboard, so the keys over one light
+ * change together. The scan codes over each (0x100 added for the ones sent with E0). */
+constexpr uint16_t pro_type_ergo = 0x02C4;
+constexpr unsigned pro_type_ergo_lights = 19;
+int ErgoLight(unsigned scan)
+{
+    static const std::vector<std::vector<uint16_t>> over {
+        {}, // (its macro keys)
+        { 0x01, 0x29, 0x0F, 0x3A, 0x2A, 0x1D },
+        { 0x3B, 0x3C, 0x02, 0x03, 0x10, 0x1E, 0x2C, 0x15B },
+        { 0x3D, 0x04, 0x11, 0x1F, 0x2D, 0x38 },
+        { 0x3E, 0x05, 0x12, 0x13, 0x20, 0x21, 0x2E, 0x2F, 0x39 },
+        { 0x3F, 0x40, 0x06, 0x07, 0x14, 0x22, 0x30 },
+        {}, // (between the halves)
+        { 0x41, 0x42, 0x08, 0x09, 0x15, 0x16, 0x23, 0x31 },
+        { 0x43, 0x0A, 0x17, 0x24, 0x25, 0x32 },
+        { 0x44, 0x0B, 0x18, 0x26, 0x33, 0x138 },
+        { 0x57, 0x58, 0x0C, 0x19, 0x1A, 0x27, 0x34, 0x35 },
+        { 0x0D, 0x1B, 0x28, 0x11D },
+        { 0x0E, 0x2B, 0x1C, 0x36, 0x14B },
+        { 0x153, 0x147, 0x14F, 0x148, 0x150 },
+        { 0x137, 0x149, 0x151, 0x152, 0x14D },
+        { 0x145, 0x47, 0x4B, 0x4F, 0x52 },
+        { 0x135, 0x48, 0x4C, 0x50 },
+        { 0x37, 0x49, 0x4D, 0x51, 0x53 },
+        { 0x4A, 0x4E, 0x11C },
+    };
+    for (size_t light = 0; scan && light < over.size(); light++)
+        if (std::find(over[light].begin(), over[light].end(), scan) != over[light].end())
+            return int(light);
+    return -1;
+}
+Layout ProTypeErgo()
+{
+    Layout l;
+    for (Cell c : FromRazer(true, 0, 6, 22).cells) {
+        const int light = !c.scan && c.name.size() == 2 && c.name[0] == L'M' ? 0 : c.name == L"Right Fn" ? 10 : ErgoLight(c.scan);
+        if (light < 0 || c.name == L"#") // (that place is Enter's here)
+            continue;
+        c.led = light;
+        if (c.scan == 0x39 && c.w >= 2) { // (one space bar for each half)
+            Cell right = c;
+            c.w = right.w = c.w / 2;
+            right.x = c.x + c.w;
+            right.led = 5;
+            l.cells.push_back(std::move(right));
+        }
+        l.cells.push_back(std::move(c));
+    }
+    Finish(l);
+    Widen(l);
+    // The light between the halves has no key over it
+    Cell middle;
+    middle.led = 6;
+    Below(l, { middle });
+    l.cells.back().x = 7;
+    Finish(l);
+    l.shared = true;
+    return l;
+}
+
 } // namespace
 
 const Key* FindUsage(unsigned usage)
@@ -382,6 +475,22 @@ Layout FromMatrix(unsigned width, unsigned height, const std::vector<uint32_t>& 
 
 Layout FromRazer(bool keyboard, uint16_t pid, unsigned rows, unsigned columns)
 {
+    if (keyboard && pid == pro_type_ergo && rows == 1 && columns == pro_type_ergo_lights)
+        return ProTypeErgo();
+    for (const Placed& p : PlacedLights())
+        if (rows == 1 && columns == p.lights && pid && std::find(std::begin(p.pids), std::end(p.pids), pid) != std::end(p.pids)) {
+            Layout l;
+            for (size_t i = 0; i < p.grid.size(); i++)
+                if (p.grid[i] >= 0) {
+                    Cell c;
+                    c.led = p.grid[i];
+                    c.x = float(int(i) % p.width);
+                    c.y = float(int(i) / p.width);
+                    l.cells.push_back(std::move(c));
+                }
+            Finish(l);
+            return l;
+        }
     if (rows <= 1 || columns == 0)
         return FromChain(rows * columns);
     // The SDK's six rows of 22; one model has a column of macro keys before them

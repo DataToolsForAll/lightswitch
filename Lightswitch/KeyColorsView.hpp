@@ -373,6 +373,8 @@ private:
             return zone.keyboard
                 ? T(L"This keyboard isn’t lit now, so its colors show once it is. Select keys, then choose a color.")
                 : T(L"These LEDs aren’t lit now, so their colors show once they are. Select LEDs, then choose a color.");
+        if (zone.keyboard && editor.GetLayout().shared)
+            return T(L"On this keyboard, neighboring keys share a light and change together. Click keys or drag over them, then choose a color.");
         return zone.keyboard ? T(L"Click keys or drag over them, then choose a color. The other keys keep the look.")
                              : T(L"Click LEDs or drag over them, then choose a color. The other LEDs keep the look.");
     }

@@ -57,6 +57,7 @@ struct Layout
     std::vector<Cell> cells; ///< in reading order: by row, then left to right
     float width = 0, height = 0;
     bool keys = false; ///< a keyboard: most of the cells are keys we can name
+    bool shared = false; ///< several keys lie over one light, and change with it
 };
 
 /// Which key prints `character` on the keyboard layout in use (a scan code), 0: none
@@ -75,7 +76,8 @@ Layout FromMatrix(unsigned width, unsigned height, const std::vector<uint32_t>& 
                   const std::vector<std::wstring>& names, const ScanOf& scan_of = {});
 
 /// A device driven with Razer's own protocol: `rows` x `columns`, LED numbers row by row. A keyboard
-/// whose matrix has the places of Razer's SDK shows its keys; any other shows the whole grid.
+/// whose matrix has the places of Razer's SDK shows its keys; any other shows the whole grid. Models
+/// known to have their lights elsewhere than in a row, or fewer lights than keys, are shown as they are.
 Layout FromRazer(bool keyboard, uint16_t pid, unsigned rows, unsigned columns);
 
 /// One lamp of a LampArray device, as it describes it

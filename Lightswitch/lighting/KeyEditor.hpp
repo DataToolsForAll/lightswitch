@@ -60,11 +60,24 @@ public:
 
     // Selecting
     bool Selected(size_t cell) const { return cell < selected.size() && selected[cell]; }
+    /// What a selected key's light is under is selected with it
+    void Share()
+    {
+        for (size_t i = 0; layout.shared && i < selected.size(); i++)
+            for (size_t j = 0; selected[i] && j < selected.size(); j++)
+                if (layout.cells[j].led == layout.cells[i].led)
+                    selected[j] = true;
+    }
     size_t SelectedCount() const { return size_t(std::count(selected.begin(), selected.end(), true)); }
     void Select(size_t cell, bool on = true)
     {
-        if (cell < selected.size())
+        if (cell < selected.size()) {
             selected[cell] = on;
+            // (keys over one light go together)
+            for (size_t i = 0; layout.shared && i < selected.size(); i++)
+                if (layout.cells[i].led == layout.cells[cell].led)
+                    selected[i] = on;
+        }
         Settle();
     }
     void SelectNone()
@@ -76,6 +89,7 @@ public:
     {
         for (size_t i = 0; i < selected.size(); i++)
             selected[i] = (add && selected[i]) || keylayout::Picked(pick, layout, i);
+        Share();
         Settle();
     }
     const std::vector<bool>& Selection() const { return selected; }
@@ -83,6 +97,7 @@ public:
     {
         if (s.size() == selected.size())
             selected = std::move(s);
+        Share();
         Settle();
     }
     /// Every cell that touches the rectangle between two points (in keys), on top of `base`
@@ -96,6 +111,7 @@ public:
             const auto& c = layout.cells[i];
             selected[i] = (i < base.size() && base[i]) || (x1 > c.x && x0 < c.x + c.w && y1 > c.y && y0 < c.y + c.h);
         }
+        Share();
         Settle();
     }
 
