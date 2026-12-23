@@ -219,6 +219,15 @@ struct Arrivals
     }
 };
 
+/// Whether no other device of that direction is on the same hardware: only then does the hardware's
+/// name alone tell it apart (a sound chip's speakers and headphones are both "Realtek(R) Audio")
+template <typename Device>
+bool AloneOnHardware(const Device& d, const std::vector<Device>& same_flow)
+{
+    return std::none_of(same_flow.begin(), same_flow.end(),
+                        [&](const Device& other) { return other.id != d.id && other.adapter == d.adapter; });
+}
+
 } // namespace audio::choices
 
 #endif
