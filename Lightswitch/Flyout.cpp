@@ -1318,9 +1318,9 @@ struct Flyout::Impl : reader::Host
                 if (kind != Kind::Main || place < 0 || place >= int(std::size(tab_rects)))
                     continue;
                 const auto& r = tab_rects[place];
-                // (the tab's right end, inside its 2 margin: a square a little wider than tall)
-                float w = control_height - 2.f;
-                popout_rects[t] = D2D1::RectF(r.right - 2.f - w, r.top + 2.f, r.right - 2.f, r.bottom - 2.f);
+                // (a small square inside the tab's right end, as far from it as from the tab's top)
+                const float size = 22.f, inset = (r.bottom - r.top - size) / 2;
+                popout_rects[t] = D2D1::RectF(r.right - inset - size, r.top + inset, r.right - inset, r.bottom - inset);
             }
             LayoutTabLabels(tab_w - 4.f);
             y += tab_bar_height;
@@ -1599,18 +1599,16 @@ struct Flyout::Impl : reader::Host
             HitResult self { Target::PopOut, t };
             bool hot = hover == self, down = pressed == self;
             const auto& a = popout_rects[t];
-            /* An area of its own at the tab's end: a little darker than the tab, its left edge
-             * square with a faint line, its right corners rounded as the tab's are (the tab's
-             * rounded shape, clipped to the area) */
-            auto tab_shape = D2D1::RectF(a.left - 40.f, a.top, a.right, a.bottom);
-            render_target->PushAxisAlignedClip(&a, D2D1_ANTIALIAS_MODE_ALIASED);
-            ui.FillRound(tab_shape, 5.f, D2D1::ColorF(0.f, 0.f, 0.f, dark ? 0.18f : 0.05f));
-            if (down || hot)
-                ui.FillRound(tab_shape, 5.f, down ? colors.pressed_fill : colors.hover_fill);
-            render_target->PopAxisAlignedClip();
-            SetColor(WithAlpha(colors.text_secondary, 0.3f));
-            render_target->DrawLine(D2D1::Point2F(a.left + 0.5f, a.top + 5.f), D2D1::Point2F(a.left + 0.5f, a.bottom - 5.f), brush, 1.f);
-            ui.Text(glyph_popout, fmt_icon_small, a, hot || down ? colors.text : colors.text_secondary);
+            // A quiet little picture, no box around it: it lights up as a button under the mouse
+            ui.ButtonBack(a, hot, down, 4.f);
+            const bool strong = hot || down || high_contrast;
+            const auto ink = strong ? colors.text : WithAlpha(colors.text, tab == t ? 0.6f : 0.4f);
+            const auto middle = D2D1::Point2F((a.left + a.right) / 2, (a.top + a.bottom) / 2);
+            D2D1_MATRIX_3X2_F before;
+            render_target->GetTransform(&before);
+            render_target->SetTransform(D2D1::Matrix3x2F::Scale(0.8f, 0.8f, middle) * *D2D1::Matrix3x2F::ReinterpretBaseType(&before));
+            ui.Text(glyph_popout, fmt_icon_small, a, ink);
+            render_target->SetTransform(before);
             if (show_focus && FocusTarget() == self)
                 DrawFocusRect(a, 4.f);
         }

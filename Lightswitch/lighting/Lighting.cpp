@@ -5583,6 +5583,13 @@ Status Engine::GetStatus() const
     if (!impl->preview && impl->status_asked - impl->status_at > 1500)
         old = impl->status_wanted = true;
     Status status = impl->preview ? *impl->preview : impl->status;
+    /* The looks as they are this moment: the status is up to a second old, and one from before a
+     * change (or one that a change and its undo left the same, which nobody is told of) would show
+     * colors the lights don't have */
+    if (!impl->preview)
+        for (auto& d : status.devices)
+            for (auto& z : d.zones)
+                z.look = impl->zone_look.count(z.key) ? std::optional<Look>(impl->ZoneLookLocked(z.key, z.group)) : std::nullopt;
     lock.unlock();
     if (old)
         impl->cond.notify_all();

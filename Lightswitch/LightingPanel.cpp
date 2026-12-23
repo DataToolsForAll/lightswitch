@@ -1965,10 +1965,8 @@ void LightingPanel::Activate(const Element& e)
                     for (auto& z : d.zones)
                         z.look.reset();
             } else {
-                engine.UndoPreset(); // (the zones' own looks come back with the next status)
-                main_look = engine.GetLook();
-                for (int g = 0; g < lighting::GroupCount; g++)
-                    group_looks[g] = engine.GetGroupLook(Group(g));
+                engine.UndoPreset();
+                Refresh();
             }
             Changed(true);
         }
