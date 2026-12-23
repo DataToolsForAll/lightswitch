@@ -5,6 +5,7 @@
 
 #include "Lang.hpp"
 #include "lighting/ClosePrograms.hpp"
+#include "lighting/Environment.hpp"
 
 #include <cstdio>
 #include <string>
@@ -45,6 +46,11 @@ close_programs::Plan PlanFor(const std::vector<const wchar_t*>& names)
 int ShownTextsTests()
 {
     failures = 0;
+    using environment::WithMaker;
+    Check(WithMaker(L"Razer", L"Basilisk V3 Pro") == L"Razer Basilisk V3 Pro", "a maker before a device's name");
+    Check(WithMaker(L"Alienware", L"Alienware monitor") == L"Alienware monitor", "a maker that the name has already");
+    Check(WithMaker(L"Razer", L"razer Device 0A2B") == L"razer Device 0A2B", "a maker that the name has already, in other letters");
+    Check(WithMaker(L"Razer", L"Razerblade") == L"Razer Razerblade" && WithMaker(L"Razer", L"") == L"Razer ", "a name that only starts like it, and none");
     auto plan = PlanFor({ L"Lian Li L-Connect", L"SignalRGB" });
     Check(plan.items.size() == 2, "two programs it closes");
     Check(plan.Programs() == L"Lian Li L-Connect and SignalRGB", "their names in English");

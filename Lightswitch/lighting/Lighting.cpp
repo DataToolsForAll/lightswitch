@@ -3289,7 +3289,7 @@ struct Engine::Impl
                 DeviceView d;
                 d.key = "razer|" + u.key;
                 d.backend = Backend::Razer;
-                d.name = L"Razer " + u.name;
+                d.name = environment::WithMaker(L"Razer", u.name);
                 d.kind = RazerKindName(u.kind);
                 d.group = RazerGroup(u.kind, u.name);
                 d.id_hash = environment::ShortHash(u.key);
@@ -3325,7 +3325,7 @@ struct Engine::Impl
                     DeviceView s;
                     s.key = "razer|" + p.id;
                     s.backend = Backend::Razer;
-                    s.name = L"Razer " + p.name;
+                    s.name = environment::WithMaker(L"Razer", p.name);
                     s.kind = RazerKindName(p.kind);
                     s.group = RazerGroup(p.kind, p.name);
                     s.id_hash = environment::ShortHash(p.id);
@@ -3437,7 +3437,7 @@ struct Engine::Impl
             DeviceView d;
             d.key = "aw|" + m.id;
             d.backend = Backend::Alienware;
-            d.name = L"Alienware " + m.name;
+            d.name = environment::WithMaker(L"Alienware", m.name);
             d.kind = TLater(L"Monitor");
             d.group = Group::Monitor;
             d.id_hash = environment::ShortHash(m.id);

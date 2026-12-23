@@ -262,6 +262,12 @@ std::string CleanName(std::string name, size_t max)
     return Clean(std::move(name), max);
 }
 
+std::wstring WithMaker(const std::wstring& maker, const std::wstring& name)
+{
+    const bool has = _wcsnicmp(name.c_str(), maker.c_str(), maker.size()) == 0 && (name.size() == maker.size() || name[maker.size()] == L' ');
+    return has ? name : maker + L" " + name;
+}
+
 std::string ShortHash(const std::string& text)
 {
     uint32_t h = 2166136261u;
