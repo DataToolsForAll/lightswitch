@@ -265,16 +265,21 @@ struct Picker
         GetClientRect(hwnd, &rc);
         if (rt)
             rt->Resize(D2D1::SizeU(rc.right, rc.bottom));
-        int y = rc.bottom - S(52), bw = S(110), bh = S(26), gap = S(8), m = S(12);
+        int y = rc.bottom - S(52), bw = S(110), gap = S(8), m = S(12);
+        // (as high as in the other settings windows)
+        int bh = window_parts::Measure(hwnd, font).height;
+        if (!bh)
+            bh = S(26);
+        int by = y + S(21) - bh / 2;
         for (int id : { ID_USE, ID_REMOVE, ID_CANCEL })
             bw = window_parts::WidthFor(hwnd, id, bw);
         MoveWindow(GetDlgItem(hwnd, ID_HINT), m, y, rc.right - 3 * (bw + gap) - 2 * m, S(44), TRUE);
         int x = rc.right - m - bw;
-        MoveWindow(GetDlgItem(hwnd, ID_CANCEL), x, y + S(8), bw, bh, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_CANCEL), x, by, bw, bh, TRUE);
         x -= bw + gap;
-        MoveWindow(GetDlgItem(hwnd, ID_REMOVE), x, y + S(8), bw, bh, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_REMOVE), x, by, bw, bh, TRUE);
         x -= bw + gap;
-        MoveWindow(GetDlgItem(hwnd, ID_USE), x, y + S(8), bw, bh, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_USE), x, by, bw, bh, TRUE);
         InvalidateRect(hwnd, nullptr, FALSE);
     }
 
