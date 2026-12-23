@@ -48,13 +48,15 @@ build() {
     -luser32 -lgdi32 -lshell32 -luuid -ladvapi32 -Wl,--delayload=libusb-1.0.dll
 }
 
+test="$(cat "$here/main.cpp" "$here/patch.py" "$here/run.sh" | cksum)"
 for tag in "${tags[@]}"; do
   if [ ! -d "$work/$tag-src" ]; then
     mkdir -p "$work/$tag-src"; git -C "$tree" archive "$tag" | tar -x -C "$work/$tag-src"
   fi
-  # (a finished release doesn't change: built once, unless the test did)
-  if [ ! -f "$work/$tag.exe" ] || [ "$here/main.cpp" -nt "$work/$tag.exe" ] || [ "$here/patch.py" -nt "$work/$tag.exe" ]; then
-    echo "Building $tag"; build "$tag" "$work/$tag-src"
+  # (a finished release doesn't change: built once, unless the test did. By what is in the test, not
+  # by its date: a folder used for several trees may hold one made by another tree's test)
+  if [ ! -f "$work/$tag.exe" ] || [ "$(cat "$work/$tag.test" 2> /dev/null)" != "$test" ]; then
+    echo "Building $tag"; rm -f "$work/$tag.test"; build "$tag" "$work/$tag-src"; echo "$test" > "$work/$tag.test"
   fi
 done
 new="tree-$(basename "$tree")"; echo "Building $tree"; build "$new" "$tree"
