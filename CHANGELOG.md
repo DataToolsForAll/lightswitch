@@ -102,7 +102,9 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   the first.
 - **Razer:** a keyboard turned to 0 with its own keys stays dark, and the keys work right after an
   unlock. Synapse switching a keyboard off while you are away is no longer taken for its keys. A mouse
-  behind the Mouse Dock Pro gets its own brightness back when it can report it.
+  behind the Mouse Dock Pro gets its own brightness back when it can report it. Razer devices that
+  are on stay on when you change **Drive Razer devices directly**. Before, they were left to Synapse
+  until you switched on a new entry. Switched back, they no longer flash for some seconds.
 - **Lights no longer go out for two minutes** when a monitor stops answering while you use the PC.
 - **Renaming a scene** no longer breaks the times and events that use it. A scene also keeps
   whether a group follows the main look.

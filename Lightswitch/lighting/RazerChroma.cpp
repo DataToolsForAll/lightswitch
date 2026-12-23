@@ -172,6 +172,7 @@ bool RazerChroma::Init()
     // The session is set up asynchronously; effects sent right away can get lost
     Sleep(300);
     initialized = true;
+    last_init_attempt = 0; // (it is willing: a session closed and wanted again opens at once)
     status = { TLater(L"Connected") };
     return true;
 }

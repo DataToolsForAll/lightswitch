@@ -1181,6 +1181,10 @@ struct Engine::Impl
     /// The Chroma SDK categories the session's effect goes to in direct mode (bits, see
     /// RazerChroma::Apply), and those it last went to (0: not sent since the session opened)
     unsigned sdk_categories = RazerChroma::AllCategories, sdk_categories_sent = 0;
+    bool sdk_colors_sent = false; ///< ... and whether that was the look (SDK mode) or black (direct mode)
+    /// The Razer option was changed while Razer devices were on: the way they are driven now (true:
+    /// directly), whose devices come on in their place when they are listed (mutex)
+    std::optional<bool> razer_carry;
 
     std::thread thread;
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
@@ -1741,6 +1745,23 @@ struct Engine::Impl
             z.driven = Outputs() && d.on && z.on;
             z.key_colors = HasKeyColorsLocked(z);
         }
+    }
+
+    /* Directly or through Synapse, the Razer devices are listed under other keys. The option
+     * changes the way there, not what is lit: Synapse's one entry comes on when a Razer device was
+     * on, and a device never seen before when that entry was. One with a switch of its own from
+     * before keeps it. (mutex held) */
+    void CarryRazer(const DeviceView& d)
+    {
+        if (d.backend == Backend::Razer && saved_device_switches.count(d.key))
+            return;
+        device_on[d.key] = true;
+        SaveSwitch(true, d.key, true);
+        for (const auto& z : d.zones)
+            zone_on[z.key] = true;
+        SaveZoneSwitches(d);
+        hdrlog::Write("Lighting: %ls (%s) comes on: the Razer devices were on before the way to them changed", LoggedName(d).c_str(),
+                      d.id_hash.c_str());
     }
 
     /* A device found under a key nothing is stored for: are its switches stored under an older
@@ -3416,10 +3437,15 @@ struct Engine::Impl
                 listed_native.insert("lamp|" + l.id);
         for (const auto& m : mons)
             listed_native.insert("aw|" + m.id);
+        bool carry = razer_carry == direct && !razer_list.empty();
         for (auto& d : razer_list) {
+            if (carry)
+                CarryRazer(d);
             Resolve(d);
             list.push_back(std::move(d));
         }
+        if (carry)
+            razer_carry.reset();
         lamp_layouts.clear();
         for (const auto& l : lamps) {
             if (l.claimed)
@@ -3778,6 +3804,7 @@ struct Engine::Impl
             razer->RequestShutdown();
             hdrlog::Write("Razer: Chroma SDK session closed (no Razer device switched on)");
             sdk_categories_sent = 0;
+            sdk_colors_sent = false;
         }
         sdk_session = want_session;
         /* In direct mode the session's effect goes only to the categories of the devices driven,
@@ -3906,15 +3933,16 @@ struct Engine::Impl
             }
         }
         // Synapse's SDK: in SDK mode the colors; in direct mode only on the periodic resend,
-        // to keep the session that keeps Synapse aside (and at once when the categories of the
-        // devices driven change, so that one switched off is let go)
+        // to keep the session that keeps Synapse aside (and at once when it opens, or Synapse
+        // paints over the first seconds, and when the categories of the devices driven change, so
+        // that one switched off is let go)
         if (sdk_session && !razer->IsStuck()) {
             bool ident = sdk && s.Identifying("razersdk|synapse", sdk_zone, now);
             bool anim = sdk && (s.Animated(sdk_zone, Group::Other) || ident);
             animating |= anim;
             unsigned categories = sdk ? RazerChroma::AllCategories : sdk_categories;
-            bool moved = !sdk && sdk_categories_sent && categories != sdk_categories_sent;
-            if (sdk ? (full || anim || was(sdk_zone + "#ident")) : resend || moved) {
+            bool moved = categories != sdk_categories_sent || sdk != sdk_colors_sent;
+            if (moved || (sdk ? (full || anim || was(sdk_zone + "#ident")) : resend)) {
                 if (ident)
                     driven_now.insert(sdk_zone + "#ident");
                 std::array<std::array<uint32_t, RazerSdkWorker::Samples>, RazerSdkWorker::Categories> colors;
@@ -3923,6 +3951,7 @@ struct Engine::Impl
                         colors[c][i] = !sdk ? 0u : ident ? (flash4 ? 0xFFFFFFu : 0u) : s.Color(sdk_zone, Group::Other, i, RazerSdkWorker::Samples, t);
                 razer->Submit(colors, categories);
                 sdk_categories_sent = categories;
+                sdk_colors_sent = sdk;
             }
         }
 
@@ -5381,6 +5410,14 @@ void Engine::SetRazerViaOpenRGB(bool on)
 {
     {
         std::lock_guard lock(impl->mutex);
+        if (razer_via_openrgb != on) {
+            impl->razer_carry.reset();
+            for (const auto& d : impl->native_devices)
+                if (d.backend == Backend::Razer || d.backend == Backend::RazerSdk)
+                    for (const auto& z : d.zones)
+                        if (impl->OnLocked(d.key, z.key))
+                            impl->razer_carry = on;
+        }
         razer_via_openrgb = on;
         if (impl->persist)
             reg::WriteDword(registry_path, "RazerViaOpenRGB", on ? 1 : 0);
