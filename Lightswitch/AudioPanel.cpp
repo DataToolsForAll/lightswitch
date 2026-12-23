@@ -1451,6 +1451,8 @@ struct AudioPanel::Impl
 
         for (size_t i = 0; i < elements.size(); i++) {
             const auto& e = elements[i];
+            if (!ui.InSight(e.rect))
+                continue;
             bool hot = int(i) == hover && e.enabled && !e.busy;
             bool down = int(i) == pressed && e.enabled && !e.busy;
             float cy = (e.rect.top + e.rect.bottom) / 2;

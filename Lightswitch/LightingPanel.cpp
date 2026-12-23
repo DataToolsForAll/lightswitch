@@ -931,6 +931,8 @@ void LightingPanel::Draw(const UiContext& ui)
 
     for (size_t i = 0; i < elements.size(); i++) {
         const auto& e = elements[i];
+        if (!ui.InSight(e.rect)) // (a hundred zones may be listed: only those in the window are drawn)
+            continue;
         bool hot = static_cast<int>(i) == hover;
         bool down = static_cast<int>(i) == pressed;
         float cy = (e.rect.top + e.rect.bottom) / 2;

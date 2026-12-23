@@ -85,6 +85,8 @@ struct UiContext
     const UiColors* c = nullptr;
     float scale = 1.f;
     std::vector<UiCutText>* cut = nullptr; ///< gets the frame's shortened texts: a tooltip says them whole
+    float sight_top = -1e9f, sight_bottom = 1e9f; ///< what of a page that scrolls can be seen
+    bool InSight(const D2D1_RECT_F& r) const { return r.bottom + 8.f >= sight_top && r.top - 8.f <= sight_bottom; }
 
     void Color(const D2D1_COLOR_F& color) const { brush->SetColor(&color); }
 
