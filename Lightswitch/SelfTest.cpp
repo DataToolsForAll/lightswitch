@@ -362,7 +362,7 @@ static lighting::Status DemoStatus(int which)
     } else {
         // Nothing found, and lighting hardware that only OpenRGB reaches
         st.openrgb_installed = st.openrgb_connected = false;
-        st.openrgb_status = L"OpenRGB isn't installed";
+        st.openrgb_status = L"not installed (a free program that controls many more devices)";
         st.openrgb_hint = true;
         st.openrgb_hint_text = L"ASUS, RGB memory";
     }
@@ -377,7 +377,7 @@ static lighting::Status DemoLianLi(bool untested_on)
     using lighting::Group;
     lighting::Status st;
     st.master = st.outputs_enabled = true;
-    st.openrgb_status = L"OpenRGB isn't installed";
+    st.openrgb_status = L"not installed (a free program that controls many more devices)";
     st.lianli_status = L"Connected";
     st.devices.push_back(DemoDevice("rx", L"Lian Li wireless receiver", Backend::LianLi, L"Wireless receiver", Group::FansStrips,
                                     { { L"24-pin Strimer", 132 }, { L"GPU Strimer", 174 }, { L"GPU Strimer 2", 174 } }, true));

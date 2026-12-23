@@ -3098,6 +3098,8 @@ struct Engine::Impl
         while (before < until && !openrgb_expected_until.compare_exchange_weak(before, until)) { }
     }
     static inline std::atomic<uint64_t> openrgb_expected_until = 0;
+    /// winget ended with an error: its window closes at once then, so the page has to say it
+    static inline std::atomic<bool> openrgb_install_failed = false;
 
     static bool UnderProgramFiles(const std::wstring& path)
     {
@@ -4297,7 +4299,7 @@ struct Engine::Impl
         else if (st.openrgb_connected)
             st.openrgb_status = TN(L"%1 device|%1 devices", static_cast<long long>(count));
         else
-            st.openrgb_status = !st.openrgb_installed ? T(L"OpenRGB isn't installed")
+            st.openrgb_status = !st.openrgb_installed ? T(L"not installed (a free program that controls many more devices)") // lang: follows "OpenRGB: "
                 : st.openrgb_too_old                  ? T(L"OpenRGB isn't running. This version can't be limited to this PC. Update it.")
                                                       : T(L"OpenRGB isn't running");
         st.razer_active = razer->IsActive();
@@ -4458,6 +4460,7 @@ struct Engine::Impl
         // Hardware only OpenRGB reaches, and no OpenRGB
         st.openrgb_hint_text = openrgb_hint;
         st.openrgb_hint = !openrgb_hint.empty() && !st.openrgb_installed && !st.openrgb_service && !st.openrgb_connected;
+        st.openrgb_install_failed = st.openrgb_hint && openrgb_install_failed;
         bool changed = !(st == status);
         status = std::move(st);
         if (changed && notify_wnd)
@@ -5670,6 +5673,7 @@ bool Engine::InstallOpenRGB()
         CoTaskMemFree(local);
     }
     const std::wstring args = L"install --id OpenRGB.OpenRGB -e --source winget";
+    Impl::openrgb_install_failed = false;
     bool started = false;
     if (!winget.empty() && GetFileAttributesW(winget.c_str()) != INVALID_FILE_ATTRIBUTES) {
         std::wstring cmd = L"\"" + winget + L"\" " + args;
@@ -5679,7 +5683,15 @@ bool Engine::InstallOpenRGB()
             != FALSE;
         if (started) {
             CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
+            // (waits as long as winget's window is open; ends with this process at the latest)
+            std::thread([process = pi.hProcess] {
+                DWORD code = 1;
+                WaitForSingleObject(process, INFINITE);
+                GetExitCodeProcess(process, &code);
+                CloseHandle(process);
+                hdrlog::Write("OpenRGB: winget ended with code 0x%08lX", code);
+                Impl::openrgb_install_failed = code != 0;
+            }).detach();
         }
     }
     hdrlog::Write("OpenRGB: %s", started ? "winget install started" : "winget not available; opening openrgb.org");

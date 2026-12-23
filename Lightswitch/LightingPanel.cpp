@@ -679,9 +679,11 @@ float LightingPanel::Layout(float new_width)
                   false, Action::Rescan, T(L"Rescan")); // lang: a button: look for devices again
     if (status.openrgb_hint)
         AddNotice(y,
-                  // lang: %1: names: "ASUS, RGB memory"
-                  lang::Fill(T(L"OpenRGB isn't installed. It may be able to control the lighting on hardware found here: %1."),
-                             { status.openrgb_hint_text }),
+                  status.openrgb_install_failed
+                      ? std::wstring(T(L"OpenRGB was not installed. Check your internet connection and try again, or get it from openrgb.org."))
+                      // lang: %1: names: "ASUS, RGB memory"
+                      : lang::Fill(T(L"The free program OpenRGB isn't installed. It may be able to control the lighting on hardware found here: %1."),
+                                   { status.openrgb_hint_text }),
                   false, Action::InstallOpenRGB, T(L"Install OpenRGB"));
     else if (status.openrgb_restarting)
         AddNotice(y, status.openrgb_status, false); // (how far the restart is)
@@ -753,9 +755,9 @@ float LightingPanel::Layout(float new_width)
         AddNotice(y, T(L"Lighting is off, so switched-on devices are dark. Quitting Lightswitch hands them back to their own software."), false);
 
     // ---- The master card: switch, brightness, the main look
+    const size_t before_card = elements.size();
     float card_top = y;
     float inner_left = pad_x + 12.f, inner_right = right - 12.f;
-    const size_t before_card = elements.size();
     size_t card_index = elements.size();
     elements.push_back({ Kind::Card, D2D1::RectF(pad_x, card_top, right, card_top) });
     y += 10.f;
@@ -794,13 +796,13 @@ float LightingPanel::Layout(float new_width)
     y += 2.f;
     elements[card_index].rect.bottom = y;
     y += 12.f;
-
-    // ---- The groups made from what was found
     if (status.devices.empty() && !lights_seen) {
         // Never a light on this PC: nothing the card could change (the notice above says when it comes)
         elements.resize(before_card);
         y = card_top;
     }
+
+    // ---- The groups made from what was found
     bool first = true;
     for (int g = 0; g < lighting::GroupCount; g++) {
         size_t before = elements.size();
