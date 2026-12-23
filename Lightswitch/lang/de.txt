@@ -7,6 +7,778 @@
 language: de
 name: Deutsch
 
+# ---- Access.cpp ----
+
+# for a screen reader: the kind of control, as Windows calls it
+en: toggle switch
+de:
+
+# ---- App.cpp ----
+
+# between the items of a list
+en: ,\s
+de: ,\s
+
+# a name and its value
+en: %1: %2
+de: %1: %2
+
+# the title of a notification; max 60
+en: Audio has its own icon
+de:
+
+# max 250
+en: Audio now has its own notification icon. Windows put it under the ^ arrow. Drag it onto the taskbar to keep it in view.
+de:
+
+# the audio or lighting page goes back into the main window
+en: &Back into Lightswitch
+de:
+
+# Windows' own page
+en: &Sound settings…
+de:
+
+# Windows' own page
+en: &Volume mixer…
+de:
+
+en: &Quit Lightswitch
+de: Lightswitch &beenden
+
+# for sound
+en: No output device
+de:
+
+# %1 is a sound device
+en: %1: muted
+de:
+
+# after "Headset: 60%"; max 40
+en: %1, battery %2 (charging)
+de:
+
+# after "Headset: 60%"; max 30
+en: %1, battery %2
+de:
+
+# the title of a notification; max 60
+en: Lighting has its own icon
+de:
+
+# max 250
+en: Lighting now has its own notification icon. Windows put it under the ^ arrow. Drag it onto the taskbar to keep it in view.
+de:
+
+# opens a window
+en: Lighting &setup…
+de:
+
+# a tab; max 14
+# above a switch: all lights; max 16
+en: Lighting
+de: Beleuchtung
+
+en: Lighting: off
+de:
+
+# %1 is its brightness, "80%"
+en: Lighting: on, %1
+de:
+
+en: Not available on this PC
+de:
+
+en: The board runs its fans again.
+de:
+
+en: Lightswitch runs the fans from now on, by the CPU's temperature. The pump stays with the board.
+de:
+
+en: The fans may still run at the speed Lightswitch set. Restart the PC to give them back to the board.
+de:
+
+en: Switch on Memory temperatures and CPU fan first, then choose again.
+de:
+
+en: The board still runs the fans: none can be taken now. Close other programs that set fans, then choose again.
+de:
+
+en: The fans' service couldn't be changed. Choose again to retry.
+de:
+
+en: The sensor helper didn't finish within a minute. Check Case and CPU fans in the menu, then choose again.
+de:
+
+en: Nothing was changed. Administrator rights were not granted.
+de:
+
+en: The fans couldn't be changed. Check the diagnostics log for details.
+de:
+
+# max 250
+en: The self-test is running. It only reads data and doesn't change any device. The report opens in about 30 seconds.
+de:
+
+# max 250
+en: Memory temperatures and CPU fan are on. The Lian Li Universal Screen's stats page and the Heat effect (set to CPU) use them. The sensor helper also resets the screen's USB connection if it drops out.
+de:
+
+# max 250
+en: Memory temperatures and CPU fan are off. The sensor helper and its scheduled task were removed.
+de:
+
+# max 250
+en: The sensor helper didn't finish within a minute. Memory temperatures and CPU fan may not have been switched on.
+de:
+
+# max 250
+en: The sensor helper didn't finish within a minute. Memory temperatures and CPU fan may not have been switched off.
+de:
+
+# max 250
+en: Memory temperatures and CPU fan couldn't be switched on. The setting couldn't be saved, and the sensor helper's scheduled task couldn't be removed. Choose it again to retry.
+de:
+
+# max 250
+en: The sensor helper's task was removed, but its setting couldn't be deleted, so the menu still shows Memory temperatures and CPU fan as on. Choose it again to retry.
+de:
+
+en: Administrator rights were not granted.
+de:
+
+en: The helper refused because non-administrators can change the program folder.
+de:
+
+# a part of Windows
+en: The Task Scheduler refused the change.
+de:
+
+en: The setting couldn't be saved.
+de:
+
+en: The setting didn't change.
+de:
+
+en: The sensor helper exited with code %1.
+de:
+
+# %1 is a sentence that says why
+en: Memory temperatures and CPU fan are still on. %1
+de:
+
+# %1 is a sentence that says why
+en: Memory temperatures and CPU fan are still off. %1
+de:
+
+en: The self-test didn't produce a report. Check the diagnostics log for details.
+de:
+
+# ---- Audio.cpp ----
+
+# "it" is a format for spatial sound
+en: Turn it on in the format's own app or in Windows Sound settings
+de:
+
+en: The licence has expired or doesn't cover this device
+de:
+
+# a format for spatial sound
+en: This device can't use that format
+de:
+
+en: Windows refused the change
+de:
+
+# Windows' own sounds, as the volume mixer calls them
+en: System sounds
+de:
+
+# a program without a name; %1 is its number
+en: Process %1
+de:
+
+# ---- AudioPanel.cpp ----
+
+# two sentences, or a name and a sentence; neither has its full stop
+en: %1. %2
+de:
+
+# in the menu of the formats
+# ("spatial sound##" only tells it from the same English elsewhere: it isn't shown)
+en: spatial sound##Off
+de:
+
+# an app and the sound device it plays on
+en: %1 on %2
+de:
+
+en: No device
+de:
+
+# a button: Windows' audio enhancements, on or off; max 16
+en: Enhancements
+de:
+
+# after "Spatial: "; max 14
+en: not available
+de:
+
+# after "Spatial: "; max 14
+en: switching…
+de:
+
+# after "Spatial: "; max 14
+en: not allowed
+de:
+
+# after "Spatial: "; max 14
+en: off
+de:
+
+# after "Spatial: "; max 14
+# a brightness, as a screen reader says it
+en: unknown
+de: unbekannt
+
+# a button: Windows' spatial sound; %1 is "off" or a format's name; max 14
+en: Spatial: %1
+de:
+
+# a sound device
+en: Disabled
+de:
+
+# a sound device
+en: Not plugged in
+de:
+
+# a sound device: the default one, also for calls
+en: Default, and for calls
+de:
+
+# a sound device: the default one
+en: Default
+de:
+
+# a sound device: the default one for calls
+en: Default for calls
+de:
+
+# a button: switches a sound device on in Windows; max 14
+en: Enable
+de:
+
+# %1 is "Default for calls"
+en: Switching spatial sound
+de:
+
+# %1 is "Default for calls"
+en: %1 · switching spatial sound
+de:
+
+# %1 is "Default for calls"
+en: Spatial sound refused
+de:
+
+# %1 is "Default for calls"
+en: %1 · spatial sound refused
+de:
+
+# a heading: sound out (speakers), sound in (microphones); max 10
+en: Output
+de:
+
+# a heading: sound out (speakers), sound in (microphones); max 10
+en: Input
+de:
+
+# for sound
+en: No output devices
+de:
+
+# for sound
+en: No input devices
+de:
+
+en: Show only the device in use
+de:
+
+en: %1 more device|%1 more devices
+de:
+
+# a line that shows such sound devices; %1 is how many
+en: Just enabled (%1)
+de:
+
+# sound devices; %1 is how many
+en: Disabled (%1)
+de:
+
+# sound devices; %1 is how many
+en: Not plugged in (%1)
+de:
+
+en: Disabled or not plugged in (%1)
+de:
+
+en: Headset off
+de:
+
+# its battery: "Headset 80%"; max 14
+en: Headset %1
+de:
+
+# SteelSeries' name for the headset's box; %1 is the spare battery's charge, "80%"; max 20
+en: Base Station %1
+de:
+
+# max 22
+en: No spare battery
+de:
+
+# how much of the surroundings a headset lets through; a row's name; max 16
+en: Noise control
+de:
+
+# one's own voice in the headset; a row's name; max 16
+en: Sidetone
+de:
+
+# noise control or sidetone; max 8
+# how loud; max 8
+# ("headset##" only tells it from the same English elsewhere: it isn't shown)
+en: headset##Off
+de:
+
+# the headset lets the surroundings through; max 14
+en: Transparency
+de:
+
+# active noise cancelling; max 6
+en: ANC
+de:
+
+# how loud; max 8
+# ("sidetone##" only tells it from the same English elsewhere: it isn't shown)
+en: sidetone##Low
+de:
+
+# how loud; max 8
+# ("sidetone##" only tells it from the same English elsewhere: it isn't shown)
+en: sidetone##Medium
+de:
+
+# how loud; max 8
+# ("sidetone##" only tells it from the same English elsewhere: it isn't shown)
+en: sidetone##High
+de:
+
+en: Volume mixer
+de:
+
+en: %1 app|%1 apps
+de:
+
+en: No apps are playing sound
+de:
+
+# a link to Windows' own page
+en: Sound settings
+de:
+
+# a link: the audio page goes back into the main window
+en: Back into Lightswitch
+de:
+
+# "Windows Audio" is the name of a Windows service
+en: Windows Audio isn't running
+de:
+
+en: Sound is going through this device now
+de:
+
+en: Microphone input level
+de:
+
+en: An app is recording from this microphone
+de:
+
+# %1 is a sound device
+en: Sound plays through %1
+de:
+
+# %1 is a sound device
+en: Apps record from %1
+de:
+
+# a microphone's input level
+en: The level shows only while an app uses it. Measuring it here would switch the headset to call quality
+de:
+
+# a microphone's input level
+en: The level shows only while an app uses it
+de:
+
+# an app's sound devices
+en: Right-click to choose its devices
+de:
+
+# %1 is an app or a sound device
+en: Unmute %1
+de:
+
+# %1 is an app or a sound device
+en: Mute %1
+de:
+
+# %1 is an app or a sound device
+en: Volume of %1
+de:
+
+en: Set as the default output device
+de:
+
+en: Set as the default input device
+de:
+
+# %1 is another sound device
+en: Default device. Click to unset and move sound to %1
+de:
+
+# %1 is another microphone
+en: Default device. Click to unset and move recording to %1
+de:
+
+# for sound
+en: Default device
+de:
+
+en: Set as the default device for calls
+de:
+
+# %1 is another sound device
+en: Default device for calls. Click to unset and move calls to %1
+de:
+
+en: Default device for calls
+de:
+
+en: More options: disable, properties
+de:
+
+en: More options: defaults, mute, enhancements, spatial sound, disable, properties
+de:
+
+en: Disabled in Windows
+de:
+
+# a sound device
+en: Muted
+de:
+
+en: Windows didn't change its spatial sound
+de:
+
+en: Windows is switching its spatial sound
+de:
+
+en: Sound plays through this device
+de:
+
+en: Apps record from this device
+de:
+
+en: Click to play sound through this device
+de:
+
+en: Click to record from this device
+de:
+
+en: Noise control off
+de:
+
+en: Transparency: hear your surroundings
+de:
+
+en: Active noise cancelling
+de:
+
+en: Sidetone off: you don't hear your own voice
+de:
+
+en: Sidetone: how loudly you hear your own voice
+de:
+
+en: Hide disabled and unplugged devices
+de:
+
+en: Show disabled and unplugged devices
+de:
+
+en: Enable this device in Windows
+de:
+
+en: Hide the volume mixer
+de:
+
+en: Show the volume mixer
+de:
+
+en: Hide the other devices
+de:
+
+en: Show every output device
+de:
+
+en: Show every input device
+de:
+
+# %1 is a sound device
+en: %1 has no audio enhancements
+de:
+
+en: Audio enhancements are on for %1. Click to switch them off
+de:
+
+en: Audio enhancements are off for %1. Click to switch them on
+de:
+
+# %1 is a sound device
+en: %1 has no spatial sound
+de:
+
+en: Windows didn't change spatial sound
+de:
+
+# %1 is a sound device
+en: Windows is switching spatial sound on %1
+de:
+
+# %1 is a sound device, %2 "Off" or the format's name
+en: Spatial sound for %1: %2
+de:
+
+en: Spatial sound for %1
+de:
+
+# %1 is a sound device
+en: Waiting for Windows to finish switching spatial sound on %1
+de:
+
+# the flyout is the program's main window
+en: Put audio back into the Lightswitch flyout
+de:
+
+# an app's menu; behind each is the list of devices
+en: &Play through
+de:
+
+en: &Record from
+de:
+
+# for sound
+en: &Default device
+de:
+
+en: Use as the &default device
+de:
+
+# a sound device
+en: Stop using as &default
+de:
+
+# a sound device; %1 is the one that takes its place
+en: Stop using as &default (moves to %1)
+de:
+
+en: Use as the default &communications device
+de:
+
+# a sound device
+en: Stop using for &calls
+de:
+
+# a sound device; %1 is the one that takes its place
+en: Stop using for &calls (moves to %1)
+de:
+
+en: Un&mute
+de:
+
+en: &Mute
+de:
+
+en: Audio &enhancements
+de:
+
+en: &Spatial sound
+de:
+
+# which device takes over when one is unplugged
+en: Default device &order
+de:
+
+# which device takes over when one is unplugged
+en: Device orde&r for calls
+de:
+
+en: Unknown device
+de:
+
+en: %1 (disabled)
+de:
+
+en: %1 (not plugged in)
+de:
+
+# %1 is a device
+en: %1 (not connected)
+de:
+
+# in the order
+en: Move &up
+de:
+
+# in the order
+en: Move &down
+de:
+
+en: &Forget this device
+de:
+
+# a sound device, in Windows
+en: D&isable
+de:
+
+# a sound device, in Windows; its menu has only Properties besides
+en: &Enable
+de:
+
+# Windows' own window about a device
+en: &Properties…
+de:
+
+# for a screen reader; sound devices
+en: All output devices
+de:
+
+# for a screen reader; sound devices
+en: All input devices
+de:
+
+# for a screen reader; %1 is a sound device
+en: Output volume, %1
+de:
+
+# for a screen reader; %1 is a microphone
+en: Input volume, %1
+de:
+
+# for a screen reader; %1 is a sound device
+en: Audio enhancements, %1
+de:
+
+# a sound device; after its name and a comma
+en: muted
+de:
+
+# for a screen reader: a switch; %1 is a sound device
+en: Default device, %1
+de:
+
+# for a screen reader: a switch; %1 is a sound device
+en: Default device for calls, %1
+de:
+
+# for a screen reader: a button; %1 is a sound device
+en: More options, %1
+de:
+
+# for a screen reader: a button; %1 is a sound device
+en: Enable %1
+de:
+
+# for a screen reader; %1 is "Off", "Low"...
+en: Noise control %1
+de:
+
+# for a screen reader; %1 is "Off", "Low"...
+en: Sidetone %1
+de:
+
+# a battery; after "Headset 80%" and a comma
+en: charging
+de:
+
+# ---- Brightness.hpp ----
+
+# a laptop's own screen
+en: Built-in display
+de:
+
+# a monitor without a name of its own
+# ("monitor##" only tells it from the same English elsewhere: it isn't shown)
+en: monitor##Display
+de:
+
+# a monitor without a name of its own; %1 is its number
+en: Display %1
+de:
+
+# ---- FirstRun.cpp ----
+
+en: Welcome to Lightswitch
+de:
+
+en: Lightswitch quick guide
+de:
+
+# the names are those in the menu
+en: To see this again: right-click the icon, then Help and troubleshooting, Quick guide.
+de:
+
+en: &Start Lightswitch when I sign in
+de:
+
+en: &Tell me about new versions (asks GitHub once a week)
+de:
+
+# a button
+en: &Open Lightswitch
+de:
+
+# a button: opens Lighting setup
+en: &Choose lights…
+de:
+
+# a button
+en: C&lose
+de:
+
+# ---- FirstRun.hpp ----
+
+en: Lightswitch is the small sun next to the clock. If you don't see it, it is behind the ^ arrow: drag it onto the taskbar to keep it in sight.
+de:
+
+# a line of a list, after a dot; "it" is the icon; the tabs' names are those in the program
+en: Click it for the tabs: Display (HDR and brightness), Lighting and Audio.
+de:
+
+# "it" is the icon
+en: Right-click it for scenes, hotkeys and the other settings.
+de:
+
+# "it" is the icon
+en: Middle-click it to switch HDR.
+de:
+
+en: Your lights stay as they are. Lightswitch only controls the ones you switch on, on the Lighting tab, and gives them back to their own software when you quit.
+de:
+
+en: No account and no tracking, and it never runs with administrator rights.
+de:
+
 # ---- Flyout.cpp ----
 
 en: Pop out audio to its own tray icon
@@ -20,6 +792,9 @@ de: Einstellungen und Hilfe
 
 en: HDR: %1
 de: HDR: %1
+
+en: The HDR display is off or not connected
+de:
 
 en: Turn HDR on or off. You can also middle-click the tray icon.
 de: HDR ein- oder ausschalten. Das geht auch mit einem Mittelklick auf das Symbol im Infobereich.
@@ -45,10 +820,44 @@ de: Gemeinsame Regler für alle Bildschirme verwenden
 en: Look for displays again
 de: Erneut nach Bildschirmen suchen
 
-# a tab; max 14
-# above a switch: all lights; max 16
-en: Lighting
-de: Beleuchtung
+# the small USB screen in the PC (Universal Screen)
+en: Restart the screen's USB connection, like unplugging and replugging its cable. Needs administrator rights.
+de:
+
+en: Restarting OpenRGB…
+de:
+
+en: Restart OpenRGB
+de:
+
+# it: the small USB screen in the PC; "Reconnect" is the button below
+en: Not on USB: resetting its port. Changes apply when it's back.
+de:
+
+en: Not on USB: try Reconnect. Changes apply when it's back.
+de:
+
+en: Not on USB: turn the power supply off for a minute
+de:
+
+en: Not on USB: replug its cable. Changes apply when it's back.
+de:
+
+# which way up the picture is; max 18
+en: Rotation
+de:
+
+# the small screen's brightness; max 18
+en: Backlight
+de:
+
+# a button; max 22
+en: Reconnect
+de:
+
+# a button; max 22
+en: Reconnecting…
+de:
 
 # a tab: the small Universal Screen with stats or a picture; max 14
 en: Screen
@@ -74,10 +883,6 @@ de: Audio ein eigenes Symbol im Infobereich geben
 en: Give lighting its own tray icon
 de: Der Beleuchtung ein eigenes Symbol im Infobereich geben
 
-# a brightness, as a screen reader says it
-en: unknown
-de: unbekannt
-
 en: Redetect displays
 de: Bildschirme neu suchen
 
@@ -86,6 +891,158 @@ de: HDR, wird umgeschaltet
 
 en: All lighting
 de: Gesamte Beleuchtung
+
+# for a screen reader: what the small USB screen in the PC shows
+en: Screen off
+de:
+
+# for a screen reader: what the small USB screen in the PC shows
+en: Screen shows a picture
+de:
+
+# for a screen reader: what the small USB screen in the PC shows
+en: Screen shows stats
+de:
+
+en: Choose picture
+de:
+
+en: Choose background
+de:
+
+en: Stats page options
+de:
+
+en: Screen backlight
+de:
+
+en: Reconnecting the screen
+de:
+
+en: Reconnect the screen, asks for administrator rights
+de:
+
+# %1 is "Universal Screen"
+en: %1 is not on USB
+de:
+
+en: HDR: the HDR display is off or not connected
+de:
+
+# a switch: what the small USB screen in the PC shows; max 14
+# what the small USB screen in the PC shows
+# ("screen##" only tells it from the same English elsewhere: it isn't shown)
+en: screen##Off
+de:
+
+# a switch: what the small USB screen in the PC shows; max 14
+en: Picture
+de:
+
+# a switch: what the small USB screen in the PC shows; max 14
+en: Stats
+de:
+
+# a button: chooses the picture; max 16
+en: Picture…
+de:
+
+# a button: what is behind the stats; max 16
+en: Background…
+de:
+
+# a button: what the stats page shows; max 16
+en: Stats page…
+de:
+
+# the picture on the small screen: then "Reconnect" helps
+en: Frozen or missing?
+de:
+
+# a place for a color of one's own
+en: &Replace with the current color
+de:
+
+# a place for a color of one's own
+en: &Save the current color here
+de:
+
+en: R&emove
+de:
+
+en: &Identify (flash for 10 seconds)
+de:
+
+en: &Key colors…
+de:
+
+en: LED &colors…
+de:
+
+en: &Number of LEDs…
+de:
+
+en: &Split into parts…
+de:
+
+# winget is Windows' own installer; the command in quotes stays
+en: Install OpenRGB now?\n\nLightswitch will run "winget install OpenRGB.OpenRGB". winget opens its own window and may ask you to accept its source terms and for administrator rights. If winget isn't available, the OpenRGB website opens instead.\n\nOpenRGB is a separate free program with its own licence.
+de:
+
+en: Lightswitch — Install OpenRGB
+de:
+
+# what the small USB screen in the PC shows
+en: Stats on a picture
+de:
+
+# ---- HdrPrograms.cpp ----
+
+en: Pick a program by one of its windows:
+de:
+
+# the heading of a column: windows' titles, programs' file names; max 18
+en: Window
+de:
+
+# the heading of a column: windows' titles, programs' file names; max 18
+en: Program
+de:
+
+en: Add
+de:
+
+# a button; max 12
+en: Cancel
+de:
+
+en: HDR turns on while any of these programs is running, and goes back to its previous setting when they all close.
+de:
+
+en: Add a running program…
+de:
+
+en: Add a file…
+de:
+
+en: Remove
+de:
+
+en: Close
+de: Schließen
+
+en: Lightswitch — Add a running program
+de:
+
+# a kind of file, in Windows' dialog
+en: Programs (*.exe)
+de:
+
+en: Choose a program to use HDR for
+de:
+
+en: Lightswitch — HDR for programs
+de:
 
 # ---- Hotkeys.cpp ----
 
@@ -126,17 +1083,14 @@ de: Umschalt +\s
 en: key %1
 de: Taste %1
 
-en: %1: %2
-de: %1: %2
-
 en: Click a box and press the keys. Include Ctrl or Alt, or use F13 to F24 on their own. The shortcuts work in any program while Lightswitch is running.
 de: Klicken Sie in ein Feld und drücken Sie die Tasten. Strg oder Alt muss dabei sein; nur F13 bis F24 gehen auch allein. Die Tastenkürzel funktionieren in jedem Programm, solange Lightswitch läuft.
 
+en: More shortcuts appear here once this PC has an HDR display or a lighting device.
+de:
+
 en: Clear
 de: Löschen
-
-en: Close
-de: Schließen
 
 en: Add Ctrl or Alt so the key still works for typing.
 de: Nehmen Sie Strg oder Alt dazu, damit die Taste weiter zum Schreiben funktioniert.
@@ -156,6 +1110,339 @@ de: Windows hat %1 abgelehnt.
 en: Lightswitch — Hotkeys
 de: Lightswitch – Tastenkürzel
 
+# ---- KeyColorsView.hpp ----
+
+en: This keyboard isn’t connected now. Save keeps its colors for when it is back.
+de:
+
+en: This device isn’t connected now. Save keeps its colors for when it is back.
+de:
+
+en: Press the keys you want to select. This ends when you click, or a few seconds after the last key.
+de:
+
+en: This keyboard isn’t lit now. Which LED is under which key may only show once it is switched on.
+de:
+
+en: This keyboard isn’t lit now, so its colors show once it is. Select keys, then choose a color.
+de:
+
+en: These LEDs aren’t lit now, so their colors show once they are. Select LEDs, then choose a color.
+de:
+
+en: Click keys or drag over them, then choose a color. The other keys keep the look.
+de:
+
+en: Click LEDs or drag over them, then choose a color. The other LEDs keep the look.
+de:
+
+en: No key selected
+de:
+
+en: No LED selected
+de:
+
+en: %1 selected
+de:
+
+en: %1 keys selected
+de:
+
+en: %1 LEDs selected
+de:
+
+en: All
+de:
+
+en: Letters
+de:
+
+en: Numbers
+de:
+
+en: Arrows
+de:
+
+en: F keys
+de:
+
+en: Modifiers
+de:
+
+en: Number pad
+de:
+
+en: Every other
+de:
+
+en: First half
+de:
+
+en: Second half
+de:
+
+en: My colors
+de:
+
+en: shows the look
+de:
+
+en: None
+de:
+
+en: Press a key
+de:
+
+en: Hue
+de:
+
+en: Saturation
+de:
+
+en: Undo
+de:
+
+en: Redo
+de:
+
+en: Save
+de:
+
+en: This device hasn’t said yet which LEDs it has.
+de:
+
+en: Select keys by pressing them on the keyboard
+de:
+
+en: Black: these keys stay dark
+de:
+
+en: Black: these LEDs stay dark
+de:
+
+en: Right-click to replace or remove this color
+de:
+
+en: Saves the color of the selected keys here
+de:
+
+en: Saves the color of the selected LEDs here
+de:
+
+en: Colors in this row: %1
+de:
+
+en: The selected keys show the look again
+de:
+
+en: The selected LEDs show the look again
+de:
+
+en: Select %1
+de:
+
+en: Select none
+de:
+
+en: Save the color of the selected keys in slot %1
+de:
+
+en: Save the color of the selected LEDs in slot %1
+de:
+
+en: Color %2
+de:
+
+en: Saved color %1, %2
+de:
+
+en: %3 color %1, %2
+de:
+
+en: Colors in the second row
+de:
+
+# ---- KeyColorsWindow.cpp ----
+
+en: Lightswitch — Key colors
+de:
+
+en: Lightswitch — LED colors
+de:
+
+en: &Replace with the selected color
+de:
+
+en: &Save the selected color here
+de:
+
+en: Save your changes?
+de:
+
+# ---- KeyNames.cpp ----
+
+en: Esc
+de:
+
+en: Escape
+de:
+
+en: PrtSc
+de:
+
+en: Print Screen
+de:
+
+en: ScrLk
+de:
+
+en: Scroll Lock
+de:
+
+en: Pause
+de:
+
+en: Back
+de:
+
+en: Backspace
+de:
+
+en: Ins
+de:
+
+en: Insert
+de:
+
+en: Home
+de:
+
+en: PgUp
+de:
+
+en: Page Up
+de:
+
+en: Tab
+de:
+
+en: Del
+de:
+
+en: Delete
+de:
+
+en: End
+de:
+
+en: PgDn
+de:
+
+en: Page Down
+de:
+
+en: Caps
+de:
+
+en: Caps Lock
+de:
+
+en: Enter
+de:
+
+en: Shift
+de:
+
+en: Left Shift
+de:
+
+en: Right Shift
+de:
+
+en: Ctrl
+de:
+
+en: Left Ctrl
+de:
+
+en: Right Ctrl
+de:
+
+en: Win
+de:
+
+en: Left Windows
+de:
+
+en: Right Windows
+de:
+
+en: Alt
+de:
+
+en: Left Alt
+de:
+
+en: Right Alt
+de:
+
+en: Menu
+de:
+
+en: Space
+de:
+
+en: Up arrow
+de:
+
+en: Down arrow
+de:
+
+en: Left arrow
+de:
+
+en: Right arrow
+de:
+
+en: Num
+de:
+
+en: Num Lock
+de:
+
+en: Play or pause
+de:
+
+en: Previous track
+de:
+
+en: Next track
+de:
+
+en: Stop
+de:
+
+en: Mute
+de:
+
+en: Vol−
+de:
+
+en: Volume down
+de:
+
+en: Vol+
+de:
+
+en: Volume up
+de:
+
+en: Number pad %1
+de:
+
+en: LED %1
+de:
+
 # ---- Lang.cpp ----
 
 en: &Automatic (%1)
@@ -172,13 +1459,314 @@ de: Sp&rache
 
 # ---- Lang.hpp ----
 
-# between the items of a list
-en: ,\s
-de: ,\s
-
 # a percentage
 en: %1%%
 de: %1 %%
+
+# ---- Lighting.cpp ----
+
+en: Smart lights
+de:
+
+en: Beat of the music
+de:
+
+en: Music spectrum
+de:
+
+en: Beat
+de:
+
+en: Spectrum
+de:
+
+en: Home network
+de:
+
+en: Only fans and coolers are paired
+de:
+
+en: LED ring 2
+de:
+
+en: LCD 2
+de:
+
+en: Light
+de:
+
+en: Untested
+de:
+
+en: Untested, off until you switch it on
+de:
+
+en: Made from public information and never tried on a real one. Please say on GitHub whether it works.
+de:
+
+en: Lian Li wireless fans and coolers
+de:
+
+en: %1 fans of %2
+de:
+
+en: Set to follow the mainboard’s lighting
+de:
+
+en: What is set to follow the mainboard’s lighting takes no colors: change that in L-Connect.
+de:
+
+en: Doesn’t answer
+de:
+
+en: Check that it has power and is on the same network as this PC. Lightswitch keeps trying.
+de:
+
+en: Has to be paired again
+de:
+
+en: It no longer knows Lightswitch. Open “Smart lights…” and press Pair.
+de:
+
+en: Not the bridge you paired
+de:
+
+en: It answers with another certificate, so nothing is sent to it. If you reset or replaced the bridge, pair it again in “Smart lights…”.
+de:
+
+en: Doesn’t take colors
+de:
+
+en: In WLED, open Config > Sync Interfaces and turn on “Receive UDP realtime”.
+de:
+
+en: Can’t be reached
+de:
+
+en: Another program uses UDP port 4002, where Govee lights answer. Close it, then Rescan.
+de:
+
+# ---- LightingPanel.cpp ----
+
+en: There is no sound to follow now, so the lights show the first color. A program may have the sound output for itself, or no output is connected.
+de:
+
+en: Reaction
+de:
+
+en: Smart lights…
+de:
+
+en: Find smart lights…
+de:
+
+en: Identify, color single keys and more
+de:
+
+en: Identify, color single LEDs and more
+de:
+
+en: Pulses with the beat of whatever plays on this PC. Strong beats show the second color.
+de:
+
+en: Shows whatever plays on this PC, from low notes in the first color to high notes in the second
+de:
+
+en: WLED, Philips Hue, Nanoleaf and Govee lights on your home network
+de:
+
+# ---- LightingSetup.cpp ----
+
+en: LED colors…
+de:
+
+en: Key colors…
+de:
+
+# ---- Main.cpp ----
+
+en: Lightswitch doesn't run with administrator rights. Start it normally, not with "Run as administrator".
+de:
+
+# User Account Control as Windows calls it
+en: Lightswitch doesn't run with administrator rights. Start it normally, not with "Run as administrator". User Account Control is off on this account, so every program gets administrator rights.
+de:
+
+# ---- Menus.cpp ----
+
+en: Use &HDR: the HDR display is off or not connected
+de:
+
+en: St&ats page: the Universal Screen isn't connected
+de:
+
+en: &Not available on this PC
+de:
+
+en: &HDR: no display with HDR found (some have it switched off in their own menu)
+de:
+
+en: Windows hasn't reported a display with HDR on this PC.\n\nMany monitors have HDR switched off in their own menu. Switch it on there, then choose Redetect on the Display page.\n\nUse HDR, HDR for programs and Monitor backlight while HDR is on then appear in the menu, and the HDR switch in the window.
+de:
+
+en: &Lighting: no lighting device found (connect one, or install OpenRGB)
+de:
+
+en: Lightswitch hasn't found a lighting device on this PC.\n\nConnect one, or install OpenRGB, which adds support for many mainboards, graphics cards and memory. The Lighting page finds new devices by itself and says what to do.\n\nThe lighting switch, scenes and lighting options then appear.
+de:
+
+en: &Stats page: needs a Lian Li Universal Screen on USB
+de:
+
+en: The stats page is shown on a Lian Li Universal Screen (8.8 inch), and none has been found on USB.\n\nWhen one is connected, the Screen tab and the Stats page item appear.
+de:
+
+en: &Memory temperatures and CPU fan: the program folder isn't protected
+de:
+
+en: &Memory temperatures and CPU fan: needs the installed version
+de:
+
+en: Reading them needs a helper with administrator rights. It is only used from a folder that other users and programs can't change, and this one can be changed.\n\nInstall Lightswitch with its installer, for all users, to use it.
+de:
+
+en: Reading them needs a helper that comes with the installed version of Lightswitch, not with the portable one.
+de:
+
+en: S&cenes
+de:
+
+# ---- MicMute.hpp ----
+
+en: No microphone
+de:
+
+en: Couldn't mute the microphone
+de:
+
+# no longer muted
+en: Couldn't unmute the microphone
+de:
+
+# no longer muted
+en: Microphone on
+de:
+
+en: Microphone muted
+de:
+
+en: %1 microphone is still on|%1 microphones are still on
+de:
+
+# ---- Presets.cpp ----
+
+# a button; max 10
+en: OK
+de:
+
+en: Lightswitch — Scenes
+de:
+
+en: My scenes
+de:
+
+en: Ready-made scenes (colors only)
+de:
+
+en: U&ndo “%1” (back to the colors before)
+de:
+
+en: &Save the current lighting as a scene…
+de:
+
+# behind it is the list of scenes
+en: &Update with the current lighting
+de:
+
+# behind it is the list of scenes
+en: &Rename
+de:
+
+en: Save a &copy
+de:
+
+# behind it is the list of scenes
+en: &Delete
+de:
+
+en: The scene's colors are set, but no lighting device has been found. The Lighting page says what to do.
+de:
+
+en: The scene's colors are set, but no device is switched on. Switch on the devices you want to light on the Lighting page.
+de:
+
+en: Save a copy
+de:
+
+en: Name for the copy:
+de:
+
+en: A scene named “%1” already exists. Replace it?
+de:
+
+en: Save scene
+de:
+
+en: Scene name (saves the current colors, effects and brightness):
+de:
+
+en: Also &remember which devices are on
+de:
+
+en: Replace the scene “%1” with the current lighting?
+de:
+
+en: Delete the scene “%1”? The current lighting won’t change.
+de:
+
+en: Rename scene
+de:
+
+en: New name for “%1”:
+de:
+
+# ---- ReadyScenes.hpp ----
+
+en: Warm white
+de:
+
+en: Focus (cool white)
+de:
+
+en: Evening
+de:
+
+en: Night (dim red)
+de:
+
+en: Ocean
+de:
+
+en: Forest
+de:
+
+en: Sunset
+de:
+
+en: Neon
+de:
+
+en: Rainbow
+de:
+
+en: %1 copy
+de:
+
+en: %1 copy %2
+de:
+
+en: %1 (ready-made)
+de:
 
 # ---- Resources.rc ----
 
@@ -197,11 +1785,14 @@ de: &Einstellungen
 en: &Lighting setup…
 de: Beleuchtung einric&hten…
 
-en: HDR for &programs…
-de: HDR für &Programme…
-
 en: Scenes by t&ime and event…
 de: Szenen nach &Zeit und Ereignis…
+
+en: St&ats page…
+de:
+
+en: HDR for &programs…
+de: HDR für &Programme…
 
 en: Hot&keys…
 de: &Tastenkürzel…
@@ -209,29 +1800,43 @@ de: &Tastenkürzel…
 en: &Start when signing in
 de: Beim &Anmelden starten
 
-en: Lighting off &when locked or asleep
-de: Beleuchtung aus bei &Sperre oder Standby
-
-en: Audio in its own &notification icon
-de: Audio mit &eigenem Infobereichssymbol
-
-en: Remember &audio devices
-de: Audio&geräte merken
-
-en: Lighting in its own notification i&con
-de: Be&leuchtung mit eigenem Infobereichssymbol
+en: Tell me about ne&w versions
+de:
 
 en: Monitor &backlight while HDR is on
 de: M&onitorhelligkeit auch bei HDR
 
+en: Li&ghting options
+de:
+
+en: Lighting off &when locked or asleep
+de: Beleuchtung aus bei &Sperre oder Standby
+
+en: Lighting in its own notification i&con
+de: Be&leuchtung mit eigenem Infobereichssymbol
+
 en: Memory &temperatures and CPU fan
 de: Speichertemperaturen und &CPU-Lüfter
+
+en: Audi&o options
+de:
+
+en: Remember &audio devices
+de: Audio&geräte merken
+
+en: Audio in its own &notification icon
+de: Audio mit &eigenem Infobereichssymbol
+
+en: &Export and import
+de:
 
 en: &Export settings…
 de: Einstellungen e&xportieren…
 
-en: Imp&ort settings…
-de: Einstellungen &importieren…
+# before: Imp&ort settings…
+# before: Einstellungen &importieren…
+en: &Import settings…
+de:
 
 en: Help and &troubleshooting
 de: Hilfe und &Problembehandlung
@@ -242,17 +1847,11 @@ de: &Kurzanleitung…
 en: &Full guide (opens your browser)
 de: &Vollständige Anleitung (öffnet den Browser)
 
-en: Look for a new &version (opens your browser)
-de: &Nach neuer Version suchen (öffnet den Browser)
-
 en: &Run the self-test
 de: Selbsttest aus&führen
 
 en: Open &diagnostics log
 de: &Diagnoseprotokoll öffnen
-
-en: &Quit Lightswitch
-de: Lightswitch &beenden
 
 en: Lightswitch needs Windows 10 version 1803 or later.
 de: Lightswitch benötigt Windows 10, Version 1803 oder höher.
@@ -375,3 +1974,558 @@ de: Neu suchen
 # above a switch, as Windows calls it; max 16
 en: Night light
 de: Nachtmodus
+
+# ---- SceneTimes.cpp ----
+
+# %1 is a program, "game.exe"
+en: When %1 starts
+de:
+
+# %1 is a program, "game.exe"
+en: When %1 closes
+de:
+
+en: When the PC locks
+de:
+
+# max 34
+en: When the PC unlocks
+de:
+
+# %1 is a sound device
+en: When %1 connects
+de:
+
+# in place of a device's name: "When ... connects", "Sound: ..."
+en: a device not currently connected
+de:
+
+en: Each scene is applied at its time or event, along with the sound device and microphone chosen for it. Changes you make by hand stay until the next one.
+de:
+
+# before a list: "At a time", "When a program starts"...; max 12
+en: When:
+de:
+
+en: At a time
+de:
+
+en: When a program starts
+de:
+
+en: When a program closes
+de:
+
+# max 34
+en: When a device connects
+de:
+
+# %1 is a sound device, a microphone
+en: Sound: %1
+de:
+
+# %1 is a sound device, a microphone
+en: Mic: %1
+de:
+
+# before a list; max 12
+en: Scene:
+de:
+
+en: No change
+de:
+
+# before a list of speakers and the like; max 12
+en: Sound:
+de:
+
+# before a list of microphones; max 12
+en: Mic:
+de:
+
+en: Save your own scenes with Scenes… on the Lighting page.
+de:
+
+# %1 is a scene's name
+en: %1 (scene deleted)
+de:
+
+en: Lightswitch — Scenes by time and event
+de:
+
+# ---- SettingsFile.cpp ----
+
+en: Lightswitch — Export settings
+de:
+
+en: Lightswitch — Import settings
+de:
+
+en: That file can't be opened.
+de:
+
+en: That file is too big to be a Lightswitch settings file.
+de:
+
+en: That file is not a Lightswitch settings file.
+de:
+
+en: That file is from a newer version of Lightswitch and can't be read by this version.
+de:
+
+en: That file contains more settings than Lightswitch allows.
+de:
+
+en: That file is incomplete: the last line, with the settings count, is missing.
+de:
+
+# %1 is the line's number
+en: Line %1 of that file isn't in the Lightswitch format.
+de:
+
+# %1 and %3 are "3 keys", %2 and %4 are "20 values"
+en: That file is incomplete or was edited: its last line lists %1 and %2, but it contains %3 and %4.
+de:
+
+# a part of a settings file: a group of settings, "3 keys"
+en: %1 key|%1 keys
+de:
+
+# a part of a settings file: one setting, "20 values"
+en: %1 value|%1 values
+de:
+
+# a kind of file, in Windows' dialog
+en: Text files (*.txt)
+de:
+
+# a kind of file, in Windows' dialog
+en: All files
+de:
+
+# before: Imp&ort settings…
+# before: Einstellungen &importieren…
+en: Export settings
+de:
+
+en: The settings could not be written to that file.
+de:
+
+# settings
+en: %1 item not created by Lightswitch was left out.|%1 items not created by Lightswitch were left out.
+de:
+
+en: The keys of your Hue and Nanoleaf lights aren’t in the file, because anyone who has them could control the lights. On another PC, pair them again under Smart lights.
+de:
+
+# %1 is a file's name; "Import settings…" as in the menu
+en: Settings saved to “%1”.\n\nTo restore them after a reinstall or on another PC, choose Import settings… and select this file.
+de:
+
+# before: Imp&ort settings…
+# before: Einstellungen &importieren…
+en: Import settings
+de:
+
+en: The picture “%1” isn't on a drive in this PC, so it will be skipped. You can choose it again after importing.
+de:
+
+# %1 is a file's name
+en: Replace the current settings with the ones in “%1”?
+de:
+
+# "them" are the settings
+en: Lightswitch will restart to apply them.
+de:
+
+en: Lightswitch could not restart, so the settings were not imported.
+de:
+
+# %1 is a file
+en: The settings were imported, but your previous settings couldn't be backed up to “%1”.
+de:
+
+en: Some settings couldn't be saved, so your previous settings were restored.
+de:
+
+en: Some settings couldn't be saved, and your previous settings couldn't be fully restored. Some settings may be back to their defaults.
+de:
+
+en: A backup of your previous settings is in “%1”. Use Import settings… to restore it.
+de:
+
+en: Your previous settings couldn't be backed up to “%1”.
+de:
+
+en: Another copy of Lightswitch is still running, so the settings were not imported.
+de:
+
+# ---- SmartLightsWindow.cpp ----
+
+en: WLED, Philips Hue, Nanoleaf and Govee lights on your home network. Lightswitch looks for them only when you press “Find smart lights”, only on this network, and afterwards talks only to the lights you add.\n\nWindows may ask whether Lightswitch may use the network. Govee lights need that on private networks; the others work either way.
+de:
+
+en: Type
+de:
+
+en: Address
+de:
+
+en: Status
+de:
+
+en: Added
+de:
+
+en: Found on your network
+de:
+
+en: Forget
+de:
+
+en: Dark with the PC (locked, asleep, shut down)
+de:
+
+en: Not found? Its address:
+de:
+
+en: Look there
+de:
+
+en: Find smart lights
+de:
+
+en: Pair
+de:
+
+en: Pair again
+de:
+
+en: Connecting…
+de:
+
+en: Lit by Lightswitch
+de:
+
+en: Off with the PC
+de:
+
+en: Has its own colors
+de:
+
+en: Off on the Lighting page
+de:
+
+en: Has to be paired
+de:
+
+en: Ready to add
+de:
+
+en: Govee lights couldn’t be looked for: another program uses UDP port 4002. Close it and search again.
+de:
+
+en: Looking for smart lights. This takes about ten seconds.
+de:
+
+en: No new smart lights found. Check that they have power and are on the same network as this PC. For Govee, turn on LAN Control for the light in the Govee Home app.
+de:
+
+en: Select a light and press Pair.
+de:
+
+en: Select a light and press Add or Pair.
+de:
+
+en: Select the lights you want and press Add.
+de:
+
+en: Press the round button on the Hue Bridge now. Lightswitch waits up to a minute for it.
+de:
+
+en: Hold the power button on the Nanoleaf controller for 5 to 7 seconds, until its light flashes. Lightswitch waits up to a minute for it.
+de:
+
+en: Paired. Select the lamps you want and press Add.
+de:
+
+en: Paired and added. Switch it on under Smart lights on the Lighting page.
+de:
+
+en: The button wasn’t pressed in time. Press Pair to try again.
+de:
+
+en: Pairing didn’t work: the light refused, or stopped answering. Try again, or switch it off and on first.
+de:
+
+en: Asking %1…
+de:
+
+en: No WLED, Hue, Nanoleaf or Govee light answers at %1.
+de:
+
+en: Added. Switch it on under Smart lights on the Lighting page.
+de:
+
+en: The list is full. Forget a light you don’t use, then add this one.
+de:
+
+en: No smart lights added yet. Switch them on, then press “Find smart lights”.
+de:
+
+en: That isn’t an address on a home network. It looks like 192.168.1.20; your router’s list of devices, or the light’s own app, shows it.
+de:
+
+en: Lightswitch — Smart lights
+de:
+
+# ---- Tray.cpp ----
+
+# what lights up red while the microphone is muted
+en: &Keyboard
+de:
+
+# what lights up red while the microphone is muted
+en: &Mouse
+de:
+
+# what lights up red while the microphone is muted
+en: Mouse ma&t
+de:
+
+# what lights up red while the microphone is muted
+en: &Headset
+de:
+
+en: &Fans and strips
+de:
+
+en: &All lighting
+de:
+
+# no light
+en: &None
+de:
+
+en: Light up when &microphone is muted
+de:
+
+en: Look for a new &version…
+de:
+
+en: New &version: %1…
+de:
+
+en: Memory &temperatures and CPU fan (asks for administrator rights)
+de:
+
+en: Memory temperatures and CPU fan: needs the installed version
+de:
+
+en: Memory temperatures and CPU fan: unavailable, non-administrators can change the program folder
+de:
+
+# the mainboard sets the fans' speed
+en: &Board decides
+de:
+
+# the fans
+en: &Quieter
+de:
+
+# the fans run faster
+en: &Cooler
+de:
+
+en: Needs Memory temperatures and CPU fan
+de:
+
+en: Paused: another program sets the fans. Close it, then choose again.
+de:
+
+en: The board runs the fans for now
+de:
+
+en: Case and CP&U fans (asks for administrator rights)
+de:
+
+# ---- UpdateWatch.cpp ----
+
+en: Lightswitch was updated to %1
+de:
+
+en: Your settings are as they were.
+de:
+
+en: Lightswitch was not updated
+de:
+
+en: The update to %1 didn't get through, so this is the version you had. If Lightswitch also runs for another user of this PC, quit it there first, then try again.
+de:
+
+en: Lightswitch %1 is out
+de:
+
+en: Click here to see what's new and to update.
+de:
+
+# ---- UpdateWindow.cpp ----
+
+en: GitHub can't be reached. Check your internet connection, then try again.
+de:
+
+en: GitHub didn't answer in time. Try again in a moment.
+de:
+
+en: The secure connection to GitHub was refused, because its certificate isn't valid on this PC. Check that the PC's date is right. A program or network that inspects secure connections can cause this too.
+de:
+
+en: The network's proxy asks for a sign-in, which Lightswitch doesn't do. Open the release page in your browser instead.
+de:
+
+en: GitHub has had too many questions from your internet address, and answers again after %1. The release page works meanwhile.
+de:
+
+en: GitHub has had too many questions from your internet address. Try again in an hour. The release page works meanwhile.
+de:
+
+en: GitHub answered with an error (%1). Try again later.
+de:
+
+en: The answer led to an address that isn't GitHub's, so Lightswitch stopped there.
+de:
+
+en: The answer wasn't what GitHub sends. A network that asks for a sign-in in the browser can cause this.
+de:
+
+en: The download didn't have the size it should have, so it was deleted. Try again.
+de:
+
+en: The files of this version are not all on GitHub yet. Try again later.
+de:
+
+en: The download is not the file that was published (its checksum is different), so it was deleted. Try again. If it happens again, don't install that file.
+de:
+
+en: The download is of another version than the release says, so it was not used.
+de:
+
+en: The download isn't signed by its publisher, so it was not used.
+de:
+
+en: An antivirus program stopped the download. If you trust Lightswitch, allow it there, then try again.
+de:
+
+en: A file couldn't be written or read (error %1). Check that there is free space on the drive.
+de:
+
+en: The folder Lightswitch runs from can't be changed.
+de:
+
+en: A program file couldn't be replaced (error %1), so all of them were left as they were. Another program, such as an antivirus, may be using it.
+de:
+
+en: The zip couldn't be read, so nothing was changed.
+de:
+
+en: The new version couldn't be started (error %1). An antivirus program may have stopped it.
+de:
+
+en: Administrator rights were not given.
+de:
+
+en: Lightswitch is still running, perhaps for another user of this PC. Quit it there, then try again.
+de:
+
+en: The installer refused the folder Lightswitch is in. Uninstall Lightswitch, then install the new version from the release page. Your settings stay.
+de:
+
+en: The installer stopped with code %1.
+de:
+
+en: Looking for a new version
+de:
+
+en: Asking GitHub for the latest release.
+de:
+
+en: Couldn't look for a new version
+de:
+
+en: Try &again
+de:
+
+en: &Release page
+de:
+
+en: Lightswitch is up to date
+de:
+
+en: You have version %1, the latest one.
+de:
+
+en: You have version %1. The latest release is %2.
+de:
+
+en: You have version %1.
+de:
+
+en: What's new:
+de:
+
+en: This copy was installed with Scoop, which updates it. Quit Lightswitch, then run this command:
+de:
+
+en: &Copy command
+de:
+
+en: Lightswitch can't update itself here, because the folder it runs from can't be changed. Get the new version from the release page.
+de:
+
+en: Update now downloads the installer from GitHub (%1 MB) and checks that it is the file published there, by its size and its SHA-256 checksum. Windows then asks for administrator rights. Lightswitch closes for a moment and starts again. Your settings stay.
+de:
+
+en: Update now downloads the zip from GitHub (%1 MB) and checks that it is the file published there, by its size and its SHA-256 checksum. It then replaces the program's files in this folder and starts Lightswitch again. Your settings stay.
+de:
+
+en: The publisher's signature is checked too.
+de:
+
+en: The files are not code signed yet: Windows says the publisher is unknown, and the check can't tell whether the release itself was tampered with on GitHub.
+de:
+
+en: The files are not code signed yet: the check can't tell whether the release itself was tampered with on GitHub.
+de:
+
+en: &Update now
+de:
+
+en: &Skip this version
+de:
+
+en: Not now
+de:
+
+en: Downloading Lightswitch %1
+de:
+
+en: %1 of %2 MB
+de:
+
+en: Updating to Lightswitch %1
+de:
+
+en: The download was checked. Say yes when Windows asks for administrator rights. Lightswitch then closes, and starts again by itself within a minute.
+de:
+
+en: The download was checked. The program's files are being replaced.
+de:
+
+en: You still have version %1, and your settings are as they were.
+de:
+
+en: Lightswitch — New version
+de:
+
+en: Copied
+de:
