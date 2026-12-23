@@ -232,6 +232,9 @@ Devices of the same name, such as four memory modules, have a number behind it. 
 which is which. When several headers of one device were split, a part's name says which header it is on
 if another has a part of that name.
 
+When two or more lighting programs that may hold your devices run, one line at the top of the page
+names them, and Lighting setup says what to do about each.
+
 A zone row has a **…** button when there is something to do with it (a right-click on the
 button, or the menu key with it in focus, opens the same menu):
 

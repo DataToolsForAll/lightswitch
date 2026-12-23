@@ -709,7 +709,20 @@ float LightingPanel::Layout(float new_width)
                   true);
     /* (the advice ends in "then press Rescan": the button is right there; for a program
      * "Close them" closes, the button closes it) */
+    if (status.conflicts.size() > 1) {
+        // (said one by one they would push the switch and the colors out of sight)
+        std::vector<std::wstring> names;
+        for (const auto& c : status.conflicts)
+            names.push_back(c.app);
+        AddNotice(y,
+                  // lang: %1: programs: "Lian Li L-Connect, Alienware Command Center"
+                  lang::Fill(T(L"These programs are running and may control devices listed here: %1. Lighting setup says what to do about each."),
+                             { lang::List(names) }),
+                  true, Action::Setup, T(L"Lighting setup…"));
+    }
     for (const auto& c : status.conflicts) {
+        if (status.conflicts.size() > 1)
+            break;
         // lang: %1: a program; %2: what it controls: "Corsair devices, and Corsair memory and coolers"; %3: whole sentences
         const wchar_t* says = c.windowless ? T(L"%1 runs as background services (no window to quit) and may control %2. %3")
                                            : T(L"%1 is running and may control %2. %3"); // lang: as the one before
@@ -1565,6 +1578,8 @@ void LightingPanel::Activate(const Element& e)
             for (lighting::Group g : lighting::WhatSwitchesOn(status.devices).groups)
                 engine.SetGroupOn(g, true);
         }
+        else if (e.action == Action::Setup && callbacks.open_setup)
+            callbacks.open_setup();
         else if (e.action == Action::InstallOpenRGB && callbacks.install_openrgb)
             callbacks.install_openrgb();
         else if (e.action == Action::DynamicLightingSettings)

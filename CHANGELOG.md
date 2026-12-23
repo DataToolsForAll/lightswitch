@@ -54,7 +54,8 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 - **Scenes:** **Save a copy**, and **Also remember which devices are on** can be unticked, so that a
   scene changes colors only. Updating a scene asks first. The hotkeys for the next and previous scene
   go on from the scene that came on last, and say its name.
-- **Many devices:** those of the same name are numbered, the list in Lighting setup stays where you scrolled it.
+- **Many devices:** those of the same name are numbered, the list in Lighting setup stays where you
+  scrolled it, and several lighting programs in the way are named in one line.
 - **HDR for programs** switches HDR off again even if Lightswitch or the PC was restarted while the
   program ran.
 - **The microphone mute hotkey** also mutes a microphone that connects while muted. Pressed again,
