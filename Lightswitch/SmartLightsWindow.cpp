@@ -83,7 +83,7 @@ struct Window
         dpi = GetDpiForWindow(hwnd);
         NONCLIENTMETRICSW ncm = { sizeof(ncm) };
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
-        font = CreateFontIndirectW(&ncm.lfMessageFont);
+        font = lang::UiFont(ncm.lfMessageFont);
         field = window_parts::Measure(hwnd, font);
         Child(L"STATIC",
               T(L"WLED, Philips Hue, Nanoleaf and Govee lights on your home network. Lightswitch looks for them only when you press "
@@ -180,11 +180,12 @@ struct Window
     /// The window's width that the buttons and the option beside them need, in the language in use
     int LeastWidth() const
     {
-        RECT rc, frame;
-        GetClientRect(hwnd, &rc);
-        GetWindowRect(hwnd, &frame);
+        // (the frame as it is around an open window: a minimized one has another)
+        RECT frame = {};
+        AdjustWindowRectExForDpi(&frame, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)) & ~WS_MINIMIZE, FALSE,
+                                 DWORD(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)), dpi);
         int row = add_width + ButtonWidth(ID_FORGET, 84) + 3 * Scale(kGap) + TextWidth(ID_DARK) + Scale(24);
-        return row + 2 * Scale(kMargin) + int(frame.right - frame.left) - int(rc.right);
+        return row + 2 * Scale(kMargin) + int(frame.right - frame.left);
     }
 
     /// Three lines, the longest thing said there: the list doesn't jump with what is said
