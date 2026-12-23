@@ -376,6 +376,11 @@ public:
     /// The brightness alone: what has no colors of its own goes on following its parent's
     void SetGroupLevel(Group group, int percent);
     void SetZoneLevel(const std::string& zone_key, int percent);
+    /// "Match all": every group and zone gives up its own look and shows the main one. Single keys'
+    /// colors stay. Undone like a scene (UndoPreset).
+    void MatchAll();
+    /// Whether that was the last thing done to the looks, so that Undo brings back exactly it
+    bool MatchUndoable() const;
 
     // ---- Colors of single keys or LEDs, on top of the zone's look (see KeyColors.hpp)
     /// A zone (or a part of one) with where its LEDs are; nullopt when it isn't listed or has no

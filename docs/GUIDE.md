@@ -232,7 +232,10 @@ brightness keys: Lightswitch's level for it goes to 0 too, and a key up or the s
 again. A group's or a zone's color dot opens a color editor for
 it alone; a small dot on it means it has a color of its own. Its brightness slider alone gives it
 no color: it goes on following the main color and effect, at that brightness. In a group with a
-single light, the group's editor and the light's change the same thing. The switches stay as you set them
+single light, the group's editor and the light's change the same thing. A line that differs from
+what it follows has an arrow: click it to follow again. **Match all** at the top does that for every
+light (colors of single keys stay), and **Undo**, in its place right after, brings the looks back.
+The chevron before a device with several zones hides them; one with more than four starts closed. The switches stay as you set them
 when Windows numbers a USB device anew (after it goes into another port, or a hub or driver
 above it changes).
 

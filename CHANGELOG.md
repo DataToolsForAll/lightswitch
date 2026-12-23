@@ -55,6 +55,10 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 - **Clearer effect buttons**, each with a small picture of what it does in the colors you chose.
 - **A group with a single light acts as one.** Its color, effect and brightness are the same whether
   you change them for the group or for the light. Collapsing a group closes its color editor.
+- **Match all** at the top of the Lighting page gives every light the main color, effect and
+  brightness, and **Undo** takes that back. A group, device or zone that differs shows an arrow
+  that does the same for it alone. A collapsed group shows when a light in it has its own color.
+- **Devices with several zones can be collapsed** too. Those with more than four zones start collapsed.
 - **The settings windows follow Windows' dark theme**, and change with it while they are open.
 - **Link displays** names a display that can't be set, with the reason.
 - **Speakers and headphones on one sound chip** go by their own names on the Audio page. Before, both

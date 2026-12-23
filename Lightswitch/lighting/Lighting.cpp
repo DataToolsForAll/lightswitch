@@ -5205,6 +5205,37 @@ void Engine::SetZoneLevel(const std::string& zone_key, int percent)
     impl->cond.notify_all();
 }
 
+void Engine::MatchAll()
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        auto& m = *impl;
+        if (!m.drive_outputs)
+            return;
+        const ready_scenes::Looks now { m.global, m.group_look, m.zone_look, m.key_colors };
+        ready_scenes::Looks to;
+        to.main = m.global;
+        to.keys = m.key_colors;
+        if (now == to)
+            return;
+        // (not joined to a scene before it: Undo brings back exactly what was there)
+        m.undo = ready_scenes::Taken(std::nullopt, now, m.group_adopted, T(L"Match all"), to, false,
+                                     { m.master, m.device_on, m.zone_on, m.device_mode });
+        ready_scenes::SetLooks(m, to, {});
+        hdrlog::Write("Lighting: every group and zone shows the main look again");
+        m.Changed(true);
+    }
+    impl->cond.notify_all();
+}
+
+bool Engine::MatchUndoable() const
+{
+    std::lock_guard lock(impl->mutex);
+    const auto& m = *impl;
+    return m.undo && !m.undo->switched && m.undo->scene == T(L"Match all") // lang: a button: all lights show the main color; max 14
+        && m.undo->after == ready_scenes::Looks { m.global, m.group_look, m.zone_look, m.key_colors };
+}
+
 std::optional<KeyZone> Engine::GetKeyZone(const std::string& zone_key) const
 {
     KeyZone out;

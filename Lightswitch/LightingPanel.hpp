@@ -124,6 +124,7 @@ private:
         PalettePrev,  ///< the row under the base colors: the saved colors, or one of the palettes
         PaletteNext,
         PaletteName,
+        Follow,     ///< on a line that shows something else than the main look: back to that
         More,       ///< a zone's "…": identify, LED count, split (index: which it has)
         ColorPick,  ///< which of a look's two colors the editor works on (index 0: first, 1: second)
         Hue,
@@ -165,6 +166,8 @@ private:
         StartOpenRGB,
         InstallOpenRGB,
         DynamicLightingSettings,
+        MatchAll,  ///< every group and zone shows the main look again
+        UndoMatch, ///< ... and back, right after it
         SwitchOnAll,   ///< every device that can be driven (offered while none is on)
         ClosePrograms, ///< "Close them" (asks the user first)
     };
@@ -194,6 +197,11 @@ private:
     lighting::Look main_look;
     std::array<std::optional<lighting::Look>, lighting::GroupCount> group_looks;
     std::array<bool, lighting::GroupCount> expanded {};
+    /// The devices with several zones that were opened or closed by hand (FoldId). The others are
+    /// open with a few zones and closed with many.
+    std::map<std::string, bool> zones_shown;
+    static std::string FoldId(lighting::Group group, const std::string& device);
+    bool ZonesShown(lighting::Group group, const lighting::DeviceView& device) const;
     Scope editor_scope = Scope::None;   ///< a group's or zone's color editor is open
     lighting::Group editor_group = lighting::Group::Other;
     std::string editor_key;
@@ -256,6 +264,14 @@ private:
     /// The scope an editor works on: the group for its sole zone
     void Unite(Scope& scope, lighting::Group& group, std::string& key) const;
     std::string IdOf(const Element& e) const;
+    /// Whether a line shows something else than what it follows. A group's: also when only a light in it does.
+    bool Differs(Scope scope, lighting::Group group, const std::string& key) const;
+    /// Whether anything in a group, not only the group itself, has colors of its own
+    bool ColorsInside(lighting::Group group) const;
+    /// Every line that differs, to tell when their buttons come or go
+    std::string Differing() const;
+    /// A line gives up its own look, and a group or device those of its lights
+    void FollowMain(Scope scope, lighting::Group group, const std::string& key);
     /// A sole zone's own look goes: its group's shows it from now on
     void DropSoleZoneLook(lighting::Group group);
     /// Whether an editor's group or zone has a look of its own to give up

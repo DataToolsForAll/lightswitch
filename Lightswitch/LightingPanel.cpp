@@ -33,6 +33,7 @@ static constexpr wchar_t glyph_brightness[] = L"";
 static constexpr wchar_t glyph_lightbulb[] = L"";
 static constexpr wchar_t glyph_warning[] = L"";
 static constexpr wchar_t glyph_more[] = L"\uE712";
+static constexpr wchar_t glyph_follow[] = L"\uE7A7"; // (Undo: an arrow back)
 static constexpr wchar_t glyph_info[] = L"";
 
 /// The effects that show the look's color (the others run through every color or follow the display)
@@ -124,6 +125,9 @@ void LightingPanel::OnStatusChanged()
 void LightingPanel::ExpandAll(bool on)
 {
     expanded.fill(on);
+    for (const auto& d : status.devices)
+        for (const auto& z : d.zones)
+            zones_shown[FoldId(z.group, d.key)] = on;
     Changed(true);
 }
 
@@ -213,6 +217,84 @@ Look LightingPanel::LookOf(Scope scope, Group group, const std::string& key) con
     }
 }
 
+std::string LightingPanel::FoldId(Group group, const std::string& device)
+{
+    return std::to_string(int(group)) + "|" + device;
+}
+
+bool LightingPanel::ZonesShown(Group group, const DeviceView& device) const
+{
+    if (auto it = zones_shown.find(FoldId(group, device.key)); it != zones_shown.end())
+        return it->second;
+    return std::count_if(device.zones.begin(), device.zones.end(), [&](const ZoneView& z) { return z.group == group; }) <= 4;
+}
+
+/// Whether two looks light a zone differently (a color an effect doesn't use doesn't count)
+static bool LooksDiffer(const Look& a, const Look& b)
+{
+    return a.effect != b.effect || a.brightness != b.brightness || (UsesColor(a.effect) && a.color != b.color)
+        || (lighting::UsesTwoColors(a.effect) && a.color2 != b.color2) || (HasSpeed(a.effect) && a.speed != b.speed);
+}
+
+bool LightingPanel::Differs(Scope scope, Group group, const std::string& for_key) const
+{
+    std::string key = for_key;
+    Unite(scope, group, key);
+    if (scope == Scope::Group) {
+        if (LooksDiffer(LookOf(Scope::Group, group, {}), main_look))
+            return true;
+        return std::any_of(status.devices.begin(), status.devices.end(),
+                           [&](const DeviceView& d) { return Differs(Scope::Device, group, d.key); });
+    }
+    if (scope == Scope::Device) {
+        const auto* d = FindDevice(key);
+        return d && std::any_of(d->zones.begin(), d->zones.end(),
+                                [&](const ZoneView& z) { return z.group == group && z.look && LooksDiffer(LookOf(Scope::Zone, group, z.key),
+                                                                                                          LookOf(Scope::Group, group, {})); });
+    }
+    const auto* z = scope == Scope::Zone ? FindZone(key) : nullptr;
+    return z && z->look && LooksDiffer(LookOf(Scope::Zone, z->group, key), LookOf(Scope::Group, z->group, {}));
+}
+
+bool LightingPanel::ColorsInside(Group group) const
+{
+    if (HasOwnColors(Scope::Group, group, {}))
+        return true;
+    for (const auto& d : status.devices)
+        for (const auto& z : d.zones)
+            if (z.group == group && !z.backlight && HasOwnColors(Scope::Zone, group, z.key) && Differs(Scope::Zone, group, z.key))
+                return true;
+    return false;
+}
+
+std::string LightingPanel::Differing() const
+{
+    std::string lines;
+    for (int g = 0; g < lighting::GroupCount; g++)
+        lines += Differs(Scope::Group, Group(g), {}) ? '1' : '0';
+    for (const auto& d : status.devices)
+        for (const auto& z : d.zones)
+            lines += Differs(Scope::Zone, z.group, z.key) ? '1' : '0';
+    return lines;
+}
+
+void LightingPanel::FollowMain(Scope scope, Group group, const std::string& for_key)
+{
+    std::string key = for_key;
+    Unite(scope, group, key);
+    if (scope == Scope::Group) {
+        group_looks[int(group)].reset();
+        engine.SetGroupLook(group, std::nullopt);
+    }
+    for (auto& d : status.devices)
+        for (auto& z : d.zones)
+            if (z.look && z.group == group && (scope == Scope::Group || (scope == Scope::Device && d.key == key) || (scope == Scope::Zone && z.key == key))) {
+                z.look.reset();
+                engine.SetZoneLook(z.key, std::nullopt);
+            }
+    Changed(true);
+}
+
 bool LightingPanel::HasOwnLook(Scope scope, Group group, const std::string& for_key) const
 {
     std::string key = for_key;
@@ -250,6 +332,7 @@ void LightingPanel::ApplyLevel(Scope scope, Group group, const std::string& for_
         return;
     }
     look.level_only = true;
+    const std::string differing = Differing();
     bool first = false;
     if (scope == Scope::Group) {
         first = !group_looks[int(group)];
@@ -265,7 +348,7 @@ void LightingPanel::ApplyLevel(Scope scope, Group group, const std::string& for_
                 }
         engine.SetZoneLevel(key, percent);
     }
-    Changed(first);
+    Changed(first || Differing() != differing);
 }
 
 void LightingPanel::ApplyLook(Scope scope, Group group, const std::string& for_key, const Look& new_look)
@@ -275,6 +358,7 @@ void LightingPanel::ApplyLook(Scope scope, Group group, const std::string& for_k
     Look before = LookOf(scope, group, key);
     Look look = new_look;
     look.level_only = false;
+    const std::string differing = Differing();
     // (its link says "colors" from now on, not "brightness")
     bool relayout = before.level_only || HasSpeed(before.effect) != HasSpeed(look.effect)
         || lighting::UsesTwoColors(before.effect) != lighting::UsesTwoColors(look.effect)
@@ -310,7 +394,7 @@ void LightingPanel::ApplyLook(Scope scope, Group group, const std::string& for_k
         }
         break;
     }
-    Changed(relayout);
+    Changed(relayout || Differing() != differing);
 }
 
 //---------------------------------------------------------------------------
@@ -599,7 +683,14 @@ void LightingPanel::AddGroup(float& y, Group g)
     float name_left = pad_x + 24.f;
     float tog_left = right - toggle_w;
     float dot_left = tog_left - 36.f;
-    Element name { Kind::Name, D2D1::RectF(name_left, top + 2.f, dot_left - 4.f, top + 22.f), Scope::Group, g };
+    // (what follows the main look has nothing to go back to)
+    auto add_follow = [&](float x, float middle, Scope scope, const std::string& key) {
+        Element f { Kind::Follow, D2D1::RectF(x, middle - 12.f, x + 24.f, middle + 12.f), scope, g, key };
+        f.interactive = true;
+        elements.push_back(f);
+    };
+    const bool group_differs = Differs(Scope::Group, g, {});
+    Element name { Kind::Name, D2D1::RectF(name_left, top + 2.f, dot_left - (group_differs ? 32.f : 4.f), top + 22.f), Scope::Group, g };
     name.text = T(lighting::GroupName(g));
     elements.push_back(name);
     std::wstring caption;
@@ -615,6 +706,8 @@ void LightingPanel::AddGroup(float& y, Group g)
     cap.text = caption;
     cap.secondary = true;
     elements.push_back(cap);
+    if (group_differs)
+        add_follow(dot_left - 28.f, cy, Scope::Group, {});
     Element dot { Kind::ColorDot, D2D1::RectF(dot_left, cy - 14.f, dot_left + 28.f, cy + 14.f), Scope::Group, g };
     dot.interactive = true;
     dot.on = editor_scope == Scope::Group && editor_group == g;
@@ -655,7 +748,22 @@ void LightingPanel::AddGroup(float& y, Group g)
         float dtog_left = right - toggle_w;
         float ddot_left = dtog_left - 34.f;
         unsigned dacts = single ? ZoneActions(d, *m.zones[0]) : 0;
+        // Several zones: they can be put away (a line of the device in each group its zones are in)
+        const bool folds = !single && !m.zones.empty() && std::any_of(m.zones.begin(), m.zones.end(), [](const ZoneView* z) { return !z->backlight; });
+        const bool open = !folds || ZonesShown(g, d);
+        const bool device_differs = single ? Differs(Scope::Zone, g, m.zones[0]->key) : Differs(Scope::Device, g, d.key);
         float dtext_right = (single ? ddot_left : dtog_left) - 6.f - (dacts ? 28.f : 0.f);
+        if (device_differs) {
+            // (over the group's where the line has no color dot)
+            dtext_right = single ? dtext_right - 26.f : dtog_left - 66.f;
+            add_follow(dtext_right + 2.f, dcy, single ? Scope::Zone : Scope::Device, single ? m.zones[0]->key : d.key);
+        }
+        if (folds) {
+            Element fold { Kind::Chevron, D2D1::RectF(pad_x, dcy - 10.f, pad_x + 20.f, dcy + 10.f), Scope::Device, g, d.key };
+            fold.interactive = true;
+            fold.on = open;
+            elements.push_back(fold);
+        }
         if (dacts) {
             Element mo { Kind::More, D2D1::RectF(ddot_left - 30.f, dcy - 12.f, ddot_left - 6.f, dcy + 12.f), Scope::Zone, g, m.zones[0]->key };
             mo.index = int(dacts);
@@ -707,7 +815,7 @@ void LightingPanel::AddGroup(float& y, Group g)
             elements.push_back(next);
             y += mrow;
         }
-        if (single)
+        if (single || !open)
             continue;
         for (const ZoneView* zp : m.zones) {
             const ZoneView& z = *zp;
@@ -725,7 +833,12 @@ void LightingPanel::AddGroup(float& y, Group g)
                 mo.interactive = true;
                 elements.push_back(mo);
             }
-            Element zn { Kind::Name, D2D1::RectF(zleft, y, (zacts ? zmore_left : zdot_left - cap_w) - 4.f, y + zrow), Scope::Zone, g, z.key };
+            float zname_right = (zacts ? zmore_left : zdot_left - cap_w) - 4.f;
+            if (!z.backlight && Differs(Scope::Zone, g, z.key)) {
+                zname_right -= 26.f;
+                add_follow(zname_right + 2.f, zcy, Scope::Zone, z.key);
+            }
+            Element zn { Kind::Name, D2D1::RectF(zleft, y, zname_right, y + zrow), Scope::Zone, g, z.key };
             zn.text = z.name;
             zn.secondary = true; // zones in the lighter weight
             elements.push_back(zn);
@@ -892,9 +1005,26 @@ float LightingPanel::Layout(float new_width)
     float scenes_right = inner_right - toggle_w - 14.f;
     const wchar_t* scenes_text = T(L"Scenes…"); // lang: opens the menu of saved lighting; max 16
     float scenes_w = std::clamp(LineWidth(scenes_text) + 4.f, 66.f, 130.f);
-    Element name { Kind::Name, D2D1::RectF(inner_left + 26.f, y, scenes_right - scenes_w - 4.f, y + 26.f), Scope::Master };
+    /* Everything back to the main look, beside them. Greyed while nothing differs; right after it
+     * was pressed it is the way back. */
+    const bool match_undo = engine.MatchUndoable();
+    const wchar_t* match_text = match_undo ? T(L"Undo") : T(L"Match all"); // lang: a button; max 14
+    const float match_right = scenes_right - scenes_w - 12.f;
+    const float match_w = std::clamp(1.2f * std::max(LineWidth(T(L"Match all")), LineWidth(T(L"Undo"))) + 6.f, 40.f, 120.f); // (measured in a smaller font)
+    const bool match_fits = !status.devices.empty() && match_right - match_w > inner_left + 26.f + 1.25f * LineWidth(T(L"Lighting"));
+    Element name { Kind::Name, D2D1::RectF(inner_left + 26.f, y, (match_fits ? match_right - match_w : scenes_right - scenes_w) - 4.f, y + 26.f),
+                   Scope::Master };
     name.text = T(L"Lighting");
     elements.push_back(name);
+    if (match_fits) {
+        Element match { Kind::Link, D2D1::RectF(match_right - match_w, y, match_right, y + 26.f) };
+        match.action = match_undo ? Action::UndoMatch : Action::MatchAll;
+        match.text = match_text;
+        match.secondary = true; // right-aligned
+        match.enabled = match_undo || Differing().find('1') != std::string::npos;
+        match.interactive = match.enabled;
+        elements.push_back(match);
+    }
     Element scenes { Kind::Link, D2D1::RectF(scenes_right - scenes_w, y, scenes_right, y + 26.f) };
     scenes.action = Action::Presets;
     scenes.text = scenes_text;
@@ -1185,7 +1315,7 @@ void LightingPanel::Draw(const UiContext& ui)
                     r.left = std::max(r.left, r.right - w);
                 else
                     r.right = std::min(r.right, r.left + w);
-                ui.Text(e.text, ui.fmt_message, r, hot ? UiAlpha(c.accent, 0.8f) : c.accent);
+                ui.Text(e.text, ui.fmt_message, r, !e.enabled ? c.text_disabled : hot ? UiAlpha(c.accent, 0.8f) : c.accent);
             }
             break;
         case Kind::Name:
@@ -1220,6 +1350,10 @@ void LightingPanel::Draw(const UiContext& ui)
             break;
         case Kind::Icon:
             ui.Text(e.text, ui.fmt_icon_small, e.rect, e.on ? c.accent : (e.secondary ? c.text_secondary : c.text));
+            break;
+        case Kind::Follow:
+            ui.ButtonBack(e.rect, hot, down);
+            ui.Text(glyph_follow, ui.fmt_icon_small, e.rect, c.accent);
             break;
         case Kind::More:
             ui.ButtonBack(e.rect, hot, down);
@@ -1279,7 +1413,7 @@ void LightingPanel::Draw(const UiContext& ui)
                 float x = (e.rect.left + e.rect.right) / 2;
                 float r = std::min(e.rect.right - e.rect.left, e.rect.bottom - e.rect.top) / 2;
                 ui.ButtonBack(D2D1::RectF(x - r, cy - r, x + r, cy + r), hot || e.on, down, r);
-                bool own = HasOwnColors(e.scope, e.group, e.key);
+                bool own = e.scope == Scope::Group ? ColorsInside(e.group) : HasOwnColors(e.scope, e.group, e.key);
                 dot(x, cy, e.scope == Scope::Zone ? 6.f : 7.f, look);
                 if (own)
                     ui.FillCircle(x + 7.f, cy - 7.f, 2.5f, c.accent); // a color of its own
@@ -1470,6 +1604,8 @@ std::wstring LightingPanel::TipAt(float x, float y) const
     case Kind::ColorDot:
         {
             bool own = HasOwnColors(e.scope, e.group, e.key);
+            if (e.scope == Scope::Group && !own && ColorsInside(e.group))
+                return T(L"A light in this group has its own color, shown by the small dot. Click to change the group's.");
             if (e.scope == Scope::Group)
                 return own ? T(L"This group has its own color, shown by the small dot. Click to change it.") : T(L"Give this group its own color");
             return own ? T(L"This zone has its own color, shown by the small dot. Click to change it.") : T(L"Give this zone its own color");
@@ -1506,12 +1642,23 @@ std::wstring LightingPanel::TipAt(float x, float y) const
             return {};
         }
     case Kind::Chevron:
+        if (e.scope == Scope::Device)
+            return e.on ? T(L"Hide this device's zones") : T(L"Show this device's zones");
         return e.on ? T(L"Hide this group's devices") : T(L"Show this group's devices");
+    case Kind::Follow:
+        // (a light whose group has a look of its own goes back to that)
+        return e.scope != Scope::Group && SoleZone(e.group) == nullptr && LooksDiffer(LookOf(Scope::Group, e.group, {}), main_look)
+            ? T(L"Follow the group's color, effect and brightness")
+            : T(L"Follow the main color, effect and brightness");
     case Kind::Toggle:
         return e.scope == Scope::Master ? T(L"Turn all lighting on or off") : L"";
     case Kind::Link:
         if (e.action == Action::Presets)
             return T(L"Save the current lighting as a scene, or load a saved one");
+        if (e.action == Action::MatchAll)
+            return T(L"Give every light the main color, effect and brightness");
+        if (e.action == Action::UndoMatch)
+            return T(L"Bring back the colors from before “Match all”");
         if (e.action == Action::Setup)
             return T(L"Set LED counts, split headers, restart OpenRGB, open the log or run the self-test");
         if (e.action == Action::SmartLights)
@@ -1810,6 +1957,21 @@ void LightingPanel::Activate(const Element& e)
             callbacks.move_back();
         else if (e.action == Action::Presets && callbacks.show_presets)
             callbacks.show_presets(e.rect.right - 200.f, e.rect.bottom);
+        else if (e.action == Action::MatchAll || e.action == Action::UndoMatch) {
+            if (e.action == Action::MatchAll) {
+                engine.MatchAll();
+                group_looks.fill(std::nullopt);
+                for (auto& d : status.devices)
+                    for (auto& z : d.zones)
+                        z.look.reset();
+            } else {
+                engine.UndoPreset(); // (the zones' own looks come back with the next status)
+                main_look = engine.GetLook();
+                for (int g = 0; g < lighting::GroupCount; g++)
+                    group_looks[g] = engine.GetGroupLook(Group(g));
+            }
+            Changed(true);
+        }
         else if (e.action == Action::UseParent) {
             Scope scope = e.scope;
             Group group = e.group;
@@ -1839,7 +2001,20 @@ void LightingPanel::Activate(const Element& e)
             on_second.erase(IdOf(e));
         Changed(false);
         break;
+    case Kind::Follow:
+        FollowMain(e.scope, e.group, e.key);
+        break;
     case Kind::Chevron:
+        if (e.scope == Scope::Device) {
+            const auto* d = FindDevice(e.key);
+            zones_shown[FoldId(e.group, e.key)] = !e.on;
+            // (as for a group)
+            if (e.on && d && editor_scope == Scope::Zone && editor_group == e.group
+                && std::any_of(d->zones.begin(), d->zones.end(), [&](const ZoneView& z) { return z.key == editor_key; }))
+                editor_scope = Scope::None;
+            Changed(true);
+            break;
+        }
         expanded[int(e.group)] = !expanded[int(e.group)];
         // (closed is closed: the color editor of the group, or of one of its lights, goes too)
         if (!expanded[int(e.group)] && editor_scope != Scope::None && editor_group == e.group)
@@ -2201,8 +2376,13 @@ std::vector<reader::Item> LightingPanel::Describe() const
             break;
         case Kind::Chevron:
             item.role = Role::Fold;
-            item.name = lang::Fill(T(L"%1 devices"), { who }); // lang: for screen readers: opens a group's list; %1: "Keyboard"
+            item.name = e.scope == Scope::Device ? lang::Fill(T(L"%1 zones"), { who }) // lang: for screen readers: opens a device's list; %1: its name
+                                                 : lang::Fill(T(L"%1 devices"), { who }); // lang: for screen readers: opens a group's list; %1: "Keyboard"
             item.on = e.on;
+            break;
+        case Kind::Follow:
+            item.role = Role::Button;
+            item.name = of(T(L"Follow the main color, effect and brightness"));
             break;
         case Kind::Toggle:
             item.role = Role::Switch;
