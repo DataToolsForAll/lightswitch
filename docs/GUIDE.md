@@ -362,10 +362,14 @@ the PC. This was tried with simulated lights only so far, so please report how y
    - **Govee:** turn on **LAN Control** for the light in the Govee Home app first, then press
      **Add**. Not every Govee model has it.
    - **Philips Hue:** press **Pair**, then the round button on the bridge, within a minute. Then
-     select the lamps you want and press **Add**.
+     select the lamps you want (**Ctrl+A** selects all) and press **Add**.
    - **Nanoleaf:** press **Pair**, then hold the controller's power button for 5 to 7 seconds, until
      its light flashes.
 3. On the Lighting page, switch the light on under **Smart lights**. Until then it is left alone.
+   The switch of the group is for all of them at once.
+
+A light has the name it has in its own app. Rename it there, and Lightswitch follows the next time it
+connects to the light.
 
 **Not found?** Type its address and press **Look there**. The light's own app or your router's list of
 devices shows the address. Only addresses on a home network are taken. If the router gives a light
@@ -377,7 +381,8 @@ is switched off, the PC sleeps or shuts down, or Lightswitch quits, each light g
 showed before. After sleep the lights come on again once you have unlocked the PC. Tick **Dark with
 the PC (locked, asleep, shut down)** to have a light go off with the PC's own lights instead.
 
-**Forget** gives the light back and removes it and its key from this PC. A Hue Bridge keeps
+**Forget** asks first, then gives the light back and removes it from this PC, with its key when no
+other lamp needs it. A Hue Bridge keeps
 Lightswitch in its list of apps, where you can remove it in the Hue app.
 
 What to expect:
