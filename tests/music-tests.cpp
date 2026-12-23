@@ -876,6 +876,16 @@ void ListeningTests()
     sampler->Run(false);
     pc->Do([&] { pc->format = { 48000, 2, Sample::Float32 }; });
 
+    // The thread that runs it hangs somewhere else: told to end from another one, it does
+    sampler->Run(true);
+    Check(Until(moving, 2000), "running once more");
+    sampler->Quit();
+    told = changes;
+    Check(Until([&] { return !pc->Get(&FakePc::open); }, 5000) && sampler->Running(), "told to end without being waited for, it lets go of the device");
+    Check(changes == told, "... and tells nothing any more");
+    sampler->Run(false);
+    Check(!sampler->Running(), "... and that thread, back again, finds it over");
+
     // An audio service that hangs doesn't hold up the lights
     sampler->Run(true);
     Check(Until(moving, 2000), "running again");

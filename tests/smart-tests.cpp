@@ -1070,6 +1070,8 @@ struct NanoleafSim
     bool forgotten = false;
     std::string last_frame;
     int frames = 0;
+    std::vector<std::string> effects; ///< each that was asked for
+    std::atomic<int> slow { 0 };      ///< ms before each answer
     Ear ear;
     Server http;
     explicit NanoleafSim(uint32_t ip = kHere, uint16_t http_port = 0, uint16_t udp_port = 0) : ear(ip, udp_port), http(ip, http_port)
@@ -1082,6 +1084,7 @@ struct NanoleafSim
             last_frame = d;
         };
         http.answer = [this](const Asked& q) {
+            Sleep(DWORD(slow));
             std::lock_guard lock(mutex);
             if (q.path == "/api/v1/new")
                 return holding && q.method == "POST" ? Reply { 200, "{\"auth_token\":\"" + token + "\"}" } : Reply { 403, "" };
@@ -1099,6 +1102,7 @@ struct NanoleafSim
                     return Reply { 400, "" };
                 if (rest == "/effects") {
                     effect = (*v)["select"].Text().empty() ? "*ExtControl*" : (*v)["select"].Text();
+                    effects.push_back(effect);
                     on = true;
                 } else {
                     if (auto b = (*v)["on"]["value"].Bool())
@@ -1169,7 +1173,43 @@ void NanoleafTests()
     Check(Until([&] { return sim.Get(&NanoleafSim::forgotten); }) && sim.Get(&NanoleafSim::effect) == "Forest" && store->secrets.empty() && m->Lights().empty(),
           "Nanoleaf: forgotten: given back first, and it forgets the token");
     m->Stop();
-    Check(m->Wait(2000), "Nanoleaf: ended");
+    Check(Ends(*m, 2000), "Nanoleaf: ended");
+}
+
+/// The lights are handed back and taken again within seconds (two people signed in), and this one is slow
+void HandOverTests()
+{
+    NanoleafSim sim;
+    auto store = std::make_shared<MemoryStore>();
+    Stored l;
+    l.kind = Kind::Nanoleaf;
+    l.id = "s99999";
+    l.ip = kHere;
+    l.name = L"Panels";
+    l.leds = 2;
+    store->Save(l);
+    store->SaveSecret(l.Owner(), { sim.token, "" });
+    Options o = Test();
+    o.nanoleaf_port = sim.http.port;
+    o.nanoleaf_udp = sim.ear.port;
+    auto before = Manager::Make(store, o);
+    before->SetColors(l.Key(), { 0x110000 });
+    Check(Until([&] { return Of(*before, l.Key()) == Condition::Lit; }), "hand-over: lit");
+    sim.slow = 250;
+    before->Stop();
+    Check(!before->Wait(50), "hand-over: a slow light is still being given back");
+    auto after = Manager::Make(store, o);
+    after->SetColors(l.Key(), { 0x002200 });
+    Check(Until([&] { return Of(*after, l.Key()) == Condition::Lit; }) && before->Wait(0), "hand-over: lit again, once it was given back");
+    Check(sim.Get(&NanoleafSim::effects) == std::vector<std::string> { "*ExtControl*", "Forest", "*ExtControl*" }, "hand-over: nothing comes in between");
+    // One that has to wait is told to stop, too
+    before = std::move(after);
+    before->Stop();
+    after = Manager::Make(store, o);
+    after->SetColors(l.Key(), { 0x000022 });
+    after->Stop();
+    sim.slow = 0;
+    Check(Ends(*after, 5000) && Ends(*before, 5000) && sim.Get(&NanoleafSim::effect) == "Forest" && store->KeptCount() == 0, "hand-over: given back in the end");
 }
 
 struct GoveeSim
@@ -1501,6 +1541,7 @@ int SmartTests()
     WledTroubleTests();
     HueTests();
     NanoleafTests();
+    HandOverTests();
     GoveeTests();
     EdgeTests();
     QuietTests();

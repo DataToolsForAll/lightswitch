@@ -88,6 +88,57 @@ static int64_t Now() { return int64_t(std::time(nullptr)); }
 
 static bool Signaled(HANDLE event) { return event && WaitForSingleObject(event, 0) == WAIT_OBJECT_0; }
 
+/**
+ * One thread at a time speaks to a light. The lights can be handed back and taken again within
+ * seconds (another user's turn, and back), and one that is slow to answer is then still being given
+ * back by the thread from before: what that one sends last would undo what the new one shows. So
+ * the new one waits here until the old one, which ends by itself, is through.
+ */
+class Turn
+{
+public:
+    Turn(std::string owner, HANDLE stop) : owner(std::move(owner))
+    {
+        All& all = Everybody();
+        std::unique_lock lock(all.mutex);
+        all.changed.wait(lock, [&] { return !all.taken.count(this->owner) || Signaled(stop); });
+        mine = all.taken.insert(this->owner).second;
+    }
+    ~Turn()
+    {
+        All& all = Everybody();
+        std::lock_guard lock(all.mutex);
+        if (mine)
+            all.taken.erase(owner);
+        all.changed.notify_all();
+    }
+    Turn(const Turn&) = delete;
+    Turn& operator=(const Turn&) = delete;
+    /// A thread that waits was told to stop
+    static void Wake()
+    {
+        All& all = Everybody();
+        std::lock_guard lock(all.mutex);
+        all.changed.notify_all();
+    }
+
+private:
+    struct All
+    {
+        std::mutex mutex;
+        std::condition_variable changed;
+        std::set<std::string> taken;
+    };
+    /// (never taken down: a light's thread may still run while the program ends)
+    static All& Everybody()
+    {
+        static All& all = *new All;
+        return all;
+    }
+    const std::string owner;
+    bool mine = false;
+};
+
 //---------------------------------------------------------------------------------------------
 // Link: one light, or a Hue bridge with its lamps
 
@@ -186,6 +237,7 @@ public:
         session_ending = session;
         SetEvent(stop);
         SetEvent(wake);
+        Turn::Wake();
     }
 
     bool WaitUntil(std::chrono::steady_clock::time_point until) const
@@ -249,7 +301,10 @@ private:
         if (running)
             return;
         running = true;
-        std::thread([self = shared_from_this()] { self->Run(); }).detach();
+        std::thread([self = shared_from_this(), owner = lamps.begin()->second.light.Owner()] {
+            Turn turn(owner, self->stop);
+            self->Run();
+        }).detach();
     }
 
     unsigned Seconds(unsigned n) const { return n * options.second; }
