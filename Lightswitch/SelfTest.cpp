@@ -23,6 +23,7 @@
 #include "Flyout.hpp"
 #include "KeyColorsWindow.hpp"
 #include "Menus.hpp"
+#include "Lang.hpp"
 #include "LangUse.hpp"
 #include "Presets.hpp"
 #include "ResourceIds.h"
@@ -861,12 +862,14 @@ int RunSelfTest(bool full, const std::wstring& requested_dir, bool from_switch)
         tried += (tried.empty() ? L"" : L", ") + dir;
     }
     if (!f) {
-        std::wstring message = L"The self-test report could not be written (tried " + tried + L").";
-        ConsoleLine(message);
+        const wchar_t* message = TLater(L"The self-test report could not be written (tried %1)."); // lang: %1: one or several folders
+        ConsoleLine(lang::Fill(message, { tried }));
         // A message box only when started without the switch (a copy renamed to "selftest" and
         // double-clicked): with --selftest nothing waits for a click
-        if (!from_switch)
-            MessageBoxW(nullptr, message.c_str(), app_ids::product, MB_OK | MB_ICONERROR);
+        if (!from_switch) {
+            lang::Init(); // (the report is in English, this is for the user)
+            MessageBoxW(nullptr, lang::Fill(T(message), { tried }).c_str(), app_ids::product, MB_OK | MB_ICONERROR);
+        }
         return 1;
     }
     if (!tried.empty())
