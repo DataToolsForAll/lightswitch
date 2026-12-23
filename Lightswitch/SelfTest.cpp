@@ -518,6 +518,12 @@ int RenderFlyoutPreviews(const std::wstring& dir)
                                       { L"AW2725QF", false, State::Off, false, true, false, false, 80, 55 } }),
                        State::Off, true);
 
+    // Linked, and one of them can't be set: named under the slider that moves the other
+    ok &= display_page(L"linked-one-no-ddc",
+                       DemoDisplays({ { L"Built-in display", true, State::Unavailable, true, false, false, true, 70, 0 },
+                                      { L"DELL U2723QE", false, State::Unavailable, false, false, false, false, 80, 0 } }),
+                       State::Off, true);
+
     // What a screen reader says of each page, beside its picture
     std::string read_out;
     auto read = [&](const char* page) { read_out += std::string("== ") + page + "\n" + Scrub(flyout.ReadOut()) + "\n"; };
@@ -665,13 +671,13 @@ int RenderFlyoutPreviews(const std::wstring& dir)
     for (int i = 0; i < 3; i++) {
         flyout.PreviewScreenSection(i == 1 ? Flyout::PreviewScreen::On : Flyout::PreviewScreen::Absent);
         lighting_engine.SetPreviewStatus(DemoStatus(i));
+        flyout.SetSeen(i == 2 ? 0 : availability::kEverything); // (a PC that never had a light has no colors to show)
         flyout.PreviewLightingExpanded(false);
         flyout.OnLightingChanged();
         read(i == 0 ? "Lighting, first start" : i == 1 ? "Lighting, twenty devices" : "Lighting, nothing found");
         ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-" + names[i] + L"-dark.png").c_str(), 144, true);
         ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-" + names[i] + L"-light.png").c_str(), 144, false);
         if (i < 2) {
-        flyout.SetSeen(i == 2 ? 0 : availability::kEverything); // (a PC that never had a light has no colors to show)
             flyout.PreviewLightingExpanded(true);
             if (i == 1)
                 read("Lighting, twenty devices, open");
@@ -679,13 +685,13 @@ int RenderFlyoutPreviews(const std::wstring& dir)
             ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-" + names[i] + L"-open-light.png").c_str(), 144, false);
         }
     }
+    flyout.SetSeen(availability::kEverything);
     // OpenRGB has stopped answering: "Restart OpenRGB" in its row above the bottom bar
     {
         auto st = DemoStatus(1);
         flyout.PreviewScreenSection();
         st.openrgb_installed = st.openrgb_connected = st.openrgb_unresponsive = st.openrgb_service = true;
         lighting_engine.SetPreviewStatus(st);
-    flyout.SetSeen(availability::kEverything);
         flyout.PreviewLightingExpanded(false);
         flyout.OnLightingChanged();
         ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-openrgb-restart-dark.png").c_str(), 144, true);

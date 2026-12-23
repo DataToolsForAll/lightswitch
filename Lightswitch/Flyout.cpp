@@ -300,6 +300,7 @@ struct Flyout::Impl : reader::Host
     D2D1_RECT_F link_row {};
     D2D1_RECT_F link_toggle_rect {};
     D2D1_RECT_F redetect_rect {};
+    steady_clock::time_point redetect_until {}; ///< looking for displays: until the answer, or this long
 
     // Night light (bottom bar); its switch is left out where the state can't be read
     bool night_supported = false;
@@ -614,6 +615,15 @@ struct Flyout::Impl : reader::Host
             return T(L"Use one set of sliders for all displays");
         case Target::Redetect:
             return T(L"Look for displays again");
+        case Target::None:
+            // A monitor that doesn't answer: what its note asks for, for who has never heard of it
+            for (const Item& item : items)
+                if (tab == kDisplayTab && item.note && Contains(item.caption, x, y)
+                    && (item.note_text.ends_with(ui_text::Get(TXT_DDC_OFF)) || item.note_text.ends_with(ui_text::Get(TXT_DDC_OFF_ALL))))
+                    // lang: DDC/CI is what the setting is called in monitors' own menus; Redetect: the button
+                    return T(L"DDC/CI lets the PC set a monitor's brightness. Open the monitor's own menu with its buttons, switch DDC/CI on, "
+                             L"then click Redetect. Some docks and adapters don't pass it on.");
+            return {};
         case Target::ScreenReconnect:
             return T(L"Restart the screen's USB connection, like unplugging and replugging its cable. "
                      L"Needs administrator rights."); // lang: the small USB screen in the PC (Universal Screen)
@@ -1059,12 +1069,32 @@ struct Flyout::Impl : reader::Host
                     item.tag = LinkedTag(state);
                 new_items.push_back(std::move(item));
             }
+            /* Displays that neither slider moves are named, with the reason: linked, they would
+             * seem to be set with the others */
+            std::vector<brightness::DisplayState> left_out;
+            for (const auto& s : state)
+                if (!Usable(s.backlight) && !Usable(s.sdr) && !s.virtual_display)
+                    left_out.push_back(s);
+            if (linked && !new_items.empty() && !left_out.empty()) {
+                Item item;
+                item.all = true;
+                item.key = L"left out";
+                item.first = false; // (in the slider's card)
+                item.name = ui_text::Get(TXT_ALL_DISPLAYS);
+                item.note = true;
+                for (const auto& s : left_out)
+                    item.note_text += (item.note_text.empty() ? L"" : T(L", ")) + brightness::ShownName(s.name);
+                item.note_text += L" – " + NoControlNote(left_out, left_out.size() > 1);
+                item.note_line = NoteHeight(item.note_text);
+                new_items.push_back(std::move(item));
+            }
             /* Mixed HDR states with a slider for each: each says which displays it moves and
              * their state, beside its name; the header is just "All displays" */
-            if (new_items.size() > 1 && MixedHdr(state)) {
+            if (std::count_if(new_items.begin(), new_items.end(), [](const Item& i) { return !i.note; }) > 1 && MixedHdr(state)) {
                 new_items.front().tag.clear();
                 for (auto& item : new_items)
-                    item.displays = LinkedDisplays(state, item.kind);
+                    if (!item.note)
+                        item.displays = LinkedDisplays(state, item.kind);
             }
             if (new_items.empty()) {
                 Item item;
@@ -1749,6 +1779,8 @@ struct Flyout::Impl : reader::Host
         return -1;
     }
     bool HdrSwitchShown() const { return hdr_state != hdrctl::State::Unavailable || (seen & availability::Hdr); }
+    /// Link displays: on a PC that has, or has had, more than one
+    bool LinkShown() const { return display_count > 1 || (seen & availability::SeveralDisplays); }
     bool LightingSwitchShown() const { return lighting != nullptr && (seen & availability::Lights); }
     /// The bar is there when there is more than one tab to choose from
     bool TabBarShown() const { return Tabs().size() >= 2; }
@@ -1779,8 +1811,6 @@ struct Flyout::Impl : reader::Host
             for (int i = 0; i < 3; i++)
                 if (Contains(screen_mode_rects[i], x, y))
                     return { Target::ScreenMode, i };
-    /// Link displays: on a PC that has, or has had, more than one
-    bool LinkShown() const { return display_count > 1 || (seen & availability::SeveralDisplays); }
             if (Contains(screen_picture_rect, x, y))
                 return { Target::ScreenPicture, -1 };
             if (Contains(screen_background_rect, x, y))
@@ -1886,6 +1916,8 @@ struct Flyout::Impl : reader::Host
         case Target::LightingSwitch: return lighting != nullptr;
         // One display has nothing to link; more than fit on the screen are linked anyway
         case Target::LinkDisplays: return display_count > 1 && !forced_linked;
+        // (greyed until the displays have answered, which can take seconds)
+        case Target::Redetect: return steady_clock::now() >= redetect_until;
         case Target::OpenRGB: return OpenRgbRowShown() && !openrgb_restarting;
         // The pickers for the other modes are greyed
         case Target::ScreenPicture: return screen_mode == int(screen::Mode::Picture);
@@ -1967,8 +1999,11 @@ struct Flyout::Impl : reader::Host
                 callbacks.toggle_link_displays();
             break;
         case Target::Redetect:
-            if (callbacks.redetect_displays)
+            if (callbacks.redetect_displays) {
+                redetect_until = steady_clock::now() + std::chrono::seconds(15);
                 callbacks.redetect_displays();
+                Invalidate();
+            }
             break;
         case Target::DisplaySettings:
             if (callbacks.open_display_settings)
@@ -4007,6 +4042,7 @@ bool Flyout::IsVisible() const
 
 void Flyout::OnBrightnessChanged()
 {
+    impl->redetect_until = {};
     impl->UpdateItems();
 }
 
@@ -4134,6 +4170,8 @@ void Flyout::SetSeen(unsigned seen)
     // (a switch joins the bar: the keyboard stays on the control it was on)
     Impl::FocusMark was = impl->MarkFocus();
     impl->seen = seen;
+    if (impl->panel)
+        impl->panel->SetLightsSeen((seen & availability::Lights) != 0);
     impl->hover = {};
     impl->Refocus(was);
     impl->UpdateItems(); // (whether a display without HDR is marked so)
@@ -4170,8 +4208,6 @@ void Flyout::SetLightingTab(bool shown)
         // Lighting has gone to its own notification icon: back to the displays
         impl->EndPageCapture();
         if (impl->panel)
-    if (impl->panel)
-        impl->panel->SetLightsSeen((seen & availability::Lights) != 0);
             impl->panel->MouseLeave();
         impl->tab = kDisplayTab;
         impl->scroll = 0.f;
