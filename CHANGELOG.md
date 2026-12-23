@@ -21,6 +21,8 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 - **Ready-made scenes.** Nine of them in the Scenes menu, from Warm white to Rainbow. They change
   colors only and never switch a device on or off. **Undo** brings back the lighting from before
   a scene, ready-made or your own.
+- **A hotkey for a scene.** Up to eight scenes, your own or ready-made, can each have a keyboard
+  shortcut, in the settings menu under **Hotkeys…**.
 - **Update from inside Lightswitch.** **Look for a new version**, under **Help and
   troubleshooting**, shows what is new. **Update now** downloads it from GitHub, checks it and
   installs it. If that fails, you keep the version you have. Tried with a stand-in for GitHub

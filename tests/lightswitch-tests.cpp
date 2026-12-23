@@ -60,6 +60,7 @@ int StandIn(const wchar_t* kind); // lianli-tests.cpp
 int MusicTests(); // music-tests.cpp
 int EngineTests(); // engine-tests.cpp
 int ScreenFlashTests(); // screen-flash-tests.cpp
+int SceneHotkeysTests(); // scene-hotkeys-tests.cpp
 int ReadyScenesTests();  // ready-scenes-tests.cpp
 int AvailabilityTests(); // availability-tests.cpp
 int MenusTests();        // menus-tests.cpp
@@ -2046,6 +2047,7 @@ int main()
     failures += ReadyScenesTests();
     failures += EngineTests();
     failures += AvailabilityTests();
+    failures += SceneHotkeysTests();
     failures += MenusTests();
     failures += ScreenFlashTests();
     failures += RemoteTests();

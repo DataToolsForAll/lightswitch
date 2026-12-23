@@ -196,8 +196,8 @@ saved-color slot, the gear) and a tooltip says what it does.
   lights dark too. It is on at first; switch it off in the settings menu, under **Lighting
   options**. Smart lights light the room, so they have a rule of their own (see
   [Smart lights](#smart-lights)).
-- **Hotkeys** for lighting on or off, HDR on or off, the next and the previous scene,
-  lighting brighter or dimmer, and microphone mute. They work in every program.
+- **Hotkeys** for lighting on or off, HDR on or off, the next and the previous scene, single
+  scenes, lighting brighter or dimmer, and microphone mute. They work in every program.
 - **Lian Li Universal Screen.** Show a picture, a GIF or a live stats page (clock, CPU, graphics
   card, memory, network) on the 8.8 inch screen, from its own **Screen** tab in the flyout.
 - **Export and import** of all your settings, as one text file, for a reinstall or a second
@@ -636,7 +636,9 @@ under [The stats page](#the-stats-page). Where each item is in the menu is under
 - **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next scene,
   previous scene, lighting brighter, lighting dimmer (in steps of 10), microphone mute. None is set
   at first. Next and previous scene go on from the scene that came on last and say its name by the
-  icon; with no scene saved, they go through the ready-made ones. A PC
+  icon; with no scene saved, they go through the ready-made ones. Up to eight scenes, your own or
+  ready-made, can have a shortcut each: on the right, choose the scene, then press the keys in the box
+  beside it. A scene you rename keeps its shortcut, and one you delete frees it. A PC
   without HDR or lighting shows only the shortcuts it can use. Microphone mute mutes every
   microphone, and one that connects while they are muted too. Pressed again, it switches those on
   that it muted, and always the default one; if it muted none, all of them. While muted, the audio

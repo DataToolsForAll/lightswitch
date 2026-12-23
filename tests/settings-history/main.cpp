@@ -168,6 +168,9 @@ static void FillProgram(int n)
 #ifdef HAS_SetMicsMuted
     SetMicsMuted({ L"{0.0.1.00000000}.{made-up-3}" });
 #endif
+#ifdef HAS_SetSceneHotkeys
+    SetSceneHotkeys({ L"06" + std::to_wstring(31 + n % 10) + L" Evening \u6E2C\u8A66", L"0733 " + ready_scenes::Reference(ready_scenes::All()[4]) });
+#endif
     for (size_t i = 0; i < std::size(kHotkeys); i++)
         Dword(kRoot, kHotkeys[i], DWORD(0x0600 + 0x41 + i + size_t(n)));
     hdr_programs::Save({ L"game" + std::to_wstring(n) + L".exe", L"Spiel \u00E4 \u6E2C.exe" });
@@ -358,6 +361,11 @@ static void Dump()
         if (RegGetValueW(UserHive(), kRoot, name, RRF_RT_REG_DWORD, nullptr, &v, &size) == ERROR_SUCCESS)
             Out("hotkey/" + U8(name), (long long)(v));
     }
+#ifdef HAS_SetSceneHotkeys
+    Out("#has", std::string("scene-hotkeys"));
+    for (int i = 0; const auto& text : GetSceneHotkeys())
+        Out("scene-hotkeys/" + std::to_string(i++), text);
+#endif
 #ifdef HAS_SetLanguage
     Out("#has", std::string("later"));
     Out("later/Language", GetLanguage());
