@@ -49,9 +49,6 @@ const ActionInfo kActions[kCount] = {
 constexpr int kFirstId = 1;
 constexpr int kTestId = 0x100;
 
-/// The preset the last scene step applied, to go on from (this session only)
-std::wstring last_scene;
-
 WORD Load(int i)
 {
     DWORD value = 0, size = sizeof(value);
@@ -494,23 +491,10 @@ const char* LogName(Action action)
     return i >= 0 && i < kCount ? kActions[i].log : "?";
 }
 
-void SceneRenamed(const std::wstring& from, const std::wstring& to)
-{
-    if (_wcsicmp(last_scene.c_str(), from.c_str()) == 0)
-        last_scene = to;
-}
-
 lighting::SceneResult StepScene(lighting::Engine& engine, int direction)
 {
     const std::vector<std::wstring> names = lighting::ready_scenes::ForStepping(engine.ListPresets());
-    int n = int(names.size()), at = -1;
-    for (int i = 0; i < n; i++)
-        if (_wcsicmp(names[i].c_str(), last_scene.c_str()) == 0)
-            at = i;
-    // The first step starts at either end of the list
-    int next = at < 0 ? (direction > 0 ? 0 : n - 1) : ((at + direction) % n + n) % n;
-    last_scene = names[next];
-    return engine.ApplyPreset(names[next]);
+    return engine.ApplyPreset(names[lighting::ready_scenes::StepFrom(names, engine.LastPreset(), direction)]);
 }
 
 void Show(HWND window, unsigned seen)

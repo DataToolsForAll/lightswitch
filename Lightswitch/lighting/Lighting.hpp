@@ -433,6 +433,8 @@ public:
      * looks only never touches a device's or zone's switch: it switches the lights on when some
      * device is switched on, and says so when none is. */
     SceneResult ApplyPreset(const std::wstring& name);
+    /// The scene that came on last, as ApplyPreset was given it (this session only; empty: none yet)
+    std::wstring LastPreset() const;
     /// A copy of a saved or ready scene under a name of its own (a ready one's holds looks only)
     bool CopyPreset(const std::wstring& from, const std::wstring& to);
     /// The scene UndoPreset takes back (its looks, and the switches it changed); empty when there is

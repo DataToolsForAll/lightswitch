@@ -986,6 +986,7 @@ struct Engine::Impl
     std::optional<std::pair<std::string, keycolors::Colors>> key_preview;
     std::shared_ptr<const keycolors::ByZone> key_shown;
     std::optional<ready_scenes::Undo> undo; ///< what a scene replaced (mutex)
+    std::wstring last_preset; ///< see LastPreset (mutex)
     /* A look dragged on a slider changes with every mouse move: what SetLook, SetGroupLook and
      * SetZoneLook changed is written to the registry by the lighting thread once the looks have
      * rested for half a second, and as the engine ends (SaveLooksLocked) */
@@ -4865,10 +4866,12 @@ void Engine::LetGo()
     uint32_t alert_color;
     Status status;
     std::optional<ready_scenes::Undo> undo;
+    std::wstring last_preset;
     std::optional<std::pair<std::string, keycolors::Colors>> key_preview;
     {
         std::lock_guard lock(impl->mutex);
         undo = impl->undo;
+        last_preset = impl->last_preset;
         key_preview = impl->key_preview;
         alert_group = impl->alert_group;
         alert_color = impl->alert_color;
@@ -4883,6 +4886,7 @@ void Engine::LetGo()
     impl->status = std::move(status);
     // ... and what is only in memory: the way back from a scene, and what an open "Key colors" window tries out
     impl->undo = std::move(undo);
+    impl->last_preset = std::move(last_preset);
     impl->key_preview = std::move(key_preview);
     impl->ShowKeyColorsLocked(); // (no thread runs yet)
     impl->HoldTimer();
@@ -6381,6 +6385,19 @@ static void SetModeLocked(auto& m, const std::string& key, const std::wstring& m
                     d.mode = int(i);
 }
 
+/// (the mutex not held)
+static void CameOn(auto& m, const std::wstring& scene)
+{
+    std::lock_guard lock(m.mutex);
+    m.last_preset = scene;
+}
+
+std::wstring Engine::LastPreset() const
+{
+    std::lock_guard lock(impl->mutex);
+    return impl->last_preset;
+}
+
 SceneResult Engine::ApplyPreset(const std::wstring& name)
 {
     if (!impl->drive_outputs)
@@ -6391,12 +6408,14 @@ SceneResult Engine::ApplyPreset(const std::wstring& name)
         if (!ready)
             return SceneResult::Failed;
         p.global = ready->look;
+        CameOn(*impl, name);
         return ApplyLooks(*impl, std::move(p), ready->name);
     }
     if (!ReadPreset(name, p)) {
         hdrlog::Write("Lighting: a preset couldn't be read");
         return SceneResult::Failed;
     }
+    CameOn(*impl, name);
     if (p.looks_only)
         return ApplyLooks(*impl, std::move(p), name);
     {
@@ -6552,6 +6571,9 @@ bool Engine::RenamePreset(const std::wstring& from, const std::wstring& raw_to)
     reg::WriteString(SubPath(key_presets), Narrow(to), text);
     if (!same_name)
         reg::Delete(SubPath(key_presets), Narrow(from));
+    std::lock_guard lock(impl->mutex);
+    if (_wcsicmp(impl->last_preset.c_str(), from.c_str()) == 0)
+        impl->last_preset = to;
     return true;
 }
 

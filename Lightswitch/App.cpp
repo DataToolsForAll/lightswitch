@@ -40,6 +40,7 @@
 #include "UpdateWindow.hpp"
 #include "WinBuild.h"
 #include "lighting/Lighting.hpp"
+#include "lighting/ReadyScenes.hpp"
 #include "lighting/Log.hpp"
 #include "lighting/net/PcGone.hpp"
 
@@ -317,7 +318,7 @@ private:
     /// The lights and the audio icon's badge as the default microphone's mute is now
     void MicIndicatorFollows();
     /// Says `text` for a moment by the icon that shows audio
-    void ShowNotice(const std::wstring& text);
+    void ShowNotice(const std::wstring& text, Tray* icon = nullptr);
 
     // Lighting's own notification icon
     void BuildLightingIcon();
@@ -1529,9 +1530,10 @@ void Controller::ToggleMicMute()
         AudioShown();
 }
 
-void Controller::ShowNotice(const std::wstring& text)
+void Controller::ShowNotice(const std::wstring& text, Tray* icon)
 {
-    Tray* icon = audio_tray && audio_tray->Visible() ? audio_tray.get() : &tray;
+    if (!icon)
+        icon = audio_tray && audio_tray->Visible() ? audio_tray.get() : &tray;
     std::optional<RECT> at = icon->Bounds();
     if (!at) {
         // Under the ^ arrow, where Windows 11 puts every new icon: by the clock's end of the
@@ -2122,8 +2124,14 @@ void Controller::HotkeyPressed(hotkeys::Action action)
         const auto result = hotkeys::StepScene(*lighting, action == Action::NextScene ? 1 : -1);
         if (result == lighting::SceneResult::Failed)
             return;
-        if (std::wstring text = presets_ui::NoticeFor(result, *lighting); !text.empty())
+        if (std::wstring text = presets_ui::NoticeFor(result, *lighting); !text.empty()) {
             Balloon(text);
+        } else {
+            // (which one it is: several may look alike)
+            const std::wstring scene = lighting->LastPreset();
+            const auto ready = lighting::ready_scenes::Find(scene);
+            ShowNotice(ready ? ready->name : scene, lighting_tray && lighting_tray->Visible() ? lighting_tray.get() : &tray);
+        }
         hdrlog::Write("Hotkeys: %s", hotkeys::LogName(action));
         break;
     }

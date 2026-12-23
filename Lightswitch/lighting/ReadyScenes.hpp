@@ -178,6 +178,17 @@ inline std::vector<std::wstring> ForStepping(const std::vector<std::wstring>& sa
     return ready;
 }
 
+/// Which of `names` (not empty) comes after (+1) or before (-1) the scene that came on last
+inline size_t StepFrom(const std::vector<std::wstring>& names, const std::wstring& last, int direction)
+{
+    const size_t n = names.size();
+    for (size_t i = 0; i < n; i++)
+        if (_wcsicmp(names[i].c_str(), last.c_str()) == 0)
+            return direction > 0 ? (i + 1) % n : (i + n - 1) % n;
+    // The first step starts at either end of the list
+    return direction > 0 ? 0 : n - 1;
+}
+
 //---------------------------------------------------------------------------------------------
 // The way back
 

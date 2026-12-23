@@ -44,11 +44,9 @@ std::optional<Action> FromId(WPARAM id);
 /// For the log
 const char* LogName(Action action);
 
-/// A scene has another name: the next step goes on from it
-void SceneRenamed(const std::wstring& from, const std::wstring& to);
-
-/// Applies the saved preset after (+1) or before (-1) the one the last call applied, in the
-/// order the scenes menu lists them. With none saved it goes through the ready-made ones.
+/// Applies the saved preset after (+1) or before (-1) the one that came on last (by a hotkey, the menu,
+/// a rule or lsw), in the order the scenes menu lists them. With none saved it goes through the
+/// ready-made ones.
 lighting::SceneResult StepScene(lighting::Engine& engine, int direction);
 
 /// Whether two hotkey-control values register the same shortcut (RegisterHotKey ignores HOTKEYF_EXT)

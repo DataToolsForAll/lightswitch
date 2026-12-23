@@ -158,6 +158,12 @@ int ReadyScenesTests()
     SetLooks(engine, keyed.before, keyed.adopted);
     Check(engine.key_colors == before.keys, "Undo brings back the key colors too");
 
+    // The next and the previous scene, from whichever came on last
+    const std::vector<std::wstring> own { L"Cinema", L"Gaming", L"Work" };
+    Check(StepFrom(own, L"gaming", 1) == 2 && StepFrom(own, L"Work", 1) == 0 && StepFrom(own, L"Cinema", -1) == 2 && StepFrom(own, L"", 1) == 0
+              && StepFrom(own, Reference(all[0]), -1) == 2,
+          "stepping goes on from the scene that came on last, or starts at an end");
+
     // A scene that holds the switches too
     const Switches at_first { true, { { "a", true }, { "b", false } }, { { "a|1", true }, { "a|2", false } }, { { "b", L"Wave" } } };
     const Switches in_scene { false, { { "a", false }, { "b", false }, { "new", true } }, { { "a|1", false }, { "a|2", false } }, { { "b", L"Off" } } };

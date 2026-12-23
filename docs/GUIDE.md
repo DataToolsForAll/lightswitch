@@ -613,7 +613,8 @@ under [The stats page](#the-stats-page). Where each item is in the menu is under
   are looked for every two seconds, and only while a rule waits for one.
 - **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next scene,
   previous scene, lighting brighter, lighting dimmer (in steps of 10), microphone mute. None is set
-  at first. With no scene saved, next and previous scene go through the ready-made ones. A PC
+  at first. Next and previous scene go on from the scene that came on last and say its name by the
+  icon; with no scene saved, they go through the ready-made ones. A PC
   without HDR or lighting shows only the shortcuts it can use. Microphone mute mutes every
   microphone, and one that connects while they are muted too. Pressed again, it switches those on
   that it muted, and always the default one; if it muted none, all of them. While muted, the audio

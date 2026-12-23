@@ -3,7 +3,6 @@
 #include "Presets.hpp"
 
 #include "Modal.hpp"
-#include "Hotkeys.hpp"
 #include "Lang.hpp"
 #include "SceneTimes.hpp"
 #include "WindowParts.hpp"
@@ -401,7 +400,6 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
             if (!engine.RenamePreset(name, to))
                 return true;
             const std::wstring now = lighting::Engine::CleanPresetName(to);
-            hotkeys::SceneRenamed(name, now);
             if (scene_times::RenameScene(name, now) && rules_changed)
                 rules_changed();
         }
