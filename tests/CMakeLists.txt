@@ -43,6 +43,7 @@ add_executable(lightswitch-tests
                availability-tests.cpp
                menus-tests.cpp
                ready-scenes-tests.cpp
+               engine-tests.cpp
                remote-tests.cpp
                ../Lightswitch/Menus.cpp
                ../Lightswitch/Menus.hpp

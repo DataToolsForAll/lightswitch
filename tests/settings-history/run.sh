@@ -27,7 +27,11 @@ build() {
   rm -rf "$obj"; mkdir -p "$obj"
   python "$(m "$here/patch.py")" "$(m "$src/Lightswitch")" "$(m "$obj")"
   for f in SetAudioTray SetAudioPicked; do grep -q "void $f(" "$src/Lightswitch/Settings.hpp" && flags+=("-DHAS_$f"); done
-  for f in SetHeatRange; do grep -q "void $f(" "$src/Lightswitch/lighting/Lighting.hpp" && flags+=("-DHAS_$f"); done
+  for f in SetLanguage SetTellVersions SetSkippedVersion SetVersionNote SetHdrOwed SetMicsMuted; do
+    grep -q "void $f(" "$src/Lightswitch/Settings.hpp" && flags+=("-DHAS_$f"); done
+  [ -f "$src/Lightswitch/lighting/ReadyScenes.hpp" ] && flags+=(-DHAS_ReadyScenes)
+  [ -f "$src/Lightswitch/lighting/net/SmartStore.hpp" ] && flags+=(-DHAS_SmartStore)
+  for f in SetHeatRange SetKeyColors; do grep -q "void $f(" "$src/Lightswitch/lighting/Lighting.hpp" && flags+=("-DHAS_$f"); done
   grep -q "enum class Trigger" "$src/Lightswitch/SceneTimes.hpp" && flags+=(-DHAS_Trigger)
   for f in "$here/main.cpp" "$obj/Settings.cpp" "$obj/Lighting.cpp" "$obj/SettingsFile.cpp"; do
     x86_64-w64-mingw32-clang++ -O1 -std=gnu++23 -DUNICODE -D_UNICODE "-DVERSION_STR=\"test\"" "${flags[@]}" \
@@ -44,13 +48,15 @@ build() {
     -luser32 -lgdi32 -lshell32 -luuid -ladvapi32 -Wl,--delayload=libusb-1.0.dll
 }
 
+test="$(cat "$here/main.cpp" "$here/patch.py" "$here/run.sh" | cksum)"
 for tag in "${tags[@]}"; do
   if [ ! -d "$work/$tag-src" ]; then
     mkdir -p "$work/$tag-src"; git -C "$tree" archive "$tag" | tar -x -C "$work/$tag-src"
   fi
-  # (a finished release doesn't change: built once, unless the test did)
-  if [ ! -f "$work/$tag.exe" ] || [ "$here/main.cpp" -nt "$work/$tag.exe" ] || [ "$here/patch.py" -nt "$work/$tag.exe" ]; then
-    echo "Building $tag"; build "$tag" "$work/$tag-src"
+  # (a finished release doesn't change: built once, unless the test did. By what is in the test, not
+  # by its date: a folder used for several trees may hold one made by another tree's test)
+  if [ ! -f "$work/$tag.exe" ] || [ "$(cat "$work/$tag.test" 2> /dev/null)" != "$test" ]; then
+    echo "Building $tag"; rm -f "$work/$tag.test"; build "$tag" "$work/$tag-src"; echo "$test" > "$work/$tag.test"
   fi
 done
 new="tree-$(basename "$tree")"; echo "Building $tree"; build "$new" "$tree"

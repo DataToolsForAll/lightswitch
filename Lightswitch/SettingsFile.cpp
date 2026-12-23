@@ -76,8 +76,10 @@ constexpr size_t kMaxKeyPartChars = 255; // the registry's own limit
 constexpr size_t kMaxNameChars = 1024;
 constexpr size_t kMaxDataBytes = 1024 * 1024;
 
-/* Keys that belong to this PC, not to the settings, so they are left out of an export, refused
- * in an import, and kept as they are when the settings are replaced:
+/* Keys that belong to this PC, not to the settings, so they are left out of an export, and kept as
+ * they are when the settings are replaced. A file that has one is read without it: 0.11.1 and
+ * earlier know only the first three, and write the others into their exports when somebody went
+ * back to them from this version.
  *   Lighting\Razer  what this PC's Razer devices answered when they were probed (RazerDock.hpp).
  *                   A cache, learned again by itself; on another PC a device of the same
  *                   product id may have other firmware, which would then get commands it was
@@ -568,8 +570,6 @@ std::optional<std::wstring> ParseKeyLine(std::string_view line)
         if (inside.empty())
             return std::nullopt; // a trailing "\"
     }
-    if (IsNotMoved(path))
-        return std::nullopt;
     return path;
 }
 
@@ -796,6 +796,8 @@ std::optional<Contents> Parse(std::string_view text, Problem& problem)
         }
         listed++;
         // Counted by the end line all the same, but not taken
+        if (IsNotMoved(contents.keys.back().path))
+            continue;
         if (value->type == REG_SZ && IsPicture(contents.keys.back().path, *value) && !LocalPath(TextOf(*value))) {
             contents.pictures_left_out.push_back(TextOf(*value));
             continue;
@@ -824,6 +826,7 @@ std::optional<Contents> Parse(std::string_view text, Problem& problem)
                                        logged(values, listed) }) };
         return std::nullopt;
     }
+    std::erase_if(contents.keys, [](const Key& key) { return IsNotMoved(key.path); });
     return contents;
 }
 

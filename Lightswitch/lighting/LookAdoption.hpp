@@ -84,6 +84,14 @@ inline bool ApplyUserGroupLook(std::optional<Look>& group, bool& adopted, const 
     return true;
 }
 
+/// Whether a look can be one a device's own brightness keys made: the main look at another level.
+/// (0.9.2 changes looks without knowing about that mark: one its user chose is his own.)
+inline bool FollowsMain(const Look& global, Look group)
+{
+    group.brightness = global.brightness;
+    return group == global;
+}
+
 /// Clears a group look that is identical to the main look.
 inline bool DropIfMatchesGlobal(const Look& global, std::optional<Look>& group, bool& adopted)
 {

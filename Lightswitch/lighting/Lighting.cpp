@@ -1109,6 +1109,7 @@ struct Engine::Impl
     bool orgb_unresponsive_handled = false;
     uint64_t orgb_settle_at = 0;
     bool orgb_log_sends = false;
+    bool orgb_moves = false;     // an effect moves (not only: colors a slow controller is still owed)
     uint64_t rescan_due = 0;          // mutex
     std::string rescan_why;           // mutex
     uint64_t last_device_change = 0;  // mutex
@@ -1249,7 +1250,7 @@ struct Engine::Impl
         DWORD clean_mask = 0;
         bool cleaned = false;
         for (int g = 0; g < GroupCount; g++) {
-            group_adopted[g] = group_look[g].has_value() && ((adopted_mask & (1u << g)) != 0);
+            group_adopted[g] = group_look[g].has_value() && ((adopted_mask & (1u << g)) != 0) && adoption::FollowsMain(global, *group_look[g]);
             if (((scheme < 3 && adoption::CanBeAdopted(Group(g))) || group_adopted[g]) && adoption::DropIfMatchesGlobal(global, group_look[g], group_adopted[g])) {
                 SaveGroupLook(Group(g));
                 hdrlog::Write("Lighting: cleared redundant group look for %ls (matched the main colors)", GroupName(Group(g)));
@@ -1829,6 +1830,8 @@ struct Engine::Impl
                 SaveKeyColors(k);
             ShowKeyColorsLocked();
         }
+        if (undo)
+            ready_scenes::MoveKey(*undo, from, to);
         move_switch(true, from, to);
         if (persist && !to.empty())
             MoveKeyInPresets(from, to);
@@ -2628,6 +2631,7 @@ struct Engine::Impl
         bool animating = false;
         bool log_sends = orgb_log_sends && full;
         std::string sent_log;
+        orgb_moves = false;
         if (!openrgb.IsConnected())
             return false;
         std::vector<DeviceView> devs;
@@ -2675,6 +2679,7 @@ struct Engine::Impl
                     continue;
                 }
                 animating |= anim;
+                orgb_moves |= anim;
                 bool owed = orgb_owed.count(zone_key) != 0; // its newest colors are still to go out (see below)
                 if (!full && !anim && !owed)
                     continue;
@@ -2836,7 +2841,7 @@ struct Engine::Impl
             bool brisk = !animating
                 && (had || openrgb_restarting || orgb_settle_at || orgb_reassert_again || orgb_short_since || orgb_unresponsive_since
                     || !orgb_owed.empty() || Watched(tick));
-            Moves(moving_orgb, animating);
+            Moves(moving_orgb, animating && orgb_moves);
             unsigned rest = idle_pace::Rest(animating, brisk, tick, changed_at);
             if (!animating && !had && !openrgb_restarting && !openrgb.IsConnected())
                 rest = idle_pace::RestUntil(tick, next_connect);
@@ -3572,6 +3577,7 @@ struct Engine::Impl
             z.name = T(L"Light");
             z.group = d.group;
             z.leds = l.leds * l.rows;
+            z.rows = l.rows;
             z.layout = l.kind == net::Kind::Nanoleaf ? std::wstring(TLater(L"panels, left to right"))
                 : l.rows > 1                         ? MatrixText(l.rows, l.leds)
                 : l.leds > 1                         ? std::wstring(TLater(L"linear"))
@@ -3817,10 +3823,12 @@ struct Engine::Impl
                 driven_now.insert(zk + "#ident");
             // (slow enough for a lamp that fades)
             bool flash = static_cast<int>(t * (l.kind == net::Kind::Wled ? 4 : 1)) % 2 != 0;
-            unsigned places = std::clamp(l.leds, 1u, 1000u);
+            unsigned places = std::clamp(l.leds, 1u, most_smart_places);
             std::vector<uint32_t> colors(places);
+            auto keys = l.rows > 1 || l.leds > places ? Snapshot::KeyPaint() : shown.Keys(zk, zk, Group::Smart); // (as HasKeyColors)
             for (unsigned i = 0; i < places; i++)
-                colors[i] = ident ? (flash ? 0xFFFFFFu : 0x101010u) : shown.Color(zk, Group::Smart, i, places, t, false, l.kind != net::Kind::Wled);
+                colors[i] = ident ? (flash ? 0xFFFFFFu : 0x101010u)
+                                  : keys(i, shown.Color(zk, Group::Smart, i, places, t, false, l.kind != net::Kind::Wled));
             smart->SetColors(dk, std::move(colors));
         }
         smart_rested = s.gone;
@@ -4398,8 +4406,9 @@ struct Engine::Impl
             for (auto& d : st.devices) {
                 std::wstring text = Lower(LoggedName(d) + L" " + d.name + L" " + Widen(vendor_of.count(d.key) ? vendor_of.at(d.key) : std::string()));
                 bool match = app.everything;
+                // (a smart light's name is the user's own, and none of these programs' business)
                 for (const auto& b : app.brands)
-                    match |= text.find(b) != std::wstring::npos;
+                    match |= d.backend != Backend::Network && text.find(b) != std::wstring::npos;
                 if (app.board_suite && d.backend == Backend::OpenRGB
                     && (d.group == Group::Motherboard || d.group == Group::Memory || d.group == Group::FansStrips))
                     match = true;
@@ -4633,7 +4642,7 @@ struct Engine::Impl
                         next_wireless_screen = now + 1000;
                     }
                 }
-                wireless_follows = idle_pace::WirelessFollows(s.dark, wireless_screen, wireless_music, s.sound && s.sound->moving);
+                wireless_follows = idle_pace::WirelessFollows(s.dark, wireless_screen, wireless_music, !s.no_sound && s.sound && s.sound->moving);
                 if (!wireless_screen) {
                     wireless_screen_sent = false;
                     last_wireless_screen_gen = 0;
@@ -6449,11 +6458,12 @@ bool Engine::UndoPreset()
             return false;
         ready_scenes::Undo back = *std::exchange(m.undo, std::nullopt);
         // (a header may have been split, or made whole, since)
+        ready_scenes::Looks to = ready_scenes::Back(back, m.key_colors);
         std::map<std::string, bool> named;
-        for (const auto& [k, l] : back.before.zones)
+        for (const auto& [k, l] : to.zones)
             named[k] = true;
-        scene_keys::Fit(SplitNowLocked(m), named, back.before.zones);
-        ready_scenes::SetLooks(m, back.before, back.adopted);
+        scene_keys::Fit(SplitNowLocked(m), named, to.zones);
+        ready_scenes::SetLooks(m, to, back.adopted);
         if (back.turned_on && m.master) {
             // Dark again, as by hand (see SetMaster)
             m.master = false;

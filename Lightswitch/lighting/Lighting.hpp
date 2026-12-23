@@ -164,7 +164,7 @@ struct ZoneView
     std::string whole;
     std::wstring whole_name;
     unsigned whole_leds = 0, first = 0;
-    unsigned rows = 1;          ///< the LEDs lie in this many equal rows (Razer, Lian Li)
+    unsigned rows = 1;          ///< the LEDs lie in this many equal rows (Razer, Lian Li, a smart light)
     bool key_colors = false;    ///< some of its LEDs have a color of their own (Engine::SetKeyColors)
     bool placed = false;        ///< a LampArray that has said where its lamps are (once it is switched on)
     bool operator==(const ZoneView&) const = default;
@@ -209,9 +209,15 @@ struct DeviceView
     bool operator==(const DeviceView&) const = default;
 };
 
+/// A smart light is sent at most this many colors along its length; one with more LEDs spreads them
+inline constexpr unsigned most_smart_places = 1000;
+
 /// Whether single LEDs of a zone can be given colors: it has several, and Lightswitch colors each
+/// (not those of a smart light that is a matrix, which shows one row's colors in all its rows)
 inline bool HasKeyColors(const DeviceView& d, const ZoneView& z)
 {
+    if (d.backend == Backend::Network && (z.rows > 1 || z.leds > most_smart_places))
+        return false;
     return d.supported && d.direct && d.backend != Backend::RazerSdk && !z.backlight && z.leds > 1;
 }
 

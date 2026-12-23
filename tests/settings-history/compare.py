@@ -68,7 +68,9 @@ def effect_count(version, src):
 
 def expected(name, value, reader):
     """What a version reads for a look with an effect that came after it: its own last effect, or in
-    a scene's text one color"""
+    a scene's text one color. And for a rule on a ready-made scene: a name no saved scene has"""
+    if reader != new and (value or '').startswith('\x01ready:'):
+        return [value[1:]]
     m = re.match(r'(.*) effect(\d+) (.*)', value or '')
     if m and int(m.group(2)) >= effects[reader]:
         return [f'{m.group(1)} effect{e} {m.group(3)}' for e in ([0, effects[reader] - 1] if name.startswith('scene/') else [effects[reader] - 1])]
@@ -92,7 +94,12 @@ def same(step, writer, reader, wrote, read):
         if a == b:
             continue
         if b in expected(name, a, reader):
-            known.setdefault(f'{reader} shows an effect it does not know as another one of its own', set()).add(name)
+            known.setdefault(f'{reader} takes a rule on a ready-made scene for one on a scene that is not there' if '\x01' in a else
+                             f'{reader} shows an effect it does not know as another one of its own', set()).add(name)
+        elif a in expected(name, b, writer):
+            known.setdefault(f'{writer} showed what it does not know as another one, and it is itself again in the new version', set()).add(name)
+        elif name == 'group-look/smart' and None in (a, b):
+            known.setdefault('earlier versions know no smart lights, and keep their look', set()).add(name)
         else:
             problems.append(f'{step}: {name}: {writer} has {a!r}, {reader} reads {b!r}')
 
@@ -104,6 +111,11 @@ def kept(step, before, after, may_change=lambda name: False):
         checks += 1
         if after.get(name) != value and not may_change(name):
             problems.append(f'{step}: {name} was {value[:60]}, is {str(after.get(name))[:60]}')
+
+
+def moved(state):
+    """What a settings file is to bring: all but the kinds that belong to this PC"""
+    return state[0] - {'here'}, state[1]
 
 
 def unknown(version, hive, names):
@@ -160,6 +172,31 @@ for old in tags:
         problems.append(f"the new version's settings file in {old}: {said}")
     else:
         same(f"the new version's settings file in {old}", new, old, c, dump(old, 'back-' + old))
+
+    # The same file in the new version, and one the old version writes with the new settings still there:
+    # on another PC, and on this one, which keeps what no file brings
+    text = open(export, encoding='utf-8').read()
+    for name in ('SmartKeys', 'SmartBefore', '[Brightness', 'Lighting\\Razer', 'Lighting\\Stats'):
+        checks += 1
+        if name in text:
+            problems.append(f"the new version's settings file has {name}")
+    by_old = os.path.join(hives, 'by-old.txt')
+    run(old, h, 'export', by_old)
+    for what, file in (("the new version's settings file", export), (f"a settings file {old} wrote after the new version", by_old)):
+        code, said = run(new, 'elsewhere-' + old, 'import', file, fails=True)
+        if code:
+            problems.append(f'{what}, read by the new version: {said.strip()}')
+            continue
+        same(what, new, new, moved(c), dump(new, 'elsewhere-' + old))
+        checks += 1
+        if any(n.startswith(('\\Lighting\\Smart', '\\Brightness')) and not n.startswith('\\Lighting\\SmartLights') for n in raw(new, 'elsewhere-' + old)):
+            problems.append(f'{what} brings what belongs to the other PC')
+        copy(h, 'here')
+        run(new, 'here', 'import', file)
+        same(what + ', on the same PC', new, new, c, dump(new, 'here'))
+        for f in os.listdir(hives):
+            if f.startswith(('here', 'elsewhere')):
+                os.remove(os.path.join(hives, f))
 
     # ... and forward again, first untouched, then with changes made in the old version
     run(new, h, 'load')

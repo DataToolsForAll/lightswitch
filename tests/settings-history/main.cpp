@@ -23,6 +23,12 @@
 #include "SceneTimes.hpp"
 #include "Settings.hpp"
 #include "lighting/Lighting.hpp"
+#ifdef HAS_ReadyScenes
+#include "lighting/ReadyScenes.hpp"
+#endif
+#ifdef HAS_SmartStore
+#include "lighting/net/SmartStore.hpp"
+#endif
 
 #include <cstdio>
 #include <functional>
@@ -129,7 +135,7 @@ static void FillProgram(int n)
 #ifdef HAS_SetAudioTray
     SetAudioTray(odd);
     SetAudioRemember(!odd);
-    SetMicMuteLight(3 + n);
+    SetMicMuteLight(odd ? 3 + n : mic_light_everything); // (all lighting has the number after the last group's of 0.11.1)
     for (int flow = 0; flow < 2; flow++)
         for (int role = 0; role < 2; role++)
             SetAudioChoices(flow, role, { L"{0.0." + std::to_wstring(flow) + L".00000000}.{made-up-" + std::to_wstring(role * 10 + n) + L"}",
@@ -142,6 +148,25 @@ static void FillProgram(int n)
     const std::wstring picked[2][2] = { { L"{0.0.0.00000000}.{made-up-1" + std::to_wstring(n) + L"}", L"" },
                                         { L"", L"{0.0.1.00000000}.{made-up-3}" } };
     SetAudioPicked(picked);
+#endif
+#ifdef HAS_SetLanguage
+    SetLanguage("de");
+#endif
+#ifdef HAS_SetTellVersions
+    SetTellVersions(odd);
+#endif
+#ifdef HAS_SetSkippedVersion
+    SetSkippedVersion(L"0.99." + std::to_wstring(n));
+#endif
+#ifdef HAS_SetVersionNote
+    for (VersionNote note : { VersionNote::Found, VersionNote::Told, VersionNote::Looked, VersionNote::Running })
+        SetVersionNote(note, L"0.98." + std::to_wstring(int(note)));
+#endif
+#ifdef HAS_SetHdrOwed
+    SetHdrOwed(true);
+#endif
+#ifdef HAS_SetMicsMuted
+    SetMicsMuted({ L"{0.0.1.00000000}.{made-up-3}" });
 #endif
     for (size_t i = 0; i < std::size(kHotkeys); i++)
         Dword(kRoot, kHotkeys[i], DWORD(0x0600 + 0x41 + i + size_t(n)));
@@ -171,8 +196,52 @@ static void FillProgram(int n)
         rules.push_back(r);
     }
 #endif
+#ifdef HAS_ReadyScenes
+    // Rules on a ready-made scene, by time and on an event
+    scene_times::Rule ready;
+    ready.minute = 300;
+    ready.scene = ready_scenes::Reference(ready_scenes::All()[4]);
+    rules.push_back(ready);
+    for (auto& r : rules)
+        if (r.trigger == scene_times::Trigger::Locked)
+            r.scene = ready_scenes::Reference(ready_scenes::All()[3]);
+#endif
     scene_times::Save(rules);
 }
+
+#ifdef HAS_SmartStore
+/// Lights as the Smart lights window stores them; none is a real one, and nothing is sent to any
+/// (see patch.py). The key is what must never leave this PC.
+static const char kSmartKey[] = "MADE-UP-KEY-that-stays-here";
+
+static std::vector<net::Stored> SmartLights(int n)
+{
+    net::Stored strip, lamp;
+    strip.kind = net::Kind::Wled;
+    strip.id = "aabbccddeeff";
+    strip.name = L"Shelf \u6E2C " + std::to_wstring(n);
+    strip.ip = 0xC0A80A14; // 192.168.10.20
+    strip.leds = 60;
+    lamp.kind = net::Kind::Hue;
+    lamp.id = "00000000-1111-2222-3333-444444444444";
+    lamp.bridge = "001122fffe334455";
+    lamp.name = L"Desk";
+    lamp.ip = 0xC0A80A15;
+    lamp.dark_with_pc = n % 2 != 0;
+    return { strip, lamp };
+}
+
+static void FillSmart(int n)
+{
+    auto store = net::RegistryStore(true);
+    for (const auto& light : SmartLights(n)) {
+        store->Save(light);
+        net::Kept kept;
+        store->SaveKept(light.Key(), kept);
+    }
+    store->SaveSecret(SmartLights(n)[1].Owner(), { kSmartKey, "" });
+}
+#endif
 
 static void ListDevices()
 {
@@ -190,6 +259,9 @@ static void FillLighting(int n)
     for (int g = 0; g < GroupCount; g++)
         if (g % 4 != 3)
             e.SetGroupLook(Group(g), MakeLook(2 + n + g, EffectAt(g)));
+    Look keys = MakeLook(1 + n, Effect::Gradient); // (as a keyboard's own brightness keys leave it: the main look, another level)
+    keys.brightness = 90;
+    e.SetGroupLook(Group::Keyboard, keys);
     for (int s = 0; s < custom_color_count; s++)
         e.SetCustomColor(s, s % 3 == 2 ? std::nullopt : std::optional<uint32_t>(0x102030u * unsigned(s + 1) + unsigned(n)));
     e.SetColorPalette(2);
@@ -221,12 +293,31 @@ static void FillLighting(int n)
     s.stats.clock = screen::ClockFormat::Hours24;
     s.stats.accent = 0x33AAFFu + unsigned(n);
     e.SetScreen(s);
+#ifdef HAS_SmartStore
+    for (const auto& light : SmartLights(n)) {
+        e.SetZoneOn(light.Key() + "|light", light.leds > 1);
+        e.SetDeviceOn(light.Key(), light.leds > 1);
+        e.SetZoneLook(light.Key() + "|light", MakeLook(80 + n, Effect::Rainbow));
+    }
+#endif
+#ifdef HAS_SetKeyColors
+    e.SetKeyColors(devices[3].zones[0].key, { 0xFF0000, keycolors::none, 0x00FF00u + unsigned(n), 0x000000 });
+#endif
     e.SetMaster(true);
     e.SavePreset(L"Evening \u6E2C\u8A66");
     e.SetGroupLook(Group::Memory, std::nullopt);
     e.SetDeviceOn(devices[1].key, false);
     e.SavePreset(L"A scene, with = and | and \\");
     e.ApplyPreset(L"Evening \u6E2C\u8A66");
+#ifdef HAS_ReadyScenes
+    // Scenes of colors, saved with the switches as "Evening" has them: they come after it in the
+    // list, so an earlier version, which applies the switches too, ends up with the same ones
+    e.SavePreset(L"Only colors", false);
+    e.CopyPreset(ready_scenes::Reference(ready_scenes::All()[4]), L"Ocean \u6E2C");
+#endif
+#ifdef HAS_SetKeyColors
+    e.SetKeyColors(devices[1].zones[0].key, { keycolors::none, 0xABCDEF });
+#endif
     e.SetMaster(n % 2 == 0);
 }
 
@@ -267,6 +358,30 @@ static void Dump()
         if (RegGetValueW(UserHive(), kRoot, name, RRF_RT_REG_DWORD, nullptr, &v, &size) == ERROR_SUCCESS)
             Out("hotkey/" + U8(name), (long long)(v));
     }
+#ifdef HAS_SetLanguage
+    Out("#has", std::string("later"));
+    Out("later/Language", GetLanguage());
+    Out("later/TellVersions", GetTellVersions());
+    Out("later/SkippedVersion", GetSkippedVersion());
+    // (of this PC or of the moment: not in a settings file)
+    Out("#has", std::string("here"));
+    for (VersionNote note : { VersionNote::Found, VersionNote::Told, VersionNote::Looked, VersionNote::Running })
+        Out("here/VersionNote " + std::to_string(int(note)), GetVersionNote(note));
+    Out("here/HdrOwed", GetHdrOwed());
+    Out("here/MicsMuted", (long long)(GetMicsMuted().size()));
+#endif
+#ifdef HAS_SmartStore
+    {
+        Out("#has", std::string("smart"));
+        auto store = net::RegistryStore(false);
+        for (const auto& light : store->Load()) {
+            Out("smart/" + light.Key(), net::WriteStored(light));
+            Out("here/SmartBefore " + light.Key(), store->LoadKept(light.Key()).has_value());
+        }
+        auto secret = store->LoadSecret(SmartLights(0)[1].Owner());
+        Out("here/SmartKey", secret && secret->key == kSmartKey);
+    }
+#endif
     int i = 0;
     for (const auto& name : hdr_programs::Load())
         Out("hdr-programs/" + std::to_string(i++), name);
@@ -295,7 +410,7 @@ static void Dump()
     // Each scene applied as this version understands it (the private hive is a copy: see run.sh)
     ListDevices();
     for (const auto& name : e.ListPresets()) {
-        Out("scene/" + U8(name), e.ApplyPreset(name));
+        Out("scene/" + U8(name), (long long)(e.ApplyPreset(name)));
         for (const auto& [k, v] : test_state().values)
             if (k.rfind("look", 0) == 0 || k.rfind("switch", 0) == 0 || k.rfind("mode", 0) == 0)
                 Out("scene/" + U8(name) + "/" + k, v);
@@ -336,9 +451,15 @@ int wmain(int argc, wchar_t** argv)
     std::wstring what = argc > 1 ? argv[1] : L"";
     if (what == L"fill") {
         FillProgram(1);
+#ifdef HAS_SmartStore
+        FillSmart(1);
+#endif
         FillLighting(0);
     } else if (what == L"change") {
         FillProgram(2);
+#ifdef HAS_SmartStore
+        FillSmart(2);
+#endif
         FillLighting(3);
     } else if (what == L"load") {
         Engine e(nullptr, 0, true);
