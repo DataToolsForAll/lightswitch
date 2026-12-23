@@ -121,6 +121,9 @@ struct Look
     Effect effect = Effect::Static;
     int speed = 50;                 ///< 1-100 (Beat and Spectrum: Reaction, from calm to fast)
     uint32_t color2 = 0xFF0000;     ///< the second color (Gradient, Spectrum: the zone's far end; Heat: hot; Beat: the strong beats)
+    /// Of a group's or zone's own look: only the brightness is its own; color, effect and speed are
+    /// its parent's, whatever that shows (see adoption::Over)
+    bool level_only = false;
     bool operator==(const Look&) const = default;
 };
 
@@ -363,13 +366,16 @@ public:
     // ---- Looks
     Look GetLook() const;
     void SetLook(const Look& look);
-    /// A group's own look, if it has one
+    /// A group's own look, if it has one, as it shows (level_only: its colors are the main look's)
     std::optional<Look> GetGroupLook(Group group) const;
     /// nullopt: back to the main look
     void SetGroupLook(Group group, std::optional<Look> look);
     /// What a group shows
     Look EffectiveLook(Group group) const;
     void SetZoneLook(const std::string& zone_key, std::optional<Look> look);
+    /// The brightness alone: what has no colors of its own goes on following its parent's
+    void SetGroupLevel(Group group, int percent);
+    void SetZoneLevel(const std::string& zone_key, int percent);
 
     // ---- Colors of single keys or LEDs, on top of the zone's look (see KeyColors.hpp)
     /// A zone (or a part of one) with where its LEDs are; nullopt when it isn't listed or has no

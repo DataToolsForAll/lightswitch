@@ -4,6 +4,7 @@
 #include "LightingPanel.hpp"
 #include "Lang.hpp"
 #include "LangUse.hpp"
+#include "lighting/LookAdoption.hpp"
 #include "lighting/SwitchOn.hpp"
 
 #include <algorithm>
@@ -155,12 +156,11 @@ Look LightingPanel::LookOf(Scope scope, Group group, const std::string& key) con
 {
     switch (scope) {
     case Scope::Group:
-        return group_looks[int(group)] ? *group_looks[int(group)] : main_look;
+        return group_looks[int(group)] ? lighting::adoption::Over(*group_looks[int(group)], main_look) : main_look;
     case Scope::Zone:
         if (const auto* z = FindZone(key)) {
-            if (z->look)
-                return *z->look;
-            return group_looks[int(z->group)] ? *group_looks[int(z->group)] : main_look;
+            const Look parent = LookOf(Scope::Group, z->group, {});
+            return z->look ? lighting::adoption::Over(*z->look, parent) : parent;
         }
         return main_look;
     default:
@@ -168,10 +168,49 @@ Look LightingPanel::LookOf(Scope scope, Group group, const std::string& key) con
     }
 }
 
-void LightingPanel::ApplyLook(Scope scope, Group group, const std::string& key, const Look& look)
+bool LightingPanel::HasOwnColors(Scope scope, Group group, const std::string& key) const
+{
+    if (scope == Scope::Group)
+        return group_looks[int(group)] && !group_looks[int(group)]->level_only;
+    const auto* z = FindZone(key);
+    return z && z->look && !z->look->level_only;
+}
+
+void LightingPanel::ApplyLevel(Scope scope, Group group, const std::string& key, int percent)
+{
+    Look look = LookOf(scope, group, key);
+    if (look.brightness == percent)
+        return;
+    look.brightness = percent;
+    if ((scope != Scope::Group && scope != Scope::Zone) || HasOwnColors(scope, group, key)) {
+        ApplyLook(scope, group, key, look);
+        return;
+    }
+    look.level_only = true;
+    bool first = false;
+    if (scope == Scope::Group) {
+        first = !group_looks[int(group)];
+        group_looks[int(group)] = look;
+        engine.SetGroupLevel(group, percent);
+    } else {
+        for (auto& d : status.devices)
+            for (auto& z : d.zones)
+                if (z.key == key) {
+                    first |= !z.look;
+                    z.look = look;
+                }
+        engine.SetZoneLevel(key, percent);
+    }
+    Changed(first);
+}
+
+void LightingPanel::ApplyLook(Scope scope, Group group, const std::string& key, const Look& new_look)
 {
     Look before = LookOf(scope, group, key);
-    bool relayout = HasSpeed(before.effect) != HasSpeed(look.effect)
+    Look look = new_look;
+    look.level_only = false;
+    // (its link says "colors" from now on, not "brightness")
+    bool relayout = before.level_only || HasSpeed(before.effect) != HasSpeed(look.effect)
         || lighting::UsesTwoColors(before.effect) != lighting::UsesTwoColors(look.effect)
         || (before.effect == Effect::Heat) != (look.effect == Effect::Heat)
         || (status.screen_colors_failed && (before.effect == Effect::Screen) != (look.effect == Effect::Screen))
@@ -437,7 +476,9 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
     if (own) {
         Element link { Kind::Link, D2D1::RectF(left, y, right, y + 22.f), scope, group, key };
         link.action = Action::UseParent;
-        link.text = scope == Scope::Group ? T(L"Use the main colors") : T(L"Use the group's colors");
+        link.text = !HasOwnColors(scope, group, key)
+            ? (scope == Scope::Group ? T(L"Use the main brightness") : T(L"Use the group's brightness"))
+            : (scope == Scope::Group ? T(L"Use the main colors") : T(L"Use the group's colors"));
         link.interactive = true;
         elements.push_back(link);
         y += 26.f;
@@ -1085,8 +1126,7 @@ void LightingPanel::Draw(const UiContext& ui)
                 float x = (e.rect.left + e.rect.right) / 2;
                 float r = std::min(e.rect.right - e.rect.left, e.rect.bottom - e.rect.top) / 2;
                 ui.ButtonBack(D2D1::RectF(x - r, cy - r, x + r, cy + r), hot || e.on, down, r);
-                bool own = e.scope == Scope::Group ? group_looks[int(e.group)].has_value()
-                                                   : (FindZone(e.key) && FindZone(e.key)->look.has_value());
+                bool own = HasOwnColors(e.scope, e.group, e.key);
                 dot(x, cy, e.scope == Scope::Zone ? 6.f : 7.f, look);
                 if (own)
                     ui.FillCircle(x + 7.f, cy - 7.f, 2.5f, c.accent); // a color of its own
@@ -1277,7 +1317,7 @@ std::wstring LightingPanel::TipAt(float x, float y) const
     switch (e.kind) {
     case Kind::ColorDot:
         {
-            bool own = e.scope == Scope::Group ? group_looks[int(e.group)].has_value() : (FindZone(e.key) && FindZone(e.key)->look.has_value());
+            bool own = HasOwnColors(e.scope, e.group, e.key);
             if (e.scope == Scope::Group)
                 return own ? T(L"This group has its own color, shown by the small dot. Click to change it.") : T(L"Give this group its own color");
             return own ? T(L"This zone has its own color, shown by the small dot. Click to change it.") : T(L"Give this zone its own color");
@@ -1533,10 +1573,11 @@ void LightingPanel::DragTo(const Element& e, float x)
     Look l = look;
     if (e.kind == Kind::Slider) {
         int v = static_cast<int>(std::lround(t * 100.f));
-        if (e.field == Field::Speed)
-            l.speed = std::max(1, v);
-        else
-            l.brightness = v;
+        if (e.field != Field::Speed) {
+            ApplyLevel(e.scope, e.group, e.key, v);
+            return;
+        }
+        l.speed = std::max(1, v);
     } else if (e.kind == Kind::Hue || e.kind == Kind::Saturation) {
         uint32_t edited = Edited(e, look);
         SetEdited(e, l, e.kind == Kind::Hue ? WithHue(e, edited, t) : WithAmount(e, edited, t));
@@ -1764,10 +1805,11 @@ void LightingPanel::Step(const Element& e, int delta)
                 break;
             }
             Look l = LookOf(e.scope, e.group, e.key);
-            if (e.field == Field::Speed)
-                l.speed = std::clamp(l.speed + delta, 1, 100);
-            else
-                l.brightness = std::clamp(l.brightness + delta, 0, 100);
+            if (e.field != Field::Speed) {
+                ApplyLevel(e.scope, e.group, e.key, std::clamp(l.brightness + delta, 0, 100));
+                break;
+            }
+            l.speed = std::clamp(l.speed + delta, 1, 100);
             ApplyLook(e.scope, e.group, e.key, l);
         }
         break;

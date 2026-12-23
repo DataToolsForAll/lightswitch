@@ -389,6 +389,10 @@ static Look Sanitize(Look l)
     return l;
 }
 
+/// Look::level_only as it is stored, above the second color: earlier versions take only the color
+/// from there, and show the look with the colors it had
+constexpr uint32_t kLevelOnly = 0x01000000;
+
 static bool DecodeLook(const std::vector<BYTE>& data, Look& out)
 {
     // (a look stored before there was a second color is four numbers long)
@@ -401,13 +405,14 @@ static bool DecodeLook(const std::vector<BYTE>& data, Look& out)
     Look l { int(std::min<DWORD>(d.brightness, 100)), d.color, Effect(std::min<DWORD>(d.effect, DWORD(Effect::Count))),
              int(std::clamp<DWORD>(d.speed, 1, 100)) };
     l.color2 = d.color2;
+    l.level_only = (d.color2 & kLevelOnly) != 0;
     out = Sanitize(l);
     return true;
 }
 
 static LookData EncodeLook(const Look& l)
 {
-    return { DWORD(l.brightness), DWORD(l.color), DWORD(l.effect), DWORD(l.speed), DWORD(l.color2) };
+    return { DWORD(l.brightness), DWORD(l.color), DWORD(l.effect), DWORD(l.speed), DWORD(l.color2 | (l.level_only ? kLevelOnly : 0)) };
 }
 
 //---------------------------------------------------------------------------
@@ -1218,7 +1223,7 @@ struct Engine::Impl
             if (v.name == "ScreenKnown" || v.name == "ScreenMode" || v.name == "ScreenBacklight")
                 screen_known = true; // (the screen's settings are written only from its own controls)
             if (v.name == "Look")
-                DecodeLook(v.data, global);
+                DecodeLook(v.data, global), global.level_only = false;
             else if (v.name == "AdoptedGroups")
                 adopted_mask = reg::AsDword(v);
             else if (v.name == "OutputsEnabled")
@@ -1377,7 +1382,7 @@ struct Engine::Impl
             reg::Delete(SubPath(key_groups), name);
             return;
         }
-        auto d = EncodeLook(*group_look[int(g)]);
+        auto d = EncodeLook(GroupLookLocked(g));
         reg::Write(SubPath(key_groups), name, REG_BINARY, &d, sizeof(d));
     }
 
@@ -1710,13 +1715,13 @@ struct Engine::Impl
 
     Look GroupLookLocked(Group g) const
     {
-        return group_look[int(g)] ? *group_look[int(g)] : global;
+        return group_look[int(g)] ? adoption::Over(*group_look[int(g)], global) : global;
     }
 
     Look ZoneLookLocked(const std::string& key, Group g) const
     {
         auto it = zone_look.find(key);
-        return it != zone_look.end() ? it->second : GroupLookLocked(g);
+        return it != zone_look.end() ? adoption::Over(it->second, GroupLookLocked(g)) : GroupLookLocked(g);
     }
 
     /* A device (and its zones) as found: the stored switches, or for one never seen before the
@@ -1741,7 +1746,7 @@ struct Engine::Impl
                 zs = zone_on.emplace(z.key, dev->second).first;
             z.on = zs->second;
             auto lk = zone_look.find(z.key);
-            z.look = lk != zone_look.end() ? std::optional<Look>(lk->second) : std::nullopt;
+            z.look = lk != zone_look.end() ? std::optional<Look>(ZoneLookLocked(z.key, z.group)) : std::nullopt;
             z.driven = Outputs() && d.on && z.on;
             z.key_colors = HasKeyColorsLocked(z);
         }
@@ -1998,10 +2003,9 @@ struct Engine::Impl
                 off.effect = Effect::Off;
                 return off;
             }
+            const Look parent = groups[int(g)] ? adoption::Over(*groups[int(g)], global) : global;
             auto it = zone_look.find(zone);
-            if (it != zone_look.end())
-                return it->second;
-            return groups[int(g)] ? *groups[int(g)] : global;
+            return it != zone_look.end() ? adoption::Over(it->second, parent) : parent;
         }
         bool Identifying(const std::string& device, const std::string& zone, uint64_t now) const
         {
@@ -4114,8 +4118,17 @@ struct Engine::Impl
     bool EffectLitLocked(Effect effect) const
     {
         auto lit = [effect](const Look& look) { return look.effect == effect && look.brightness > 0; };
-        return lit(global) || std::any_of(group_look.begin(), group_look.end(), [&](const auto& g) { return g && lit(*g); })
-            || std::any_of(zone_look.begin(), zone_look.end(), [&](const auto& z) { return lit(z.second); });
+        bool any = lit(global), shown = global.effect == effect;
+        for (const auto& g : group_look)
+            if (g) {
+                const Look look = adoption::Over(*g, global);
+                any |= lit(look);
+                shown |= look.effect == effect;
+            }
+        // (a zone with a brightness only shows its group's effect, even where the group is at 0)
+        return any || std::any_of(zone_look.begin(), zone_look.end(), [&](const auto& z) {
+            return z.second.level_only ? shown && z.second.brightness > 0 : lit(z.second);
+        });
     }
 
     /// Screen: the display is copied only while a look uses the effect and somebody is looking (lighting thread)
@@ -4407,7 +4420,7 @@ struct Engine::Impl
                 auto zs = zone_on.find(z.key);
                 z.on = zs != zone_on.end() && zs->second;
                 auto lk = zone_look.find(z.key);
-                z.look = lk != zone_look.end() ? std::optional<Look>(lk->second) : std::nullopt;
+                z.look = lk != zone_look.end() ? std::optional<Look>(ZoneLookLocked(z.key, z.group)) : std::nullopt;
                 // (lit by Lightswitch right now; not: held dark)
                 z.driven = d.supported && st.outputs_enabled && OnLocked(d.key, z.key)
                     && !(d.backend == Backend::LampArray && st.dynamic_lighting);
@@ -4836,7 +4849,7 @@ struct Engine::Impl
             auto z = zone_look.find(zk);
             own = z != zone_look.end();
             const uint64_t now = GetTickCount64();
-            const Look& look = own ? z->second : GroupLookLocked(g);
+            const Look look = ZoneLookLocked(zk, g);
             const bool flashing = adoption::AlertShows(alert_group, g, look) || IdentifyingLocked("razer|" + id, now) || IdentifyingLocked(zk, now);
             if (!adoption::TakesDeviceLevel(!master || away, !OnLocked("razer|" + id, zk), flashing))
                 return;
@@ -5080,6 +5093,7 @@ void Engine::SetLook(const Look& look)
     {
         std::lock_guard lock(impl->mutex);
         Look l = Sanitize(look);
+        l.level_only = false;
         if (impl->global == l)
             return;
         Look prev = impl->global;
@@ -5104,7 +5118,11 @@ std::optional<Look> Engine::GetGroupLook(Group group) const
     if (int(group) < 0 || int(group) >= GroupCount)
         return std::nullopt;
     std::lock_guard lock(impl->mutex);
-    return impl->group_look[int(group)];
+    if (!impl->group_look[int(group)])
+        return std::nullopt;
+    Look look = impl->GroupLookLocked(group);
+    look.level_only |= impl->group_adopted[int(group)];
+    return look;
 }
 
 void Engine::SetGroupLook(Group group, std::optional<Look> look)
@@ -5113,8 +5131,10 @@ void Engine::SetGroupLook(Group group, std::optional<Look> look)
         return;
     {
         std::lock_guard lock(impl->mutex);
-        if (look)
+        if (look) {
             look = Sanitize(*look);
+            look->level_only = false;
+        }
         if (!adoption::ApplyUserGroupLook(impl->group_look[int(group)], impl->group_adopted[int(group)], look))
             return;
         impl->group_looks_unsaved.insert(int(group));
@@ -5134,10 +5154,50 @@ void Engine::SetZoneLook(const std::string& zone_key, std::optional<Look> look)
 {
     {
         std::lock_guard lock(impl->mutex);
-        if (look)
-            impl->zone_look[zone_key] = Sanitize(*look);
-        else
+        if (look) {
+            Look& own = impl->zone_look[zone_key] = Sanitize(*look);
+            own.level_only = false;
+        } else {
             impl->zone_look.erase(zone_key);
+        }
+        impl->zone_looks_unsaved.insert(zone_key);
+        impl->look_changed_at = GetTickCount64();
+        impl->Changed(true);
+    }
+    impl->cond.notify_all();
+}
+
+void Engine::SetGroupLevel(Group group, int percent)
+{
+    if (int(group) < 0 || int(group) >= GroupCount)
+        return;
+    {
+        std::lock_guard lock(impl->mutex);
+        if (!adoption::SetLevel(impl->group_look[int(group)], impl->group_adopted[int(group)], impl->GroupLookLocked(group), percent))
+            return;
+        impl->group_looks_unsaved.insert(int(group));
+        impl->look_changed_at = GetTickCount64();
+        impl->Changed(false);
+    }
+    impl->cond.notify_all();
+}
+
+void Engine::SetZoneLevel(const std::string& zone_key, int percent)
+{
+    {
+        std::lock_guard lock(impl->mutex);
+        Look shown = impl->global;
+        for (const auto* list : { &impl->orgb_devices, &impl->native_devices })
+            for (const auto& d : *list)
+                for (const auto& z : d.zones)
+                    if (z.key == zone_key)
+                        shown = impl->ZoneLookLocked(zone_key, z.group);
+        auto it = impl->zone_look.find(zone_key);
+        std::optional<Look> own = it != impl->zone_look.end() ? std::optional<Look>(it->second) : std::nullopt;
+        bool adopted = false; // (the device's keys set a zone's level only where it has a look of its own)
+        if (!adoption::SetLevel(own, adopted, shown, percent))
+            return;
+        impl->zone_look[zone_key] = *own;
         impl->zone_looks_unsaved.insert(zone_key);
         impl->look_changed_at = GetTickCount64();
         impl->Changed(true);
@@ -6151,7 +6211,7 @@ static std::wstring LookText(const Look& l)
 {
     wchar_t b[64];
     swprintf(b, 64, L"%d\t%06X\t%d\t%d\t%06X", l.brightness, unsigned(l.color & 0xFFFFFF), int(l.effect), l.speed,
-             unsigned(l.color2 & 0xFFFFFF));
+             unsigned((l.color2 & 0xFFFFFF) | (l.level_only ? kLevelOnly : 0)));
     return b;
 }
 
@@ -6166,6 +6226,7 @@ static bool ParseLook(const std::vector<std::wstring>& f, size_t at, Look& out)
     l.speed = _wtoi(f[at + 3].c_str());
     if (f.size() > at + 4) // (a scene saved before there was a second color has four fields)
         l.color2 = uint32_t(wcstoul(f[at + 4].c_str(), nullptr, 16));
+    l.level_only = (l.color2 & kLevelOnly) != 0;
     out = Sanitize(l);
     return true;
 }
@@ -6251,7 +6312,7 @@ struct PresetData
             if (f[0] == L"master" && f.size() >= 2)
                 master = f[1] == L"1";
             else if (f[0] == L"look")
-                ParseLook(f, 1, global);
+                ParseLook(f, 1, global), global.level_only = false;
             else if (f[0] == L"looksonly" && f.size() >= 2)
                 looks_only = f[1] == L"1";
             else if (f[0] == L"group" && f.size() >= 2 && ParseLook(f, 2, l)) {

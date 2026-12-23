@@ -11,6 +11,36 @@
 
 namespace lighting::adoption {
 
+/// A group's or zone's own look as it shows over its parent's
+inline Look Over(const Look& own, Look parent)
+{
+    if (!own.level_only)
+        return own;
+    parent.brightness = own.brightness;
+    parent.level_only = true;
+    return parent;
+}
+
+/// A brightness set by hand for a group or zone (`shown`: what it shows now). One that follows its
+/// parent (it has no look of its own, or one its device's keys made: `adopted`) goes on following
+/// everything else. False when nothing changes.
+inline bool SetLevel(std::optional<Look>& own, bool& adopted, const Look& shown, int percent)
+{
+    percent = std::clamp(percent, 0, 100);
+    if (own && !adopted) {
+        if (own->brightness == percent)
+            return false;
+    } else {
+        if (shown.brightness == percent)
+            return false;
+        own = shown;
+        own->level_only = true;
+        adopted = false;
+    }
+    own->brightness = percent;
+    return true;
+}
+
 enum class AdoptResult
 {
     Unchanged,

@@ -248,6 +248,10 @@ private:
 
     lighting::Look LookOf(Scope scope, lighting::Group group, const std::string& key) const;
     void ApplyLook(Scope scope, lighting::Group group, const std::string& key, const lighting::Look& look);
+    /// The brightness alone: a group or zone goes on following its parent's colors
+    void ApplyLevel(Scope scope, lighting::Group group, const std::string& key, int percent);
+    /// Whether an editor's group or zone has colors of its own, not only a brightness
+    bool HasOwnColors(Scope scope, lighting::Group group, const std::string& key) const;
     const lighting::DeviceView* FindDevice(const std::string& key) const;
     const lighting::ZoneView* FindZone(const std::string& key) const;
     void DragTo(const Element& e, float x);

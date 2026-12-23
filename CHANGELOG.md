@@ -106,6 +106,8 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 - **Drive Razer devices directly** can be switched off only with Synapse 3. Synapse 4 takes other
   programs' colors and shows none of them. Razer devices that are on stay on when you change the
   option, and no longer flash for some seconds when you go back.
+- **A group's brightness slider changes only the brightness.** Before, it also froze the color the
+  group had, so the group no longer followed the main color. The same goes for a single zone.
 - **Lights no longer go out for two minutes** when a monitor stops answering while you use the PC.
 - **Renaming a scene** no longer breaks the times and events that use it. A scene also keeps
   whether a group follows the main look.

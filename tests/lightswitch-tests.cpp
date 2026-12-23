@@ -948,6 +948,32 @@ static void LookAdoptionTests()
           "hardware key matching global on user-chosen group keeps group override");
 
     // Clearing user look resets both group and adopted
+    // A brightness set by hand leaves the colors following the main look
+    {
+        using lighting::adoption::Over;
+        using lighting::adoption::SetLevel;
+        std::optional<Look> own;
+        bool keys = false;
+        Look main;
+        main.color = 0xFFFFFF;
+        Check(!SetLevel(own, keys, main, 100) && !own, "the brightness it shows already changes nothing");
+        Check(SetLevel(own, keys, main, 40) && own && own->level_only && own->brightness == 40, "a brightness of its own");
+        Look red = main;
+        red.color = 0xFF0000;
+        red.effect = lighting::Effect::Breathing;
+        red.brightness = 70;
+        Check(Over(*own, red).color == 0xFF0000 && Over(*own, red).effect == lighting::Effect::Breathing && Over(*own, red).brightness == 40,
+              "the main color and effect show at that brightness");
+        Look zone = Over(*own, red);
+        zone.brightness = 10;
+        Check(Over(zone, Over(*own, main)).color == 0xFFFFFF && Over(zone, Over(*own, main)).brightness == 10, "so do they through a group");
+        keys = true;
+        own = red;
+        Check(SetLevel(own, keys, red, 30) && !keys && own->level_only, "after the device's own keys too");
+        own = red;
+        Check(SetLevel(own, keys, red, 20) && !own->level_only && own->color == 0xFF0000 && own->brightness == 20, "colors chosen by hand stay chosen");
+        Check(Over(*own, main).color == 0xFF0000, "and show whatever the main look is");
+    }
     Check(ApplyUserGroupLook(group, adopted, std::nullopt) && !adopted && !group,
           "clearing group look resets optional and adopted flag");
 
