@@ -11,6 +11,7 @@ namespace winbuild {
 
 // Build numbers of the Windows releases that something in this project depends on
 inline constexpr DWORD Win10_1803 = 17134; // oldest build the program accepts (see Minimum)
+inline constexpr DWORD Win10_1809 = 17763; // dark standard controls
 inline constexpr DWORD Win10_1903 = 18362; // light system theme, the menu color switch
 inline constexpr DWORD Win10_2004 = 19041; // the documented dark title bar attribute
 inline constexpr DWORD Win11_21H2 = 22000; // Windows 11 shapes (rounded corners)

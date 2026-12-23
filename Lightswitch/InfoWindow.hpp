@@ -43,6 +43,7 @@ struct Page
     int enter = 0;                       ///< the button that Enter presses and that has the focus at first; 0: the first one
     int closes = 0;                      ///< the button Escape and the window's X stand for; 0: they do nothing
     bool icon = false;                   ///< the program's icon beside the heading
+    bool shield = false;                 ///< ... or, with `icon`, the shield of what asks for administrator rights
 };
 
 class Window
@@ -53,8 +54,9 @@ public:
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 
-    /// Makes the window, hidden, for the monitor the pointer is on. `width`: of its contents, at 96 dpi
-    bool Create(const std::wstring& caption, int width);
+    /// Makes the window, hidden, for the monitor the pointer is on. `width`: of its contents, at 96 dpi.
+    /// With an `owner` it stands over that window, which takes no input until it is closed
+    bool Create(const std::wstring& caption, int width, HWND owner = nullptr);
     /// Shows this page: other contents, the window as high as they need, its middle kept
     void Set(const Page& page);
     /// Only the progress and the text under the heading (no control is made anew)
@@ -74,7 +76,7 @@ public:
     HWND Handle() const { return hwnd; }
 
 private:
-    HWND hwnd = nullptr;
+    HWND hwnd = nullptr, owner = nullptr;
     UINT dpi = 96;
     int width = 0;
     HFONT font = nullptr, heading_font = nullptr;
@@ -98,6 +100,8 @@ private:
     void Announce();
     int EnterButton() const;
     void Press(int id);
+    /// The owner takes input again: before this window goes, or Windows would bring up another program's
+    void FreeOwner();
     void Paint(HDC dc);
     LRESULT Handle(UINT message, WPARAM wparam, LPARAM lparam);
     static LRESULT CALLBACK Proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);

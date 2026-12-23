@@ -61,6 +61,7 @@ int MusicTests(); // music-tests.cpp
 int EngineTests(); // engine-tests.cpp
 int ReadyScenesTests();  // ready-scenes-tests.cpp
 int AvailabilityTests(); // availability-tests.cpp
+int DarkWindowTests(); // dark-window-tests.cpp
 int MenusTests();        // menus-tests.cpp
 int RemoteTests();       // remote-tests.cpp
 
@@ -2045,6 +2046,7 @@ int main()
     failures += ReadyScenesTests();
     failures += EngineTests();
     failures += AvailabilityTests();
+    failures += DarkWindowTests();
     failures += MenusTests();
     failures += RemoteTests();
     ProcessTests();

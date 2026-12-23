@@ -5,6 +5,7 @@
 
 #include "AppIds.h"
 #include "Lang.hpp"
+#include "DarkWindow.hpp"
 #include "Modal.hpp"
 #include "Processes.hpp"
 #include "Settings.hpp"
@@ -260,12 +261,12 @@ struct Frame
     }
 
     /// Fonts for the window's DPI, the program's icon, and a client area of `width` by `height`
-    /// (at 96 DPI) in the middle of the display the window is on. The title bar stays light, as
-    /// the window is.
+    /// (at 96 DPI) in the middle of the display the window is on.
     void Begin(HWND dlg, int width, int height)
     {
         hwnd = dlg;
         window_parts::ShowProgramIcon(hwnd);
+        dark_window::Follow(hwnd);
         // On a move to a monitor with another scale the window rescales itself (Rescale), with
         // its own font: the dialog manager, which would resize it and give every control the
         // dialog's font, is kept out of it
