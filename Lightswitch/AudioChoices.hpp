@@ -22,7 +22,7 @@
 namespace audio::choices {
 
 /// How many devices each list keeps
-inline constexpr size_t kKept = 8;
+inline constexpr size_t kKept = 16;
 
 /// `id`'s place in `list` (0 is highest priority), or `list.size()` when absent
 inline size_t RankOf(const std::vector<std::wstring>& list, const std::wstring& id)
@@ -72,6 +72,102 @@ inline bool Move(std::vector<std::wstring>& list, const std::wstring& id, int by
         return false;
     std::swap(list[size_t(from)], list[size_t(to)]);
     return true;
+}
+
+/**
+ * The list after `moved` was dragged to another place on the page, whose rows are now `shown`. The
+ * rows down to the last one that was listed, or that was dragged, are the list from now on: what is
+ * above a listed device goes before it. Listed devices that aren't on the page (unplugged) stay
+ * behind the one they were behind.
+ */
+inline std::vector<std::wstring> Arranged(const std::vector<std::wstring>& list, const std::vector<std::wstring>& shown,
+                                          const std::wstring& moved)
+{
+    size_t rows = 0;
+    for (size_t i = 0; i < shown.size(); i++)
+        if (shown[i] == moved || RankOf(list, shown[i]) < list.size())
+            rows = i + 1;
+    std::vector<std::wstring> result(shown.begin(), shown.begin() + ptrdiff_t(rows));
+    for (size_t i = 0; i < list.size(); i++) {
+        if (RankOf(result, list[i]) < result.size())
+            continue;
+        size_t at = 0;
+        for (size_t before = i; before-- > 0;)
+            if (list[before] != moved) {
+                at = RankOf(result, list[before]) + 1;
+                break;
+            }
+        result.insert(result.begin() + ptrdiff_t(std::min(at, result.size())), list[i]);
+    }
+    if (result.size() > kKept)
+        result.resize(kKept);
+    return result;
+}
+
+/// Whether the devices that are in both lists come in the same order in them
+inline bool SameOrder(const std::vector<std::wstring>& a, const std::vector<std::wstring>& b)
+{
+    size_t last = 0;
+    for (const auto& id : a) {
+        size_t rank = RankOf(b, id);
+        if (rank == b.size())
+            continue;
+        if (rank < last)
+            return false;
+        last = rank;
+    }
+    return true;
+}
+
+/// `list` with the devices that are also in `order` in the order they have there; the others keep their places
+inline std::vector<std::wstring> InOrderOf(std::vector<std::wstring> list, const std::vector<std::wstring>& order)
+{
+    std::vector<std::wstring> both;
+    for (const auto& id : order)
+        if (RankOf(list, id) < list.size())
+            both.push_back(id);
+    size_t next = 0;
+    for (auto& id : list)
+        if (RankOf(order, id) < order.size())
+            id = both[next++];
+    return list;
+}
+
+/**
+ * The other list after `moved` was dragged in `rows`: its other half (a headset's microphone, or the
+ * headphones of the microphone dragged) goes along. First stays first and last last; in between it
+ * comes right behind the other half of the device above, or before that of the one below.
+ * `half`: a device's other half, empty for none.
+ */
+inline std::vector<std::wstring> HalfMoved(const std::vector<std::wstring>& rows, const std::wstring& moved, std::vector<std::wstring> other,
+                                           const std::function<std::wstring(const std::wstring&)>& half)
+{
+    const std::wstring mine = half(moved);
+    auto was = std::find(other.begin(), other.end(), mine);
+    size_t at = RankOf(rows, moved);
+    if (mine.empty() || was == other.end() || at == rows.size())
+        return other;
+    const auto before = other;
+    other.erase(was);
+    if (at == 0) {
+        other.insert(other.begin(), mine);
+        return other;
+    }
+    if (at + 1 == rows.size()) {
+        other.push_back(mine);
+        return other;
+    }
+    for (size_t i = at; i-- > 0;)
+        if (size_t rank = RankOf(other, half(rows[i])); rank < other.size()) {
+            other.insert(other.begin() + ptrdiff_t(rank) + 1, mine);
+            return other;
+        }
+    for (size_t i = at + 1; i < rows.size(); i++)
+        if (size_t rank = RankOf(other, half(rows[i])); rank < other.size()) {
+            other.insert(other.begin() + ptrdiff_t(rank), mine);
+            return other;
+        }
+    return before;
 }
 
 /// `id` out of the list; false when it wasn't in it
@@ -227,6 +323,32 @@ struct Arrivals
         return arrived;
     }
 };
+
+/**
+ * The other half of a device with both an output and a microphone: the first of `others` (the devices
+ * of the other direction) in the same housing, as Windows says (`container`). Devices inside the PC
+ * have none; there the hardware's name tells, where it has one device each way.
+ */
+template <typename Device>
+std::wstring OtherHalf(const Device& d, const std::vector<Device>& same_flow, const std::vector<Device>& others)
+{
+    if (!d.container.empty()) {
+        for (const auto& other : others)
+            if (other.container == d.container)
+                return other.id;
+        return {};
+    }
+    std::wstring found;
+    if (d.adapter.empty() || std::any_of(same_flow.begin(), same_flow.end(), [&](const Device& o) { return o.id != d.id && o.adapter == d.adapter; }))
+        return {};
+    for (const auto& other : others)
+        if (other.container.empty() && other.adapter == d.adapter) {
+            if (!found.empty())
+                return {};
+            found = other.id;
+        }
+    return found;
+}
 
 /// Whether no other device of that direction is on the same hardware: only then does the hardware's
 /// name alone tell it apart (a sound chip's speakers and headphones are both "Realtek(R) Audio")

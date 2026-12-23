@@ -239,7 +239,7 @@ void SetSceneHotkeys(const std::vector<std::wstring>& texts)
 
 std::vector<std::wstring> GetAudioChoices(int flow, int role)
 {
-    return ReadList(AudioChoicesName(flow, role), 8);
+    return ReadList(AudioChoicesName(flow, role), 16);
 }
 
 void SetAudioChoices(int flow, int role, const std::vector<std::wstring>& ids)

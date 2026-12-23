@@ -121,7 +121,7 @@ check yours in [docs/DEVICES.md](docs/DEVICES.md).
 
 **Tried with simulated devices only:** the smart lights, several Lian Li receivers or Universal
 Screens on one PC, and the sensor helper on mainboards with a Nuvoton chip, on Intel PCs' memory and
-on DDR4. **Key colors** has not been used on a real keyboard yet, and **Beat** and **Spectrum** have
+on DDR4. **Key colors** has been used on one keyboard only, and **Beat** and **Spectrum** have
 followed only made-up sound. If you have one of these, a report that it works is as welcome as one
 that it doesn't.
 

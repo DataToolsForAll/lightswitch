@@ -746,6 +746,47 @@ static void AudioChoiceTests()
           "forced restore does nothing when already on best usable device");
 }
 
+/// Devices dragged to another place on the audio page
+static void ArrangeTests()
+{
+    using namespace audio::choices;
+    using List = std::vector<std::wstring>;
+    // The list from the page's rows: down to the last listed or dragged one, those unplugged kept
+    Check(Arranged({ L"a", L"b" }, { L"b", L"a", L"c" }, L"b") == List { L"b", L"a" }, "a row dragged up goes ahead; one never chosen stays out");
+    Check(Arranged({ L"a" }, { L"b", L"c", L"a" }, L"a") == List { L"b", L"c", L"a" }, "what is above a listed device is listed too");
+    Check(Arranged({ L"a", L"gone", L"b" }, { L"b", L"a" }, L"b") == List { L"b", L"a", L"gone" }, "an unplugged device stays behind the one before it");
+    Check(Arranged({ L"gone", L"a", L"b" }, { L"b", L"a" }, L"b") == List { L"gone", L"b", L"a" }, "and first when it was first");
+    Check(Arranged({ L"a", L"gone", L"b" }, { L"b", L"a" }, L"a") == List { L"gone", L"b", L"a" }, "the dragged one doesn't take it along");
+    List many;
+    for (int i = 0; i < 30; i++)
+        many.push_back(std::to_wstring(i));
+    Check(Arranged({}, many, L"29").size() == kKept, "the list keeps its length");
+
+    // The calls' order follows while it agreed
+    Check(SameOrder({ L"a", L"b", L"c" }, { L"a", L"c" }) && !SameOrder({ L"a", L"b" }, { L"b", L"a" }) && SameOrder({}, { L"a" }), "same order, by what is in both");
+    Check(InOrderOf({ L"a", L"x", L"b" }, { L"b", L"a", L"c" }) == List { L"b", L"x", L"a" }, "put in another list's order; its own stay put");
+
+    // The other half of a headset goes along
+    auto half = [](const std::wstring& id) { return id.size() == 1 && id != L"m" ? id + L"-mic" : std::wstring(); }; // (m: a monitor, no microphone)
+    const List mics { L"a-mic", L"cam", L"b-mic", L"c-mic" };
+    Check(HalfMoved({ L"c", L"a", L"b" }, L"c", mics, half) == List { L"c-mic", L"a-mic", L"cam", L"b-mic" }, "dragged to the top: its microphone too");
+    Check(HalfMoved({ L"b", L"c", L"a" }, L"a", mics, half) == List { L"cam", L"b-mic", L"c-mic", L"a-mic" }, "dragged to the end: its microphone too");
+    Check(HalfMoved({ L"a", L"c", L"b" }, L"c", mics, half) == List { L"a-mic", L"c-mic", L"cam", L"b-mic" }, "in between: behind the microphone of the one above");
+    Check(HalfMoved({ L"m", L"c", L"a", L"b" }, L"c", mics, half) == List { L"c-mic", L"a-mic", L"cam", L"b-mic" }, "with none above: before the one below");
+    Check(HalfMoved({ L"a", L"m", L"b", L"c" }, L"m", mics, half) == mics, "a device without another half moves alone");
+
+    // Which devices are two halves of one
+    struct Part
+    {
+        std::wstring id, adapter, container;
+    };
+    const std::vector<Part> outs { { L"o1", L"Headset", L"{1}" }, { L"o2", L"Realtek", L"" }, { L"o3", L"Monitor", L"{3}" } };
+    const std::vector<Part> ins { { L"i1", L"Headset Hands-Free", L"{1}" }, { L"i2", L"Realtek", L"" } };
+    Check(OtherHalf(outs[0], outs, ins) == L"i1" && OtherHalf(ins[0], ins, outs) == L"o1", "one housing: two halves, whatever they are called");
+    Check(OtherHalf(outs[1], outs, ins) == L"i2" && OtherHalf(outs[2], outs, ins).empty(), "inside the PC: by the hardware's name; a monitor has none");
+    Check(OtherHalf(outs[1], outs, { ins[1], { L"i3", L"Realtek", L"" } }).empty(), "two microphones on one sound chip: neither");
+}
+
 /// Starting again keeps the device picked by hand, though another is ahead of it in the order
 static void StartTests()
 {
@@ -2095,6 +2136,7 @@ int main()
     failures += ShownTextsTests();
     ScrubTests();
     AudioChoiceTests();
+    ArrangeTests();
     StartTests();
     HeadsetPowerTests();
     HotkeyTests();

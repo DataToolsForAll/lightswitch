@@ -79,6 +79,7 @@ struct Device
     std::wstring name;      ///< what the device is called in Windows ("Speakers", "Headphones")
     std::wstring adapter;   ///< the hardware it is on ("Realtek(R) Audio"); may be empty
     std::wstring full_name; ///< "Speakers (Realtek(R) Audio)"
+    std::wstring container; ///< Windows' id of the thing it is part of (a headset's output and microphone share it); empty inside the PC
     Flow flow = Flow::Output;
     Kind kind = Kind::Other;
     State state = State::Active;
@@ -221,6 +222,9 @@ public:
     std::vector<std::wstring> Choices(Flow flow, Role role) const;
     bool MoveChoice(Flow flow, Role role, const std::wstring& id, int by);
     bool ForgetChoice(Flow flow, Role role, const std::wstring& id);
+    /// `moved` was dragged on the page, whose usable devices are now in the order `shown`: that is
+    /// the order from now on (for calls too, while both orders agreed). The device in use stays in use.
+    void Arrange(Flow flow, const std::vector<std::wstring>& shown, const std::wstring& moved);
     /// A device's name for a list ("Headphones (Arctis Nova Pro Wireless)"), one Windows still
     /// knows but isn't connected too; empty when it knows none
     std::wstring NameOf(const std::wstring& id) const;

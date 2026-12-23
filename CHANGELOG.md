@@ -19,6 +19,8 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   their own on top of any effect: the **Keys** or **LEDs** button beside its name on the Lighting
   page. Scenes remember them. The Razer Pro Type Ergo, with fewer lights than keys, shows which keys
   share one, and some Razer mats, mice and docks show their lights where they are.
+- **Drag sound devices into your order.** On the Audio page, drag a device up or down. The first
+  usable one takes over when the one in use leaves. A headset's output and microphone move together.
 - **Ready-made scenes.** Nine of them in the Scenes menu, from Warm white to Rainbow. They change
   colors only and never switch a device on or off. **Undo** brings back the lighting from before
   a scene, ready-made or your own.

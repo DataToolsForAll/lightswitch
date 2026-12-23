@@ -341,10 +341,11 @@ and send nothing. They were tried with made-up sound only so far.
 
 ## Key colors
 
-**Key colors…** gives single keys of a keyboard, or single LEDs of any zone, a color of their own.
+**Key colors** gives single keys of a keyboard, or single LEDs of any zone, a color of their own.
 The rest keeps the look, whatever its effect. The colors follow the look's brightness and go dark
-with it. Open the window from a zone's **…** button or from Lighting setup. It has not
-been used on a real keyboard yet, so please report a key that is in the wrong place.
+with it. Open the window with the **Keys** or **LEDs** button beside a zone's name on the Lighting
+page, from its **…** button or from Lighting setup. Of keyboards, only the Razer Pro Type Ergo has
+been tried so far, so please report a key that is in the wrong place on yours.
 
 <img src="images/key-colors-dark.png" width="600" alt="The Key colors window with a sample keyboard: WASD in red, the numbers in yellow, the F keys in purple and the arrows in blue, buttons that select a group of keys, and the color choices below">
 
@@ -361,7 +362,8 @@ been used on a real keyboard yet, so please report a key that is in the wrong pl
 
 A keyboard shows its keys where OpenRGB, Razer or the keyboard itself says where they are, named as
 your Windows keyboard layout prints them. On a Razer keyboard the picture is the full size one, so
-a smaller model has places in it without a key. A keyboard that doesn't say shows numbered LEDs,
+a smaller model has places in it without a key. The Razer Pro Type Ergo has 19 lights under all its
+keys: keys that share a light are selected and change together. A keyboard that doesn't say shows numbered LEDs,
 without **Press a key**. One driven through Windows Dynamic Lighting may say it only once it is
 switched on.
 
@@ -437,6 +439,11 @@ written back to it. Lightswitch keeps only which devices you chose and their vol
   **phone** is filled green on the default communications device (for calls); on another it
   makes that one the communications device. Clicked where it is filled, either gives the role
   to another device, which the tooltip names.
+- **Order.** Drag a device up or down to put the list in your order. It is also the order in which
+  devices take over when the one in use leaves or a better one comes back (see **Remembering
+  devices** below); dragging alone doesn't switch the sound. A device with both an output and a
+  microphone, such as a headset, moves in both lists. The order for calls follows, unless you gave
+  calls their own.
 - **Enhancements** switches the device's audio enhancements on (tinted, with a tick) or off.
   **Spatial** names the spatial sound format in use; a click opens a menu of the formats Windows
   offers. A button is greyed where the device has no such setting.
@@ -474,8 +481,8 @@ disabled or leaves Bluetooth range, Windows hands its role to another device, an
 give it back when the device returns. Lightswitch remembers the devices you choose, here or in
 Windows' Sound settings, and gives the role back to the first one in that order that is usable
 when a higher-priority device returns or Windows switches on its own. Switching to a device already
-in the list keeps your order until you change it with **Move up**, **Move down** or **Forget this
-device**. A newly connected Bluetooth device not yet in the list takes the role right away when
+in the list keeps your order until you drag a device or use **Move up**, **Move down** or **Forget
+this device**. A newly connected Bluetooth device not yet in the list takes the role right away when
 Windows switches to it, and a Nova Lite headset that reports itself powered off is skipped for
 automatic switching (though you can still pick it yourself). A device that comes back at another
 volume than it had when it left (some reset to full when they connect) gets its volume back too.

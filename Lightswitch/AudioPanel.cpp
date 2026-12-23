@@ -201,6 +201,7 @@ struct Element
     bool on = false;   ///< a device row: the default device (the selected row); a fold: open
     bool off = false;  ///< a device row: the device can't be used (disabled, or nothing plugged in)
     bool glyph_button = false; ///< a device row: its glyph is its mute button's (Kind::DeviceMute), drawn there
+    bool lifted = false; ///< a device row: being dragged to another place, drawn over the others
     bool busy = false; ///< spatial sound: a change is under way (greyed, no input; keeps its focus)
 };
 
@@ -333,6 +334,25 @@ struct AudioPanel::Impl
     /// every device's row and buttons, and on the fold's lines, do nothing.
     ULONGLONG enable_guard_until = 0;
     std::wstring enable_guard_id;
+    /// The order the usable devices are shown in, per direction (output, input): the service's as it
+    /// was when the page came on screen or was last arranged, so that a click on a device, which can
+    /// put it first in the service's, doesn't move its row
+    std::vector<std::wstring> arranged[2];
+    /// A device's row being dragged: the rows of both directions as they are meanwhile
+    struct Reorder
+    {
+        int flow = 0;
+        std::wstring id;
+        std::wstring half; ///< the other half of a device with both an output and a microphone
+        float grab = 0.f;  ///< where in the row it is held
+        std::vector<std::wstring> before[2], rows[2];
+    };
+    std::optional<Reorder> reorder;
+    /// Where a press on a device's row was, to tell a drag from a click
+    float pressed_y = 0.f;
+    /// Where each direction's usable devices are on the page, and which, as last laid out
+    float rows_top[2] = {};
+    std::vector<std::wstring> rows_shown[2];
 
     // Text formats of the page's own: for measuring while laying out, and the trimmed small lines
     Com<IDWriteFactory> dwrite;
@@ -1063,27 +1083,40 @@ struct AudioPanel::Impl
             row.interactive = true;
             y += fold_h;
         };
+        // The service's order, except that a device enabled or disabled here keeps its place
+        // and that the usable ones come in the order they were chosen or dragged to, then by name
+        const int f = flow == Flow::Output ? 0 : 1;
+        const auto& order = reorder ? reorder->rows[f] : arranged[f];
+        std::vector<const Device*> rows;
+        for (const auto& d : devices)
+            rows.push_back(&d);
+        std::stable_sort(rows.begin(), rows.end(), [&](const Device* a, const Device* b) {
+            int ra = Rank(SortState(*a)), rb = Rank(SortState(*b));
+            if (ra != rb)
+                return ra < rb;
+            if (ra == 0)
+                if (size_t oa = audio::choices::RankOf(order, a->id), ob = audio::choices::RankOf(order, b->id); oa != ob)
+                    return oa < ob;
+            if (int c = CompareNames(a->name, b->name))
+                return c < 0;
+            if (int c = CompareNames(a->full_name, b->full_name))
+                return c < 0;
+            return a->id < b->id;
+        });
+        rows_shown[f].clear();
+        for (const Device* d : rows)
+            if (!Folded(*d))
+                rows_shown[f].push_back(d->id);
+        rows_top[f] = -1.f; // (folded: nothing to drag)
         if (others > 0 && !SectionOpen(section)) {
             if (def && def->state == State::Active)
                 AddDevice(y, *def);
             add_show_all(false);
             return;
         }
-        // The service's order, except that a device enabled or disabled here keeps its place
-        std::vector<const Device*> rows;
-        for (const auto& d : devices)
-            rows.push_back(&d);
-        if (!in_place.empty())
-            std::stable_sort(rows.begin(), rows.end(), [&](const Device* a, const Device* b) {
-                int ra = Rank(SortState(*a)), rb = Rank(SortState(*b));
-                if (ra != rb)
-                    return ra < rb;
-                if (int c = CompareNames(a->name, b->name))
-                    return c < 0;
-                if (int c = CompareNames(a->full_name, b->full_name))
-                    return c < 0;
-                return a->id < b->id;
-            });
+        rows_top[f] = y;
+        const Device* lifted = nullptr;
+        float lifted_y = 0.f;
         // The devices that can't be used now (switched off, or nothing in their jack) fold into one
         // line, so the ones in use stay together under the volume; opened, each is one click from
         // Enable or its menu
@@ -1092,7 +1125,12 @@ struct AudioPanel::Impl
         int folded = 0, disabled = 0, unplugged = 0;
         for (const Device* d : rows) {
             if (!Folded(*d)) {
-                AddDevice(y, *d);
+                if (reorder && reorder->flow == f && reorder->id == d->id) {
+                    lifted = d; // (its place stays open under it)
+                    y += device_h;
+                } else {
+                    AddDevice(y, *d);
+                }
                 continue;
             }
             folded++;
@@ -1100,6 +1138,12 @@ struct AudioPanel::Impl
                 unplugged++;
             else if (d->state == State::Disabled)
                 disabled++;
+        }
+        if (lifted) { // (last, so over the others)
+            lifted_y = std::clamp(pointer_y - reorder->grab, rows_top[f], rows_top[f] + device_h * float(rows_shown[f].size() - 1));
+            size_t first = elements.size();
+            AddDevice(lifted_y, *lifted);
+            elements[first].lifted = true;
         }
         if (others > 0)
             add_show_all(true);
@@ -1324,6 +1368,9 @@ struct AudioPanel::Impl
         elements.clear();
 
         const auto& snap = service.Get();
+        // (the device being dragged has left)
+        if (const Device* d = reorder ? service.Find(reorder->id) : nullptr; reorder && (!d || Folded(*d)))
+            reorder.reset();
         last_available = snap.available;
         const Device* out = service.Default(Flow::Output, Role::Audio);
         last_nova_lite = out && out->nova_lite;
@@ -1628,7 +1675,11 @@ struct AudioPanel::Impl
                 break;
             case Kind::Device:
                 {
-                    if (e.on)
+                    if (e.lifted) {
+                        ui.FillRound(e.rect, 6.f, c.background);
+                        ui.FillRound(e.rect, 6.f, c.card);
+                    }
+                    if (e.on || e.lifted)
                         ui.FillRound(e.rect, 6.f, c.card);
                     if (!e.off)
                         ui.ButtonBack(e.rect, hot, down);
@@ -1914,9 +1965,11 @@ struct AudioPanel::Impl
                 else if (!d->default_audio && SwitchingSpatial(d->id))
                     name = Sentences(name, T(L"Windows is switching its spatial sound"));
                 if (d->default_audio)
-                    return Sentences(name, d->flow == Flow::Output ? T(L"Sound plays through this device") : T(L"Apps record from this device"));
-                return Sentences(name, d->flow == Flow::Output ? T(L"Click to play sound through this device")
-                                                               : T(L"Click to record from this device"));
+                    name = Sentences(name, d->flow == Flow::Output ? T(L"Sound plays through this device") : T(L"Apps record from this device"));
+                else
+                    name = Sentences(name, d->flow == Flow::Output ? T(L"Click to play sound through this device")
+                                                                   : T(L"Click to record from this device"));
+                return rows_shown[d->flow == Flow::Output ? 0 : 1].size() > 1 ? Sentences(name, T(L"Drag to change the order")) : name;
             }
         case Kind::Choice:
             if (e.id == L"anc")
@@ -1987,6 +2040,8 @@ struct AudioPanel::Impl
             DragTo(elements[drag], x);
             return;
         }
+        if (Reordering(y))
+            return;
         int hit = HoverAt(x, y);
         if (hit != hover) {
             hover = hit;
@@ -2001,6 +2056,93 @@ struct AudioPanel::Impl
             hover = -1;
             Invalidate();
         }
+    }
+
+    /// The mouse moved to `y` with a device's row held: past a few DIPs the row goes with it, and the
+    /// device's other half (see choices::HalfMoved) in the other list. False where it isn't that.
+    bool Reordering(float y)
+    {
+        if (!reorder) {
+            if (pressed < 0 || pressed >= int(elements.size()) || std::abs(y - pressed_y) < 6.f)
+                return false;
+            const Element& e = elements[pressed];
+            const int f = e.flow == Flow::Output ? 0 : 1;
+            if ((e.kind != Kind::Device && e.kind != Kind::DeviceMute) || rows_top[f] < 0.f || rows_shown[f].size() < 2
+                || audio::choices::RankOf(rows_shown[f], e.id) == rows_shown[f].size())
+                return false;
+            reorder = Reorder { f, e.id, HalfOf(f, e.id, rows_shown[1 - f]), pressed_y - e.rect.top,
+                                { rows_shown[0], rows_shown[1] }, { rows_shown[0], rows_shown[1] } };
+            pressed = -1;
+            hover = -1;
+        }
+        auto& rows = reorder->rows[reorder->flow];
+        size_t was = audio::choices::RankOf(rows, reorder->id);
+        int to = int(std::lround((y - reorder->grab - rows_top[reorder->flow]) / device_h));
+        size_t place = size_t(std::clamp(to, 0, int(rows.size()) - 1));
+        if (was < rows.size() && place != was) {
+            rows.erase(rows.begin() + ptrdiff_t(was));
+            rows.insert(rows.begin() + ptrdiff_t(place), reorder->id);
+            // (from where the other list was, so dragging back puts it back)
+            const auto& other = reorder->before[1 - reorder->flow];
+            reorder->rows[1 - reorder->flow] = rows == reorder->before[reorder->flow] ? other : WithHalf(reorder->flow, rows, reorder->id, other);
+        }
+        Layout(width); // (its height stays)
+        Invalidate();
+        return true;
+    }
+
+    /// The other half of a device of direction `f` among the other direction's rows; empty for none
+    std::wstring HalfOf(int f, const std::wstring& id, const std::vector<std::wstring>& other) const
+    {
+        std::vector<Device> others;
+        for (const auto& o : other)
+            if (const Device* d = service.Find(o))
+                others.push_back(*d);
+        const auto& snap = service.Get();
+        const Device* d = service.Find(id);
+        return d ? audio::choices::OtherHalf(*d, f == 0 ? snap.outputs : snap.inputs, others) : std::wstring();
+    }
+
+    /// The other direction's rows after a device moved in `rows`: its other half goes along
+    std::vector<std::wstring> WithHalf(int f, const std::vector<std::wstring>& rows, const std::wstring& moved, const std::vector<std::wstring>& other) const
+    {
+        return audio::choices::HalfMoved(rows, moved, other, [&](const std::wstring& id) { return HalfOf(f, id, other); });
+    }
+
+    /// After Move up, Move down or Forget in a device's menu: the page shows that order, and a move
+    /// takes the device's other half along
+    void OrderChanged(const Device& d, bool moved)
+    {
+        const int f = d.flow == Flow::Output ? 0 : 1;
+        arranged[f] = service.Choices(d.flow, Role::Audio);
+        const std::wstring half = moved ? HalfOf(f, d.id, rows_shown[1 - f]) : std::wstring();
+        if (half.empty())
+            return;
+        auto rows = rows_shown[f];
+        std::stable_sort(rows.begin(), rows.end(), [&](const std::wstring& a, const std::wstring& b) {
+            return audio::choices::RankOf(arranged[f], a) < audio::choices::RankOf(arranged[f], b);
+        });
+        auto other = WithHalf(f, rows, d.id, rows_shown[1 - f]);
+        if (rows == rows_shown[f] || other == rows_shown[1 - f])
+            return;
+        service.Arrange(f == 0 ? Flow::Input : Flow::Output, other, half);
+        arranged[1 - f] = other;
+    }
+
+    /// The dragged row was let go: the order it shows is the order from now on
+    void EndReorder(bool keep)
+    {
+        Reorder done = std::move(*reorder);
+        reorder.reset();
+        const Flow flows[2] = { Flow::Output, Flow::Input };
+        for (int f = 0; keep && f < 2; f++) {
+            if (done.rows[f] == done.before[f])
+                continue;
+            service.Arrange(flows[f], done.rows[f], f == done.flow ? done.id : done.half);
+            arranged[f] = done.rows[f];
+        }
+        Layout(width);
+        Invalidate();
     }
 
     void DragTo(const Element& held, float x)
@@ -2028,6 +2170,7 @@ struct AudioPanel::Impl
                 return false;
         }
         pressed = hit;
+        pressed_y = y;
         show_focus = false;
         if (elements[hit].kind == Kind::MasterSlider || elements[hit].kind == Kind::AppSlider) {
             drag = hit;
@@ -2039,6 +2182,11 @@ struct AudioPanel::Impl
 
     void LButtonUp(float x, float y)
     {
+        if (reorder) {
+            // (far off the page: the mouse was taken away, and the row goes back)
+            EndReorder(x > -900.f);
+            return;
+        }
         int was_pressed = pressed;
         bool was_drag = drag >= 0;
         pressed = -1;
@@ -2543,10 +2691,9 @@ struct AudioPanel::Impl
             if (chosen >= cmd_order && chosen < cmd_order + 20) {
                 Role role = (chosen - cmd_order) / 10 ? Role::Communications : Role::Audio;
                 UINT what = (chosen - cmd_order) % 10;
-                if (what == 2)
-                    service.ForgetChoice(d.flow, role, d.id);
-                else
-                    service.MoveChoice(d.flow, role, d.id, what == 0 ? -1 : 1);
+                bool changed = what == 2 ? service.ForgetChoice(d.flow, role, d.id) : service.MoveChoice(d.flow, role, d.id, what == 0 ? -1 : 1);
+                if (changed && role == Role::Audio)
+                    OrderChanged(d, what != 2);
                 break;
             }
             if (chosen >= cmd_spatial && chosen < cmd_spatial + d.spatial_options.size()) {
@@ -2775,6 +2922,9 @@ struct AudioPanel::Impl
     void Shown(bool visible)
     {
         shown = visible;
+        reorder.reset();
+        for (int f = 0; f < 2; f++)
+            arranged[f] = service.Choices(f == 0 ? Flow::Output : Flow::Input, Role::Audio);
         drag = -1;
         pressed = -1;
         wheel_accum = 0;

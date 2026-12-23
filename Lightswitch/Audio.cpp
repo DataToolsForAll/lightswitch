@@ -61,6 +61,7 @@ constexpr GUID kSpatialStateKeys = { 0x8a845654, 0xd6c3, 0x4cd7, { 0xb4, 0xeb, 0
 
 constexpr PROPERTYKEY kDeviceDesc = { kDeviceKeys, 2 };
 constexpr PROPERTYKEY kDeviceFriendlyName = { kDeviceKeys, 14 };
+constexpr PROPERTYKEY kContainerId = { { 0x8c7ed206, 0x3f8a, 0x4827, { 0xb3, 0xab, 0xae, 0x9e, 0x1f, 0xae, 0xfc, 0x6c } }, 2 };
 /// The bus the device's hardware is found on ("HDAUDIO", "USB", "BTHENUM"); "ROOT" or "SWD" for a
 /// driver with no hardware (Steam's streaming devices, virtual cables)
 constexpr PROPERTYKEY kDeviceEnumerator = { kDeviceKeys, 24 };
@@ -369,6 +370,18 @@ std::wstring ReadString(IPropertyStore* props, const PROPERTYKEY& key)
     if (SUCCEEDED(props->GetValue(key, &value.v)) && value.v.vt == VT_LPWSTR && value.v.pwszVal)
         return value.v.pwszVal;
     return {};
+}
+
+/// The thing a device is part of; empty for what is inside the PC (they all share one id) or unknown
+std::wstring ReadContainer(IPropertyStore* props)
+{
+    constexpr GUID inside_pc = { 0, 0, 0, { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff } };
+    PropValue value;
+    wchar_t text[40] = {};
+    if (FAILED(props->GetValue(kContainerId, &value.v)) || value.v.vt != VT_CLSID || !value.v.puuid || *value.v.puuid == inside_pc
+        || *value.v.puuid == GUID {})
+        return {};
+    return StringFromGUID2(*value.v.puuid, text, 40) ? text : L"";
 }
 
 bool ReadNumber(IPropertyStore* props, const PROPERTYKEY& key, DWORD& number)
@@ -1204,6 +1217,7 @@ struct Service::Impl
             device.name = ReadString(props.Get(), kDeviceDesc);
             device.adapter = ReadString(props.Get(), kInterfaceFriendlyName);
             device.full_name = ReadString(props.Get(), kDeviceFriendlyName);
+            device.container = ReadContainer(props.Get());
             DropNumberPrefix(device.adapter, device.full_name);
             DWORD form_factor = 10;
             if (ReadNumber(props.Get(), kFormFactor, form_factor))
@@ -2487,6 +2501,9 @@ void Service::Check()
 
 void Service::Remember(bool on, bool adopt)
 {
+    for (int f = 0; f < 2; ++f)
+        for (int r = 0; r < 2; ++r)
+            impl->chosen[f][r] = settings::GetAudioChoices(f, r); // (switched off too: the page's order)
     if (!on) {
         impl->SaveVolumes();
         impl->remember = false;
@@ -2506,9 +2523,6 @@ void Service::Remember(bool on, bool adopt)
     impl->NoteVolumes();
     impl->SaveVolumes();
     impl->ReadHeadsetPower(impl->snapshot);
-    for (int f = 0; f < 2; ++f)
-        for (int r = 0; r < 2; ++r)
-            impl->chosen[f][r] = settings::GetAudioChoices(f, r);
     // (Windows Audio not up yet, as it can be right after signing in: at the first read that works)
     impl->start_pending = !impl->snapshot.available;
     impl->start_adopt = impl->start_pending && adopt;
@@ -2571,6 +2585,24 @@ bool Service::MoveChoice(Flow flow, Role role, const std::wstring& id, int by)
     // (the order is which device has the role: the first usable one there gets it now)
     impl->ForceOrder(f, r);
     return true;
+}
+
+void Service::Arrange(Flow flow, const std::vector<std::wstring>& shown, const std::wstring& moved)
+{
+    int f = FlowIndex(flow);
+    auto* lists = impl->chosen[f];
+    const bool agreed = choices::SameOrder(lists[0], lists[1]);
+    lists[0] = choices::Arranged(lists[0], shown, moved);
+    if (agreed)
+        lists[1] = choices::InOrderOf(lists[1], lists[0]);
+    const auto& list = f == 0 ? impl->snapshot.outputs : impl->snapshot.inputs;
+    for (int r = 0; r < 2; ++r) {
+        impl->SaveChoices(f, r);
+        // (arranging the page isn't switching the sound: what is in use counts as picked)
+        if (impl->remember && Impl::ActiveIn(list, impl->current[f][r]))
+            impl->manual_override[f][r] = impl->current[f][r];
+    }
+    impl->SavePicks();
 }
 
 bool Service::ForgetChoice(Flow flow, Role role, const std::wstring& id)
