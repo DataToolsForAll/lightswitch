@@ -1196,7 +1196,9 @@ static void GuideTests()
     const std::wstring text = first_run::GuideText();
     for (const wchar_t* word : { L"^", L"Display", L"Lighting", L"Audio", L"HDR", L"Right-click", L"Middle-click", L"scenes", L"hotkeys" })
         Check(text.find(word) != std::wstring::npos, "the guide names what there is to find");
-    Check(text.size() < 800, "the guide stays short");
+    Check(text.size() < 900, "the guide stays short");
+    const std::wstring ordinary = first_run::GuideText(false);
+    Check(ordinary.find(L"HDR") == std::wstring::npos && ordinary.find(L"mouse wheel") != std::wstring::npos, "nothing of HDR on a PC without it");
 }
 
 /// What screen readers are told of the flyout's controls

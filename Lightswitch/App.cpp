@@ -677,9 +677,14 @@ void Controller::LockChanged(bool locked)
 
 bool Controller::ToggleHdr(const char* origin, bool by_user, std::optional<bool> to)
 {
-    if (!hdr.BeginSwitch(origin, to))
+    if (!hdr.BeginSwitch(origin, to)) {
+        // A middle click on the icon or the hotkey, where there is nothing to switch: not without a word
+        if (by_user && hdr.Current() == hdrctl::State::Unavailable)
+            ShowNotice(pc.Of(availability::Hdr) == availability::State::Never ? ui_text::Get(TXT_TIP_NO_HDR)
+                                                                              : std::wstring(T(L"The HDR display is off or not connected")));
         return false;
     // A switch by hand while a listed program runs is the user's choice, not one to undo later
+    }
     if (by_user) {
         hdr_for_programs.UserSwitched();
         hdr_wish.Asked(DesktopShows());
@@ -1584,12 +1589,12 @@ void Controller::BuildLightingIcon()
         };
         lighting_flyout = std::make_unique<Flyout>(*brightness, lighting.get(), nullptr, std::move(on), Flyout::Kind::Lighting);
     }
+        lighting_flyout->SetSeen(pc.Seen());
     lighting_icon_state = LightingAlpha();
     lighting_tray->Show(LightingTooltip());
 }
 
 /* Lighting moves to a notification icon of its own, or back, as audio does (MoveAudio) */
-        lighting_flyout->SetSeen(pc.Seen());
 void Controller::MoveLighting(bool to_own_icon)
 {
     if (!lighting)
@@ -2012,7 +2017,7 @@ void Controller::Command(UINT id)
         first_run::Choice chosen;
         {
             modal::Scope guide_loop;
-            chosen = first_run::Show(window, first_time);
+            chosen = first_run::Show(window, first_time, pc.Of(availability::Hdr) != availability::State::Never);
         }
         if (settings::GetTellVersions() != told)
             new_versions.SettingChanged();
@@ -2528,14 +2533,14 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         }
         if (flyout)
             flyout->OnBrightnessChanged();
+        // (a second display, connected or known only now)
+        if (pc.Of(availability::SeveralDisplays) != availability::State::Here && brightness->GetState().size() > 1)
+            PcChanged();
         // While the flyout is open (a slider being dragged) the tooltip can't be seen anyway; how
         // bright the icon is drawn can
         if (!flyout || !flyout->IsVisible())
             RefreshTooltip();
         else
-        // (a second display, connected or known only now)
-        if (pc.Of(availability::SeveralDisplays) != availability::State::Here && brightness->GetState().size() > 1)
-            PcChanged();
             DisplayLevelFollows();
         MonitorsChecked();
         return 0;

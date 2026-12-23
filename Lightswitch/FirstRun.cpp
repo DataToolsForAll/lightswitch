@@ -22,12 +22,12 @@ enum
 
 constexpr int kWidth = 500;
 
-info_window::Page GuidePage(bool first_time, bool starts_at_sign_in, bool tells_of_versions)
+info_window::Page GuidePage(bool first_time, bool starts_at_sign_in, bool tells_of_versions, bool hdr)
 {
     info_window::Page page;
     page.icon = true;
     page.heading = first_time ? T(L"Welcome to Lightswitch") : T(L"Lightswitch quick guide");
-    page.text = GuideText();
+    page.text = GuideText(hdr);
     page.small_print = T(L"To see this again: right-click the icon, then Help and troubleshooting, Quick guide."); // lang: the names are those in the menu
     // Offered, never pre-ticked: ticked only when they are on already
     page.choices = {
@@ -43,7 +43,7 @@ info_window::Page GuidePage(bool first_time, bool starts_at_sign_in, bool tells_
     return page;
 }
 
-Choice Show(HWND owner, bool first_time)
+Choice Show(HWND owner, bool first_time, bool hdr)
 {
     // Asked for again while it is open: that one comes to the front
     static HWND open = nullptr;
@@ -55,7 +55,7 @@ Choice Show(HWND owner, bool first_time)
     info_window::Window window;
     if (!window.Create(app_ids::product, kWidth)) {
         hdrlog::Write("Guide: its window can't be made (error %lu)", GetLastError());
-        MessageBoxW(owner, GuideText().c_str(), app_ids::product, MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(owner, GuideText(hdr).c_str(), app_ids::product, MB_OK | MB_ICONINFORMATION);
         return Choice::Nothing;
     }
     int button = 0;
@@ -68,7 +68,7 @@ Choice Show(HWND owner, bool first_time)
         button = id;
         return true;
     };
-    window.Set(GuidePage(first_time, autostart_before, tell_before));
+    window.Set(GuidePage(first_time, autostart_before, tell_before, hdr));
     open = window.Handle();
     window.Run();
     open = nullptr;
