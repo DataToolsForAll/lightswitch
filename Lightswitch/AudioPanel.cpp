@@ -836,7 +836,7 @@ struct AudioPanel::Impl
             int n = int(def.spatial_options.size());
             // While Windows restarts the device's audio for a change, or after it said no (the
             // format's app isn't installed or licensed): said in place, the reason in the tooltip
-            std::wstring name = n <= 1                    ? std::wstring(T(L"not available")) // lang: after "Spatial: "; max 14
+            std::wstring name = n <= 1                    ? std::wstring(T(L"none"))          // lang: after "Spatial: ": no spatial sound exists for this device; max 14
                 : SwitchingSpatial(def.id)                ? std::wstring(T(L"switching…"))    // lang: after "Spatial: "; max 14
                 : RefusalFor(def.id)                      ? std::wstring(T(L"not allowed"))   // lang: after "Spatial: "; max 14
                 : def.spatial == 0                        ? std::wstring(T(L"off"))           // lang: after "Spatial: "; max 14

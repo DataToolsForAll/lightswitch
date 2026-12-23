@@ -468,7 +468,7 @@ notch) and a middle click mutes or unmutes. Its right-click menu has **Back into
 has **Lighting in its own notification icon** under **Lighting options**. The bulb is drawn as
 bright as the lighting, and fainter still while the lighting is off. A middle click switches the
 lighting on or off, and the mouse wheel sets its brightness (10% a notch, as the hotkeys do). **Back
-to Lightswitch** at the foot of its page, or **Back into Lightswitch** in its right-click menu,
+into Lightswitch** at the foot of its page, or **Back into Lightswitch** in its right-click menu,
 returns it. Display, and Screen while there is one, stay with the sun icon.
 
 ## The Screen tab

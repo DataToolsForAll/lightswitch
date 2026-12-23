@@ -608,7 +608,7 @@ void LightingPanel::AddGroup(float& y, Group g)
             std::wstring zcap = z.leds ? std::to_wstring(z.leds) : (z.backlight ? L"" : L"—");
             float cap_w = z.backlight ? 0.f : 44.f;
             unsigned zacts = ZoneActions(d, z);
-            float zmore_left = zdot_left - cap_w - 4.f - 24.f;
+            float zmore_left = zdot_left - 44.f - 4.f - 24.f; // (under each other, also where there is no LED count)
             if (zacts) {
                 Element mo { Kind::More, D2D1::RectF(zmore_left, zcy - 12.f, zmore_left + 24.f, zcy + 12.f), Scope::Zone, g, z.key };
                 mo.index = int(zacts);
@@ -683,9 +683,8 @@ float LightingPanel::Layout(float new_width)
     else if (status.openrgb_restarting)
         AddNotice(y, status.openrgb_status, false); // (how far the restart is)
     else if (status.openrgb_unresponsive) {
-        if (status.openrgb_service || status.openrgb_ours)
-            AddNotice(y, T(L"OpenRGB stopped responding. Restart it with the button below."), true, Action::StartOpenRGB,
-                      T(L"Restart OpenRGB"));
+        if (status.OpenRgbRowShown())
+            AddNotice(y, T(L"OpenRGB stopped responding. Restart it with the button below."), true); // (the page's own, above the bottom bar)
         else
             AddNotice(y, T(L"OpenRGB stopped responding. Restart it yourself."), true);
     }
@@ -824,7 +823,7 @@ float LightingPanel::Layout(float new_width)
     if (callbacks.move_back) {
         Element back { Kind::Link, D2D1::RectF(half, y, right, y + 24.f) };
         back.action = Action::MoveBack;
-        back.text = T(L"Back to Lightswitch"); // lang: puts the page back into the main window; max 28
+        back.text = T(L"Back into Lightswitch"); // lang: puts the page back into the main window; max 28
         back.secondary = true; // (right-aligned)
         back.interactive = true;
         elements.push_back(back);

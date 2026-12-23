@@ -252,6 +252,13 @@ struct Frame
         return h;
     }
 
+    /// A button's height: the other settings windows' (see window_parts::Measure)
+    int RowHeight() const
+    {
+        int row = window_parts::Measure(hwnd, font).height;
+        return row ? row : Scale(26);
+    }
+
     /// Fonts for the window's DPI, the program's icon, and a client area of `width` by `height`
     /// (at 96 DPI) in the middle of the display the window is on. The title bar stays light, as
     /// the window is.
@@ -410,7 +417,7 @@ struct Picker : Frame
         dpi = GetDpiForWindow(hwnd);
         RECT rc;
         GetClientRect(hwnd, &rc);
-        int w = rc.right, h = rc.bottom, m = Scale(12), row = Scale(26), gap = Scale(8);
+        int w = rc.right, h = rc.bottom, m = Scale(12), row = RowHeight(), gap = Scale(8);
         int bw = std::max(window_parts::WidthFor(hwnd, IDCANCEL, Scale(90)), window_parts::WidthFor(hwnd, ID_PICK_ADD, 0));
         int intro_h = window_parts::HeightFor(hwnd, ID_PICK_INTRO, w - 2 * m, Scale(20));
         MoveWindow(GetDlgItem(hwnd, ID_PICK_INTRO), m, m, w - 2 * m, intro_h, TRUE);
@@ -533,7 +540,7 @@ struct ListWindow : Frame
         dpi = GetDpiForWindow(hwnd);
         RECT rc;
         GetClientRect(hwnd, &rc);
-        int w = rc.right, h = rc.bottom, m = Scale(12), row = Scale(26), gap = Scale(8), bw = Scale(170);
+        int w = rc.right, h = rc.bottom, m = Scale(12), row = RowHeight(), gap = Scale(8), bw = Scale(170);
         for (int id : { ID_ADD_RUNNING, ID_ADD_FILE, ID_REMOVE })
             bw = window_parts::WidthFor(hwnd, id, bw);
         int intro_h = window_parts::HeightFor(hwnd, ID_INTRO, w - 2 * m, Scale(36));
@@ -686,6 +693,11 @@ INT_PTR CALLBACK ListProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
             UINT code = reinterpret_cast<NMHDR*>(lParam)->code;
             if (code == LVN_ITEMCHANGED)
                 w->UpdateButtons();
+            else if (code == LVN_GETEMPTYMARKUP) {
+                window_parts::EmptyListText(lParam, T(L"No programs yet"));
+                SetWindowLongPtrW(dlg, DWLP_MSGRESULT, TRUE);
+                return TRUE;
+            }
             else if (code == LVN_KEYDOWN && reinterpret_cast<NMLVKEYDOWN*>(lParam)->wVKey == VK_DELETE)
                 w->Remove();
         }

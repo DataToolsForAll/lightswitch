@@ -10,6 +10,7 @@
  * out\lightswitch-tests.exe; it prints each failure and exits with the number of failures. It
  * touches nothing on the PC. */
 
+#include "lighting/Lighting.hpp"
 #include "AudioChoices.hpp"
 #include "Brightness.hpp"
 #include "FirstRun.hpp"
@@ -338,6 +339,16 @@ static void VendorTests()
               && cmd.find(L"delete") == std::wstring::npos,
           "the command line only stops and ends", Narrow(cmd));
 
+    // "Restart OpenRGB" is there whenever the page's notice points to it: also for a service whose program isn't found
+    {
+        lighting::Status st;
+        st.openrgb_unresponsive = true;
+        Check(!st.OpenRgbRowShown(), "a copy of OpenRGB that the user started is theirs to restart");
+        st.openrgb_service = true;
+        Check(st.OpenRgbRowShown() && !st.openrgb_installed, "OpenRGB's service can be restarted, wherever its program is");
+        st.openrgb_unresponsive = false;
+        Check(!st.OpenRgbRowShown(), "no Restart OpenRGB while it answers");
+    }
     // Restart OpenRGB's service: stopped, the process that holds it (with the ones it started)
     // ended 3 s later if it still runs, then started; never every OpenRGB.exe by its file name
     cmd = RestartCommand(sys, L"OpenRGB");

@@ -560,6 +560,13 @@ struct Window
 
     int Selected() const { return ListView_GetNextItem(list, -1, LVNI_SELECTED); }
 
+    /// The height of a row with a drop-down list, and of a button: the other settings windows' (see window_parts::Measure)
+    int RowHeight() const
+    {
+        int row = window_parts::Measure(hwnd, font).height;
+        return row ? row : Scale(26);
+    }
+
     /// Fonts for the window's DPI, the program's icon and the size, in the middle of the display,
     /// as the windows of HdrPrograms.cpp have them (a light title bar, as the window is)
     void Begin(HWND dlg, int width, int height)
@@ -685,7 +692,7 @@ struct Window
         dpi = GetDpiForWindow(hwnd);
         RECT rc;
         GetClientRect(hwnd, &rc);
-        int w = rc.right, h = rc.bottom, m = Scale(12), row = Scale(26), gap = Scale(8), bw = Scale(90);
+        int w = rc.right, h = rc.bottom, m = Scale(12), row = RowHeight(), gap = Scale(8), bw = Scale(90);
         for (int id : { ID_REMOVE, ID_ADD, ID_CLOSE })
             bw = window_parts::WidthFor(hwnd, id, bw);
         int intro_h = window_parts::HeightFor(hwnd, ID_INTRO, w - 2 * m, Scale(36));
@@ -711,26 +718,26 @@ struct Window
         SendDlgItemMessageW(hwnd, ID_WHEN, CB_SETDROPPEDWIDTH, WPARAM(longest), 0);
         MoveWindow(GetDlgItem(hwnd, ID_TIME_LABEL), x, when_y, label_w, row, TRUE);
         x += label_w;
-        MoveWindow(GetDlgItem(hwnd, ID_WHEN), x, when_y + Scale(1), when_w, Scale(200), TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_WHEN), x, when_y, when_w, Scale(200), TRUE);
         x += when_w + gap;
         MoveWindow(GetDlgItem(hwnd, ID_TIME), x, when_y, time_w, row, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_PROGRAM), x, when_y + Scale(1), what_right - x, Scale(240), TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_DEVICE), x, when_y + Scale(1), what_right - x, Scale(240), TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_PROGRAM), x, when_y, what_right - x, Scale(240), TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_DEVICE), x, when_y, what_right - x, Scale(240), TRUE);
         x = m;
         MoveWindow(GetDlgItem(hwnd, ID_SCENE_LABEL), x, add_y, label_w, row, TRUE);
         x += label_w;
         // A drop-down list's height includes the list it drops
-        MoveWindow(GetDlgItem(hwnd, ID_SCENE), x, add_y + Scale(1), w - 2 * m - bw - x, Scale(200), TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_SCENE), x, add_y, w - 2 * m - bw - x, Scale(200), TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_ADD), w - m - bw, add_y, bw, row, TRUE);
 
         // Under it, the devices: Sound, then Mic, each half of what is left
         x = m;
         int half = (w - 2 * m - bw - 2 * gap) / 2 - label_w;
         MoveWindow(GetDlgItem(hwnd, ID_OUTPUT_LABEL), x, audio_y, label_w, row, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_OUTPUT), x + label_w, audio_y + Scale(1), half, Scale(200), TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_OUTPUT), x + label_w, audio_y, half, Scale(200), TRUE);
         x += label_w + half + 2 * gap;
         MoveWindow(GetDlgItem(hwnd, ID_INPUT_LABEL), x, audio_y, label_w, row, TRUE);
-        MoveWindow(GetDlgItem(hwnd, ID_INPUT), x + label_w, audio_y + Scale(1), w - 2 * m - bw - x - label_w, Scale(200), TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_INPUT), x + label_w, audio_y, w - 2 * m - bw - x - label_w, Scale(200), TRUE);
 
         MoveWindow(GetDlgItem(hwnd, ID_NOTE), m, close_y, w - 3 * m - bw, row, TRUE);
         MoveWindow(GetDlgItem(hwnd, ID_CLOSE), w - m - bw, close_y, bw, row, TRUE);
@@ -941,6 +948,11 @@ INT_PTR CALLBACK WindowProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
             UINT code = reinterpret_cast<NMHDR*>(lParam)->code;
             if (code == LVN_ITEMCHANGED)
                 w->UpdateButtons();
+            else if (code == LVN_GETEMPTYMARKUP) {
+                window_parts::EmptyListText(lParam, T(L"Nothing yet: choose when and what below, then Add"));
+                SetWindowLongPtrW(dlg, DWLP_MSGRESULT, TRUE);
+                return TRUE;
+            }
             else if (code == LVN_KEYDOWN && reinterpret_cast<NMLVKEYDOWN*>(lParam)->wVKey == VK_DELETE)
                 w->Remove();
         }

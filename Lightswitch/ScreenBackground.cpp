@@ -240,7 +240,8 @@ struct Picker
         }
         // The strip with the buttons
         ID2D1SolidColorBrush* bar = nullptr;
-        rt->CreateSolidColorBrush(D2D1::ColorF(0.13f, 0.14f, 0.16f), &bar);
+        const COLORREF face = GetSysColor(COLOR_BTNFACE); // (as the label on it has it, in a contrast theme too)
+        rt->CreateSolidColorBrush(D2D1::ColorF(GetRValue(face) / 255.f, GetGValue(face) / 255.f, GetBValue(face) / 255.f), &bar);
         RECT rc;
         GetClientRect(hwnd, &rc);
         if (bar) {
@@ -268,7 +269,12 @@ struct Picker
         GetClientRect(hwnd, &rc);
         if (rt)
             rt->Resize(D2D1::SizeU(rc.right, rc.bottom));
-        int y = rc.bottom - S(52), bw = S(110), bh = S(30), gap = S(8), m = S(12);
+        int y = rc.bottom - S(52), bw = S(110), gap = S(8), m = S(12);
+        // (as high as in the other settings windows)
+        int bh = window_parts::Measure(hwnd, font).height;
+        if (!bh)
+            bh = S(26);
+        int by = y + S(21) - bh / 2;
         for (int id : { ID_USE, ID_REMOVE, ID_CANCEL })
             bw = window_parts::WidthFor(hwnd, id, bw);
         // The hint beside the buttons, as tall as its text needs, or over them where that leaves too little room
@@ -280,11 +286,11 @@ struct Picker
         strip = hint_h + S(over ? 66 : 20);
         MoveWindow(GetDlgItem(hwnd, ID_HINT), m, rc.bottom - strip + S(12), hint_w, hint_h, TRUE);
         int x = rc.right - m - bw;
-        MoveWindow(GetDlgItem(hwnd, ID_CANCEL), x, y + S(6), bw, bh, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_CANCEL), x, by, bw, bh, TRUE);
         x -= bw + gap;
-        MoveWindow(GetDlgItem(hwnd, ID_REMOVE), x, y + S(6), bw, bh, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_REMOVE), x, by, bw, bh, TRUE);
         x -= bw + gap;
-        MoveWindow(GetDlgItem(hwnd, ID_USE), x, y + S(6), bw, bh, TRUE);
+        MoveWindow(GetDlgItem(hwnd, ID_USE), x, by, bw, bh, TRUE);
         InvalidateRect(hwnd, nullptr, FALSE);
     }
 
@@ -473,7 +479,7 @@ Result Pick(HWND owner, const std::wstring& path, bool horizontal, screen::Crop&
         MessageBoxW(owner,
                     picker.too_large ? T(L"That picture is too large. The maximum is 64 megapixels.")
                                      : T(L"That picture can't be opened."),
-                    T(L"Screen background"), MB_ICONINFORMATION);
+                    T(L"Lightswitch — Screen background"), MB_ICONINFORMATION);
         picker.Release();
         return Result::Cancelled;
     }
@@ -483,6 +489,7 @@ Result Pick(HWND owner, const std::wstring& path, bool horizontal, screen::Crop&
         wc.lpfnWndProc = WndProc;
         wc.hInstance = picker.hinst;
         wc.hCursor = LoadCursor(nullptr, IDC_SIZEALL);
+        wc.hIcon = LoadIcon(picker.hinst, MAKEINTRESOURCE(ICO_PROGRAM));
         wc.lpszClassName = class_name;
         registered = RegisterClassExW(&wc) != 0;
     }

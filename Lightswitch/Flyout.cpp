@@ -822,8 +822,7 @@ struct Flyout::Impl : reader::Host
             return false;
         auto st = lighting->GetStatus();
         ReadLightingSwitch(&st);
-        bool restartable = st.openrgb_restarting
-            || (st.openrgb_installed && st.openrgb_unresponsive && (st.openrgb_service || st.openrgb_ours));
+        bool restartable = st.OpenRgbRowShown();
         bool changed = restartable != openrgb_restartable || st.openrgb_restarting != openrgb_restarting;
         openrgb_restartable = restartable;
         openrgb_restarting = st.openrgb_restarting;
@@ -1554,7 +1553,7 @@ struct Flyout::Impl : reader::Host
              * rounded shape, clipped to the area) */
             auto tab_shape = D2D1::RectF(a.left - 40.f, a.top, a.right, a.bottom);
             render_target->PushAxisAlignedClip(&a, D2D1_ANTIALIAS_MODE_ALIASED);
-            ui.FillRound(tab_shape, 5.f, D2D1::ColorF(0.f, 0.f, 0.f, 0.18f));
+            ui.FillRound(tab_shape, 5.f, D2D1::ColorF(0.f, 0.f, 0.f, dark ? 0.18f : 0.05f));
             if (down || hot)
                 ui.FillRound(tab_shape, 5.f, down ? colors.pressed_fill : colors.hover_fill);
             render_target->PopAxisAlignedClip();

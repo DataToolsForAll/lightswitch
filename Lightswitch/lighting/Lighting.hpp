@@ -319,6 +319,11 @@ struct Status
     /// helper's port reset). Unplugged or not found for longer, it is not.
     std::wstring screen_name = L"Universal Screen"; ///< what the Screen tab calls it
     bool ScreenShown() const { return screen_on_usb || screen_lcd || screen_reconnecting || screen_port_returning; }
+
+    /// Lightswitch can restart this OpenRGB: its service (wherever its program is), or a copy it started itself
+    bool OpenRgbRestartable() const { return openrgb_service || openrgb_ours; }
+    /// "Restart OpenRGB" at the foot of the Lighting page: its notice points to that button, so both ask here
+    bool OpenRgbRowShown() const { return openrgb_restarting || (openrgb_unresponsive && OpenRgbRestartable()); }
 };
 
 /**
