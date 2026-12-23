@@ -2058,7 +2058,8 @@ int main()
     failures += BoardSensorTests();
     failures += FanTests();
     failures += SignInTests();
-    failures += WaitingTests();
+    if (!wcsstr(GetCommandLineW(), L" --pure")) // (those that only decide and reckon: over in seconds)
+        failures += WaitingTests();
     std::printf("%s (%d failure%s)\n", failures ? "FAILED" : "all passed", failures, failures == 1 ? "" : "s");
     return failures;
 }
