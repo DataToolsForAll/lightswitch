@@ -13,6 +13,120 @@ name: Deutsch
 en: toggle switch
 de:
 
+# ---- Access.hpp ----
+
+# a color, as a screen reader says it: "Color black"
+en: black
+de:
+
+# a color, as a screen reader says it: "Color white"
+en: white
+de:
+
+# a color, as a screen reader says it: "Color white"
+en: grey
+de:
+
+# a color, as a screen reader says it: "Color white"
+en: dark grey
+de:
+
+# a color, as a screen reader says it: "Color light red"
+en: red
+de:
+
+# a color, as a screen reader says it: "Color light red"
+en: light red
+de:
+
+# a color, as a screen reader says it: "Color light red"
+en: dark red
+de:
+
+# a color, as a screen reader says it
+en: orange
+de:
+
+# a color, as a screen reader says it
+en: light orange
+de:
+
+# a color, as a screen reader says it
+en: dark orange
+de:
+
+# a color, as a screen reader says it
+en: yellow
+de:
+
+# a color, as a screen reader says it
+en: light yellow
+de:
+
+# a color, as a screen reader says it
+en: dark yellow
+de:
+
+# a color, as a screen reader says it
+en: green
+de:
+
+# a color, as a screen reader says it
+en: light green
+de:
+
+# a color, as a screen reader says it
+en: dark green
+de:
+
+# a color, as a screen reader says it: between green and blue
+en: cyan
+de:
+
+# a color, as a screen reader says it: between green and blue
+en: light cyan
+de:
+
+# a color, as a screen reader says it: between green and blue
+en: dark cyan
+de:
+
+# a color, as a screen reader says it
+en: blue
+de:
+
+# a color, as a screen reader says it
+en: light blue
+de:
+
+# a color, as a screen reader says it
+en: dark blue
+de:
+
+# a color, as a screen reader says it
+en: purple
+de:
+
+# a color, as a screen reader says it
+en: light purple
+de:
+
+# a color, as a screen reader says it
+en: dark purple
+de:
+
+# a color, as a screen reader says it
+en: pink
+de:
+
+# a color, as a screen reader says it
+en: light pink
+de:
+
+# a color, as a screen reader says it
+en: dark pink
+de:
+
 # ---- App.cpp ----
 
 # between the items of a list
@@ -89,30 +203,39 @@ de:
 en: Not available on this PC
 de:
 
+# max 250
 en: The board runs its fans again.
 de:
 
+# max 250
 en: Lightswitch runs the fans from now on, by the CPU's temperature. The pump stays with the board.
 de:
 
+# max 250
 en: The fans may still run at the speed Lightswitch set. Restart the PC to give them back to the board.
 de:
 
+# max 250
 en: Switch on Memory temperatures and CPU fan first, then choose again.
 de:
 
+# max 250
 en: The board still runs the fans: none can be taken now. Close other programs that set fans, then choose again.
 de:
 
+# max 250
 en: The fans' service couldn't be changed. Choose again to retry.
 de:
 
+# max 250
 en: The sensor helper didn't finish within a minute. Check Case and CPU fans in the menu, then choose again.
 de:
 
+# max 250
 en: Nothing was changed. Administrator rights were not granted.
 de:
 
+# max 250
 en: The fans couldn't be changed. Check the diagnostics log for details.
 de:
 
@@ -190,10 +313,6 @@ de:
 en: Windows refused the change
 de:
 
-# Windows' own sounds, as the volume mixer calls them
-en: System sounds
-de:
-
 # a program without a name; %1 is its number
 en: Process %1
 de:
@@ -209,6 +328,10 @@ de:
 en: spatial sound##Off
 de:
 
+# Windows' own sounds, as the volume mixer calls them
+en: System sounds
+de:
+
 # an app and the sound device it plays on
 en: %1 on %2
 de:
@@ -216,7 +339,7 @@ de:
 en: No device
 de:
 
-# a button: Windows' audio enhancements, on or off; max 16
+# a button: Windows' audio enhancements, on or off; max 14
 en: Enhancements
 de:
 
@@ -651,7 +774,7 @@ de:
 en: D&isable
 de:
 
-# a sound device, in Windows; its menu has only Properties besides
+# a sound device, in Windows
 en: &Enable
 de:
 
@@ -1985,6 +2108,7 @@ de:
 en: When %1 closes
 de:
 
+# what a scene is applied at; max 34
 en: When the PC locks
 de:
 
@@ -2007,12 +2131,15 @@ de:
 en: When:
 de:
 
+# what a scene is applied at; max 34
 en: At a time
 de:
 
+# what a scene is applied at; max 34
 en: When a program starts
 de:
 
+# what a scene is applied at; max 34
 en: When a program closes
 de:
 
