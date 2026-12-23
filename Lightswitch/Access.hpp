@@ -4,12 +4,14 @@
 #ifndef ACCESS_HPP_
 #define ACCESS_HPP_
 
+#include "Lang.hpp"
 #include "WinSdk.h"
 
 #include <d2d1.h>
 
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -96,21 +98,42 @@ inline std::wstring ColorName(uint32_t rgb)
     int r = int(rgb >> 16 & 255), g = int(rgb >> 8 & 255), b = int(rgb & 255);
     int high = std::max({ r, g, b }), low = std::min({ r, g, b }), span = high - low;
     if (high < 24)
-        return L"black";
+        return T(L"black"); // lang: a color, as a screen reader says it: "Color black"
     if (span * 100 < high * 12)
-        return high > 200 ? L"white" : high > 90 ? L"grey" : L"dark grey";
+        return high > 200 ? T(L"white") : high > 90 ? T(L"grey") : T(L"dark grey"); // lang: a color, as a screen reader says it: "Color white"
     float hue = high == r ? 60.f * float(g - b) / float(span)
         : high == g       ? 120.f + 60.f * float(b - r) / float(span)
                           : 240.f + 60.f * float(r - g) / float(span);
     if (hue < 0.f)
         hue += 360.f;
-    const wchar_t* name = hue < 15 ? L"red" : hue < 42 ? L"orange" : hue < 68 ? L"yellow" : hue < 160 ? L"green"
-        : hue < 200 ? L"cyan" : hue < 250 ? L"blue" : hue < 290 ? L"purple" : hue < 345 ? L"pink" : L"red";
-    if (high < 140)
-        return std::wstring(L"dark ") + name;
-    if (span * 100 < high * 62)
-        return std::wstring(L"light ") + name;
-    return name;
+    // (whole texts: "light" in front of a color isn't a word of its own in every language)
+    struct Hue
+    {
+        float below;
+        const wchar_t *plain, *light, *dark;
+    };
+    static constexpr Hue hues[] = {
+        // lang: a color, as a screen reader says it: "Color light red"
+        { 15.f, TLater(L"red"), TLater(L"light red"), TLater(L"dark red") },
+        // lang: a color, as a screen reader says it
+        { 42.f, TLater(L"orange"), TLater(L"light orange"), TLater(L"dark orange") },
+        // lang: a color, as a screen reader says it
+        { 68.f, TLater(L"yellow"), TLater(L"light yellow"), TLater(L"dark yellow") },
+        // lang: a color, as a screen reader says it
+        { 160.f, TLater(L"green"), TLater(L"light green"), TLater(L"dark green") },
+        // lang: a color, as a screen reader says it: between green and blue
+        { 200.f, TLater(L"cyan"), TLater(L"light cyan"), TLater(L"dark cyan") },
+        // lang: a color, as a screen reader says it
+        { 250.f, TLater(L"blue"), TLater(L"light blue"), TLater(L"dark blue") },
+        // lang: a color, as a screen reader says it
+        { 290.f, TLater(L"purple"), TLater(L"light purple"), TLater(L"dark purple") },
+        // lang: a color, as a screen reader says it
+        { 345.f, TLater(L"pink"), TLater(L"light pink"), TLater(L"dark pink") },
+    };
+    const Hue* name = std::find_if(std::begin(hues), std::end(hues), [hue](const Hue& h) { return hue < h.below; });
+    if (name == std::end(hues))
+        name = hues; // (red again, at the end of the circle)
+    return T(high < 140 ? name->dark : span * 100 < high * 62 ? name->light : name->plain);
 }
 
 /// The window's side: all called on its thread
