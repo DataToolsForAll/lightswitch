@@ -552,7 +552,7 @@ back, as if the cable were replugged. It tries 15 seconds after the drop (a minu
 LCD dropped off the screen's own hub), then after 1, 5 and 15 minutes and every hour, at most 27
 times in a day; the log and the Screen tab say what it did. It leaves the screen alone while it
 is disabled in Device Manager, and while anything else, such as a firmware updater, is on its
-port.
+port. With two screens it looks after each of them, once both were connected at the same time.
 
 If that does not bring the screen back, or the setting is off, switch the PC's power supply off
 for a minute, or unplug the screen's USB cable and plug it in again. Restarting Windows does not

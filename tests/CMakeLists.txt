@@ -45,6 +45,7 @@ add_executable(lightswitch-tests
                ready-scenes-tests.cpp
                engine-tests.cpp
                screen-flash-tests.cpp
+               screen-port-tests.cpp
                scene-hotkeys-tests.cpp
                remote-tests.cpp
                ../Lightswitch/Menus.cpp

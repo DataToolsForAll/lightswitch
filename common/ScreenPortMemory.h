@@ -19,6 +19,8 @@
  *   ScreenHub  REG_SZ     the screen's hub's instance id there, e.g. USB\VID_1A86&PID_8091\5&2B3C4D5E&0&3
  *   Seen       REG_QWORD  FILETIME (UTC) of the last time Windows' own entries placed it there
  *                         (shown as a local date)
+ *   Screens    REG_MULTI_SZ  with two screens: both hubs' instance ids, as they were when both were on
+ *                         USB at the same time (read and written by the helper alone)
  * The uninstaller deletes the key. */
 #pragma once
 
@@ -45,6 +47,7 @@ inline constexpr wchar_t value_hub[] = L"Hub";
 inline constexpr wchar_t value_port[] = L"Port";
 inline constexpr wchar_t value_screen_hub[] = L"ScreenHub";
 inline constexpr wchar_t value_seen[] = L"Seen";
+inline constexpr wchar_t value_screens[] = L"Screens";
 
 // The Universal Screen's parts, as instance id prefixes (the hardware part of the id and its backslash)
 inline constexpr wchar_t screen_hub_prefix[] = L"USB\\VID_1A86&PID_8091\\";
