@@ -40,8 +40,8 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   from ASUS, ASRock and MSI), memory on Intel PCs, and DDR4 modules that have a sensor. Tried with
   simulated chips only.
 - **More Lian Li devices.** Several wireless receivers and a second Universal Screen work together
-  (tried with simulated ones only). Wireless fans and coolers and the Vision 9.2 screen are listed
-  as **Untested**, for their colors only, and stay off until you switch them on.
+  (tried with simulated ones only). Wireless fans and coolers (their colors only) and the Vision 9.2
+  screen (its stats page) are listed as **Untested** and stay off until you switch them on.
 - **Lightswitch runs with User Account Control switched off** and in Windows' built-in Administrator
   account. It starts itself without administrator rights there. Not tried on such a PC yet.
 

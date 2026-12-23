@@ -246,7 +246,8 @@ better.
 - **Untested: Lian Li wireless fans, coolers and case lighting** paired to an SL V3 receiver (UNI
   FAN SL V3, TL, TL V3, SL-INF, SL-INF V3, SL V4, CL, CL V2 and P28 V2 Wireless; HydroShift II LCD-C
   and LCD-S Wireless; Lancool 217 and V150), and the **Vision 9.2** screen (`1CBE:A092`). They were
-  made from public documentation. Colors only: no fan or pump speed is ever sent. Fans of an unknown
+  made from public documentation. The Vision 9.2 shows the stats page; of the others only the colors
+  are set, and no fan or pump speed is ever sent. Fans of an unknown
   type, or of different types on one chain, are not listed. Fans set in L-Connect to follow the
   mainboard's lighting are sent nothing. They stay off until you switch them on.
 - **Alienware monitors**, by known product only: the AW3225QF and the AW3423DWF. The AW2725QF
