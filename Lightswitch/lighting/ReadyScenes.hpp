@@ -178,6 +178,17 @@ inline std::vector<std::wstring> ForStepping(const std::vector<std::wstring>& sa
     return ready;
 }
 
+/// Which of `names` (not empty) comes after (+1) or before (-1) the scene that came on last
+inline size_t StepFrom(const std::vector<std::wstring>& names, const std::wstring& last, int direction)
+{
+    const size_t n = names.size();
+    for (size_t i = 0; i < n; i++)
+        if (_wcsicmp(names[i].c_str(), last.c_str()) == 0)
+            return direction > 0 ? (i + 1) % n : (i + n - 1) % n;
+    // The first step starts at either end of the list
+    return direction > 0 ? 0 : n - 1;
+}
+
 //---------------------------------------------------------------------------------------------
 // The way back
 
@@ -191,7 +202,39 @@ struct Looks
     bool operator==(const Looks&) const = default;
 };
 
-/// What a scene that sets only looks replaced. Trying several in a row keeps the look from before
+/// The switches a scene that holds them too has replaced
+struct Switches
+{
+    bool master = false;
+    std::map<std::string, bool> devices, zones;
+    std::map<std::string, std::wstring> modes; ///< built-in modes
+
+    /// Whether they are still as `these` (a device found since doesn't count)
+    bool Still(const Switches& these) const
+    {
+        auto same = [](const auto& a, const auto& b) {
+            return std::all_of(b.begin(), b.end(), [&a](const auto& e) {
+                auto at = a.find(e.first);
+                return at != a.end() && at->second == e.second;
+            });
+        };
+        return master == these.master && same(devices, these.devices) && same(zones, these.zones) && same(modes, these.modes);
+    }
+};
+
+/// The switches the way back sets: those the scene changed. One the scene named that wasn't there before is off again.
+inline std::map<std::string, bool> SwitchesBack(const std::map<std::string, bool>& before, const std::map<std::string, bool>& after)
+{
+    std::map<std::string, bool> back;
+    for (const auto& [k, on] : after) {
+        auto at = before.find(k);
+        if (const bool was = at != before.end() && at->second; was != on)
+            back[k] = was;
+    }
+    return back;
+}
+
+/// What a scene replaced. Trying several in a row keeps the look from before
 /// the first; a look changed by hand in between is one to come back to, and is taken instead.
 struct Undo
 {
@@ -200,19 +243,34 @@ struct Undo
     std::array<bool, GroupCount> adopted {}; ///< (of `before`: see LookAdoption.hpp)
     Looks after;                             ///< what that scene set
     bool turned_on = false;                  ///< the lights were off, and it switched them on
+    std::optional<std::pair<Switches, Switches>> switched; ///< before and after, for a scene with the switches too
 };
 
 inline Undo Taken(const std::optional<Undo>& earlier, const Looks& now, const std::array<bool, GroupCount>& adopted, const std::wstring& scene,
-                  const Looks& after, bool turns_on)
+                  const Looks& after, bool turns_on, const Switches& switches_now = {}, const Switches* switches_after = nullptr)
 {
-    if (earlier && earlier->after == now) {
+    if (earlier && earlier->after == now && (!earlier->switched || switches_now.Still(earlier->switched->second))) {
         Undo u = *earlier;
         u.scene = scene;
         u.after = after;
         u.turned_on = u.turned_on || turns_on;
+        if (switches_after && u.switched)
+            u.switched->second = *switches_after;
+        else if (switches_after)
+            u.switched.emplace(switches_now, *switches_after);
+        if (u.switched) { // (then the master switch is among them)
+            if (!earlier->switched && earlier->turned_on)
+                u.switched->first.master = false;
+            if (turns_on)
+                u.switched->second.master = true;
+            u.turned_on = false;
+        }
         return u;
     }
-    return { scene, now, adopted, after, turns_on };
+    Undo u { scene, now, adopted, after, turns_on, std::nullopt };
+    if (switches_after)
+        u.switched.emplace(switches_now, *switches_after);
+    return u;
 }
 
 /// What Undo brings back. Key colors only where the scene changed them: those that were painted
@@ -239,6 +297,20 @@ inline void MoveKey(Undo& undo, const std::string& from, const std::string& to)
         }
         looks->zones.insert(moved.begin(), moved.end());
         keycolors::MoveKey(looks->keys, from, to);
+    }
+    if (!undo.switched)
+        return;
+    auto move = [&](auto& map) {
+        for (const auto& [key, value] : std::exchange(map, {}))
+            if (key != from && key.compare(0, prefix.size(), prefix) != 0)
+                map.emplace(key, value);
+            else if (!to.empty())
+                map[to + key.substr(from.size())] = value;
+    };
+    for (Switches* s : { &undo.switched->first, &undo.switched->second }) {
+        move(s->devices);
+        move(s->zones);
+        move(s->modes);
     }
 }
 

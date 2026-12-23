@@ -19,7 +19,8 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   their own on top of any effect: **Key colors…** or **LED colors…** in a zone's **…** menu. Scenes
   remember them. Not tried on a real keyboard yet.
 - **Ready-made scenes.** Nine of them in the Scenes menu, from Warm white to Rainbow. They change
-  colors only and never switch a device on or off, and **Undo** brings back the look from before.
+  colors only and never switch a device on or off. **Undo** brings back the lighting from before
+  a scene, ready-made or your own.
 - **Update from inside Lightswitch.** **Look for a new version**, under **Help and
   troubleshooting**, shows what is new. **Update now** downloads it from GitHub, checks it and
   installs it. If that fails, you keep the version you have. Tried with a stand-in for GitHub
@@ -59,7 +60,10 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   display.
 - **Switch on all** on the Lighting page, while no device is switched on yet.
 - **Scenes:** **Save a copy**, and **Also remember which devices are on** can be unticked, so that a
-  scene changes colors only.
+  scene changes colors only. Updating a scene asks first. The hotkeys for the next and previous scene
+  go on from the scene that came on last, and say its name.
+- **Many devices:** those of the same name are numbered, the list in Lighting setup stays where you
+  scrolled it, and several lighting programs in the way are named in one line.
 - **HDR for programs** switches HDR off again even if Lightswitch or the PC was restarted while the
   program ran.
 - **The microphone mute hotkey** also mutes a microphone that connects while muted. Pressed again,

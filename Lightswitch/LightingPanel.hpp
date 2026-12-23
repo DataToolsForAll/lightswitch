@@ -8,6 +8,7 @@
 #include "FlyoutPage.hpp"
 #include "FlyoutUI.hpp"
 #include "lighting/Lighting.hpp"
+#include "lighting/SameNames.hpp"
 
 #include <array>
 #include <functional>

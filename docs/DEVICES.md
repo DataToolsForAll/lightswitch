@@ -173,7 +173,7 @@ add parts one by one (**Add part**) with a name, an LED count and a group, then 
 **Apply**. Each part becomes a row of its own
 with its own switch and color, under the group chosen for it; LEDs left over after the last
 part form a part named Rest. **Identify** lights every part in a different color, so the order
-along the chain shows. **One row again** undoes the split. A part that is switched off is dark
+along the chain shows. **Don't split** makes it one row again. A part that is switched off is dark
 while the rest of the header stays lit.
 
 A zone or part that is switched off while other zones of the same controller stay on is sent

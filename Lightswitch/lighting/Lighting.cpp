@@ -17,6 +17,7 @@
 #include "Lighting.hpp"
 #include "LookAdoption.hpp"
 #include "ReadyScenes.hpp"
+#include "SameNames.hpp"
 #include "SceneKeys.hpp"
 #include "SlowBus.hpp"
 #include "IdlePace.hpp"
@@ -984,7 +985,8 @@ struct Engine::Impl
     keycolors::ByZone key_colors;
     std::optional<std::pair<std::string, keycolors::Colors>> key_preview;
     std::shared_ptr<const keycolors::ByZone> key_shown;
-    std::optional<ready_scenes::Undo> undo; ///< the looks a scene of colors replaced (mutex)
+    std::optional<ready_scenes::Undo> undo; ///< what a scene replaced (mutex)
+    std::wstring last_preset; ///< see LastPreset (mutex)
     /* A look dragged on a slider changes with every mouse move: what SetLook, SetGroupLook and
      * SetZoneLook changed is written to the registry by the lighting thread once the looks have
      * rested for half a second, and as the engine ends (SaveLooksLocked) */
@@ -4385,7 +4387,8 @@ struct Engine::Impl
         std::stable_sort(st.devices.begin(), st.devices.end(), [](const DeviceView& a, const DeviceView& b) {
             if (a.group != b.group)
                 return int(a.group) < int(b.group);
-            return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0;
+            int by_name = _wcsicmp(a.name.c_str(), b.name.c_str());
+            return by_name != 0 ? by_name < 0 : a.key < b.key; // (those of one name in the order of their numbers)
         });
         for (const auto& d : st.devices)
             for (const auto& z : d.zones)
@@ -4442,6 +4445,7 @@ struct Engine::Impl
                 st.conflicts.push_back(std::move(c));
             }
         }
+        TellApart(st.devices); // (after the names were looked through for makers)
         st.closing = closing;
         if (close_result_at && GetTickCount64() - close_result_at < 180000)
             st.close_result = close_result;
@@ -4865,10 +4869,12 @@ void Engine::LetGo()
     uint32_t alert_color;
     Status status;
     std::optional<ready_scenes::Undo> undo;
+    std::wstring last_preset;
     std::optional<std::pair<std::string, keycolors::Colors>> key_preview;
     {
         std::lock_guard lock(impl->mutex);
         undo = impl->undo;
+        last_preset = impl->last_preset;
         key_preview = impl->key_preview;
         alert_group = impl->alert_group;
         alert_color = impl->alert_color;
@@ -4883,6 +4889,7 @@ void Engine::LetGo()
     impl->status = std::move(status);
     // ... and what is only in memory: the way back from a scene, and what an open "Key colors" window tries out
     impl->undo = std::move(undo);
+    impl->last_preset = std::move(last_preset);
     impl->key_preview = std::move(key_preview);
     impl->ShowKeyColorsLocked(); // (no thread runs yet)
     impl->HoldTimer();
@@ -5123,6 +5130,10 @@ std::optional<KeyZone> Engine::GetKeyZone(const std::string& zone_key) const
         out.key = zone.whole.empty() ? zone.key : zone.whole;
         out.device = device->name;
         out.name = zone.name;
+        for (const auto& d : impl->status.devices) // (told apart from others of the name, as they are listed)
+            for (const auto& z : d.zones)
+                if (z.key == zone.key)
+                    out.device = d.name, out.name = z.name;
         out.keyboard = HasKeys(*device, zone);
         out.shown = impl->master && !impl->away && impl->OnLocked(device->key, zone.key)
             && impl->ZoneLookLocked(zone.key, zone.group).brightness > 0;
@@ -6360,7 +6371,8 @@ static SceneResult ApplyLooks(auto& m, PresetData p, const std::wstring& name)
         const ready_scenes::Looks to { p.global, p.groups, p.zone_look, p.key_colors.Applied(m.key_colors) };
         any_on = AnyOnLocked(m);
         const bool turns_on = any_on && !m.master;
-        m.undo = ready_scenes::Taken(m.undo, { m.global, m.group_look, m.zone_look, m.key_colors }, m.group_adopted, name, to, turns_on);
+        m.undo = ready_scenes::Taken(m.undo, { m.global, m.group_look, m.zone_look, m.key_colors }, m.group_adopted, name, to, turns_on,
+                                     { m.master, m.device_on, m.zone_on, m.device_mode });
         ready_scenes::SetLooks(m, to, p.adopted);
         if (turns_on)
             m.MasterOnLocked();
@@ -6370,6 +6382,32 @@ static SceneResult ApplyLooks(auto& m, PresetData p, const std::wstring& name)
     }
     m.cond.notify_all();
     return any_on ? SceneResult::Applied : SceneResult::NothingOn;
+}
+
+/// A device's built-in mode, by its name (the mutex held)
+static void SetModeLocked(auto& m, const std::string& key, const std::wstring& mode)
+{
+    m.device_mode[key] = mode;
+    if (m.persist)
+        reg::WriteString(SubPath(key_device_modes), key, mode);
+    for (auto& d : m.orgb_devices)
+        if (d.key == key)
+            for (size_t i = 0; i < d.modes.size(); i++)
+                if (d.modes[i] == mode)
+                    d.mode = int(i);
+}
+
+/// (the mutex not held)
+static void CameOn(auto& m, const std::wstring& scene)
+{
+    std::lock_guard lock(m.mutex);
+    m.last_preset = scene;
+}
+
+std::wstring Engine::LastPreset() const
+{
+    std::lock_guard lock(impl->mutex);
+    return impl->last_preset;
 }
 
 SceneResult Engine::ApplyPreset(const std::wstring& name)
@@ -6382,12 +6420,14 @@ SceneResult Engine::ApplyPreset(const std::wstring& name)
         if (!ready)
             return SceneResult::Failed;
         p.global = ready->look;
+        CameOn(*impl, name);
         return ApplyLooks(*impl, std::move(p), ready->name);
     }
     if (!ReadPreset(name, p)) {
         hdrlog::Write("Lighting: a preset couldn't be read");
         return SceneResult::Failed;
     }
+    CameOn(*impl, name);
     if (p.looks_only)
         return ApplyLooks(*impl, std::move(p), name);
     {
@@ -6395,6 +6435,7 @@ SceneResult Engine::ApplyPreset(const std::wstring& name)
         auto& m = *impl;
         // A header split, or made whole again, since the scene was saved
         scene_keys::Fit(SplitNowLocked(m), p.zone_on, p.zone_look);
+        const ready_scenes::Switches before { m.master, m.device_on, m.zone_on, m.device_mode };
         // Switches first: what the preset doesn't name is off
         std::vector<std::string> devices_stored;
         auto apply_switches = [&](std::map<std::string, bool>& now, const std::map<std::string, bool>& wanted, bool device) {
@@ -6422,18 +6463,14 @@ SceneResult Engine::ApplyPreset(const std::wstring& name)
         for (const auto& k : devices_stored) // (see SaveZoneSwitches)
             m.SaveZoneSwitches(k);
         m.ResizeOwedLocked();
-        ready_scenes::SetLooks(m, { p.global, p.groups, p.zone_look, p.key_colors.Applied(m.key_colors) }, p.adopted);
-        m.undo.reset(); // (the way back is for looks alone: this one changed the switches too)
-        for (const auto& [k, mode] : p.device_mode) {
-            m.device_mode[k] = mode;
-            if (m.persist)
-                reg::WriteString(SubPath(key_device_modes), k, mode);
-            for (auto& d : m.orgb_devices)
-                if (d.key == k)
-                    for (size_t i = 0; i < d.modes.size(); i++)
-                        if (d.modes[i] == mode)
-                            d.mode = int(i);
-        }
+        const ready_scenes::Looks looks_now { m.global, m.group_look, m.zone_look, m.key_colors };
+        const ready_scenes::Looks to { p.global, p.groups, p.zone_look, p.key_colors.Applied(m.key_colors) };
+        const auto adopted_now = m.group_adopted;
+        ready_scenes::SetLooks(m, to, p.adopted);
+        for (const auto& [k, mode] : p.device_mode)
+            SetModeLocked(m, k, mode);
+        const ready_scenes::Switches after { p.master, m.device_on, m.zone_on, m.device_mode };
+        m.undo = ready_scenes::Taken(m.undo, looks_now, adopted_now, name, to, false, before, &after);
         if (m.master != p.master) {
             m.master = p.master;
             m.lights_out = !p.master;
@@ -6491,7 +6528,29 @@ bool Engine::UndoPreset()
             named[k] = true;
         scene_keys::Fit(SplitNowLocked(m), named, to.zones);
         ready_scenes::SetLooks(m, to, back.adopted);
-        if (back.turned_on && m.master) {
+        bool dark_again = back.turned_on;
+        if (back.switched) {
+            const auto& [before, after] = *back.switched;
+            const auto devices = ready_scenes::SwitchesBack(before.devices, after.devices);
+            for (const auto& [k, on] : ready_scenes::SwitchesBack(before.zones, after.zones)) {
+                m.zone_on[k] = on;
+                m.SaveSwitch(false, k, on);
+            }
+            for (const auto& [k, on] : devices) {
+                m.device_on[k] = on;
+                m.SaveSwitch(true, k, on);
+            }
+            for (const auto& [k, on] : devices) // (see SaveZoneSwitches)
+                m.SaveZoneSwitches(k);
+            for (const auto& [k, mode] : before.modes)
+                if (auto set = after.modes.find(k); set != after.modes.end() && set->second != mode)
+                    SetModeLocked(m, k, mode);
+            m.ResizeOwedLocked();
+            dark_again = !before.master && after.master;
+            if (before.master && !after.master)
+                m.MasterOnLocked();
+        }
+        if (dark_again && m.master) {
             // Dark again, as by hand (see SetMaster)
             m.master = false;
             m.lights_out = true;
@@ -6524,6 +6583,9 @@ bool Engine::RenamePreset(const std::wstring& from, const std::wstring& raw_to)
     reg::WriteString(SubPath(key_presets), Narrow(to), text);
     if (!same_name)
         reg::Delete(SubPath(key_presets), Narrow(from));
+    std::lock_guard lock(impl->mutex);
+    if (_wcsicmp(impl->last_preset.c_str(), from.c_str()) == 0)
+        impl->last_preset = to;
     return true;
 }
 

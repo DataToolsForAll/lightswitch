@@ -1621,6 +1621,8 @@ struct Flyout::Impl : reader::Host
         auto clip = D2D1::RectF(0, viewport_top, flyout_width, viewport_top + viewport_height);
         render_target->PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
         render_target->SetTransform(D2D1::Matrix3x2F::Translation(0, viewport_top - scroll));
+        ui.sight_top = scroll;
+        ui.sight_bottom = scroll + viewport_height;
         size_t cut_before = cut_texts.size();
         page->Draw(ui);
         // (what is scrolled out of the viewport isn't there for the pointer)

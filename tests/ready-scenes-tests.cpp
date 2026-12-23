@@ -157,5 +157,34 @@ int ReadyScenesTests()
     Check(engine.key_colors == with_keys.keys, "a scene's key colors");
     SetLooks(engine, keyed.before, keyed.adopted);
     Check(engine.key_colors == before.keys, "Undo brings back the key colors too");
+
+    // The next and the previous scene, from whichever came on last
+    const std::vector<std::wstring> own { L"Cinema", L"Gaming", L"Work" };
+    Check(StepFrom(own, L"gaming", 1) == 2 && StepFrom(own, L"Work", 1) == 0 && StepFrom(own, L"Cinema", -1) == 2 && StepFrom(own, L"", 1) == 0
+              && StepFrom(own, Reference(all[0]), -1) == 2,
+          "stepping goes on from the scene that came on last, or starts at an end");
+
+    // A scene that holds the switches too
+    const Switches at_first { true, { { "a", true }, { "b", false } }, { { "a|1", true }, { "a|2", false } }, { { "b", L"Wave" } } };
+    const Switches in_scene { false, { { "a", false }, { "b", false }, { "new", true } }, { { "a|1", false }, { "a|2", false } }, { { "b", L"Off" } } };
+    Undo whole = Taken(std::nullopt, before, adopted, L"Mine", with_keys, false, at_first, &in_scene);
+    Check(whole.switched && whole.switched->first.master && !whole.switched->second.master, "the switches of before are kept");
+    Check(SwitchesBack(at_first.devices, in_scene.devices) == std::map<std::string, bool> { { "a", true }, { "new", false } },
+          "only the switches the scene changed go back");
+    Check(SwitchesBack(at_first.zones, in_scene.zones) == std::map<std::string, bool> { { "a|1", true } }, "the zones' too");
+    Switches found = in_scene;
+    found.devices["later"] = false;
+    Undo then = Taken(whole, with_keys, adopted, L"Ocean", before, true, found);
+    Check(then.before == before && then.switched && then.switched->first.master && then.switched->second.master && !then.turned_on,
+          "a scene of colors after it: still back to before the first, a device found meanwhile or not");
+    found.devices["b"] = true;
+    Check(!Taken(whole, with_keys, adopted, L"Ocean", before, true, found).switched, "a switch set by hand in between is one to come back to");
+    Undo lit = Taken(std::nullopt, before, adopted, L"Ocean", with_keys, true);
+    lit = Taken(lit, with_keys, adopted, L"Mine", before, false, at_first, &in_scene);
+    Check(lit.switched && !lit.switched->first.master && !lit.turned_on, "the lights were off before the first of the two: off again");
+    ready_scenes::MoveKey(whole, "a", "z");
+    Check(whole.switched->first.devices.count("z") && whole.switched->first.zones.count("z|1") && !whole.switched->first.devices.count("a")
+              && whole.switched->first.devices.count("b"),
+          "a device under a new key keeps its place in the way back");
     return failed;
 }

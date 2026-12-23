@@ -3,6 +3,7 @@
 #include "SmartLightsWindow.hpp"
 
 #include "Lang.hpp"
+#include "Modal.hpp"
 #include "ResourceIds.h"
 #include "WindowParts.hpp"
 #include "lighting/net/SmartLights.hpp"
@@ -103,7 +104,8 @@ struct Window
             ListView_InsertColumn(list, i, &col);
         }
         ListView_EnableGroupView(list, TRUE);
-        for (auto [id, text] : { std::pair { kGroupAdded, T(L"Added") }, std::pair { kGroupFound, T(L"Found on your network") } }) {
+        // (what was found comes first: under two dozen lights added already nobody would see it)
+        for (auto [id, text] : { std::pair { kGroupFound, T(L"Found on your network") }, std::pair { kGroupAdded, T(L"Added") } }) {
             LVGROUP lg = { sizeof(lg) };
             lg.mask = LVGF_HEADER | LVGF_GROUPID;
             lg.pszHeader = const_cast<wchar_t*>(text);
@@ -318,7 +320,7 @@ struct Window
                     + port;
             return std::wstring(pair == found ? T(L"Select a light and press Pair.")
                                     : pair    ? T(L"Select a light and press Add or Pair.")
-                                              : T(L"Select the lights you want and press Add."))
+                                              : T(L"Select the lights you want (Ctrl+A for all) and press Add."))
                 + port;
         }
         case State::PressHue:
@@ -328,7 +330,7 @@ struct Window
                      L"up to a minute for it.");
         case State::Paired:
             return p.about.rfind("net|hue|", 0) == 0
-                ? T(L"Paired. Select the lamps you want and press Add.")
+                ? T(L"Paired. Select the lamps you want (Ctrl+A for all) and press Add.")
                 : T(L"Paired and added. Switch it on under Smart lights on the Lighting page.");
         case State::PairingTimedOut:
             return T(L"The button wasn’t pressed in time. Press Pair to try again.");
@@ -339,7 +341,7 @@ struct Window
         case State::NoLightThere:
             return lang::Fill(T(L"No WLED, Hue, Nanoleaf or Govee light answers at %1."), { asked_address }) + port;
         case State::Added:
-            return T(L"Added. Switch it on under Smart lights on the Lighting page.");
+            return T(L"Added. Switch on what you added under Smart lights on the Lighting page.");
         case State::TooMany:
             return T(L"The list is full. Forget a light you don’t use, then add this one.");
         default:
@@ -520,6 +522,33 @@ struct Window
         Update();
     }
 
+    /// Asked first: lights just added stay selected, and Delete would forget them all. False too when
+    /// the window has gone meanwhile (then nothing of it may be touched)
+    bool MayForget(size_t count, const std::wstring& name) const
+    {
+        const std::wstring text = (count == 1 ? lang::Fill(T(L"Forget “%1”?"), { name }) // lang: a question; %1: a light's name
+                                              : TN(L"Forget %1 light?|Forget %1 lights?", static_cast<long long>(count)))
+            + L"\n\n"
+            + T(L"Lightswitch gives back what it lit and forgets the switch and colors it had here. Nanoleaf lights, and the last light "
+                L"of a Hue Bridge, have to be paired again if you want them back.");
+        const HWND window = hwnd;
+        modal::Scope scope;
+        return MessageBoxW(window, text.c_str(), T(L"Lightswitch — Smart lights"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK && IsWindow(window);
+    }
+
+    /// Ctrl+A: every light that is found and not added yet, or every one added, as the one the keyboard is at
+    void SelectAlike()
+    {
+        const int at = ListView_GetNextItem(list, -1, LVNI_FOCUSED);
+        if (at < 0 || at >= int(rows.size()))
+            return;
+        filling = true;
+        for (int i = 0; i < int(rows.size()); i++)
+            ListView_SetItemState(list, i, rows[size_t(i)].added == rows[size_t(at)].added ? LVIS_SELECTED : 0u, LVIS_SELECTED);
+        filling = false;
+        UpdateButtons();
+    }
+
     void OnCommand(int id)
     {
         Follow();
@@ -546,9 +575,14 @@ struct Window
         }
         case ID_FORGET: {
             std::vector<std::string> keys;
+            std::wstring name;
             for (const Row* r : Selected())
-                if (r->added)
+                if (r->added) {
                     keys.push_back(r->key);
+                    name = r->name;
+                }
+            if (keys.empty() || !MayForget(keys.size(), name))
+                break;
             for (const auto& key : keys)
                 engine->ForgetSmartLight(key);
             Update();
@@ -657,6 +691,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                 w->OnCommand(ID_ADD);
             else if (hdr->code == LVN_KEYDOWN && reinterpret_cast<NMLVKEYDOWN*>(lParam)->wVKey == VK_DELETE)
                 w->OnCommand(ID_FORGET);
+            else if (hdr->code == LVN_KEYDOWN && reinterpret_cast<NMLVKEYDOWN*>(lParam)->wVKey == 'A' && GetKeyState(VK_CONTROL) < 0)
+                w->SelectAlike();
         }
         return 0;
     case WM_TIMER:

@@ -571,7 +571,7 @@ struct Window
     std::wstring name;
     unsigned leds = 0;
     lighting::Group group = lighting::Group::FansStrips; ///< what a new part starts in
-    std::vector<lighting::SplitPart> parts;
+    std::vector<lighting::SplitPart> parts, applied; ///< ... and as the zone is split now
 
     int Scale(int v) const { return MulDiv(v, dpi, 96); }
     int Selected() const { return ListView_GetNextItem(list, -1, LVNI_SELECTED); }
@@ -710,7 +710,7 @@ struct Window
         Child(WC_BUTTONW, T(L"Identify"), BS_PUSHBUTTON | WS_TABSTOP, ID_IDENTIFY); // lang: a button: lights it up, so you see which one it is
         Child(WC_BUTTONW, T(L"Apply"), BS_DEFPUSHBUTTON | WS_TABSTOP, ID_APPLY);
         Child(WC_BUTTONW, T(L"Close"), BS_PUSHBUTTON | WS_TABSTOP, ID_DONE);
-        parts = engine->GetZoneSplit(key);
+        parts = applied = engine->GetZoneSplit(key);
         FillList(parts.empty() ? -1 : 0);
     }
 
@@ -823,6 +823,7 @@ struct Window
     void Apply()
     {
         engine->SetZoneSplit(key, parts);
+        applied = parts;
         SetTimer(owner, 1, 300, nullptr); // Lighting setup lists the rows again
     }
 
@@ -912,6 +913,18 @@ struct Window
             break;
         case ID_DONE:
         case IDCANCEL:
+            if (parts != applied) { // (a dozen fans named by hand aren't lost with one click)
+                const HWND window = hwnd;
+                int answer;
+                {
+                    modal::Scope scope;
+                    answer = MessageBoxW(window, T(L"Save your changes?"), T(L"Lightswitch — Lighting setup"), MB_YESNOCANCEL | MB_ICONQUESTION);
+                }
+                if (answer == IDCANCEL || !IsWindow(window))
+                    break;
+                if (answer == IDYES)
+                    Apply();
+            }
             DestroyWindow(hwnd);
             break;
         }
@@ -939,6 +952,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         return 0;
     case DM_GETDEFID: // (Enter, see TakesDialogKeys)
         return MAKELRESULT(ID_APPLY, DC_HASDEFID);
+    case WM_CLOSE:
+        if (w)
+            w->OnCommand(ID_DONE, 0);
+        return 0;
     case WM_GETMINMAXINFO:
         {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
@@ -1034,6 +1051,8 @@ struct Window
     HFONT font = nullptr;
     std::vector<Row> rows;
     std::vector<lighting::DeviceView> shown; ///< what the list was filled from
+    bool filling = false;
+    std::pair<std::string, unsigned> leds_for; ///< the zone and the count its "LEDs:" field was set to
     UINT dpi = 96;
     int leds_label_w = 0; ///< "LEDs:" as wide as its text, so the gap after it is the row's gap
     int razer_box_w = 0;  ///< the Razer option as wide as its box and text, so "Close them" can follow it
@@ -1176,10 +1195,22 @@ struct Window
         std::string sel_split = SelectedRow() ? SelectedRow()->split_key : std::string();
         bool sel_found = false;
         auto st = engine->GetStatus();
+        // The same rows as before: only the texts that changed are set, so a long list stays where it
+        // was scrolled to while a light somewhere in it answers or not
+        std::vector<std::pair<std::string, lighting::Group>> before, now;
+        for (const Row& r : rows)
+            before.emplace_back(r.zone, r.group);
+        for (const auto& d : st.devices)
+            for (const auto& z : d.zones)
+                now.emplace_back(z.key, z.group);
+        const bool same = before == now;
+        const int scrolled = GetScrollPos(list, SB_VERT);
         shown = st.devices;
         rows.clear();
+        filling = true;
         SendMessageW(list, WM_SETREDRAW, FALSE, 0);
-        ListView_DeleteAllItems(list);
+        if (!same)
+            ListView_DeleteAllItems(list);
         int index = 0;
         for (const auto& d : st.devices) {
             for (const auto& z : d.zones) {
@@ -1221,29 +1252,42 @@ struct Window
                 item.iItem = index;
                 item.iGroupId = int(z.group) + 1;
                 item.pszText = device.data();
-                ListView_InsertItem(list, &item);
-                ListView_SetItemText(list, index, 1, zone.data());
-                ListView_SetItemText(list, index, 2, on.data());
-                ListView_SetItemText(list, index, 3, leds_text.data());
-                ListView_SetItemText(list, index, 4, kind.data());
-                ListView_SetItemText(list, index, 5, state.data());
+                if (!same)
+                    ListView_InsertItem(list, &item);
+                int column = 0;
+                for (std::wstring* text : { &device, &zone, &on, &leds_text, &kind, &state })
+                    SetCell(index, column++, *text);
                 if (z.key == sel_zone) {
-                    ListView_SetItemState(list, index, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+                    if (!same)
+                        ListView_SetItemState(list, index, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
                     sel_found = true;
                 }
                 rows.push_back(r);
                 index++;
             }
         }
+        SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+        // (with groups shown the list scrolls by pixels)
+        if (!same && scrolled > 0)
+            ListView_Scroll(list, 0, scrolled - GetScrollPos(list, SB_VERT));
         for (size_t i = 0; i < rows.size() && !sel_found && !sel_split.empty(); i++)
             if (rows[i].split_key == sel_split) {
                 ListView_SetItemState(list, int(i), LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
                 ListView_EnsureVisible(list, int(i), FALSE);
                 sel_found = true;
             }
-        SendMessageW(list, WM_SETREDRAW, TRUE, 0);
+        filling = false;
         UpdateStatus();
         UpdateControls();
+    }
+
+    /// (only a text that changed: the list doesn't flicker, and a screen reader isn't told all of it again)
+    void SetCell(int row, int column, std::wstring& text)
+    {
+        wchar_t now[600] = {};
+        ListView_GetItemText(list, row, column, now, int(std::size(now)));
+        if (text != now)
+            ListView_SetItemText(list, row, column, text.data());
     }
 
     static std::wstring TextOf(HWND h)
@@ -1351,6 +1395,11 @@ struct Window
         HWND keys = GetDlgItem(hwnd, ID_KEY_COLORS);
         EnableWindow(keys, r && r->key_colors);
         SetWindowTextW(keys, r && r->key_colors && !r->keys ? T(L"LED colors…") : T(L"Key colors…"));
+        // (a number being typed stays while the list is brought up to date)
+        const std::pair<std::string, unsigned> field_for { resizable ? r->zone : std::string(), resizable ? r->leds : 0 };
+        if (field_for == leds_for)
+            return;
+        leds_for = field_for;
         if (resizable) {
             SendMessageW(spin, UDM_SETRANGE32, r->leds_min, r->leds_max ? r->leds_max : 1000);
             SendMessageW(spin, UDM_SETPOS32, 0, r->leds);
@@ -1711,7 +1760,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     case WM_NOTIFY:
         {
             auto* hdr = reinterpret_cast<NMHDR*>(lParam);
-            if (w && hdr->idFrom == ID_LIST && hdr->code == LVN_ITEMCHANGED)
+            if (w && hdr->idFrom == ID_LIST && hdr->code == LVN_ITEMCHANGED && !w->filling)
                 w->UpdateControls();
             if (hdr->idFrom == ID_LIST && hdr->code == LVN_GETEMPTYMARKUP) {
                 window_parts::EmptyListText(lParam, T(L"No lighting devices found so far"));

@@ -178,13 +178,14 @@ saved-color slot, the gear) and a tooltip says what it does.
   (cool white), Evening, Night (dim red), Ocean, Forest, Sunset, Neon and Rainbow.
   - A ready-made scene changes colors, effect, speed and brightness for everything, and never
     switches a device or zone on or off. Colors that a group or zone had of its own go with it.
-    **Undo** in the same menu brings back the look from before, until you quit. The colors of
-    single keys stay, and so does a built-in mode chosen for a device.
+    The colors of single keys stay, and so does a built-in mode chosen for a device.
+  - **Undo** in the same menu brings back the lighting from before a scene, yours or ready-made,
+    until you quit. After several scenes in a row it is the lighting from before the first.
   - **Save the current lighting as a scene…** saves your own, with the colors of single keys.
     **Also remember which devices are on** is ticked at first. Unticked, the scene holds colors
     only, and the devices' switches and built-in modes stay as they are.
   - **Save a copy** makes one of your own from any scene. **Update with the current lighting**,
-    **Rename** and **Delete** are for your own.
+    **Rename** and **Delete** are for your own; updating and deleting ask first.
   - A scene switches the lighting on if it is off. If no device is switched on, Lightswitch says
     what to do.
   - Scenes also come on with a hotkey, at a time of day, on an event, or with `lsw`.
@@ -234,6 +235,13 @@ when Windows numbers a USB device anew (after it goes into another port, or a hu
 above it changes).
 
 <img src="images/lighting-many-devices-light.png" width="300" alt="The Lighting page in light mode with many sample devices, a notice about Corsair iCUE and one about Windows Dynamic Lighting">
+
+Devices of the same name, such as four memory modules, have a number behind it. **Identify** shows
+which is which. When several headers of one device were split, a part's name says which header it is on
+if another has a part of that name.
+
+When two or more lighting programs that may hold your devices run, one line at the top of the page
+names them, and Lighting setup says what to do about each.
 
 A zone row has a **…** button when there is something to do with it (a right-click on the
 button, or the menu key with it in focus, opens the same menu):
@@ -365,10 +373,14 @@ the PC. This was tried with simulated lights only so far, so please report how y
    - **Govee:** turn on **LAN Control** for the light in the Govee Home app first, then press
      **Add**. Not every Govee model has it.
    - **Philips Hue:** press **Pair**, then the round button on the bridge, within a minute. Then
-     select the lamps you want and press **Add**.
+     select the lamps you want (**Ctrl+A** selects all) and press **Add**.
    - **Nanoleaf:** press **Pair**, then hold the controller's power button for 5 to 7 seconds, until
      its light flashes.
 3. On the Lighting page, switch the light on under **Smart lights**. Until then it is left alone.
+   The switch of the group is for all of them at once.
+
+A light has the name it has in its own app. Rename it there, and Lightswitch follows the next time it
+connects to the light.
 
 **Not found?** Type its address and press **Look there**. The light's own app or your router's list of
 devices shows the address. Only addresses on a home network are taken. If the router gives a light
@@ -380,7 +392,8 @@ is switched off, the PC sleeps or shuts down, or Lightswitch quits, each light g
 showed before. After sleep the lights come on again once you have unlocked the PC. Tick **Dark with
 the PC (locked, asleep, shut down)** to have a light go off with the PC's own lights instead.
 
-**Forget** gives the light back and removes it and its key from this PC. A Hue Bridge keeps
+**Forget** asks first, then gives the light back and removes it from this PC, with its key when no
+other lamp needs it. A Hue Bridge keeps
 Lightswitch in its list of apps, where you can remove it in the Hue app.
 
 What to expect:
@@ -618,7 +631,8 @@ under [The stats page](#the-stats-page). Where each item is in the menu is under
   are looked for every two seconds, and only while a rule waits for one.
 - **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next scene,
   previous scene, lighting brighter, lighting dimmer (in steps of 10), microphone mute. None is set
-  at first. With no scene saved, next and previous scene go through the ready-made ones. A PC
+  at first. Next and previous scene go on from the scene that came on last and say its name by the
+  icon; with no scene saved, they go through the ready-made ones. A PC
   without HDR or lighting shows only the shortcuts it can use. Microphone mute mutes every
   microphone, and one that connects while they are muted too. Pressed again, it switches those on
   that it muted, and always the default one; if it muted none, all of them. While muted, the audio

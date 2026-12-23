@@ -714,7 +714,20 @@ float LightingPanel::Layout(float new_width)
                   true);
     /* (the advice ends in "then press Rescan": the button is right there; for a program
      * "Close them" closes, the button closes it) */
+    if (status.conflicts.size() > 1) {
+        // (said one by one they would push the switch and the colors out of sight)
+        std::vector<std::wstring> names;
+        for (const auto& c : status.conflicts)
+            names.push_back(c.app);
+        AddNotice(y,
+                  // lang: %1: programs: "Lian Li L-Connect, Alienware Command Center"
+                  lang::Fill(T(L"These programs are running and may control devices listed here: %1. Lighting setup says what to do about each."),
+                             { lang::List(names) }),
+                  true, Action::Setup, T(L"Lighting setup…"));
+    }
     for (const auto& c : status.conflicts) {
+        if (status.conflicts.size() > 1)
+            break;
         // lang: %1: a program; %2: what it controls: "Corsair devices, and Corsair memory and coolers"; %3: whole sentences
         const wchar_t* says = c.windowless ? T(L"%1 runs as background services (no window to quit) and may control %2. %3")
                                            : T(L"%1 is running and may control %2. %3"); // lang: as the one before
@@ -942,6 +955,8 @@ void LightingPanel::Draw(const UiContext& ui)
 
     for (size_t i = 0; i < elements.size(); i++) {
         const auto& e = elements[i];
+        if (!ui.InSight(e.rect)) // (a hundred zones may be listed: only those in the window are drawn)
+            continue;
         bool hot = static_cast<int>(i) == hover;
         bool down = static_cast<int>(i) == pressed;
         float cy = (e.rect.top + e.rect.bottom) / 2;
@@ -982,8 +997,20 @@ void LightingPanel::Draw(const UiContext& ui)
         case Kind::Name:
             if (e.secondary)
                 ui.Text(e.text, ui.fmt_message, e.rect, e.enabled ? c.text : c.text_disabled);
-            else
-                ui.Text(e.text, ui.fmt_name, e.rect, e.enabled ? c.text : c.text_disabled);
+            else {
+                // (a device's number stays in sight: "Corsair Vengeance… (2)")
+                const size_t number = e.scope == Scope::Device ? lighting::NumberAt(e.text) : e.text.size();
+                const auto& ink = e.enabled ? c.text : c.text_disabled;
+                if (number < e.text.size() && ui.Measure(e.text, ui.fmt_name) + 1.f > e.rect.right - e.rect.left) {
+                    const std::wstring end = e.text.substr(number + 1);
+                    auto rest = e.rect;
+                    rest.right -= ui.Measure(end, ui.fmt_name) + 5.f;
+                    ui.Text(e.text.substr(0, number), ui.fmt_name, rest, ink);
+                    ui.Text(end, ui.fmt_name, D2D1::RectF(rest.right + 4.f, rest.top, e.rect.right + 1.f, rest.bottom), ink);
+                } else {
+                    ui.Text(e.text, ui.fmt_name, e.rect, ink);
+                }
+            }
             break;
         case Kind::Caption:
             {
@@ -992,7 +1019,7 @@ void LightingPanel::Draw(const UiContext& ui)
                 bool trailing = e.scope == Scope::Zone && e.field == Field::None; // LED counts line up at the right (a slider's label stays left)
                 auto r = trailing ? e.rect : D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + w, e.rect.bottom);
                 if (!trailing && ui.Measure(e.text, ui.fmt_caption) + 1.f > e.rect.right - e.rect.left)
-                    ui.Text(e.text, ui.fmt_message, e.rect, c.text_secondary); // (trimmed with an ellipsis)
+                    ui.Text(e.text, ui.fmt_caption, e.rect, c.text_secondary); // (trimmed with an ellipsis)
                 else
                     ui.Text(e.text, ui.fmt_caption, r, c.text_secondary);
             }
@@ -1562,6 +1589,8 @@ void LightingPanel::Activate(const Element& e)
             for (lighting::Group g : lighting::WhatSwitchesOn(status.devices).groups)
                 engine.SetGroupOn(g, true);
         }
+        else if (e.action == Action::Setup && callbacks.open_setup)
+            callbacks.open_setup();
         else if (e.action == Action::InstallOpenRGB && callbacks.install_openrgb)
             callbacks.install_openrgb();
         else if (e.action == Action::DynamicLightingSettings)
