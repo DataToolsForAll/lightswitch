@@ -260,8 +260,8 @@ Beside that link is **Find smart lights…** (**Smart lights…** once you added
 every device and zone with its switch, LED count, connection and notes, and has the buttons to
 switch a zone on or off, identify it, use the group's color, set its LED count (**Set**), split it
 (**Split…**) and color its keys or LEDs (**Key colors…** or **LED colors…**). It also has **Smart
-lights…**, **Rescan**, **Open the log** and **Run the self-test**. What only some PCs have is shown
-only on those: a status line for OpenRGB, Razer and Lian Li where they are there, the tick box
+lights…**, **Rescan**, **Open diagnostics log** and **Run the self-test**. What only some PCs have is
+shown only on those: a status line for OpenRGB, Razer and Lian Li where they are there, the tick box
 **Drive Razer devices directly (not through Synapse’s Chroma SDK)** with a Razer device, **Restart
 OpenRGB** (**Start OpenRGB** when Lightswitch has none to restart) with OpenRGB installed, **Close
 them…** while a lighting program it can close is in the way (see
