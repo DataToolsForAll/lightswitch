@@ -137,10 +137,10 @@ Problem CanReplaceIn(const std::wstring& folder);
 
 /**
  * Puts the files of a new version in place of those in `folder`. Windows lets a running program's
- * file be renamed, not written, so each old file moves into the swap folder and the new one takes its
- * name; `last` (the program itself) goes last. When one can't be moved, all go back.
- * The moves are ones that either happen or don't, so even a power cut leaves whole files; the
- * next start puts things right (Recover).
+ * file be renamed, not written, so each old file gets a name in the swap folder and the new one takes
+ * its place; `last` (the program itself) goes last. When one can't be replaced, all go back.
+ * Each step happens or doesn't, and between any two there is a whole file under every name
+ * (on NTFS), so a power cut leaves a program that starts; that start puts things right (Recover).
  */
 class Swap
 {
@@ -163,6 +163,8 @@ private:
 bool Recover(const std::wstring& folder);
 /// Whether an update left something in `folder` (one look at the disk)
 bool LeftOver(const std::wstring& folder);
+/// For the tests: called after each change that Swap and Recover make to the names in the folder
+inline void (*swap_step)() = nullptr;
 
 } // namespace update
 

@@ -799,6 +799,53 @@ void SwapTests()
     for (PROCESS_INFORMATION& pi : running) {
         TerminateProcess(pi.hProcess, 0); // (this test's own)
         WaitForSingleObject(pi.hProcess, 5000);
+    // The PC goes off after any change at all, of the update, of taking it back, and of putting that
+    // right: there is a whole program at its place every time, and the next start leaves one version
+    struct Stop
+    {
+    };
+    static int left;
+    swap_step = [] {
+        if (left-- == 0)
+            throw Stop {};
+    };
+    for (bool undo : { false, true })
+        for (int first = 0, cut = 1; cut; first++) {
+            cut = 0;
+            for (int second = 0, cut_again = 1; cut_again; second++) {
+                cut_again = 0;
+                old();
+                auto whole = [&] {
+                    const std::string program = Read(dir + L"\\Lightswitch.exe"), beside = Read(dir + L"\\lsw.exe");
+                    return (program == "old" || program == "new") && (beside == "o2" || beside == "n2");
+                };
+                left = first;
+                try {
+                    Swap swap(dir);
+                    swap.Do(files, "Lightswitch.exe");
+                    if (undo)
+                        swap.Undo();
+                } catch (Stop) {
+                    cut = 1;
+                }
+                Expect(whole(), "a program that starts, wherever the update stopped", first);
+                left = second;
+                try {
+                    Recover(dir);
+                } catch (Stop) {
+                    cut_again = 1;
+                }
+                Expect(whole(), "... and wherever putting it right did", first * 100 + second);
+                left = -1;
+                Expect(Recover(dir) && !There(both), "put right in the end", first * 100 + second);
+                const bool all_new = is_new();
+                DeleteFileW((dir + L"\\extra.txt").c_str()); // (a file the old version hadn't may stay)
+                Expect(is_old() || all_new, "one version, not two mixed", first * 100 + second);
+            }
+        }
+    left = -1;
+    swap_step = nullptr;
+
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
     }

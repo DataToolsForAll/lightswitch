@@ -494,7 +494,7 @@ most.
 | `%LOCALAPPDATA%\Lightswitch\lcd-session.txt` | A small note about the Universal Screen's LCD connection |
 | `%LOCALAPPDATA%\Lightswitch\lcd-session-2.txt`, `lcd-session-3.txt` | The same for a second Universal Screen and for a Vision 9.2 screen |
 | `%LOCALAPPDATA%\Lightswitch\Update` | Only during an update: the download, in a folder with a random name that only you, administrators and Windows can open. Deleted afterwards, or a few seconds after the next start |
-| `Lightswitch-update`, beside a portable copy's `Lightswitch.exe` | Only during **Update now**: the new files, then the old ones until the new version has started. Deleted by the new version. An update that was cut off is undone at the next start |
+| `Lightswitch-update`, beside a portable copy's `Lightswitch.exe` | Only during **Update now**: the new files, then the old ones until the new version has started. Deleted by the new version. An update that was cut off is undone at the next start; at every moment of it there is a `Lightswitch.exe` that starts (on a drive with NTFS) |
 | `%LOCALAPPDATA%\Lightswitch\selftest.txt` and `selftest-*.png` | Only when you run the self-test, from the menu or with `--selftest` (or into the folder you name) |
 | `%TEMP%\Lightswitch\selftest.txt` and `selftest-*.png` | Only when you run the self-test and neither the log's folder nor the folder you name can be written |
 | A file or folder you name | Only for `--render-stats` and `--render-flyout` |
