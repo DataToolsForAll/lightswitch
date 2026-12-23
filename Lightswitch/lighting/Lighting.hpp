@@ -311,6 +311,9 @@ struct Status
     bool closing = false;               ///< "Close them" is under way (the prompt may be up)
     std::wstring close_result;          ///< what the last "Close them" did, for a few minutes afterwards
     bool razer_present = false;         ///< a Razer device is on USB (Lightswitch's own driver sees it)
+    /// There is a choice between driving Razer devices directly and through Synapse: a Synapse runs
+    /// that shows other programs' colors, or that way was chosen (and can be left)
+    bool razer_way_offered = false;
     bool lianli_present = false;        ///< a Lian Li receiver, ring or LCD is there, or a wireless device was seen
     bool resizable_zones = false;       ///< a zone's LED count can be set (an addressable header)
     bool operator==(const Status&) const = default;

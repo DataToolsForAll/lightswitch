@@ -51,6 +51,19 @@ inline bool IsSynapse(const wchar_t* file)
     return false;
 }
 
+/// Whether the Synapse whose programs run (`files`) shows what other programs send through its Chroma
+/// SDK. Version 4 (RazerAppEngine.exe) takes the colors, says that all went well and shows nothing.
+template<typename Files> bool SynapseShowsColors(const Files& files)
+{
+    bool synapse = false;
+    for (const auto& file : files) {
+        if (_wcsicmp(file.c_str(), L"RazerAppEngine.exe") == 0)
+            return false;
+        synapse |= IsSynapse(file.c_str());
+    }
+    return synapse;
+}
+
 /**
  * How far keys can have moved the brightness between two readings `ms` apart when it stood still
  * before. A step is 5% (about 13) on the keyboards seen. A key held repeats only after a moment,

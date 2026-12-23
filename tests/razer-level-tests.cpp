@@ -247,6 +247,10 @@ void Readings()
         Check(Is(echo.At(100, 26), Action::Adopt, 32), "and the next step");
     }
     Check(IsSynapse(L"razerappengine.exe") && !IsSynapse(L"RzSDKService.exe") && !IsSynapse(L""), "Synapse's programs");
+    using Files = std::vector<std::wstring>;
+    Check(SynapseShowsColors(Files { L"Razer Synapse 3.exe", L"Razer Central.exe" }), "Synapse 3 shows other programs' colors");
+    Check(!SynapseShowsColors(Files { L"Razer Central.exe", L"razerappengine.exe" }) && !SynapseShowsColors(Files {}),
+          "Synapse 4 doesn't, nor does none");
     Check(KeyReach(250) == 30 && KeyReach(1050) > 100 - 2 && KeyReach(100000) == 99, "how far keys get");
 }
 

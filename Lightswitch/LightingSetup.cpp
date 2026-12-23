@@ -1062,13 +1062,14 @@ struct Window
     int razer_box_w = 0;  ///< the Razer option as wide as its box and text, so "Close them" can follow it
     /* What is connected decides what is shown, so that no maker or program is named that means
      * nothing to the user: the Razer option with a Razer device (or a receiver of one, whose mouse
-     * may sleep), "Close them" with a program it closes in the way, the OpenRGB button with OpenRGB,
+     * may sleep) and a Synapse that shows Lightswitch's colors, "Close them" with a program it closes in the way, the OpenRGB button with OpenRGB,
      * Reconnect with a Universal Screen. The row of the Razer option and "Close them" goes when
      * neither is there. */
     bool show_razer = true, show_close = false, show_openrgb = true, show_reconnect = false;
     /// This PC has a Universal Screen (its owner didn't say that it is gone): one that dropped off
     /// USB is still named, with the button that brings it back
     bool screen_seen = false;
+    bool razer_offered = false; ///< the Razer option was there: it doesn't go under the pointer that has just ticked it
     bool OptionRow() const { return show_razer || show_close || smart_low; }
     /// "Smart lights…" is at the end of the zone row, over Close; on a display too narrow for that row
     /// (a small one at a high scale, or a language with long words) it is a row lower, at the same end
@@ -1357,7 +1358,8 @@ struct Window
         std::wstring intro = IntroText(st);
         if (TextOf(GetDlgItem(hwnd, ID_INTRO)) != intro)
             SetDlgItemTextW(hwnd, ID_INTRO, intro.c_str());
-        bool razer = st.razer_present, closer = st.can_close || st.closing;
+        razer_offered |= st.razer_way_offered;
+        bool razer = st.razer_present && razer_offered, closer = st.can_close || st.closing;
         bool reconnects = st.screen_can_reconnect && screen_seen;
         bool openrgb = st.openrgb_installed || st.openrgb_connected || st.openrgb_service;
         bool moved = razer != show_razer || closer != show_close || openrgb != show_openrgb

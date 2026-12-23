@@ -4485,6 +4485,16 @@ struct Engine::Impl
                 st.resizable_zones |= z.resizable;
         }
         st.razer_present |= !razer_usb.empty();
+        std::vector<std::wstring> synapse_runs;
+        for (const auto& app : vendor_apps)
+            if (app.name == L"Razer Synapse")
+                for (const auto& f : app.found)
+                    synapse_runs.push_back(f.name);
+        const bool synapse_shows = brightness_keys::SynapseShowsColors(synapse_runs);
+        st.razer_way_offered = !razer_via_openrgb || synapse_shows;
+        if (!razer_via_openrgb && !synapse_runs.empty() && !synapse_shows)
+            // lang: follows "Razer: "; in quotes: the start of the option's text below it
+            st.razer_status = T(L"Synapse 4 doesn't show colors from other programs. Turn on “Drive Razer devices directly”.");
         st.screen_on_usb = lianli_presence.ring || lianli_presence.lcd || lianli_presence.vision;
         if (lianli_presence.vision && !lianli_presence.ring && !lianli_presence.lcd && !st.screen_reconnecting && !st.screen_port_returning)
             st.screen_name = T(L"Vision 9.2 screen"); // lang: a small USB screen from Lian Li; max 24

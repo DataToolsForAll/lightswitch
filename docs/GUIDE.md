@@ -262,7 +262,8 @@ switch a zone on or off, identify it, use the group's color, set its LED count (
 (**Split…**) and color its keys or LEDs (**Key colors…** or **LED colors…**). It also has **Smart
 lights…**, **Rescan**, **Open diagnostics log** and **Run the self-test**. What only some PCs have is
 shown only on those: a status line for OpenRGB, Razer and Lian Li where they are there, the tick box
-**Drive Razer devices directly (not through Synapse’s Chroma SDK)** with a Razer device, **Restart
+**Drive Razer devices directly (not through Synapse’s Chroma SDK)** with a Razer device and Synapse 3
+running (Synapse 4 doesn't show other programs' colors, so there is no choice with it), **Restart
 OpenRGB** (**Start OpenRGB** when Lightswitch has none to restart) with OpenRGB installed, **Close
 them…** while a lighting program it can close is in the way (see
 [Programs that get in the way](DEVICES.md#programs-that-get-in-the-way)), and **Reconnect the

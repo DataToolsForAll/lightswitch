@@ -221,8 +221,9 @@ better.
   accessory, a Razer LampArray device or a Razer device Lightswitch has not yet identified is
   driven, or when Synapse takes that session's effect for none of the kinds of device driven, the
   session covers every kind of Razer device, so a device switched off can stay dark. As an
-  alternative, Lighting setup can switch Razer to Synapse's Chroma SDK, where Synapse decides which
-  devices show the colors. Lightswitch never closes Synapse: it also keeps the buttons' assignments,
+  alternative, with Synapse 3, Lighting setup can switch Razer to Synapse's Chroma SDK, where Synapse
+  decides which devices show the colors. Synapse 4 takes such colors and shows none of them, so the
+  option is not there with it. Lightswitch never closes Synapse: it also keeps the buttons' assignments,
   DPI and macros, and the Chroma SDK route needs its services.
 - **Lian Li SL V3 wireless receiver** and the Strimer Wireless cables and other wireless devices
   paired to it (up to four receivers per PC, tried with simulated ones only; each drives only what
