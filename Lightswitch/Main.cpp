@@ -379,7 +379,10 @@ struct ComApartment
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int)
 {
     g_module = instance;
-    // No DLL is ever loaded from the current folder, whatever folder the program started in
+    /* No DLL is ever loaded from the current folder, nor by its bare name from beside the program: a portable
+     * copy may lie among other downloads, and parts of Windows (its picture codecs, for one) are looked for there
+     * first. This also goes for what such parts load themselves. Our own calls name the place each time. */
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32 | LOAD_LIBRARY_SEARCH_USER_DIRS);
     SetDllDirectoryW(L"");
     // DPI awareness (per monitor, version 2 where Windows has it) is declared in the manifest
     ComApartment com;
