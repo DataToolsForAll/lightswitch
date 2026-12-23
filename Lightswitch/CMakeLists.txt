@@ -105,6 +105,7 @@ add_executable(Lightswitch
                WindowParts.hpp
                lighting/Lighting.hpp
                lighting/LookAdoption.hpp
+               lighting/SameNames.hpp
                lighting/SlowBus.hpp
                lighting/BrightnessKeys.hpp
                lighting/GpuCounters.hpp
