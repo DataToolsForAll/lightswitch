@@ -114,6 +114,26 @@ INT_PTR CALLBACK PromptProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
             auto* p = reinterpret_cast<Prompt*>(lParam);
             SetDlgItemTextW(dlg, id_text, p->text.c_str());
             SetDlgItemTextW(dlg, id_edit, p->value.c_str());
+            // The question has room for two lines; when it needs one, what is under it moves up
+            {
+                RECT rc;
+                GetClientRect(GetDlgItem(dlg, id_text), &rc);
+                if (int spare = int(rc.bottom) - window_parts::HeightFor(dlg, id_text, int(rc.right), 0); spare > 0) {
+                    SetWindowPos(GetDlgItem(dlg, id_text), nullptr, 0, 0, int(rc.right), int(rc.bottom) - spare,
+                                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    for (int id : { id_edit, id_check, int(IDOK), int(IDCANCEL) })
+                        if (HWND child = GetDlgItem(dlg, id)) {
+                            RECT at;
+                            GetWindowRect(child, &at);
+                            MapWindowPoints(nullptr, dlg, reinterpret_cast<POINT*>(&at), 2);
+                            SetWindowPos(child, nullptr, at.left, at.top - spare, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                        }
+                    RECT frame;
+                    GetWindowRect(dlg, &frame);
+                    SetWindowPos(dlg, nullptr, 0, 0, frame.right - frame.left, frame.bottom - frame.top - spare,
+                                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+            }
             SendDlgItemMessageW(dlg, id_edit, EM_LIMITTEXT, 60, 0);
             SendDlgItemMessageW(dlg, id_edit, EM_SETSEL, 0, -1);
             if (p->checked)
@@ -182,7 +202,7 @@ bool AskName(HWND owner, const std::wstring& title, const std::wstring& text, st
     t.Word(0), t.Word(0), t.Word(240), t.Word(WORD(78 + lower));
     t.Word(0); // no menu
     t.Word(0); // default class
-    t.String(title.c_str());
+    t.String((L"Lightswitch — " + title).c_str());
     t.Word(9);
     t.String(lang::DialogFace());
     t.Item(SS_LEFT, 8, 8, 224, 20, id_text, 0x0082, L"");
