@@ -583,7 +583,9 @@ Items for something this PC has never had (an HDR display, lighting, a Lian Li U
 sensor helper of an installed copy), and Night light where Windows' setting can't be read, are under
 **Not available on this PC**. Click one to read what it needs. It appears in its place once
 Lightswitch sees such a device. Something that was there before and isn't now, such as a monitor that
-is switched off, stays in its place, greyed, and says why.
+is switched off, stays in its place, greyed, and says why. If you don't have it any more, choose it
+under **Not available on this PC**: Lightswitch asks, and takes its controls away until one is
+connected again.
 
 A right-click on the tray icon opens the icon's menu: **Use HDR**, **Lighting…** (the flyout at
 its Lighting page), **Scenes**, **Audio…** (its Audio page, while audio has no icon of its own),

@@ -49,7 +49,8 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 ### Improved
 
 - **Shorter menus.** The settings menu has submenus for lighting, audio, export and help. What your
-  PC never had is under **Not available on this PC**, which says what each item needs.
+  PC never had is under **Not available on this PC**, which says what each item needs. What you
+  don't have any more, such as a monitor you sold, can be taken away there too.
 - **Only what your PC can use.** A PC that never had a light sees no colors and effects on the
   Lighting page, and one that never had a second display sees no **Link displays**. Both appear with
   the first one.

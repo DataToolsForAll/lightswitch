@@ -8,7 +8,8 @@
  * never had (an HDR display, lighting, a Universal Screen) only stands in the way: it is left out,
  * and named under "Not available on this PC" with what would bring it. Something that was there
  * before is only away for now (a monitor switched off, a cable out): its control stays where it
- * was, greyed, so that nothing seems to have vanished.
+ * was, greyed, so that nothing seems to have vanished. What was sold or given away is only away
+ * too, as far as a program can tell: its owner says so under "Not available on this PC" (Forget).
  */
 namespace availability {
 
@@ -48,6 +49,15 @@ struct Traces
     bool linked_displays = false;    ///< Link displays is on
 };
 
+/// What goes with a thing whose owner says it is gone: without any lighting device there is no
+/// Razer one and no Universal Screen either. What is there now stays.
+constexpr unsigned Without(unsigned features, unsigned here, unsigned seen)
+{
+    if (features & Lights)
+        features |= Razer | Screen;
+    return seen & (~features | here);
+}
+
 constexpr unsigned Inferred(const Traces& t)
 {
     return (t.hdr_programs || t.backlight_in_hdr || t.hdr_hotkey ? unsigned(Hdr) : 0u) | (t.device_switches || t.screen_switch ? unsigned(Lights) : 0u)
@@ -63,10 +73,14 @@ public:
     Memory(); ///< reads what is stored
     /// True when the feature's state has changed by it
     bool Note(Feature feature, bool is_here);
+    /// This PC never had `features` (bits), but for those that are there now: their owner hasn't
+    /// them any more. The next one that turns up is noted as the first was.
+    void Forget(unsigned features);
     State Of(Feature feature) const { return availability::Of(feature, here, seen); }
     unsigned Seen() const { return seen; }
 
 private:
+    void Store() const;
     unsigned here = 0, seen = 0;
 };
 

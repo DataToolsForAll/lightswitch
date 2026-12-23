@@ -29,6 +29,12 @@ int AvailabilityTests()
     Check(Of(Hdr, 0, Hdr) == State::Away, "a monitor switched off for a moment: kept, greyed");
     Check(Of(Hdr, Hdr, 0) == State::Here && Of(Hdr, Hdr, Hdr) == State::Here, "there now, noted already or not");
 
+    // Sold, says its owner
+    Check(Without(Hdr, 0, Hdr | Lights) == Lights && Of(Hdr, 0, Without(Hdr, 0, Hdr | Lights)) == State::Never, "forgotten: as on a PC that never had it");
+    Check(Without(Lights, 0, kEverything) == (Hdr | SeveralDisplays), "the last lighting device: no Razer one and no Universal Screen either");
+    Check(Without(Screen, 0, Lights | Screen | Razer) == (Lights | Razer), "the screen alone: the other lights stay");
+    Check(Without(Lights | Hdr, Lights | Razer, kEverything) == (Lights | Razer | SeveralDisplays), "what is there now isn't forgotten");
+
     // The first start after an update from a version that didn't remember
     Check(Inferred({}) == 0, "nothing set up says nothing");
     Check(Inferred({ .hdr_programs = true }) == Hdr && Inferred({ .backlight_in_hdr = true }) == Hdr, "set up for HDR: there was an HDR display");

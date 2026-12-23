@@ -1737,6 +1737,7 @@ menus::Shape Controller::MenuShape()
     shape.screen = pc.Of(availability::Screen);
     shape.hdr_on = hdr.Current() == hdrctl::State::On;
     shape.hdr_switching = hdr.Switching();
+    shape.displays = pc.Of(availability::SeveralDisplays);
     shape.night_light = nightlight::IsSupported();
     shape.lighting = lighting != nullptr;
     shape.audio_has_icon = settings::GetAudioTray();
@@ -1874,12 +1875,21 @@ void Controller::Command(UINT id)
     }
     // Everything that opens a window of its own closes the flyouts first
     auto hide_flyout = [this] { HideFlyouts(); };
-    if (id >= CMD_MISSING_HDR && id <= CMD_MISSING_NIGHT) {
+    if (id >= CMD_MISSING_HDR && id <= CMD_MISSING_DISPLAYS) {
         hide_flyout();
         for (const menus::Missing& m : menus::NotAvailable(MenuShape()))
             if (m.command == id) {
-                modal::Scope message_loop;
-                MessageBoxW(window, m.detail.c_str(), T(L"Not available on this PC"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+                int answer = 0;
+                {
+                    modal::Scope message_loop;
+                    answer = MessageBoxW(window, m.detail.c_str(), T(L"Not available on this PC"),
+                                         (m.forget ? MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION : MB_OK | MB_ICONINFORMATION) | MB_SETFOREGROUND);
+                }
+                if (m.forget && answer == IDYES) {
+                    PcChanged(); // (it may have come back while the question was open: then it stays)
+                    pc.Forget(m.forget);
+                    PcChanged();
+                }
             }
         return;
     }
