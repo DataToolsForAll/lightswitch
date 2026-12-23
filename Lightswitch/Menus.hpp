@@ -25,6 +25,7 @@ struct Shape
     availability::State lights = availability::State::Here;
     availability::State screen = availability::State::Here;
     bool hdr_on = false, hdr_switching = false;
+    bool night_light = true;          ///< Windows' Night light can be read and switched
     bool lighting = true;             ///< the lighting engine runs
     bool audio_has_icon = false;      ///< audio has an icon of its own, whose menu is the way to it
     bool lighting_has_icon = false;   ///< (its item has to stay then: it is the way back)
