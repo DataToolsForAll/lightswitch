@@ -64,6 +64,22 @@ void BackFromAScene()
     Check(Back(u, with_keys.keys) == before, "also with a ready scene after that one");
 }
 
+void UndoOfADeviceUnderANewKey()
+{
+    using namespace ready_scenes;
+    Look own;
+    own.color = 0x445566;
+    Looks before, scene;
+    before.zones = { { "razer|1|led", own }, { "razer|12|led", Look {} } };
+    before.keys = scene.keys = { { "razer|1|led", { 0xFF0000 } } };
+    Undo u = Taken(std::nullopt, before, {}, L"Ocean", scene, false);
+    MoveKey(u, "razer|1", "razer|2");
+    Check(u.before.zones == std::map<std::string, Look> { { "razer|12|led", Look {} }, { "razer|2|led", own } }, "its look before the scene, under its new key");
+    Check(u.before.keys == u.after.keys && u.before.keys.count("razer|2|led") && u.before.keys.size() == 1, "and its key colors");
+    MoveKey(u, "razer|2", {});
+    Check(u.before.zones.size() == 1 && u.before.keys.empty() && u.after.keys.empty(), "one that was forgotten isn't brought back");
+}
+
 void LooksFromEarlierVersions()
 {
     using adoption::FollowsMain;
@@ -85,6 +101,7 @@ int EngineTests()
 {
     WhereKeyColorsAre();
     BackFromAScene();
+    UndoOfADeviceUnderANewKey();
     LooksFromEarlierVersions();
     return failed;
 }

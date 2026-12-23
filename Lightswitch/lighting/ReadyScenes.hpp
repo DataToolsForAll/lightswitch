@@ -225,6 +225,23 @@ inline Looks Back(const Undo& undo, const keycolors::ByZone& keys)
     return to;
 }
 
+/// A device goes by another key now (`to`; empty: it is forgotten): its looks in the way back too, or
+/// Undo would take away the ones it has and store those of a key that is gone
+inline void MoveKey(Undo& undo, const std::string& from, const std::string& to)
+{
+    const std::string prefix = from + "|";
+    for (Looks* looks : { &undo.before, &undo.after }) {
+        std::map<std::string, Look> moved;
+        for (auto it = looks->zones.lower_bound(prefix); it != looks->zones.end() && it->first.compare(0, prefix.size(), prefix) == 0;) {
+            if (!to.empty())
+                moved.emplace(to + it->first.substr(from.size()), it->second);
+            it = looks->zones.erase(it);
+        }
+        looks->zones.insert(moved.begin(), moved.end());
+        keycolors::MoveKey(looks->keys, from, to);
+    }
+}
+
 /// Every look of the engine `m` set to these and stored, with its mutex held. It takes the engine as
 /// it comes, and names no switch of a device or zone: a test applies it to one that has none.
 void SetLooks(auto& m, const Looks& to, const std::array<bool, GroupCount>& adopted)

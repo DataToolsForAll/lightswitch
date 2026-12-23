@@ -1754,6 +1754,8 @@ struct Engine::Impl
                 SaveKeyColors(k);
             ShowKeyColorsLocked();
         }
+        if (undo)
+            ready_scenes::MoveKey(*undo, from, to);
         move_switch(true, from, to);
         if (persist && !to.empty())
             MoveKeyInPresets(from, to);
