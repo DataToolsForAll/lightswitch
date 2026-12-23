@@ -88,6 +88,7 @@ add_executable(lightswitch-tests
                ../Lightswitch/lighting/ClosePrograms.cpp
                ../Lightswitch/lighting/ClosePrograms.hpp
                closing-tests.cpp
+               shown-texts-tests.cpp
                ../lsw-sensors/fan-control.cpp
                ../lsw-sensors/fan-process.cpp
                ../lsw-sensors/memory-temps.cpp

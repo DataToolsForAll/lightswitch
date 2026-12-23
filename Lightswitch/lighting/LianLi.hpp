@@ -116,6 +116,7 @@ public:
     Manager& operator=(const Manager&) = delete;
 
     std::vector<DeviceInfo> GetDevices() const;
+    /// In English, as it is compared (Lighting.cpp's LianLiStatusText has each of its texts for the translation)
     std::string GetStatus() const;
     bool HasScreen() const;
 

@@ -6,6 +6,7 @@
 #include "KnownPaths.hpp"
 #include "Log.hpp"
 #include "PathTrust.h"
+#include "../Lang.hpp"
 
 #include <algorithm>
 #include <cwctype>
@@ -226,8 +227,9 @@ KeyLookup FindAw2725qfKey()
             return result;
         }
         if (r == Read::WrongSize)
-            result.problem = L"Alienware Command Center's key file has " + std::to_wstring(size) + L" bytes, expected "
-                + std::to_wstring(aw2725qf_key_length);
+            result.problem = TN(L"Alienware Command Center's key file has %1 byte, expected %2.|"
+                                L"Alienware Command Center's key file has %1 bytes, expected %2.",
+                                static_cast<long long>(size), std::to_wstring(aw2725qf_key_length));
         hdrlog::Write("Alienware: an AW2725QF key file in Alienware Command Center's installation wasn't used (%s)",
                       r == Read::WrongSize ? "unexpected size" : r == Read::Refused ? "a link, or outside Program Files and not in a package folder that only administrators can change, up to the drive's root"
                                                                   : "unreadable");
@@ -250,11 +252,12 @@ void ReadUserKey(KeyLookup& result, bool log_problems)
         result.source = L"your key file";
         hdrlog::Write("Alienware: AW2725QF key read from the settings folder");
     } else if (r == Read::WrongSize) {
-        result.problem = L"The key file has " + std::to_wstring(size) + L" bytes, expected " + std::to_wstring(aw2725qf_key_length);
+        result.problem = TN(L"The key file has %1 byte, expected %2.|The key file has %1 bytes, expected %2.",
+                            static_cast<long long>(size), std::to_wstring(aw2725qf_key_length));
         if (log_problems)
             hdrlog::Write("Alienware: the AW2725QF key file in the settings folder has an unexpected size; not used");
     } else if (r == Read::Refused) {
-        result.problem = L"The key file is a link. Copy the actual file there instead";
+        result.problem = T(L"The key file is a link. Copy the actual file there instead."); // lang: there: into the settings folder
         if (log_problems)
             hdrlog::Write("Alienware: the AW2725QF key file in the settings folder is a link; not used");
     }

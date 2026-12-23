@@ -68,6 +68,9 @@ std::string ShortHash(const std::string& text);
 std::wstring CleanName(std::wstring name, size_t max = 128);
 std::string CleanName(std::string name, size_t max = 128);
 
+/// "Razer Basilisk V3 Pro": the maker before a device's name, unless the name begins with it
+std::wstring WithMaker(const std::wstring& maker, const std::wstring& name);
+
 } // namespace environment
 
 #endif // LIGHTING_ENVIRONMENT_HPP_

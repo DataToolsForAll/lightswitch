@@ -1896,6 +1896,7 @@ int FanTests(); // fan-tests.cpp
 int FanProcessTests(); // fan-process-tests.cpp
 int SignInTests(); // signin-tests.cpp
 int LanguageTests();
+int ShownTextsTests();
 
 /* The tests that wait for something (threads, sockets, processes) run in processes of their own, a
  * few at a time. One that fails is tried again alone, at most twice: on a PC that is busy with other
@@ -1990,6 +1991,7 @@ int main()
     failures += KeyColorTests();
     failures += KeyColorViewTests();
     failures += LanguageTests();
+    failures += ShownTextsTests();
     ScrubTests();
     AudioChoiceTests();
     StartTests();

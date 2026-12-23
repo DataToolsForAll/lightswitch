@@ -10,6 +10,7 @@
 #include "GpuCounters.hpp"
 #include "Sensors.hpp"
 #include "MemorySensors.h"
+#include "../Lang.hpp"
 #include "../Settings.hpp"
 
 #include <d2d1.h>
@@ -258,6 +259,7 @@ struct Graphics
     /// Decode an image file; GIF frames are composited the way a viewer shows them. At most
     /// `wanted` frames are kept, and fewer when keeping them would take too much memory. When
     /// `cancel` turns true (the panel is closing) decoding stops between frames with "stopped".
+    /// (`error` is in English, for the log: T() where it is shown)
     bool Decode(const std::wstring& path, std::vector<Canvas>& frames, std::vector<unsigned>& delays, std::wstring& error,
                 size_t wanted = max_frames, const std::atomic<bool>* cancel = nullptr)
     {
@@ -265,14 +267,14 @@ struct Graphics
         HRESULT hr = wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder);
         if (FAILED(hr)) {
             error = hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND)
-                ? L"file not found"
-                : L"not an image Windows can decode";
+                ? TLater(L"file not found") // lang: these follow "Picture: "
+                : TLater(L"not an image Windows can decode");
             return false;
         }
         UINT count = 0;
         decoder->GetFrameCount(&count);
         if (!count) {
-            error = L"no frames";
+            error = TLater(L"no frames"); // lang: follows "Picture: "; an animation without a picture in it
             return false;
         }
         GUID container {};
@@ -305,7 +307,7 @@ struct Graphics
         UINT canvas_w = gif && logical_w ? logical_w : first_w, canvas_h = gif && logical_h ? logical_h : first_h;
         uint64_t frame_bytes = uint64_t(std::max(canvas_w, 1u)) * std::max(canvas_h, 1u) * 4;
         if (frame_bytes > max_frame_bytes || uint64_t(std::max(first_w, 1u)) * std::max(first_h, 1u) * 4 > max_frame_bytes) {
-            error = L"picture too large";
+            error = TLater(L"picture too large"); // lang: follows "Picture: "
             return false;
         }
         wanted = std::max<size_t>(1, std::min(wanted, max_frames));
@@ -424,7 +426,7 @@ struct Graphics
             }
         }
         if (frames.empty()) {
-            error = L"couldn't decode the picture";
+            error = TLater(L"couldn't decode the picture"); // lang: follows "Picture: "
             return false;
         }
         return true;
@@ -1931,10 +1933,10 @@ bool MainGpuIds(unsigned& vendor, unsigned& device)
 const wchar_t* RotationName(Rotation r)
 {
     switch (r) {
-    case Rotation::Right: return L"Horizontal, turned right";
-    case Rotation::Left: return L"Horizontal, turned left";
-    case Rotation::Upright: return L"Vertical";
-    case Rotation::UpsideDown: return L"Vertical, upside down";
+    case Rotation::Right: return T(L"Horizontal, turned right"); // lang: how the small USB screen is mounted; max 38
+    case Rotation::Left: return T(L"Horizontal, turned left"); // lang: how the small USB screen is mounted; max 38
+    case Rotation::Upright: return T(L"Vertical"); // lang: how the small USB screen is mounted; max 38
+    case Rotation::UpsideDown: return T(L"Vertical, upside down"); // lang: how the small USB screen is mounted; max 38
     }
     return L"";
 }
@@ -1952,11 +1954,11 @@ const wchar_t* ModeName(Mode m)
 const wchar_t* StatsTileName(StatsTile t)
 {
     switch (t) {
-    case StatsTile::Clock: return L"Clock and date";
-    case StatsTile::Cpu: return L"CPU";
-    case StatsTile::Gpu: return L"Graphics card";
-    case StatsTile::Memory: return L"Memory";
-    case StatsTile::Network: return L"Network";
+    case StatsTile::Clock: return T(L"Clock and date"); // lang: a part of the stats page
+    case StatsTile::Cpu: return T(L"CPU");
+    case StatsTile::Gpu: return T(L"Graphics card");
+    case StatsTile::Memory: return T(L"Memory");
+    case StatsTile::Network: return T(L"Network"); // lang: a part of the stats page: how much is sent and received
     case StatsTile::Count: break;
     }
     return L"";
@@ -2004,7 +2006,21 @@ struct Panel::Impl
     bool changed = true;
     bool at_once = false;   ///< the settings changed: the next picture goes to the panel without waiting (panel thread)
     Settings settings;
-    std::wstring status = L"Off";
+    /// What the screen shows, for the Screen tab: kept in English and put into the language in use
+    /// when it is asked for
+    struct Shows
+    {
+        const wchar_t* text = TLater(L"Off"); ///< %1: `name`; of an animation %1 is its frames, %2 `name`
+        std::wstring name = {};
+        size_t frames = 0;               ///< more than one: an animation
+        bool reason = false;             ///< `name` is a text of ours: why there is no picture
+        std::wstring Text() const
+        {
+            if (frames > 1)
+                return lang::Fill(lang::Counted(text, static_cast<long long>(frames)).c_str(), { std::to_wstring(frames), name });
+            return lang::Fill(T(text), { reason ? std::wstring(T(name.c_str())) : name });
+        }
+    } status;
     std::thread thread;
 
     // Worker
@@ -2079,7 +2095,7 @@ struct Panel::Impl
             thread.join();
     }
 
-    void SetStatus(std::wstring s)
+    void SetStatus(Shows s)
     {
         std::lock_guard lock(mutex);
         status = std::move(s);
@@ -2097,7 +2113,7 @@ struct Panel::Impl
             lock.unlock();
             unsigned wait_ms = 60000;
             if (!gfx.Init()) {
-                SetStatus(L"Graphics unavailable");
+                SetStatus({ TLater(L"Graphics unavailable") }); // lang: nothing can be drawn for the small USB screen
                 if (!graphics_logged)
                     hdrlog::Write("Screen: Direct2D/WIC/DirectWrite unavailable; nothing can be drawn");
                 graphics_logged = true;
@@ -2112,7 +2128,7 @@ struct Panel::Impl
                     } catch (const std::exception&) {
                         frames.clear();
                         background = Canvas();
-                        SetStatus(L"Picture: not enough memory");
+                        SetStatus({ TLater(L"Picture: not enough memory") });
                         hdrlog::Write("Screen: out of memory preparing the picture");
                     }
                 }
@@ -2191,16 +2207,16 @@ struct Panel::Impl
                 if (auto jpeg = gfx.EncodeJpeg(Graphics::ToPanel(black, s.rotation), 0.5f))
                     lcd->SetScreenPicture(std::move(jpeg), std::exchange(at_once, false));
             }
-            SetStatus(L"Off");
+            SetStatus({ TLater(L"Off") });
             return;
         }
         if (s.mode == Mode::Stats) {
             LoadBackground(s);
-            SetStatus(background.w ? L"Stats on a picture" : L"Stats");
+            SetStatus({ background.w ? TLater(L"Stats on a picture") : TLater(L"Stats") }); // lang: what the small USB screen shows; max 28
             return;
         }
         if (s.picture.empty()) {
-            SetStatus(L"Picture: no file chosen");
+            SetStatus({ TLater(L"Picture: no file chosen") }); // lang: max 28
             return;
         }
         std::vector<Canvas> decoded;
@@ -2208,7 +2224,8 @@ struct Panel::Impl
         std::wstring error;
         auto t0 = std::chrono::steady_clock::now();
         if (!gfx.Decode(s.picture, decoded, delays, error, max_frames, &stopping)) {
-            SetStatus(L"Picture: " + error);
+            // lang: %1: why the picture isn't shown: "file not found"
+            SetStatus({ TLater(L"Picture: %1"), error, 0, true });
             hdrlog::Write("Screen: %ls: %ls", s.picture.substr(s.picture.find_last_of(L"\\/") + 1).c_str(), error.c_str());
             return;
         }
@@ -2230,7 +2247,8 @@ struct Panel::Impl
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
         std::wstring name = s.picture.substr(s.picture.find_last_of(L"\\/") + 1);
         if (frames.empty()) {
-            SetStatus(L"Picture: " + name + L" couldn't be converted");
+            // lang: %1: a file's name
+            SetStatus({ TLater(L"Picture: %1 couldn't be converted"), name });
             return;
         }
         size_t bytes = 0;
@@ -2238,7 +2256,9 @@ struct Panel::Impl
             bytes += f.jpeg->size();
         hdrlog::Write("Screen: %ls: %zu of %zu frames, %u x %u, %zu KB of JPEG, prepared in %lld ms", name.c_str(), frames.size(),
                       decoded.size(), decoded[0].w, decoded[0].h, bytes / 1024, static_cast<long long>(ms));
-        SetStatus(L"Picture: " + name + (frames.size() > 1 ? L" (" + std::to_wstring(frames.size()) + L" frames)" : L""));
+        // lang: %1: the pictures of an animation; %2: a file's name
+        SetStatus(frames.size() > 1 ? Shows { TLater(L"Picture: %2 (%1 frame)|Picture: %2 (%1 frames)"), name, frames.size() }
+                                    : Shows { TLater(L"Picture: %1"), name });
     }
 
     /// The background picture's chosen part, scaled to the content size (once per setting)
@@ -4075,7 +4095,7 @@ void Panel::Set(const Settings& settings)
 std::wstring Panel::Status() const
 {
     std::lock_guard lock(impl->mutex);
-    return impl->status;
+    return impl->status.Text();
 }
 
 struct CpuTemperatureReader::Impl

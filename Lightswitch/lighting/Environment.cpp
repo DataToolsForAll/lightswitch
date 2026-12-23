@@ -5,6 +5,7 @@
 #include "WinSdk.h"
 #include "WinBuild.h"
 #include "Log.hpp"
+#include "../Lang.hpp"
 
 #include <setupapi.h>
 #include <cfgmgr32.h>
@@ -227,9 +228,9 @@ std::wstring OpenRGBHardwareHint()
     }
     std::wstring text;
     for (const auto& m : seen)
-        text += (text.empty() ? L"" : L", ") + m;
+        text += (text.empty() ? L"" : T(L", ")) + m;
     if (!RgbMemory().empty())
-        text += (text.empty() ? L"" : L", ") + std::wstring(L"RGB memory");
+        text += (text.empty() ? L"" : T(L", ")) + std::wstring(T(L"RGB memory"));
     return text;
 }
 
@@ -259,6 +260,12 @@ std::string CleanName(std::string name, size_t max)
         if (static_cast<unsigned char>(c) < 0x20 || c == 0x7F)
             c = ' ';
     return Clean(std::move(name), max);
+}
+
+std::wstring WithMaker(const std::wstring& maker, const std::wstring& name)
+{
+    const bool has = _wcsnicmp(name.c_str(), maker.c_str(), maker.size()) == 0 && (name.size() == maker.size() || name[maker.size()] == L' ');
+    return has ? name : maker + L" " + name;
 }
 
 std::string ShortHash(const std::string& text)

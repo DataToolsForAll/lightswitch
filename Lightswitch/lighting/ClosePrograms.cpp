@@ -5,6 +5,7 @@
 #include "WinSdk.h"
 #include "Environment.hpp"
 #include "Log.hpp"
+#include "../Lang.hpp"
 #include "../ShellRun.hpp"
 
 #include <shlobj.h>
@@ -26,12 +27,18 @@ bool Plan::NeedsAdmin() const
     return false;
 }
 
-/// "a", "a and b", "a, b and c"
-static std::wstring Join(const std::vector<std::wstring>& names)
+/// "a", "a and b", "a, b and c"; `english`: for the log
+static std::wstring Join(const std::vector<std::wstring>& names, bool english = false)
 {
     std::wstring text;
-    for (size_t i = 0; i < names.size(); i++)
-        text += (i == 0 ? L"" : i + 1 == names.size() ? L" and " : L", ") + names[i];
+    for (size_t i = 0; i < names.size(); i++) {
+        if (i > 0 && i + 1 == names.size()) {
+            const wchar_t* two = TLater(L"%1 and %2"); // lang: the end of a list of names: "a and b", "a, b and c"
+            text = lang::Fill(english ? two : T(two), { text, names[i] });
+        } else {
+            text += (i == 0 ? L"" : english ? L", " : T(L", ")) + names[i];
+        }
+    }
     return text;
 }
 
@@ -45,12 +52,12 @@ static std::vector<std::wstring> Once(const std::vector<std::wstring>& names)
     return once;
 }
 
-std::wstring Plan::Programs() const
+std::wstring Plan::Programs(bool english) const
 {
     std::vector<std::wstring> names;
     for (const auto& i : items)
         names.push_back(vendor_programs::Table()[i.program].name);
-    return Join(Once(names));
+    return Join(Once(names), english);
 }
 
 namespace {
@@ -302,7 +309,7 @@ Plan Make(const std::set<size_t>& programs, const Host& host)
 std::wstring ConfirmText(const Plan& plan)
 {
     const auto& table = vendor_programs::Table();
-    std::wstring list = L"Lightswitch will close:\n";
+    std::wstring list = std::wstring(T(L"Lightswitch will close:")) /* lang: a list follows, one name a line */ + L"\n";
     std::set<size_t> programs;
     std::set<std::wstring> listed;
     int services = 0;
@@ -316,8 +323,10 @@ std::wstring ConfirmText(const Plan& plan)
         if (!listed.insert(i.found.name).second)
             continue;
         services += service;
-        list += L"\n    " + i.found.name
-            + (service ? L" (background service)" : i.needs_admin ? L" (runs with administrator rights)" : L"");
+        list += L"\n    "
+            + (service             ? lang::Fill(T(L"%1 (background service)"), { i.found.name })
+                   : i.needs_admin ? lang::Fill(T(L"%1 (runs with administrator rights)"), { i.found.name })
+                                   : i.found.name);
     }
     std::vector<std::wstring> paragraphs = { list };
 
@@ -325,38 +334,39 @@ std::wstring ConfirmText(const Plan& plan)
     std::wstring also;
     for (size_t p : programs)
         if (table[p].also)
-            also += (also.empty() ? L"" : L"\n") + std::wstring(table[p].also);
+            also += (also.empty() ? L"" : L"\n") + std::wstring(T(table[p].also));
     if (!also.empty())
         paragraphs.push_back(also);
 
     std::wstring how;
     if (windows)
-        how = L"Each program is asked to close and is ended after 5 seconds if it's still open. Unsaved work in it is lost.";
+        how = T(L"Each program is asked to close and is ended after 5 seconds if it's still open. Unsaved work in it is lost.");
     if (services)
         how += std::wstring(how.empty() ? L"" : L" ")
-            + L"Each background service is stopped and is ended if it's still running after 3 seconds.";
+            + T(L"Each background service is stopped and is ended if it's still running after 3 seconds.");
     paragraphs.push_back(how);
 
     if (plan.NeedsAdmin()) {
         // (said of what is in the list: services, a program with those rights, or both)
-        std::wstring what = !services   ? L"Closing a program that runs as administrator needs administrator rights"
-            : elevated_window           ? L"Stopping the background services and closing a program that runs as administrator "
-                                          L"need administrator rights"
-            : services == 1             ? L"Stopping the background service needs administrator rights"
-                                        : L"Stopping the background services needs administrator rights";
-        paragraphs.push_back(what
-                             + (plan.admin_user ? std::wstring(L". Windows will ask once.")
-                                                : std::wstring(L". This account isn't an administrator, so Windows will ask for an "
-                                                               L"administrator's password. Without it, what needs those rights "
-                                                               L"keeps running; the rest is closed all the same.")));
+        std::wstring what = !services   ? T(L"Closing a program that runs as administrator needs administrator rights.")
+            : elevated_window           ? T(L"Stopping the background services and closing a program that runs as administrator "
+                                            L"need administrator rights.")
+            : services == 1             ? T(L"Stopping the background service needs administrator rights.")
+                                        : T(L"Stopping the background services needs administrator rights.");
+        paragraphs.push_back(what + L" "
+                             + (plan.admin_user ? T(L"Windows will ask once.") // lang: for administrator rights
+                                                : T(L"This account isn't an administrator, so Windows will ask for an "
+                                                    L"administrator's password. Without it, what needs those rights "
+                                                    L"keeps running; the rest is closed all the same.")));
     }
 
-    std::wstring back = L"Nothing is uninstalled or permanently disabled.";
+    std::wstring back = T(L"Nothing is uninstalled or permanently disabled.");
     if (services)
-        back += L" Services start again when Windows restarts. To stop one starting, set its Startup type to Manual in "
-                L"Windows Services.";
+        // lang: "Startup type" and "Manual" are Windows' own words in its Services window
+        back += std::wstring(L" ") + T(L"Services start again when Windows restarts. To stop one starting, set its Startup type to Manual in "
+                                       L"Windows Services.");
     if (windows)
-        back += L" Closed programs stay closed until you open them again.";
+        back += std::wstring(L" ") + T(L"Closed programs stay closed until you open them again.");
     paragraphs.push_back(back);
 
     std::wstring text;
@@ -430,8 +440,11 @@ std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait,
         }
         CloseHandle(o.process);
     }
-    if (quitting)
-        return L"Lightswitch quit before the programs were closed.";
+    if (quitting) {
+        const wchar_t* said = TLater(L"Lightswitch quit before the programs were closed.");
+        hdrlog::Write("Close: %ls", said);
+        return T(said);
+    }
 
     // 2. Services, and windows with administrator rights: one prompt, Windows' own tools. Only
     //    what still runs, and still is what was found, is handed to it.
@@ -556,34 +569,59 @@ std::wstring Run(const Plan& plan, const std::function<bool(unsigned ms)>& wait,
     for (const auto* other : { &kept_names, &failed_names, &back_names })
         for (const auto& n : *other)
             closed_windows.erase(std::remove(closed_windows.begin(), closed_windows.end(), n), closed_windows.end());
-    std::wstring text;
-    auto add = [&text](const std::wstring& sentence) { text += (text.empty() ? L"" : L" ") + sentence; };
-    if (!closed_windows.empty())
-        add(L"Closed: " + Join(closed_windows) + (closed_windows.size() == 1 ? L". It stays closed until you open it again."
-                                                                              : L". They stay closed until you open them again."));
-    if (!stopped.empty())
-        add(L"Stopped until Windows restarts: " + Join(stopped) + L".");
-    if (!kept_names.empty()) {
-        std::wstring who = Join(kept_names), runs = kept_names.size() == 1 ? L" keeps running." : L" keep running.";
-        if (asked == Asked::Refused)
-            add(L"The administrator prompt was declined, so " + who + runs);
-        else if (asked == Asked::Failed)
-            add(L"Couldn't get administrator rights (error " + std::to_wstring(start_error) + L"), so "
-                + who + runs);
-        else
-            add(L"The administrator step didn't finish within a minute, and " + who
-                + (kept_names.size() == 1 ? L" is still running." : L" are still running."));
-    }
-    if (!failed_names.empty())
-        add(Join(failed_names) + L" could not be closed. See the log for details.");
-    if (!stuck_names.empty())
-        add(Join(stuck_names) + L" did not stop. Restart Windows, or stop " + (stuck_names.size() == 1 ? L"it" : L"them")
-            + L" in Windows Services.");
-    if (!back_names.empty())
-        add(Join(back_names) + (back_names.size() == 1 ? L" started again by itself." : L" started again by themselves."));
-    if (text.empty())
-        text = L"Nothing was left to close.";
-    return text;
+    // (made twice: in English for the log, and as it is shown)
+    auto tell = [&](bool english) {
+        std::wstring text;
+        auto say = [&text](const std::wstring& sentence) { text += (text.empty() ? L"" : L" ") + sentence; };
+        // (%1 is how many names, %2 the names, %3 the error)
+        auto add = [&](const wchar_t* forms, const std::vector<std::wstring>& who) {
+            const long long n = static_cast<long long>(who.size());
+            say(lang::Fill((english ? lang::Form(forms, n == 1 ? 0 : 1) : lang::Counted(forms, n)).c_str(),
+                           { std::to_wstring(n), Join(who, english), std::to_wstring(start_error) }));
+        };
+        if (!closed_windows.empty())
+            // lang: %2: one or several programs
+            add(TLater(L"Closed: %2. It stays closed until you open it again.|Closed: %2. They stay closed until you open them again."),
+                closed_windows);
+        if (!stopped.empty())
+            // lang: %2: one or several Windows services
+            add(TLater(L"Stopped until Windows restarts: %2.|Stopped until Windows restarts: %2."), stopped);
+        if (!kept_names.empty()) {
+            if (asked == Asked::Refused)
+                // lang: %2: one or several programs or services
+                add(TLater(L"The administrator prompt was declined, so %2 keeps running.|"
+                           L"The administrator prompt was declined, so %2 keep running."),
+                    kept_names);
+            else if (asked == Asked::Failed)
+                // lang: %2: one or several programs or services; %3: a number
+                add(TLater(L"Couldn't get administrator rights (error %3), so %2 keeps running.|"
+                           L"Couldn't get administrator rights (error %3), so %2 keep running."),
+                    kept_names);
+            else
+                // lang: %2: one or several programs or services
+                add(TLater(L"The administrator step didn't finish within a minute, and %2 is still running.|"
+                           L"The administrator step didn't finish within a minute, and %2 are still running."),
+                    kept_names);
+        }
+        if (!failed_names.empty())
+            // lang: %2: one or several programs
+            add(TLater(L"%2 could not be closed. See the log for details.|%2 could not be closed. See the log for details."), failed_names);
+        if (!stuck_names.empty())
+            // lang: %2: one or several Windows services
+            add(TLater(L"%2 did not stop. Restart Windows, or stop it in Windows Services.|"
+                       L"%2 did not stop. Restart Windows, or stop them in Windows Services."),
+                stuck_names);
+        if (!back_names.empty())
+            // lang: %2: one or several programs or services
+            add(TLater(L"%2 started again by itself.|%2 started again by themselves."), back_names);
+        if (text.empty()) {
+            const wchar_t* nothing = TLater(L"Nothing was left to close.");
+            text = english ? nothing : T(nothing);
+        }
+        return text;
+    };
+    hdrlog::Write("Close: %ls", tell(true).c_str());
+    return tell(false);
 }
 
 } // namespace close_programs

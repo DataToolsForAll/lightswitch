@@ -21,6 +21,8 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <array>
+#include <initializer_list>
 #include <set>
 #include <string>
 #include <vector>
@@ -28,6 +30,19 @@
 namespace lighting_setup {
 
 static const wchar_t class_name[] = L"LightswitchLightingSetup";
+
+/// The width a drop-down list needs for its longest item, its arrow included
+static int ComboWidth(HWND combo, UINT dpi)
+{
+    auto font = reinterpret_cast<HFONT>(SendMessageW(combo, WM_GETFONT, 0, 0));
+    int w = 0;
+    for (int i = 0, n = ComboBox_GetCount(combo); i < n; i++) {
+        std::wstring text(size_t(std::max(0, int(ComboBox_GetLBTextLen(combo, i)))) + 1, L'\0');
+        ComboBox_GetLBText(combo, i, text.data());
+        w = std::max(w, window_parts::TextWidth(combo, font, text.c_str()));
+    }
+    return w + GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) + MulDiv(12, int(dpi), 96);
+}
 
 enum
 {
@@ -182,8 +197,8 @@ struct Window
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
         font = lang::UiFont(ncm.lfMessageFont);
         Child(L"STATIC",
-              L"Tick the items to show on the Universal Screen’s stats page and set their order (left to right, or "
-              L"top to bottom on a vertical screen). Changes apply immediately.",
+              T(L"Tick the items to show on the Universal Screen’s stats page and set their order (left to right, or "
+                L"top to bottom on a vertical screen). Changes apply immediately."),
               0, ID_INTRO);
         field = window_parts::Measure(hwnd, font);
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER | WS_TABSTOP,
@@ -193,25 +208,25 @@ struct Window
         col.mask = LVCF_WIDTH;
         col.cx = Scale(200);
         ListView_InsertColumn(list, 0, &col);
-        Child(WC_BUTTONW, L"Move up", BS_PUSHBUTTON | WS_TABSTOP, ID_UP);
-        Child(WC_BUTTONW, L"Move down", BS_PUSHBUTTON | WS_TABSTOP, ID_DOWN);
-        Child(L"STATIC", L"Temperatures:", SS_CENTERIMAGE, ID_LABEL_TEMP);
+        Child(WC_BUTTONW, T(L"Move up"), BS_PUSHBUTTON | WS_TABSTOP, ID_UP);
+        Child(WC_BUTTONW, T(L"Move down"), BS_PUSHBUTTON | WS_TABSTOP, ID_DOWN);
+        Child(L"STATIC", T(L"Temperatures:"), SS_CENTERIMAGE, ID_LABEL_TEMP);
         HWND temp = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP, ID_TEMP);
-        ComboBox_AddString(temp, L"Celsius (°C)");
-        ComboBox_AddString(temp, L"Fahrenheit (°F)");
-        Child(L"STATIC", L"Clock:", SS_CENTERIMAGE, ID_LABEL_CLOCK);
+        ComboBox_AddString(temp, T(L"Celsius (°C)"));
+        ComboBox_AddString(temp, T(L"Fahrenheit (°F)"));
+        Child(L"STATIC", T(L"Clock:"), SS_CENTERIMAGE, ID_LABEL_CLOCK);
         HWND clock = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP, ID_CLOCK);
-        ComboBox_AddString(clock, L"Same as Windows");
-        ComboBox_AddString(clock, L"12-hour (3:45 PM)");
-        ComboBox_AddString(clock, L"24-hour (15:45)");
-        Child(L"STATIC", L"Colors:", SS_CENTERIMAGE, ID_LABEL_COLOUR);
+        ComboBox_AddString(clock, T(L"Same as Windows")); // lang: the format of the clock
+        ComboBox_AddString(clock, T(L"12-hour (3:45 PM)"));
+        ComboBox_AddString(clock, T(L"24-hour (15:45)"));
+        Child(L"STATIC", T(L"Colors:"), SS_CENTERIMAGE, ID_LABEL_COLOUR);
         HWND color = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_TABSTOP, ID_COLOUR_MODE);
-        ComboBox_AddString(color, L"A different color for each");
-        ComboBox_AddString(color, L"One color for all");
-        Child(WC_BUTTONW, L"Choose…", BS_PUSHBUTTON | WS_TABSTOP, ID_COLOUR_PICK);
+        ComboBox_AddString(color, T(L"A different color for each")); // lang: for each item of the stats page; max 34
+        ComboBox_AddString(color, T(L"One color for all")); // lang: max 34
+        Child(WC_BUTTONW, T(L"Choose…"), BS_PUSHBUTTON | WS_TABSTOP, ID_COLOUR_PICK); // lang: a button: choose a color
         Child(L"STATIC", L"", 0, ID_SWATCH, WS_EX_CLIENTEDGE);
-        Child(WC_BUTTONW, L"Default", BS_PUSHBUTTON | WS_TABSTOP, ID_DEFAULT);
-        Child(WC_BUTTONW, L"Close", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_DONE);
+        Child(WC_BUTTONW, T(L"Default"), BS_PUSHBUTTON | WS_TABSTOP, ID_DEFAULT); // lang: a button: puts the settings back as they were at first
+        Child(WC_BUTTONW, T(L"Close"), BS_DEFPUSHBUTTON | WS_TABSTOP, ID_DONE);
         Load();
     }
 
@@ -254,11 +269,24 @@ struct Window
         return y + fh + m;
     }
 
-    /// The window as tall as its content (the height it was created with is only a first guess)
+    /// The client width the row of colors needs (the widest one), in the language in use
+    int LeastClientWidth() const
+    {
+        auto wide = [&](int id, int least) { return window_parts::WidthFor(hwnd, id, least); };
+        int label_w = wide(ID_LABEL_TEMP, wide(ID_LABEL_CLOCK, wide(ID_LABEL_COLOUR, Scale(96))));
+        return 2 * Scale(12) + label_w + 3 * Scale(8) + ComboWidth(GetDlgItem(hwnd, ID_COLOUR_MODE), dpi) + Scale(30) + wide(ID_COLOUR_PICK, Scale(80));
+    }
+
+    /// The window as tall as its content (the height it was created with is only a first guess), and
+    /// wider where another language needs it
     void FitHeight()
     {
         RECT rc;
         GetClientRect(hwnd, &rc);
+        if (int narrow = LeastClientWidth() - int(rc.right); narrow > 0 && lang::current.load()) {
+            window_parts::Grow(hwnd, narrow, 0);
+            GetClientRect(hwnd, &rc);
+        }
         RECT want = { 0, 0, rc.right, Layout() };
         AdjustWindowRectExForDpi(&want, DWORD(GetWindowLongPtrW(hwnd, GWL_STYLE)), FALSE,
                                  DWORD(GetWindowLongPtrW(hwnd, GWL_EXSTYLE)), dpi);
@@ -489,7 +517,7 @@ void Show(HWND owner, lighting::Engine& engine)
             y = std::max(int(mi.rcWork.top + mi.rcWork.bottom - h) / 2, int(mi.rcWork.top));
         }
     }
-    HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Stats page", WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, x, y, w, h,
+    HWND hwnd = CreateWindowExW(0, class_name, T(L"Lightswitch — Stats page"), WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, x, y, w, h,
                                 owner, nullptr, g_module, nullptr);
     if (!hwnd) {
         delete instance;
@@ -570,7 +598,7 @@ struct Window
         std::wstring count = std::to_wstring(p.leds);
         ListView_SetItemText(list, i, 0, const_cast<wchar_t*>(p.name.c_str()));
         ListView_SetItemText(list, i, 1, count.data());
-        ListView_SetItemText(list, i, 2, const_cast<wchar_t*>(lighting::GroupName(p.group)));
+        ListView_SetItemText(list, i, 2, const_cast<wchar_t*>(T(lighting::GroupName(p.group))));
     }
 
     void FillList(int select)
@@ -614,15 +642,17 @@ struct Window
         unsigned n = Assigned();
         std::wstring total = std::to_wstring(leds), text;
         if (parts.empty())
-            text = L"Not split: one row for all " + total + L" LEDs.";
+            text = TN(L"Not split: one row for all %1 LEDs.|Not split: one row for all %1 LEDs.", leds);
         else if (n == leds)
-            text = L"All " + total + L" LEDs are in parts.";
+            text = TN(L"All %1 LEDs are in parts.|All %1 LEDs are in parts.", leds);
         else if (n < leds)
-            text = std::to_wstring(n) + L" of " + total + L" LEDs are in parts. The last " + std::to_wstring(leds - n)
-                + L" become a part named Rest.";
+            // lang: %1: a number; %3: the LEDs left over, one or more; "Rest" as it is translated alone
+            text = lang::Fill(T(L"%1 of %2 LEDs are in parts. The last %3 become a part named Rest."),
+                              { std::to_wstring(n), total, std::to_wstring(leds - n) });
         else
-            text = L"The parts add up to " + std::to_wstring(n) + L" LEDs, but the zone has " + total
-                + L". LEDs past the end are cut off.";
+            // lang: %1 and %2: numbers of LEDs
+            text = lang::Fill(T(L"The parts add up to %1 LEDs, but the zone has %2. LEDs past the end are cut off."),
+                              { std::to_wstring(n), total });
         SetWindowTextW(GetDlgItem(hwnd, ID_SUM), text.c_str());
         // (a text of more lines than the last one, in a longer language)
         if (sum_h && SumHeight() != sum_h)
@@ -635,22 +665,26 @@ struct Window
         NONCLIENTMETRICSW ncm = { sizeof(ncm) };
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
         font = lang::UiFont(ncm.lfMessageFont);
-        std::wstring intro = name + L" has " + std::to_wstring(leds)
-            + L" LEDs. Split them into parts in chain order, starting from the first LED. Each part gets its own row, "
-              L"switch and color under the group you choose. Identify lights each part in a different color so you "
-              L"can check the order.";
+        // lang: %1: a number of LEDs (2 or more); %2: the zone's name; "Identify" is the button
+        std::wstring intro = TN(L"%2 has %1 LED. Split them into parts in chain order, starting from the first LED. Each part gets its own row, "
+                                L"switch and color under the group you choose. Identify lights each part in a different color so you "
+                                L"can check the order.|"
+                                L"%2 has %1 LEDs. Split them into parts in chain order, starting from the first LED. Each part gets its own row, "
+                                L"switch and color under the group you choose. Identify lights each part in a different color so you "
+                                L"can check the order.",
+                                leds, name);
         Child(L"STATIC", intro.c_str(), 0, ID_INTRO);
         field = window_parts::Measure(hwnd, font);
-        Child(L"STATIC", L"Parts of", SS_CENTERIMAGE, ID_EVEN_LABEL);
+        Child(L"STATIC", T(L"Parts of"), SS_CENTERIMAGE, ID_EVEN_LABEL); // lang: before a number field: "Parts of [12] LEDs each"
         // (a fan has 12 LEDs, most often; a zone of 12 or fewer starts as two halves)
         unsigned each = leds > 12 ? 12 : std::max(1u, leds / 2);
         HWND even = Child(WC_EDITW, std::to_wstring(each).c_str(), ES_NUMBER | WS_TABSTOP, ID_EVEN, WS_EX_CLIENTEDGE);
         SendMessageW(even, EM_SETLIMITTEXT, 4, 0);
-        Child(L"STATIC", L"LEDs each", SS_CENTERIMAGE, ID_EVEN_LABEL2);
-        Child(WC_BUTTONW, L"Split evenly", BS_PUSHBUTTON | WS_TABSTOP, ID_EVEN_APPLY);
+        Child(L"STATIC", T(L"LEDs each"), SS_CENTERIMAGE, ID_EVEN_LABEL2); // lang: after a number field: "Parts of [12] LEDs each"
+        Child(WC_BUTTONW, T(L"Split evenly"), BS_PUSHBUTTON | WS_TABSTOP, ID_EVEN_APPLY);
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, ID_PARTS, WS_EX_CLIENTEDGE);
         ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
-        const wchar_t* headers[] = { L"Part", L"LEDs", L"Group" };
+        const wchar_t* headers[] = { T(L"Part"), T(L"LEDs"), T(L"Group") }; // lang: the heads of a list's columns; Part: of a row of LEDs
         int widths[] = { 180, 60, 140 };
         for (int i = 0; i < 3; i++) {
             LVCOLUMNW col = {};
@@ -659,23 +693,23 @@ struct Window
             col.cx = Scale(widths[i]);
             ListView_InsertColumn(list, i, &col);
         }
-        Child(L"STATIC", L"Name:", SS_CENTERIMAGE, ID_NAME_LABEL);
+        Child(L"STATIC", T(L"Name:"), SS_CENTERIMAGE, ID_NAME_LABEL);
         HWND name_edit = Child(WC_EDITW, L"", ES_AUTOHSCROLL | WS_TABSTOP, ID_NAME, WS_EX_CLIENTEDGE);
         SendMessageW(name_edit, EM_SETLIMITTEXT, 40, 0);
-        Child(L"STATIC", L"LEDs:", SS_CENTERIMAGE, ID_LEDS_LABEL);
+        Child(L"STATIC", T(L"LEDs:"), SS_CENTERIMAGE, ID_LEDS_LABEL); // lang: a number follows
         HWND leds_edit = Child(WC_EDITW, L"", ES_NUMBER | WS_TABSTOP, ID_PART_LEDS, WS_EX_CLIENTEDGE);
         SendMessageW(leds_edit, EM_SETLIMITTEXT, 4, 0);
-        Child(L"STATIC", L"Group:", SS_CENTERIMAGE, ID_GROUP_LABEL);
+        Child(L"STATIC", T(L"Group:"), SS_CENTERIMAGE, ID_GROUP_LABEL);
         HWND combo = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_GROUP);
         for (int g = 0; g < int(lighting::Group::Smart); g++) // (a header's LEDs are never smart lights)
-            ComboBox_AddString(combo, lighting::GroupName(lighting::Group(g)));
-        Child(WC_BUTTONW, L"Add part", BS_PUSHBUTTON | WS_TABSTOP, ID_ADD);
-        Child(WC_BUTTONW, L"Remove", BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
+            ComboBox_AddString(combo, T(lighting::GroupName(lighting::Group(g))));
+        Child(WC_BUTTONW, T(L"Add part"), BS_PUSHBUTTON | WS_TABSTOP, ID_ADD);
+        Child(WC_BUTTONW, T(L"Remove"), BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
         Child(L"STATIC", L"", 0, ID_SUM);
-        Child(WC_BUTTONW, L"Don't split", BS_PUSHBUTTON | WS_TABSTOP, ID_WHOLE);
-        Child(WC_BUTTONW, L"Identify", BS_PUSHBUTTON | WS_TABSTOP, ID_IDENTIFY);
-        Child(WC_BUTTONW, L"Apply", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_APPLY);
-        Child(WC_BUTTONW, L"Close", BS_PUSHBUTTON | WS_TABSTOP, ID_DONE);
+        Child(WC_BUTTONW, T(L"Don't split"), BS_PUSHBUTTON | WS_TABSTOP, ID_WHOLE);
+        Child(WC_BUTTONW, T(L"Identify"), BS_PUSHBUTTON | WS_TABSTOP, ID_IDENTIFY); // lang: a button: lights it up, so you see which one it is
+        Child(WC_BUTTONW, T(L"Apply"), BS_DEFPUSHBUTTON | WS_TABSTOP, ID_APPLY);
+        Child(WC_BUTTONW, T(L"Close"), BS_PUSHBUTTON | WS_TABSTOP, ID_DONE);
         parts = engine->GetZoneSplit(key);
         FillList(parts.empty() ? -1 : 0);
     }
@@ -751,6 +785,7 @@ struct Window
         MoveWindow(GetDlgItem(hwnd, ID_GROUP_LABEL), x, y, group_label_w, fh, TRUE);
         x += group_label_w + Scale(2);
         MoveWindow(GetDlgItem(hwnd, ID_GROUP), x, y, w - m - x, Scale(300), TRUE);
+        SendMessageW(GetDlgItem(hwnd, ID_GROUP), CB_SETDROPPEDWIDTH, WPARAM(ComboWidth(GetDlgItem(hwnd, ID_GROUP), dpi)), 0); // (at least)
         y += fh + gap;
         int add_w = wide(ID_REMOVE, wide(ID_ADD, Scale(90)));
         MoveWindow(GetDlgItem(hwnd, ID_ADD), m, y, add_w, fh, TRUE);
@@ -796,7 +831,8 @@ struct Window
             return;
         }
         size_t count = std::min<size_t>(leds / each, lighting::max_split_parts);
-        // (most fans have a dozen LEDs or two; a longer run is more likely a strip, and a zone that
+        // (The names are stored, and the user's to change: not in the language of the moment.
+        // Most fans have a dozen LEDs or two; a longer run is more likely a strip, and a zone that
         // isn't a fan header has parts)
         const wchar_t* base = group == lighting::Group::FansStrips && each <= 24 ? L"Fan " : L"Part ";
         parts.clear();
@@ -957,7 +993,7 @@ void Show(HWND owner, lighting::Engine& engine, const std::string& key, const st
     GetWindowRect(owner, &orc);
     RECT at = window_parts::FitInto(window_parts::WorkArea(owner), orc.left + MulDiv(80, dpi, 96), orc.top + MulDiv(40, dpi, 96),
                                     MulDiv(500, dpi, 96), MulDiv(560, dpi, 96));
-    std::wstring title = L"Lightswitch — Split " + name;
+    std::wstring title = lang::Fill(T(L"Lightswitch — Split %1"), { name }); // lang: a window's title; %1: the name of a row of LEDs
     HWND hwnd = CreateWindowExW(0, class_name, title.c_str(), WS_OVERLAPPEDWINDOW & ~(WS_MINIMIZEBOX | WS_MAXIMIZEBOX),
                                 at.left, at.top, at.right - at.left, at.bottom - at.top, owner, nullptr, g_module, nullptr);
     if (!hwnd) {
@@ -1029,14 +1065,31 @@ struct Window
     /// The first button of the zone row has room for either of its two texts
     int SwitchWidth() const
     {
-        return std::max(window_parts::ButtonWidth(hwnd, font, L"Switch on", Scale(100), dpi),
-                        window_parts::ButtonWidth(hwnd, font, L"Switch off", Scale(100), dpi));
+        return std::max(window_parts::ButtonWidth(hwnd, font, T(L"Switch on"), Scale(100), dpi),
+                        window_parts::ButtonWidth(hwnd, font, T(L"Switch off"), Scale(100), dpi));
+    }
+
+    /// The same for the other buttons: room for each text one has in turn
+    int Widest(int id, int least) const
+    {
+        int w = window_parts::WidthFor(hwnd, id, least);
+        auto also = [&](std::initializer_list<const wchar_t*> texts) {
+            for (const wchar_t* text : texts)
+                w = window_parts::ButtonWidth(hwnd, font, text, w, dpi);
+        };
+        switch (id) {
+        case ID_START_OPENRGB: also({ T(L"Start OpenRGB"), T(L"Restart OpenRGB"), T(L"Restarting…") }); break;
+        case ID_RECONNECT_SCREEN: also({ T(L"Reconnect the screen"), T(L"Reconnecting…") }); break;
+        case ID_CLOSE_PROGRAMS: also({ T(L"Close them…"), T(L"Closing…") }); break;
+        case ID_KEY_COLORS: also({ T(L"Key colors…"), T(L"LED colors…") }); break;
+        }
+        return w;
     }
 
     /// As MinClientWidth, or more where a row's texts, in the language in use, need it
     int LeastClientWidth() const
     {
-        auto wide = [&](int id, int least) { return window_parts::WidthFor(hwnd, id, Scale(least)); };
+        auto wide = [&](int id, int least) { return Widest(id, Scale(least)); };
         // (as LayoutChildren places them)
         int zone = 2 * Scale(kMargin) + SwitchWidth() + wide(ID_IDENTIFY, 80) + wide(ID_OWN_COLOUR, 150) + leds_label_w + Scale(64)
             + wide(ID_APPLY_LEDS, 50) + wide(ID_SPLIT, 80) + wide(ID_KEY_COLORS, 100) + wide(ID_SMART_LIGHTS, kCloseW)
@@ -1048,7 +1101,7 @@ struct Window
             w += RepairWidth(i) + (i ? Scale(kGap) : 0);
         return std::max({ w, zone, option });
     }
-    int RepairWidth(size_t i) const { return window_parts::WidthFor(hwnd, kRepair[i], Scale(kRepairW[i])); }
+    int RepairWidth(size_t i) const { return Widest(kRepair[i], Scale(kRepairW[i])); }
     int IntroHeight(int width) const { return window_parts::HeightFor(hwnd, ID_INTRO, width - 2 * Scale(kMargin), Scale(52)); }
 
     /// The height of every row under the list and of every button: the zone row's, which has a field
@@ -1088,6 +1141,13 @@ struct Window
         return i >= 0 && i < int(rows.size()) ? &rows[i] : nullptr;
     }
 
+    /// What the Switch column says
+    static std::array<const wchar_t*, 5> Switches()
+    {
+        // lang: how a device's switch is, in a list; (zone): only this part of it is off
+        return { T(L"Not supported"), T(L"Off"), T(L"Off (zone)"), T(L"On"), T(L"On (lighting off)") };
+    }
+
     void Fill()
     {
         std::string sel_zone = SelectedRow() ? SelectedRow()->zone : std::string();
@@ -1123,21 +1183,18 @@ struct Window
                 r.group = z.group;
                 std::wstring device = d.name;
                 std::wstring zone = z.name;
-                std::wstring on = !d.supported ? L"Not supported"
-                    : !d.on                    ? L"Off"
-                    : !z.on                    ? L"Off (zone)"
-                    : z.driven                 ? L"On"
-                                               : L"On (lighting off)";
-                std::wstring leds_text = z.backlight ? L"backlight" : z.leds ? std::to_wstring(z.leds) : L"—";
+                std::wstring on = Switches()[!d.supported ? 0 : !d.on ? 1 : !z.on ? 2 : z.driven ? 3 : 4];
+                std::wstring leds_text = z.backlight ? std::wstring(T(L"backlight")) : z.leds ? std::to_wstring(z.leds) : L"—";
                 if (!z.layout.empty() && !z.backlight)
-                    leds_text += L" (" + z.layout + L")";
-                std::wstring kind = std::wstring(lighting::BackendName(d.backend)) + L": " + d.kind
-                    + (d.direct ? L"" : L", built-in modes only");
-                std::wstring state = d.state;
+                    leds_text = lang::Fill(T(L"%1 (%2)"), { leds_text, T(z.layout.c_str()) }); // lang: a number of LEDs, and how they lie: "24 (linear)"
+                // lang: %1: how it is reached: "OpenRGB"; %2: what it is: "Keyboard"
+                std::wstring kind = lang::Fill(d.direct ? T(L"%1: %2") : T(L"%1: %2, built-in modes only"),
+                                               { T(lighting::BackendName(d.backend)), T(d.kind.c_str()) });
+                std::wstring state = T(d.state.c_str());
                 if (!d.vendor_app.empty())
-                    state += (state.empty() ? L"" : L"; ") + d.vendor_app + L" is running";
+                    state += (state.empty() ? L"" : L"; ") + lang::Fill(T(L"%1 is running"), { d.vendor_app }); // lang: %1: a program
                 if (!d.note.empty())
-                    state += (state.empty() ? L"" : L"; ") + d.note;
+                    state += (state.empty() ? L"" : L"; ") + std::wstring(T(d.note.c_str()));
                 LVITEMW item = {};
                 item.mask = LVIF_TEXT | LVIF_GROUPID;
                 item.iItem = index;
@@ -1182,32 +1239,42 @@ struct Window
     static std::wstring IntroText(const lighting::Status& st)
     {
         bool openrgb = st.openrgb_installed || st.openrgb_connected || st.openrgb_service;
-        return std::wstring(L"All lighting devices and zones found. Lightswitch doesn't change a device until you switch it on, "
-                            L"here or on the Lighting page. ")
-            + (st.resizable_zones ? L"Set the LED count for each addressable header (most fans have 12). A header with "
-                                    L"several chained fans can be split into one row per fan. "
-                                  : L"")
-            + L"If a device is missing or misbehaving, try Rescan" + (openrgb ? L" or restart OpenRGB" : L"")
-            + L". When asking for help, attach the self-test report.";
+        std::wstring text = T(L"All lighting devices and zones found. Lightswitch doesn't change a device until you switch it on, "
+                              L"here or on the Lighting page.");
+        if (st.resizable_zones)
+            // lang: header: the plug on the motherboard
+            text += std::wstring(L" ") + T(L"Set the LED count for each addressable header (most fans have 12). A header with "
+                                           L"several chained fans can be split into one row per fan.");
+        // lang: Rescan: the button below
+        text += std::wstring(L" ") + (openrgb ? T(L"If a device is missing or misbehaving, try Rescan or restart OpenRGB.")
+                                              : T(L"If a device is missing or misbehaving, try Rescan."));
+        return text + L" " + T(L"When asking for help, attach the self-test report.");
     }
 
     void UpdateStatus()
     {
         auto st = engine->GetStatus();
         // A line for each kind of lighting this PC has: none for a maker or a program that isn't here
-        std::wstring text = std::wstring(L"Lighting control: ") + (st.master ? L"on" : L"off (switched-on devices are dark)");
+        std::wstring text = st.master ? T(L"Lighting control: on") : T(L"Lighting control: off (switched-on devices are dark)");
+        // lang: %1: a program or a maker; %2: how it is: "Connected"
+        auto line = [&text](const wchar_t* name, const std::wstring& how) { text += L"\r\n" + lang::Fill(T(L"%1: %2"), { name, how }); };
         if (st.openrgb_installed || st.openrgb_connected || st.openrgb_service || st.openrgb_hint || st.devices.empty())
-            text += L"\r\nOpenRGB: " + st.openrgb_status + (st.openrgb_ours ? L" (started by Lightswitch, stopped when it quits)" : L"");
+            // lang: %1: how OpenRGB is: "5 devices"
+            line(L"OpenRGB", st.openrgb_ours ? lang::Fill(T(L"%1 (started by Lightswitch, stopped when it quits)"), { st.openrgb_status })
+                                             : st.openrgb_status);
         if (st.razer_present)
-            text += L"\r\nRazer: " + st.razer_status;
+            line(L"Razer", st.razer_status);
         if (st.lianli_present)
-            text += L"\r\nLian Li: " + st.lianli_status;
+            line(L"Lian Li", st.lianli_status);
         if (!st.screen_status.empty())
-            text += L"\r\n" + st.screen_name + L" LCD: " + st.screen_status;
+            // lang: %1: the name of a small USB screen: "Universal Screen"; %2: how it is or what it shows: "Off"
+            text += L"\r\n" + lang::Fill(T(L"%1 LCD: %2"), { st.screen_name, st.screen_status });
         for (const auto& c : st.conflicts)
-            text += L"\r\n" + c.app + L" " + c.running + L". " + c.advice;
+            // lang: %1: a program; %2: whole sentences, what to do about it
+            text += L"\r\n" + lang::Fill(c.windowless ? T(L"%1 runs as background services (no window to quit). %2") : T(L"%1 is running. %2"),
+                                         { c.app, T(c.advice.c_str()) });
         if (st.closing)
-            text += L"\r\nClosing the other lighting programs…";
+            text += std::wstring(L"\r\n") + T(L"Closing the other lighting programs…");
         else if (!st.close_result.empty())
             text += L"\r\n" + st.close_result;
         SetWindowTextW(status, text.c_str());
@@ -1231,16 +1298,16 @@ struct Window
         HWND close_programs = GetDlgItem(hwnd, ID_CLOSE_PROGRAMS);
         ShowWindow(close_programs, show_close ? SW_SHOW : SW_HIDE);
         EnableWindow(close_programs, !st.closing);
-        SetWindowTextW(close_programs, st.closing ? L"Closing…" : L"Close them…");
+        SetWindowTextW(close_programs, st.closing ? T(L"Closing…") : T(L"Close them…"));
         // (only where there is a Universal Screen)
         HWND reconnect = GetDlgItem(hwnd, ID_RECONNECT_SCREEN);
         ShowWindow(reconnect, show_reconnect ? SW_SHOW : SW_HIDE);
         EnableWindow(reconnect, !st.screen_reconnecting);
-        SetWindowTextW(reconnect, st.screen_reconnecting ? L"Reconnecting…" : L"Reconnect the screen");
+        SetWindowTextW(reconnect, st.screen_reconnecting ? T(L"Reconnecting…") : T(L"Reconnect the screen"));
         HWND start = GetDlgItem(hwnd, ID_START_OPENRGB);
-        SetWindowTextW(start, st.openrgb_restarting                     ? L"Restarting…"
-                                  : st.openrgb_service || st.openrgb_ours ? L"Restart OpenRGB"
-                                                                          : L"Start OpenRGB");
+        SetWindowTextW(start, st.openrgb_restarting                     ? T(L"Restarting…")
+                                  : st.openrgb_service || st.openrgb_ours ? T(L"Restart OpenRGB")
+                                                                          : T(L"Start OpenRGB"));
         EnableWindow(start, !st.openrgb_restarting && st.openrgb_installed
                                 && (st.openrgb_service || st.openrgb_ours || (!st.openrgb_connected && !st.openrgb_too_old)));
     }
@@ -1250,7 +1317,7 @@ struct Window
         const Row* r = SelectedRow();
         HWND sw = GetDlgItem(hwnd, ID_SWITCH);
         EnableWindow(sw, r && r->supported);
-        SetWindowTextW(sw, r && r->device_on && r->zone_on ? L"Switch off" : L"Switch on");
+        SetWindowTextW(sw, r && r->device_on && r->zone_on ? T(L"Switch off") : T(L"Switch on"));
         EnableWindow(GetDlgItem(hwnd, ID_IDENTIFY), r && r->can_identify);
         EnableWindow(GetDlgItem(hwnd, ID_OWN_COLOUR), r && r->own_look);
         bool resizable = r && r->resizable;
@@ -1322,49 +1389,54 @@ struct Window
         field = window_parts::Measure(hwnd, font);
         list = Child(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, ID_LIST, WS_EX_CLIENTEDGE);
         ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
-        const wchar_t* headers[] = { L"Device", L"Zone", L"Switch", L"LEDs", L"Connection and type", L"Notes" };
+        // lang: the heads of a list's columns
+        const wchar_t* headers[] = { T(L"Device"), T(L"Zone"), T(L"Switch"), T(L"LEDs"), T(L"Connection and type"), T(L"Notes") };
         int widths[] = { 210, 150, 90, 170, 190, 260 };
         for (int i = 0; i < 6; i++) {
             LVCOLUMNW col = {};
             col.mask = LVCF_TEXT | LVCF_WIDTH;
             col.pszText = const_cast<wchar_t*>(headers[i]);
             col.cx = Scale(widths[i]);
+            // (the Switch column as wide as its longest text in another language)
+            if (i == 2 && lang::current.load())
+                for (const wchar_t* text : Switches())
+                    col.cx = std::max(col.cx, window_parts::TextWidth(hwnd, font, text) + Scale(14));
             ListView_InsertColumn(list, i, &col);
         }
         ListView_EnableGroupView(list, TRUE);
         for (int g = 0; g < lighting::GroupCount; g++) {
             LVGROUP lg = { sizeof(lg) };
             lg.mask = LVGF_HEADER | LVGF_GROUPID | LVGF_STATE;
-            lg.pszHeader = const_cast<wchar_t*>(lighting::GroupName(lighting::Group(g)));
+            lg.pszHeader = const_cast<wchar_t*>(T(lighting::GroupName(lighting::Group(g))));
             lg.iGroupId = g + 1;
             lg.stateMask = LVGS_COLLAPSIBLE;
             lg.state = LVGS_COLLAPSIBLE;
             ListView_InsertGroup(list, -1, &lg);
         }
-        Child(WC_BUTTONW, L"Switch on", BS_PUSHBUTTON | WS_TABSTOP, ID_SWITCH);
-        Child(WC_BUTTONW, L"Identify", BS_PUSHBUTTON | WS_TABSTOP, ID_IDENTIFY);
-        Child(WC_BUTTONW, L"Use the group’s color", BS_PUSHBUTTON | WS_TABSTOP, ID_OWN_COLOUR);
-        Child(L"STATIC", L"LEDs:", SS_CENTERIMAGE, ID_LABEL_LEDS);
+        Child(WC_BUTTONW, T(L"Switch on"), BS_PUSHBUTTON | WS_TABSTOP, ID_SWITCH); // lang: a button: the selected device or zone
+        Child(WC_BUTTONW, T(L"Identify"), BS_PUSHBUTTON | WS_TABSTOP, ID_IDENTIFY); // lang: a button: lights it up, so you see which one it is
+        Child(WC_BUTTONW, T(L"Use the group’s color"), BS_PUSHBUTTON | WS_TABSTOP, ID_OWN_COLOUR);
+        Child(L"STATIC", T(L"LEDs:"), SS_CENTERIMAGE, ID_LABEL_LEDS); // lang: a number follows
         MeasureLedsLabel();
         leds = Child(WC_EDITW, L"", ES_NUMBER | WS_TABSTOP, ID_LEDS, WS_EX_CLIENTEDGE);
         spin = Child(UPDOWN_CLASSW, L"", UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_ARROWKEYS | UDS_NOTHOUSANDS, ID_SPIN);
         SendMessageW(spin, UDM_SETBUDDY, reinterpret_cast<WPARAM>(leds), 0);
-        Child(WC_BUTTONW, L"Set", BS_PUSHBUTTON | WS_TABSTOP, ID_APPLY_LEDS);
-        Child(WC_BUTTONW, L"Split…", BS_PUSHBUTTON | WS_TABSTOP, ID_SPLIT);
+        Child(WC_BUTTONW, T(L"Set"), BS_PUSHBUTTON | WS_TABSTOP, ID_APPLY_LEDS); // lang: a button: sets the number of LEDs
+        Child(WC_BUTTONW, T(L"Split…"), BS_PUSHBUTTON | WS_TABSTOP, ID_SPLIT); // lang: a button: divides a row of LEDs into parts
         Child(WC_BUTTONW, T(L"Key colors…"), BS_PUSHBUTTON | WS_TABSTOP, ID_KEY_COLORS);
         Child(WC_BUTTONW, T(L"Smart lights…"), BS_PUSHBUTTON | WS_TABSTOP, ID_SMART_LIGHTS);
         status = Child(L"STATIC", L"", SS_NOPREFIX, ID_STATUS);
-        Child(WC_BUTTONW, L"Start OpenRGB", BS_PUSHBUTTON | WS_TABSTOP, ID_START_OPENRGB);
-        HWND razer_box = Child(WC_BUTTONW, L"Drive Razer devices directly (not through Synapse’s Chroma SDK)",
+        Child(WC_BUTTONW, T(L"Start OpenRGB"), BS_PUSHBUTTON | WS_TABSTOP, ID_START_OPENRGB);
+        HWND razer_box = Child(WC_BUTTONW, T(L"Drive Razer devices directly (not through Synapse’s Chroma SDK)"),
                                BS_AUTOCHECKBOX | WS_TABSTOP, ID_RAZER_OPENRGB);
         Button_SetCheck(razer_box, engine->GetRazerViaOpenRGB() ? BST_CHECKED : BST_UNCHECKED);
         MeasureRazerBox();
-        Child(WC_BUTTONW, L"Close them…", BS_PUSHBUTTON | WS_TABSTOP, ID_CLOSE_PROGRAMS);
-        Child(WC_BUTTONW, L"Rescan", BS_PUSHBUTTON | WS_TABSTOP, ID_REFRESH);
-        Child(WC_BUTTONW, L"Open the log", BS_PUSHBUTTON | WS_TABSTOP, ID_OPEN_LOG);
-        Child(WC_BUTTONW, L"Run the self-test", BS_PUSHBUTTON | WS_TABSTOP, ID_SELFTEST);
-        Child(WC_BUTTONW, L"Reconnect the screen", BS_PUSHBUTTON | WS_TABSTOP, ID_RECONNECT_SCREEN);
-        Child(WC_BUTTONW, L"Close", BS_DEFPUSHBUTTON | WS_TABSTOP, ID_CLOSE);
+        Child(WC_BUTTONW, T(L"Close them…"), BS_PUSHBUTTON | WS_TABSTOP, ID_CLOSE_PROGRAMS); // lang: a button: the other lighting programs
+        Child(WC_BUTTONW, T(L"Rescan"), BS_PUSHBUTTON | WS_TABSTOP, ID_REFRESH); // lang: a button: look for devices again
+        Child(WC_BUTTONW, T(L"Open the log"), BS_PUSHBUTTON | WS_TABSTOP, ID_OPEN_LOG);
+        Child(WC_BUTTONW, T(L"Run the self-test"), BS_PUSHBUTTON | WS_TABSTOP, ID_SELFTEST);
+        Child(WC_BUTTONW, T(L"Reconnect the screen"), BS_PUSHBUTTON | WS_TABSTOP, ID_RECONNECT_SCREEN);
+        Child(WC_BUTTONW, T(L"Close"), BS_DEFPUSHBUTTON | WS_TABSTOP, ID_CLOSE);
         Fill();
     }
 
@@ -1385,7 +1457,7 @@ struct Window
         }
         int w = rc.right, h = rc.bottom;
         int m = Scale(kMargin), gap = Scale(kGap), group_gap = Scale(kGroupGap);
-        auto wide = [&](int id, int least) { return window_parts::WidthFor(hwnd, id, least); };
+        auto wide = [&](int id, int least) { return Widest(id, least); };
         int intro_h = IntroHeight(w);
         MoveWindow(GetDlgItem(hwnd, ID_INTRO), m, m, w - 2 * m, intro_h, TRUE);
         int list_top = m + intro_h + Scale(4);
@@ -1543,15 +1615,15 @@ bool AskClosePrograms(HWND owner, lighting::Engine& engine, size_t program)
     auto plan = close_programs::Make(programs);
     if (plan.items.empty())
         return engine.ClosePrograms(std::move(plan)); // (says that nothing was left, and looks again)
-    std::wstring instruction = L"Close " + plan.Programs() + L"?";
+    std::wstring instruction = lang::Fill(T(L"Close %1?"), { plan.Programs() }); // lang: a question; %1: programs: "a and b"
     std::wstring content = close_programs::ConfirmText(plan);
-    TASKDIALOG_BUTTON buttons[] = { { IDOK, L"Close them" }, { IDCANCEL, L"Cancel" } };
+    TASKDIALOG_BUTTON buttons[] = { { IDOK, T(L"Close them") }, { IDCANCEL, T(L"Cancel") } };
     TASKDIALOGCONFIG cfg = { sizeof(cfg) };
     // (over Lighting setup when it is open, whoever asked)
     cfg.hwndParent = owner ? owner : instance ? instance->hwnd : nullptr;
     cfg.hInstance = g_module;
     cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
-    cfg.pszWindowTitle = L"Lightswitch — Close other lighting programs";
+    cfg.pszWindowTitle = T(L"Lightswitch — Close other lighting programs");
     cfg.pszMainIcon = plan.NeedsAdmin() ? TD_SHIELD_ICON : nullptr;
     cfg.pszMainInstruction = instruction.c_str();
     cfg.pszContent = content.c_str();
@@ -1669,7 +1741,7 @@ void Show(lighting::Engine& engine, unsigned seen)
     w = std::min(w, int(mi.rcWork.right - mi.rcWork.left)), h = std::min(h, int(mi.rcWork.bottom - mi.rcWork.top));
     int x = std::max(int(mi.rcWork.left + mi.rcWork.right - w) / 2, int(mi.rcWork.left));
     int y = std::max(int(mi.rcWork.top + mi.rcWork.bottom - h) / 2, int(mi.rcWork.top));
-    HWND hwnd = CreateWindowExW(0, class_name, L"Lightswitch — Lighting setup", WS_OVERLAPPEDWINDOW, x, y, w, h,
+    HWND hwnd = CreateWindowExW(0, class_name, T(L"Lightswitch — Lighting setup"), WS_OVERLAPPEDWINDOW, x, y, w, h,
                                 nullptr, nullptr, g_module, nullptr);
     if (!hwnd) {
         delete instance;
@@ -1709,6 +1781,13 @@ void Refresh()
         instance->UpdateStatus();
 }
 
+/// The kinds of files a dialog offers: pictures (`patterns`), or all
+static std::wstring PictureFilter(const std::wstring& patterns)
+{
+    // lang: a kind of files in a file dialog; %1: "*.png;*.jpg"
+    return lang::Fill(T(L"Pictures (%1)"), { patterns }) + L'\0' + patterns + L'\0' + T(L"All files") + L'\0' + L"*.*" + L'\0';
+}
+
 bool PickScreenPicture(HWND owner, lighting::Engine& engine)
 {
     auto scr = engine.GetScreen();
@@ -1716,10 +1795,11 @@ bool PickScreenPicture(HWND owner, lighting::Engine& engine)
     wcsncpy_s(file, scr.picture.c_str(), _TRUNCATE);
     OPENFILENAMEW ofn = { sizeof(ofn) };
     ofn.hwndOwner = owner;
-    ofn.lpstrFilter = L"Pictures (*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp)\0*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp\0All files\0*.*\0";
+    const std::wstring filter = PictureFilter(L"*.gif;*.png;*.jpg;*.jpeg;*.bmp;*.webp");
+    ofn.lpstrFilter = filter.c_str();
     ofn.lpstrFile = file;
     ofn.nMaxFile = 1024;
-    ofn.lpstrTitle = L"Picture or GIF for the Universal Screen";
+    ofn.lpstrTitle = T(L"Picture or GIF for the Universal Screen");
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
     if (!GetOpenFileNameW(&ofn))
         return false;
@@ -1738,10 +1818,11 @@ bool PickScreenBackground(HWND owner, lighting::Engine& engine)
     wcsncpy_s(file, scr.background.c_str(), _TRUNCATE);
     OPENFILENAMEW ofn = { sizeof(ofn) };
     ofn.hwndOwner = owner;
-    ofn.lpstrFilter = L"Pictures (*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif)\0*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif\0All files\0*.*\0";
+    const std::wstring filter = PictureFilter(L"*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif");
+    ofn.lpstrFilter = filter.c_str();
     ofn.lpstrFile = file;
     ofn.nMaxFile = 1024;
-    ofn.lpstrTitle = L"Background picture for the stats page (Cancel keeps the current one)";
+    ofn.lpstrTitle = T(L"Background picture for the stats page (Cancel keeps the current one)");
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
     std::wstring path = scr.background;
     if (GetOpenFileNameW(&ofn))
