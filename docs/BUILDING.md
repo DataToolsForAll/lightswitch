@@ -79,9 +79,17 @@ The result is in `out`:
 
 The build has no warnings. Please keep it that way.
 
-`out\lightswitch-tests.exe` runs the unit tests (the self-test report's filter and the checks on
-the memory sensor helper's output); it prints any failure and exits with the number of them. It
-touches nothing. To check the whole program without touching any device, run
+`out\lightswitch-tests.exe` runs the unit tests; it prints any failure and exits with the number of
+them. Devices, smart lights, GitHub and the sensor chips are simulated in it, in memory or on
+127.0.0.1, so it reaches no real one. The tests that wait run in processes of their own;
+`lightswitch-tests.exe --only <suite>` runs one of them.
+
+After a change to `lsw-sensors/fan-*.cpp` or `superio.cpp`, also run
+`lightswitch-fan-proof.exe 6000 8 30` from the build folder (up to 30 minutes). It ends the fan
+processes thousands of times against a simulated chip; the last line must say `always given back (0
+failed)`. It can't reach a real chip.
+
+To check the whole program without touching any device, run
 `out\Lightswitch.exe --selftest <folder>`. It only reads, and writes its report to that folder.
 
 ### The version number
@@ -146,17 +154,40 @@ repository root (with full paths: `makensis` resolves them from the script's fol
 makensis /DVERSION=0.9.0 /DVERSION4=0.9.0.0 "/DSTAGE=$PWD\out\stage" "/DSRC=$PWD" "/DOUTFILE=$PWD\out\Lightswitch-0.9.0-Setup.exe" installer\Lightswitch.nsi
 ```
 
+`installer\side.bmp` is drawn by `installer\make-side.py` (needs Pillow). `Build-Release.ps1` passes
+`/DSIGNED=1` to `makensis` when the staged `Lightswitch.exe` is signed: the installer then leaves out
+the note that it isn't.
+
+**What the program's own updating relies on.** The names `Lightswitch-<version>-Setup.exe`,
+`Lightswitch-<version>-portable.zip` and `SHA256SUMS.txt` are fixed, because versions from 0.12.0 on
+look for them. The portable zip has to stay flat, with plain names: an updater refuses one with a
+folder in it. All files have to be there before the release is made public. A release marked as
+pre-release is not offered.
+
 The files are not signed. Signing needs a code-signing certificate, which this project does not
 have yet; see [UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md).
+
+## Testing the installer
+
+`tools\Test-Installer.ps1 -Toolchain D:\buildtools` tries the installer out without installing
+anything: first installs, updates from 0.9.2 and 0.11.1, going back, files in use, a full disk, a PC
+that goes off half-way, uninstalls. It makes a variant of the script whose folders and registry keys
+lie in a private place, with stand-ins for the programs, needs no administrator rights and refuses to
+run with them. It takes about fifteen minutes. `-Only 'uninstall*'` runs some of it.
+
+`tests/settings-history/run.sh <work folder>` (Git Bash; the tools of step 1 and Python on PATH)
+builds 0.9.2, 0.11.1 and the working tree and lets each read the settings the others wrote, on
+registry files of its own.
 
 ## Continuous integration
 
 `.github/workflows/build.yml` builds on GitHub's `windows-latest` runner with the same tools,
-downloaded by pinned version and checked against their SHA-256. Pull requests get the plain
-build (`Lightswitch.exe`, `lsw.exe`, `lsw-sensors.exe`, `libusb-1.0.dll`) as an artifact. Tags `v*`
-also run the unit tests and make the installer and the portable zip; a second job then attaches
-them and `SHA256SUMS.txt` to a draft GitHub release, created by the Actions bot, with the
-version's section of `CHANGELOG.md` as its notes. The maintainer publishes the draft.
+downloaded by pinned version and checked against their SHA-256. It first checks the texts and
+translations (`python tools/lang.py check`, which needs Python 3.8 or later). Pull requests get the
+plain build (`Lightswitch.exe`, `lsw.exe`, `lsw-sensors.exe`, `libusb-1.0.dll`) as an artifact. Tags
+`v*` also run the unit tests and make the installer and the portable zip; a second job then attaches
+them and `SHA256SUMS.txt` to a draft GitHub release, created by the Actions bot, with the version's
+section of `CHANGELOG.md` as its notes. The maintainer publishes the draft.
 
 ## Building on Linux
 
@@ -177,17 +208,21 @@ change them.
 |---|---|
 | `Lightswitch/` | The tray program: tray icon, flyout, brightness, settings, autostart, presets, self-test |
 | `Lightswitch/lighting/` | The lighting engine and its drivers (OpenRGB client, Razer, Lian Li, Alienware, Windows Dynamic Lighting) and the Universal Screen's stats page |
+| `Lightswitch/lighting/net/` | Smart lights: finding, pairing and driving WLED, Philips Hue, Nanoleaf and Govee lights |
+| `Lightswitch/lang/` | The translations, one text file for each language. `tools/lang-pack.cpp` packs them into the program during the build |
 | `lsw/` | The command-line tool |
-| `lsw-sensors/` | The sensor helper (administrator rights; reads the memory modules' temperatures and the ITE sensor chip's fans and temperatures, and resets the one USB port the Universal Screen sits on when the screen drops off USB, on a capped schedule; nothing else) |
-| `common/` | HDR switching and shared Windows set-up, used by the programs. `AppIds.h` holds every name the program leaves on a PC; `PathTrust.*` is the permission check; `MemorySensors.h` the helper's output; `ScreenPortMemory.h` the helper's note of the screen's port |
+| `lsw-sensors/` | The sensor helper (administrator rights; reads the memory modules' temperatures and the ITE or Nuvoton sensor chip's fans and temperatures, resets the one USB port the Universal Screen sits on when the screen drops off USB, on a capped schedule, and holds fan control, which is locked) |
+| `common/` | HDR switching and shared Windows set-up, used by the programs. `AppIds.h` holds every name the program leaves on a PC; `PathTrust.*` is the permission check; `MemorySensors.h` the helper's output; `ScreenPortMemory.h` the helper's note of the screen's port; `RemoteControl.h` what `lsw` can ask of the tray program |
+| `tests/` | The unit tests, their simulated devices, the fan control proof and the tests of the installer and the settings |
 | `ext/` | Third-party code, each with its own licence: libusb, tinyuz, HDiffPatch's libdivsufsort |
 | `installer/` | The NSIS script, and the `README.txt` that ships with every copy |
 | `build/` | The CMake toolchain file and version logic |
-| `tools/` | The release script. `tools/diagnostics/` has read-only helpers for bug reports |
+| `tools/` | The release script, the installer's test, and the translations' tools. `tools/diagnostics/` has read-only helpers for bug reports |
 
 ## Diagnostic helpers
 
 `tools\diagnostics\` has small read-only tools: a DDC/CI probe (`ddc-probe.cpp`; the command to
 build it is in its first lines), an RGB software audit (`rgb-audit.ps1`), a CPU sampler
 (`cpu-sample.ps1`) and a lister of Razer kernel objects (`razer-objects.ps1`). None of them
-changes anything.
+changes anything. `smart-lights-sim.py` is a simulated WLED, Hue, Nanoleaf and Govee light, for
+working on smart lights without the real ones.

@@ -1,98 +1,127 @@
 # Changelog
 
-## 0.12.0 (beta) - not released yet
+## 0.12.0 (beta) - Unreleased date to be set
+
+Your settings stay as they are. Lightswitch still connects to nothing outside your PC by itself.
+Two new parts can, once you use them: smart lights (your home network) and updating (GitHub).
 
 ### New
 
-- **Screen readers.** Narrator, NVDA and other screen readers now read every control of the
-  flyout, with its name and state, and can use it. Before, they found only an empty window.
+- **Smart lights.** WLED, Philips Hue, Nanoleaf and Govee lights on your home network, with the same
+  colors and effects as the rest. Press **Find smart lights…** at the foot of the Lighting page. No
+  account and no cloud service is used, and nothing goes on the network before you press it. Tried
+  with simulated lights only so far: please report how yours do.
+- **Beat and Spectrum**, two effects that follow whatever plays on the PC. **Beat** pulses with the
+  bass, **Spectrum** shows low to high notes along each zone. They listen to the sound output, never
+  to a microphone, and no light flashes more than three times a second. Tried with made-up sound only
+  so far.
+- **Key colors.** Single keys of a keyboard, or single LEDs of a strip or fan, can have a color of
+  their own on top of any effect: **Key colors…** or **LED colors…** in a zone's **…** menu. Scenes
+  remember them. Not tried on a real keyboard yet.
+- **Ready-made scenes.** Nine of them in the Scenes menu, from Warm white to Rainbow. They change
+  colors only and never switch a device on or off, and **Undo** brings back the look from before.
+- **Update from inside Lightswitch.** **Look for a new version**, under **Help and
+  troubleshooting**, shows what is new. **Update now** downloads it from GitHub, checks it and
+  installs it. If that fails, you keep the version you have. Tried with a stand-in for GitHub
+  only.
+- **Tell me about new versions**, in the settings menu and off at first, asks GitHub once a week and
+  shows one notice when there is a newer version. It downloads nothing.
+- **Other languages.** Deutsch, Français, Español, Português (Brasil), Italiano, Nederlands, Polski,
+  Türkçe, Українська, Русский, 日本語, 한국어, 简体中文 and 繁體中文, by Windows' display language or chosen
+  under **Language** in the settings menu. No native speaker has made or checked them:
+  corrections are welcome.
+- **Screen readers.** Narrator, NVDA and others can read and use every control of the flyout.
+  Before, they found an empty window.
+- **Two people signed in to one PC.** Only the Lightswitch of whoever uses the PC drives the lights,
+  sound devices, HDR and scenes. Before, both wrote to the same devices. Tried in tests only.
+- **`lsw` for the lights:** `lsw scene "Warm white"`, `lsw lights on`, `lsw brightness 40` and more,
+  for scripts and Stream Deck buttons.
+- **More temperatures and fan speeds.** The sensor helper reads mainboards with a Nuvoton chip (many
+  from ASUS, ASRock and MSI), memory on Intel PCs, and DDR4 modules that have a sensor. Tried with
+  simulated chips only.
+- **More Lian Li devices.** Several wireless receivers and a second Universal Screen work together
+  (tried with simulated ones only). Wireless fans and coolers (their colors only) and the Vision 9.2
+  screen (its stats page) are listed as **Untested** and stay off until you switch them on.
+- **Lightswitch runs with User Account Control switched off** and in Windows' built-in Administrator
+  account. It starts itself without administrator rights there. Not tried on such a PC yet.
 
-- **Ctrl+Tab** goes to the next tab of the flyout, and **Shift+F10** opens the menu of a saved
-  color or an audio device, for keyboards without a menu key.
+### Improved
 
+- **Shorter menus.** The settings menu has submenus for lighting, audio, export and help. What your
+  PC never had is under **Not available on this PC**, which says what each item needs.
 - **Switch on all** on the Lighting page, while no device is switched on yet.
-- **Look for a new version** and **Full guide** in the menu. Each opens a page in your browser.
-  Lightswitch itself still connects to nothing.
-
-### Changed
-
-- **The microphone mute hotkey** also mutes a microphone that connects while muted, such as a
-  headset switched on during a call. Pressed again, it leaves a microphone muted that you had
-  muted yourself, unless it is the default one.
-- The **Screen** effect says so when Windows gives no picture of the display to follow.
-- **HDR for programs** switches HDR off again even if Lightswitch or the PC was restarted while
-  the program ran.
-- **The guide of the first start** is shorter, says where the icon is, and opens the flyout.
-
-## 0.11.2 (beta) - not released yet
-
-Fixes only. Settings stay as they are, and nothing needs to be set up again.
+- **Scenes:** **Save a copy**, and **Also remember which devices are on** can be unticked, so that a
+  scene changes colors only.
+- **HDR for programs** switches HDR off again even if Lightswitch or the PC was restarted while the
+  program ran.
+- **The microphone mute hotkey** also mutes a microphone that connects while muted. Pressed again,
+  it leaves one muted that you had muted yourself, unless it is the default one.
+- **Close them** also stops SignalRGB's background service.
+- **Less work in the background.** With nothing going on, Lightswitch wakes the processor far less
+  often, and a still color no longer keeps a fast Windows timer running.
+- **The Screen effect** works on laptops where Windows doesn't let the picture be copied the fast way
+  (five times a second there; not tried on such a laptop yet), and says so when there is no picture to
+  follow.
+- **The installer** says which version you have and takes over from a portable copy. An update
+  leaves out shortcuts you deleted.
+- **Keyboard:** Ctrl+Tab goes to the next tab, and Shift+F10 opens the menu of a saved color or an
+  audio device.
+- **The guide of the first start** is shorter and opens the flyout. **Full guide** in the menu opens
+  the whole one in your browser.
+- The self-test report hides home network addresses and the names and ids of smart lights.
 
 ### Fixed
 
 **Sound**
 
-- **Starting Lightswitch no longer changes your default device.** With two devices connected, it
-  went back to the first one in the order at every start, whatever you had picked last. Now the
-  device you picked stays, or comes back if Windows moved on meanwhile.
-- **Changing one device order leaves the others alone.** Moving or forgetting an output device
-  could switch the microphone or the device for calls too.
-- **Microphone muted is only said when it is.** When Windows refused, the notice said "Microphone
-  muted" anyway. Lightswitch now tries again, and says how many microphones are still on. The
-  notice also appears when the icon is hidden behind the taskbar's ^ arrow, and the red dot and
-  the red lights show only when the microphone for calls is muted too.
-- **The red mute light waits for the hotkey.** After the update to 0.11 a microphone muted in Windows
-  long ago turned the keyboard red. It does so now only once the mute hotkey is set, or a
-  light is picked under **Light up when microphone is muted**.
-- When Windows' audio service restarts or starts late, devices, volumes and the mute hotkey work
-  again by themselves, without opening the Audio page.
-- A device that comes back gets its volume back even if it refuses at first.
-- **Nova Lite:** closing or updating it while the headset is off no longer moves the sound to the
-  silent headset, and scenes that wait for the headset run when it is switched on.
+- **Starting Lightswitch no longer changes your default device.** It went back to the first one in
+  the order at every start. Now the device you picked last stays.
+- Changing one device order leaves the microphone and the device for calls alone.
+- "Microphone muted" is said only when every microphone is. The red light waits until the hotkey is
+  set or a light is chosen, and leaves lights alone that are off.
+- Devices, volumes and the hotkey work again by themselves after Windows' audio service restarts,
+  and a device that comes back gets its volume even if it refuses at first.
+- **Nova Lite:** the sound no longer moves to a headset that is off, and scenes that wait for the
+  headset run when it is switched on.
 
 **Lighting**
 
-- **OpenRGB devices on a slow bus** (memory and some motherboards) with several zones: animated
-  effects moved on the first zone only. All zones move now.
+- **Animated effects move on every zone** of memory and motherboards with several zones, not only on
+  the first.
+- **Razer:** a keyboard turned to 0 with its own keys stays dark, and the keys work right after an
+  unlock. Synapse switching a keyboard off while you are away is no longer taken for its keys. A mouse
+  behind the Mouse Dock Pro gets its own brightness back when it can report it.
+- **Lights no longer go out for two minutes** when a monitor stops answering while you use the PC.
 - **Renaming a scene** no longer breaks the times and events that use it. A scene also keeps
   whether a group follows the main look.
-- **Razer:** the brightness keys work right after an unlock, a level of 10% is no longer written to the
-  device again and again, and the mute light or Identify no longer changes a stored brightness.
-- **Heat** no longer turns cold for a moment after an unlock, and no longer flickers between two
-  colors at a steady temperature.
-- **Screen** follows a turned display the right way round, starts dark instead of white, and
-  follows the SDR brightness slider in HDR.
-- A light switched off, or at brightness 0, no longer turns red for a muted microphone.
-- One very large device in OpenRGB (over 4,096 LEDs) no longer hides all the others.
-- OpenRGB installed while Lightswitch runs is started by it, as the guide says.
-- Program rules in **Scenes by time and event** look only at your own Windows session, and a time
-  in the hour that repeats when summer time ends runs once.
+- **Heat** no longer flickers at a steady temperature or turns cold after an unlock. **Screen**
+  follows a turned display the right way round and the SDR brightness slider in HDR.
+- A neighbor's Lian Li cables are no longer taken for yours when your receiver has its own.
+- One very large OpenRGB device no longer hides the others, and an OpenRGB installed while
+  Lightswitch runs is started.
+- Program rules in **Scenes by time and event** look only at your own Windows session, and a time in
+  the hour that repeats when summer time ends runs once.
 
 **Displays**
 
-- **HDR for programs:** HDR goes back off when the monitor was off as the program ended. Apps from
-  the Microsoft Store can be picked from the running programs. (An **ApplicationFrameHost.exe** added
-  before stands for every Store app: remove it and add the app again.)
+- **HDR switched while the lock screen or a screen saver shows** is done once the desktop is back.
+- **HDR for programs** switches HDR off when the monitor was off as the program ended, and can list
+  apps from the Microsoft Store. (An **ApplicationFrameHost.exe** added before stands for every
+  Store app: remove it and add the app again.)
 - When one of several displays refuses the HDR switch, the switch shows what is really on.
-- A laptop's brightness slider appears even when Windows wasn't ready for it at sign-in.
-- Duplicated displays say why their brightness can't be set, instead of asking for DDC/CI.
+- Each notch of the wheel moves a display with few brightness steps by one of them. A laptop's slider
+  appears even when Windows wasn't ready at sign-in, and duplicated displays say why they can't be
+  set.
 
-**Using it**
+**The rest**
 
-- **Keyboard:** the focus stays on its control when a slider or a device comes or goes, holding
-  Space or Enter presses once, and the menu key opens the Audio page's menus.
-- Lighting setup and its Split window fit on small and highly scaled displays.
-- The Audio page no longer jumps when the lighting changes.
-
-**Universal Screen and sensors**
-
-- Video memory in use on AMD and Intel graphics is the whole card's, not Lightswitch's own.
-- The sensor helper no longer gives up on a dropped screen because the PC slept meanwhile.
-
-**Installer**
-
-- An upgrade that stops half-way leaves **Memory temperatures and CPU fan** on. A silent upgrade that
-  can't replace a file in use now stops with an error instead of skipping the file.
+- The keyboard's place stays when a slider or a device comes or goes, the Audio page no longer jumps
+  when the lighting changes, and windows fit on small and highly scaled displays.
+- The stats page shows the video memory in use of the whole AMD or Intel graphics card, and the
+  sensor helper no longer gives up on a dropped Universal Screen because the PC slept.
+- **An update that can't replace a file** leaves the old version whole, and one that was cut off is
+  put right by the next installer. **Memory temperatures and CPU fan** stays on.
+- Uninstalling removes the sign-in entry of a standard account too.
 
 ## 0.11.1 (beta) - 2026-12-21
 

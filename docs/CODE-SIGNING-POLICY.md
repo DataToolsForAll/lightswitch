@@ -3,9 +3,9 @@
 ## Status
 
 Lightswitch releases are **not signed yet**. Data Tools for All intends to apply to SignPath
-Foundation for free code signing of this open-source project once this first public release is
-out. Until then, [UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md) explains what an unsigned download means
-and how to check it against the published SHA-256 checksums.
+Foundation for free code signing of this open-source project. Until then,
+[UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md) explains what an unsigned download means and how to check
+it against the published SHA-256 checksums.
 
 This page is the policy the signed releases will follow. When signing starts, the release notes
 will say from which version on. The policy is linked from the project's README and from every
@@ -33,9 +33,9 @@ Every team member signs in to GitHub and to SignPath with multi-factor authentic
 
 ## How releases are built
 
-- Only by the GitHub Actions workflow in this repository, [`.github/workflows/build.yml`](../.github/workflows/build.yml),
-  from the public source, on GitHub-hosted runners. Nothing built on a personal computer is
-  released or signed.
+- Only by the GitHub Actions workflow in this repository,
+  [`.github/workflows/build.yml`](../.github/workflows/build.yml), from the public source, on
+  GitHub-hosted runners. Nothing built on a personal computer is released or signed.
 - A release starts with a `v<version>` tag on a commit whose `VERSION` file holds that number; the
   workflow refuses a tag that doesn't match. Every build tool it downloads is pinned to a version
   and checked against its SHA-256, and every action it uses is pinned to a commit.
@@ -56,19 +56,32 @@ portable zip as a file (the executables inside it are signed).
 This program will not transfer any information to other networked systems unless specifically
 requested by the user or the person installing or operating it.
 
-What was checked in the source to say so (version 0.9.0):
+What was checked in the source to say so (version 0.12.0):
 
-- **No network calls of its own.** The code has no HTTP client, no update check, no telemetry and
-  no crash reporting. The only socket it opens is to an OpenRGB server on this PC,
-  `127.0.0.1` port 6742 (`Lightswitch/lighting/Lighting.cpp`, `OpenRGBClient.cpp`), to drive
-  the lighting through OpenRGB; that connection never leaves the computer.
+- **Looking for a new version** happens only when the user chooses it in the menu, or once a week
+  after the user has ticked **Tell me about new versions** (off at first). It is one HTTPS request to
+  api.github.com for the latest release, with the fixed name "Lightswitch" and no information about
+  the user or the PC (`Lightswitch/UpdateNet.cpp`, `UpdateWatch.cpp`). **Update now** downloads the
+  release's files from GitHub.
+- **Smart lights** are looked for only when the user presses **Find smart lights** or **Look
+  there**, and when a light the user added and switched on doesn't answer at its address any more.
+  After that the program talks only to the lights the user added or is pairing, only on the home
+  network: any address that is not private or link-local is refused. What is sent is questions about
+  the light and its state, colors, brightness, on and off, and what pairing takes
+  (`Lightswitch/lighting/net/`).
+- **OpenRGB.** The program connects to an OpenRGB server on this PC, `127.0.0.1` port 6742
+  (`Lightswitch/lighting/Lighting.cpp`, `OpenRGBClient.cpp`), to drive the lighting through OpenRGB;
+  that connection never leaves the computer.
+- **No telemetry and no crash reporting.** There is no other network connection in the program.
 - **Installing OpenRGB** happens only when the user clicks the button for it and confirms a
   dialog that says what will run: Windows' package manager, `winget install --id OpenRGB.OpenRGB
   -e --source winget`, which then downloads OpenRGB itself. If winget is missing, the same
   confirmed action opens `https://openrgb.org` in the user's browser.
 - **The self-test report** is written to a local file only. Sharing it is up to the user, who
   attaches it to an issue by hand; identifying details are removed from it first.
-- The command-line tool (`lsw.exe`) and the memory sensor helper (`lsw-sensors.exe`) open no
+- **Sound and picture.** The effects that follow the sound or the main display work on the PC only.
+  Nothing of either is kept or sent.
+- The command-line tool (`lsw.exe`) and the sensor helper (`lsw-sensors.exe`) open no
   network connections at all.
 
 OpenRGB (which Lightswitch can install with winget and talks to on this PC), PawnIO (a driver
