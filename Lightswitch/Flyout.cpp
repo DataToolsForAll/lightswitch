@@ -822,8 +822,7 @@ struct Flyout::Impl : reader::Host
             return false;
         auto st = lighting->GetStatus();
         ReadLightingSwitch(&st);
-        bool restartable = st.openrgb_restarting
-            || (st.openrgb_installed && st.openrgb_unresponsive && (st.openrgb_service || st.openrgb_ours));
+        bool restartable = st.OpenRgbRowShown();
         bool changed = restartable != openrgb_restartable || st.openrgb_restarting != openrgb_restarting;
         openrgb_restartable = restartable;
         openrgb_restarting = st.openrgb_restarting;

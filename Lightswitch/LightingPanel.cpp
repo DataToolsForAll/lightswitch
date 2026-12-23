@@ -651,7 +651,7 @@ float LightingPanel::Layout(float new_width)
     else if (status.openrgb_restarting)
         AddNotice(y, status.openrgb_status, false); // (how far the restart is)
     else if (status.openrgb_unresponsive) {
-        if (status.openrgb_service || status.openrgb_ours)
+        if (status.OpenRgbRowShown())
             AddNotice(y, L"OpenRGB stopped responding. Restart it with the button below.", true); // (the page's own, above the bottom bar)
         else
             AddNotice(y, L"OpenRGB stopped responding. Restart it yourself.", true);

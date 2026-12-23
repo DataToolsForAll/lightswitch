@@ -1262,8 +1262,8 @@ struct Window
         SetWindowTextW(start, st.openrgb_restarting                     ? L"Restarting…"
                                   : st.openrgb_service || st.openrgb_ours ? L"Restart OpenRGB"
                                                                           : L"Start OpenRGB");
-        EnableWindow(start, !st.openrgb_restarting && st.openrgb_installed
-                                && (st.openrgb_service || st.openrgb_ours || (!st.openrgb_connected && !st.openrgb_too_old)));
+        EnableWindow(start, !st.openrgb_restarting
+                                && (st.OpenRgbRestartable() || (st.openrgb_installed && !st.openrgb_connected && !st.openrgb_too_old)));
     }
 
     void UpdateControls()
