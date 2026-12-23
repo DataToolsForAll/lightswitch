@@ -497,12 +497,15 @@ private:
         LayoutAs(false);
         if (area.bottom - area.top < 100.f)
             LayoutAs(true);
+        if (area.bottom > swatches_top) // (not even then: the colors would lie over the keys)
+            LayoutAs(true, true);
     }
+    float swatches_top = 0;
 
     /// `compact`: for a small or highly scaled display. The keys get the room of the heading (the
     /// window was opened for that device) and of the line that says what is selected, which goes to
-    /// the foot.
-    void LayoutAs(bool compact)
+    /// the foot. `no_note`: nor is there room for what is out of the ordinary.
+    void LayoutAs(bool compact, bool no_note = false)
     {
         std::optional<std::pair<Part, int>> was_hover;
         if (hover >= 0 && hover < int(elements.size()))
@@ -518,8 +521,8 @@ private:
         heading_rect = compact ? D2D1_RECT_F {} : D2D1::RectF(left, y, right, y + 26.f);
         y += compact ? 0.f : 28.f;
         note = Note();
-        // (what is out of the ordinary is always said)
-        if (compact && connected && zone.shown && !pressing && !note_held) {
+        // (what is out of the ordinary is said wherever there is room)
+        if (no_note || (compact && connected && zone.shown && !pressing && !note_held)) {
             note.clear();
             note_rect = {};
         } else {
@@ -560,7 +563,7 @@ private:
         area = D2D1::RectF(left, y, right, std::max(tools - 6.f, y + 40.f));
         elements.push_back({ Part::Keys, 0, area, stop++, {} });
 
-        y = tools;
+        y = swatches_top = tools;
         summary_rect = D2D1::RectF(left, y, right, y + 22.f);
         y += line_h;
         for (int i = 0; i <= num_swatches; i++) {
