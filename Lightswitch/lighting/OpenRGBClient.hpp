@@ -3,6 +3,8 @@
 #ifndef LIGHTING_OPENRGBCLIENT_HPP_
 #define LIGHTING_OPENRGBCLIENT_HPP_
 
+#include "OpenRGBBacklog.hpp"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -131,6 +133,12 @@ public:
     /// the mode a device had before Lightswitch drove it
     bool UpdateMode(uint32_t device, int32_t mode_index, const Mode& mode);
     bool UpdateZoneLEDs(uint32_t device, uint32_t zone, const std::vector<uint32_t>& colors);
+    /// Whether the server has nearly carried out the colors sent to this controller so far, so that
+    /// new ones show soon (see Backlog)
+    bool Ready(uint32_t device);
+    /// After the zones of one frame: a server that confirms no single write (before protocol 6) is
+    /// asked something, and answers once it has done them
+    void FrameSent();
     bool ResizeZone(uint32_t device, uint32_t zone, uint32_t new_size);
     /// Check (without blocking) whether the server announced a changed device list
     bool CheckDeviceListChanged();
@@ -141,6 +149,9 @@ public:
 private:
     uintptr_t sock;
     uint32_t protocol = 0;
+    Backlog backlog;
+    /// What an ack or another packet says of the colors sent
+    void NoteDone(uint32_t device, uint32_t id, const std::vector<uint8_t>& data);
     bool device_list_changed = false;
     int consecutive_timeouts = 0;
     /// Protocol 6 addresses controllers by the ID the server gave them (new ones after every

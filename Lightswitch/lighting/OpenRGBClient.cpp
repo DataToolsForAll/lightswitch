@@ -31,6 +31,7 @@ enum : uint32_t
 {
     PKT_REQUEST_CONTROLLER_COUNT = 0,
     PKT_REQUEST_CONTROLLER_DATA = 1,
+    PKT_ACK = 10, // (protocol 6: after a write was carried out; the write's ID and a status)
     PKT_REQUEST_PROTOCOL_VERSION = 40,
     PKT_SET_CLIENT_NAME = 50,
     PKT_DEVICE_LIST_UPDATED = 100,
@@ -137,6 +138,7 @@ bool Client::Connect(const char* host, uint16_t port, int timeout_ms)
      * since OpenRGB 1.0 drops the colors of a client taken for protocol 0 without a word. */
     protocol = 0;
     ids.clear();
+    backlog.Clear();
     last_id_poll = 0;
     uint32_t version = force_protocol5 ? 5 : client_protocol;
     if (!SendPacket(0, PKT_REQUEST_PROTOCOL_VERSION, &version, sizeof(version))) {
@@ -284,6 +286,7 @@ bool Client::ReadPacket(uint32_t expected_id, std::vector<uint8_t>& data, int ti
             consecutive_timeouts = 0;
             return true;
         }
+        NoteDone(h.device, h.id, data);
         // Something else (eg profile notifications), ignore
     }
     Disconnect(); // (a server that sends nothing but other packets)
@@ -324,7 +327,34 @@ void Client::Drain()
         }
         if (h.id == PKT_DEVICE_LIST_UPDATED)
             device_list_changed = true;
+        NoteDone(h.device, h.id, data);
     }
+}
+
+void Client::NoteDone(uint32_t device, uint32_t id, const std::vector<uint8_t>& data)
+{
+    if (protocol >= 6) {
+        uint32_t what = 0;
+        if (id != PKT_ACK || data.size() < sizeof(what))
+            return;
+        memcpy(&what, data.data(), sizeof(what));
+        if (what == PKT_UPDATEZONELEDS)
+            backlog.Done(device, GetTickCount64());
+    } else if (id == PKT_REQUEST_CONTROLLER_COUNT) {
+        backlog.Done(0, GetTickCount64()); // (all controllers in one line there)
+    }
+}
+
+bool Client::Ready(uint32_t device)
+{
+    Drain();
+    return IsConnected() && backlog.Ready(protocol >= 6 ? Wire(device) : 0, GetTickCount64());
+}
+
+void Client::FrameSent()
+{
+    if (protocol < 6 && SendPacket(0, PKT_REQUEST_CONTROLLER_COUNT, nullptr, 0))
+        backlog.Sent(0, GetTickCount64());
 }
 
 bool Client::CheckDeviceListChanged()
@@ -674,6 +704,7 @@ bool Client::GetControllers(std::vector<Controller>& controllers)
         controllers.push_back(std::move(c));
     }
     ids = std::move(list);
+    backlog.Clear();
     last_id_poll = GetTickCount64();
     device_list_changed = false;
     return true;
@@ -734,7 +765,11 @@ bool Client::UpdateZoneLEDs(uint32_t device, uint32_t zone, const std::vector<ui
     memcpy(buf.data() + 8, &num, 2);
     if (num)
         memcpy(buf.data() + 10, colors.data(), 4 * num);
-    return SendPacket(Wire(device), PKT_UPDATEZONELEDS, buf.data(), size);
+    if (!SendPacket(Wire(device), PKT_UPDATEZONELEDS, buf.data(), size))
+        return false;
+    if (protocol >= 6)
+        backlog.Sent(Wire(device), GetTickCount64());
+    return true;
 }
 
 bool Client::ResizeZone(uint32_t device, uint32_t zone, uint32_t new_size)

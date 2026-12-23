@@ -2672,6 +2672,8 @@ struct Engine::Impl
             if (!d.direct)
                 continue; // its own mode does the work (ApplyModes)
             bool held = custom_mode_set.count(d.key) != 0; // in direct mode: one of its zones is driven
+            const bool ready = openrgb.Ready(ci); // (else its colors wait: OpenRGB is still busy with those before)
+            bool sent_any = false;
             for (uint32_t zi = 0; zi < c.zones.size(); zi++) {
                 const auto& z = c.zones[zi];
                 // The zone's row, or the rows of the parts it is split into
@@ -2739,6 +2741,11 @@ struct Engine::Impl
                     slow_bus.Leave(ci, zone_key);
                     continue;
                 }
+                if (!ready) {
+                    orgb_owed.insert(zone_key);
+                    animating = true;
+                    continue;
+                }
                 if (slow) {
                     /* At most four updates a second, the zones taking turns. One that comes sooner is owed, not dropped:
                      * the passes that follow send it as soon as the pause is over. (Dropped, the
@@ -2754,6 +2761,7 @@ struct Engine::Impl
                 last = colors;
                 orgb_lit.insert(zone_key);
                 bool sent = openrgb.UpdateZoneLEDs(ci, zi, colors);
+                sent_any = true;
                 if (log_sends) {
                     uint32_t c0 = colors.empty() ? 0 : colors[0];
                     char item[96];
@@ -2762,6 +2770,8 @@ struct Engine::Impl
                     sent_log += item;
                 }
             }
+            if (sent_any)
+                openrgb.FrameSent();
         }
         if (log_sends) {
             orgb_log_sends = false;

@@ -110,6 +110,7 @@ add_executable(Lightswitch
                lighting/LookAdoption.hpp
                lighting/SameNames.hpp
                lighting/SlowBus.hpp
+               lighting/OpenRGBBacklog.hpp
                lighting/BrightnessKeys.hpp
                lighting/GpuCounters.hpp
                lighting/KeyColors.hpp

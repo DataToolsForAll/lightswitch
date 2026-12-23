@@ -111,7 +111,8 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 **Lighting**
 
 - **Animated effects move on every zone** of memory and motherboards with several zones, not only on
-  the first.
+  the first. They are sent no faster than OpenRGB carries them out, so a new color shows at once and
+  not after seconds of the old effect.
 - **Razer:** a keyboard turned to 0 with its own keys stays dark, and the keys work right after an
   unlock. Synapse switching a keyboard off while you are away is no longer taken for its keys. A mouse
   behind the Mouse Dock Pro gets its own brightness back when it can report it.

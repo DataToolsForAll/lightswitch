@@ -34,6 +34,7 @@
 #include "lighting/SceneKeys.hpp"
 #include "lighting/ScreenColors.hpp"
 #include "lighting/SlowBus.hpp"
+#include "lighting/OpenRGBBacklog.hpp"
 #include "MemorySensors.h"
 #include "Processes.hpp"
 #include "SceneTimes.hpp"
@@ -1002,6 +1003,42 @@ static void LookAdoptionTests()
 }
 
 /// A controller on a slow bus: four updates a second, shared fairly by its zones
+/// OpenRGB queues every color without a limit: a new look must not wait behind an old effect
+static void BacklogTests()
+{
+    // An effect on six zones, 25 frames a second wanted; the hardware takes 15 ms for each zone
+    orgb::Backlog b;
+    std::vector<uint64_t> queue; // when each will be done
+    uint64_t busy_until = 0, longest = 0;
+    int frames = 0;
+    for (uint64_t now = 1000; now < 21000; now += 33) {
+        while (!queue.empty() && queue.front() <= now) {
+            b.Done(7, queue.front());
+            queue.erase(queue.begin());
+        }
+        if (!b.Ready(7, now))
+            continue;
+        frames++;
+        for (int zone = 0; zone < 6; zone++) {
+            busy_until = std::max(busy_until, now) + 15;
+            queue.push_back(busy_until);
+            b.Sent(7, now);
+        }
+        longest = std::max(longest, busy_until - now);
+    }
+    Check(longest <= 150, "after 20 s of an effect a new color still shows within a sixth of a second");
+    Check(frames >= 180, "and the effect runs as fast as the hardware takes it");
+    // A server that confirms nothing, or lost one
+    orgb::Backlog silent;
+    for (int i = 0; i < 6; i++)
+        silent.Sent(1, 1000);
+    Check(!silent.Ready(1, 1500) && silent.Ready(2, 1500), "waited for, and only that controller");
+    Check(silent.Ready(1, 3000), "not for ever");
+    silent.Done(1, 3001);
+    silent.Sent(1, 3002);
+    Check(silent.Ready(1, 3003), "a late word about one given up on counts for nothing");
+}
+
 static void SlowBusTests()
 {
     lighting::SlowBus bus;
@@ -2081,6 +2118,7 @@ int main()
     NovaLiteKeyStepTests();
     ScreenColorTests();
     SlowBusTests();
+    BacklogTests();
     HeatTests();
     SceneTests();
     failures += ReadyScenesTests();
