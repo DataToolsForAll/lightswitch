@@ -178,12 +178,14 @@ void LookoutTests()
 }
 
 /// Fan control locked (or the board chosen): Host::Wanted says Board and there is no note. Then nothing the helper
-/// runs writes one value to the chip, also where another program has set a fan by hand
-void LockedTests()
+/// runs writes one value to the chip, also where another program has set a fan by hand. And `unlocked`, the
+/// same chip and the same worker do write: so it is the lock that keeps them from it.
+void LockedTests(bool unlocked)
 {
     TestHost host;
-    host.wanted = Profile::Board;
+    host.wanted = unlocked ? Profile::Quieter : Profile::Board;
     host.hand_name += L".Locked";
+    sim::Pass(host.chip, 5); // (the fans turn: standing ones are never taken)
     host.chip.reg[sim::control[1]] &= 0x7F;
     host.chip.reg[sensors::ite_duty[1]] = 77;
     const std::vector<uint8_t> before(std::begin(host.chip.reg), std::end(host.chip.reg));
@@ -205,11 +207,23 @@ void LockedTests()
     }
     int code = -1;
     // (a thread of its own: the right to set the fans, which a worker takes along when it ends, ends with it)
-    std::thread([&] { code = RunWorker(host); }).join();
+    std::thread worker([&] { code = RunWorker(host); });
+    for (int i = 0; unlocked && i < 2000 && !InterlockedOr(&shared->state, 0); i++)
+        Sleep(5); // (until it runs the fans; it ends when it is told to)
+    if (unlocked)
+        SetEvent(events.stop);
+    worker.join();
     for (int i = 0; i < 3; i++)
         SetStdHandle(which[i], own[i]);
-    Check(code == 0 && shared->reason == LONG(Reason::NothingToTake), "locked: the worker ends without taking a fan");
+    const LONG reason = shared->reason;
     UnmapViewOfFile(shared);
+    if (unlocked) {
+        Check(code == 0 && host.writes > 0, "unlocked, the same worker takes fans of the same chip");
+        for (HANDLE h : { events.stop, events.sleep, events.at_rest, section, self })
+            CloseHandle(h);
+        return;
+    }
+    Check(code == 0 && reason == LONG(Reason::NothingToTake), "locked: the worker ends without taking a fan");
 
     // The reader's rounds, and what "fans-unlock" and "fans-lock" look at
     Lookout lookout;
@@ -232,7 +246,8 @@ void LockedTests()
 
 int FanProcessTests()
 {
-    LockedTests();
+    LockedTests(false);
+    LockedTests(true);
     LateChipTests();
     LookoutTests();
     return failures;
