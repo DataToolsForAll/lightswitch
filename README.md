@@ -50,6 +50,7 @@ The Lighting page and Lighting setup show the developer's own PC.
   <a href="docs/images/audio-page-dark.png"><img src="docs/images/audio-page-top-dark.png" height="260" align="top" alt="The Audio page: the output volume, Enhancements, Spatial sound and the output devices, with the default one marked"></a>
   <a href="docs/images/audio-page-dark.png"><img src="docs/images/audio-mixer-dark.png" height="260" align="top" alt="The volume mixer on the Audio page: a slider for each app playing sound, and System sounds"></a>
   <a href="docs/images/lighting-own-icon-dark.png"><img src="docs/images/lighting-own-icon-dark.png" height="260" align="top" alt="The Lighting page opened from a tray icon of its own, with Back into Lightswitch at the foot"></a>
+  <a href="docs/images/key-colors-dark.png"><img src="docs/images/key-colors-dark.png" height="260" align="top" alt="The Key colors window: a keyboard with single keys in colors of their own"></a>
 </p>
 
 The Audio page with its volume mixer, and Audio or Lighting in a tray icon of their own. The mouse

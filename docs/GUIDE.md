@@ -340,6 +340,8 @@ The rest keeps the look, whatever its effect. The colors follow the look's brigh
 with it. Open the window from a zone's **…** button or from Lighting setup. It has not
 been used on a real keyboard yet, so please report a key that is in the wrong place.
 
+<img src="images/key-colors-dark.png" width="600" alt="The Key colors window with a sample keyboard: WASD in red, the numbers in yellow, the F keys in purple and the arrows in blue, buttons that select a group of keys, and the color choices below">
+
 - **Select:** click a key, or drag over several. **Ctrl** adds or takes out one, and **Shift**
   selects up to the one you click. The buttons above select many at once: All, Letters, Numbers,
   WASD, Arrows, F keys, Modifiers and Number pad on a keyboard; All, Every other, First half and
