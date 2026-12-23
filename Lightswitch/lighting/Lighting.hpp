@@ -287,6 +287,7 @@ struct Status
     /// Lighting hardware that OpenRGB may reach was found and OpenRGB isn't installed
     bool openrgb_hint = false;
     std::wstring openrgb_hint_text;
+    bool openrgb_install_failed = false; ///< ... and the last "Install OpenRGB" ended without it
     bool outputs_enabled = false;       ///< the master switch (and not diagnostics)
     bool master = false;                ///< the master switch as stored
     std::wstring openrgb_status;

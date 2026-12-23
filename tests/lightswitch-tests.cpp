@@ -699,6 +699,15 @@ static void AudioChoiceTests()
     Check(Forget(order, L"c") && order == std::vector<std::wstring> { L"a", L"b" }, "forgetting takes it out");
     Check(!Forget(order, L"c"), "forgetting it again changes nothing");
 
+    // Which devices their hardware's name tells apart
+    struct Named
+    {
+        std::wstring id, adapter;
+    };
+    const std::vector<Named> named { { L"speakers", L"Realtek(R) Audio" }, { L"headphones", L"Realtek(R) Audio" }, { L"headset", L"WH-1000XM5" } };
+    Check(!AloneOnHardware(named[0], named) && !AloneOnHardware(named[1], named), "speakers and headphones on one sound chip: by their own names");
+    Check(AloneOnHardware(named[2], named) && AloneOnHardware(named[0], { named[0], named[2] }), "alone on its hardware: by the hardware's");
+
     // DecideRestore: manual overrides, arrivals, powered-off headsets, Windows fallbacks, and force
     std::vector<std::wstring> prio { L"beats", L"airpods", L"arctis" };
     auto none = only({});
@@ -1187,7 +1196,9 @@ static void GuideTests()
     const std::wstring text = first_run::GuideText();
     for (const wchar_t* word : { L"^", L"Display", L"Lighting", L"Audio", L"HDR", L"Right-click", L"Middle-click", L"scenes", L"hotkeys" })
         Check(text.find(word) != std::wstring::npos, "the guide names what there is to find");
-    Check(text.size() < 800, "the guide stays short");
+    Check(text.size() < 900, "the guide stays short");
+    const std::wstring ordinary = first_run::GuideText(false);
+    Check(ordinary.find(L"HDR") == std::wstring::npos && ordinary.find(L"mouse wheel") != std::wstring::npos, "nothing of HDR on a PC without it");
 }
 
 /// What screen readers are told of the flyout's controls

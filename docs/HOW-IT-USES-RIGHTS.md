@@ -582,7 +582,7 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
 | `UpdateTell` | 1 when **Tell me about new versions** is ticked |
 | `UpdateSkipped` | The version you chose **Skip this version** for |
 | `Brightness\UpdateLooked`, `UpdateFound`, `UpdateTold`, `UpdateRunning` | When GitHub last answered, the newer version it named, the one a notice was shown for, and an update that is under way. Not in the settings file |
-| `Brightness\Seen` | Whether this PC has had an HDR display, lighting, a Universal Screen and a Razer device, so that the menus leave out only what was never there. Not in the settings file |
+| `Brightness\Seen` | Whether this PC has had an HDR display, lighting, a Universal Screen, a Razer device and more than one display, so that only what was never there is left out. Not in the settings file |
 | `Brightness\MicsMuted` | The microphones the mute hotkey has muted and nobody has switched on since, so that it switches them on again after a restart too. Not in the settings file |
 | `Brightness\HdrOwed` | 1 while **HDR for programs** has switched HDR on and not off again yet, so that it is still done after a restart; removed then. Not in the settings file |
 | `HdrPrograms` | The **HDR for programs** list: file names only, no paths; removed when the list is empty |

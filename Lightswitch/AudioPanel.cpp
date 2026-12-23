@@ -3,6 +3,7 @@
 
 #include "AudioPanel.hpp"
 
+#include "AudioChoices.hpp"
 #include "Lang.hpp"
 #include "LangUse.hpp"
 #include "Modal.hpp"
@@ -251,6 +252,13 @@ bool GenericName(const Device& d, const std::vector<Device>& same_flow)
         if (other.id != d.id && CompareNames(other.name, d.name) == 0)
             return true;
     return false;
+}
+
+/// Whether a device is called by its hardware: its name says only its kind, and no other device
+/// is on that hardware
+bool NamedByHardware(const Device& d, const std::vector<Device>& same_flow)
+{
+    return !d.adapter.empty() && GenericName(d, same_flow) && audio::choices::AloneOnHardware(d, same_flow);
 }
 
 int Rank(State state)
@@ -764,9 +772,15 @@ struct AudioPanel::Impl
     /// The default device's mute button, volume, value and level
     /// What a master row calls the device in use: its hardware ("Arctis Nova Pro Wireless"), the
     /// one thing that tells two "Speakers" apart; its name where it has none
-    static std::wstring MasterNameOf(const Device* def)
+    /// (or shares it with another device: "Headphones" beside "Speakers" on one sound chip)
+    std::wstring MasterNameOf(const Device* def) const
     {
-        return !def ? std::wstring(T(L"No device")) : !def->adapter.empty() ? def->adapter : Label(*def);
+        if (!def)
+            return T(L"No device");
+        const auto& same_flow = def->flow == Flow::Output ? service.Get().outputs : service.Get().inputs;
+        return !def->adapter.empty() && audio::choices::AloneOnHardware(*def, same_flow) ? def->adapter
+            : !def->name.empty()                                                         ? def->name
+                                                                                         : Label(*def);
     }
 
     /**
@@ -913,10 +927,11 @@ struct AudioPanel::Impl
         row.glyph_button = HasGlyphButton(d);
         /* First line: what the device is. Where its name only says the kind ("Speakers",
          * "Headphones": the glyph says that), the hardware it is on ("Arctis Nova Pro Wireless");
-         * else the name, then the hardware in smaller text, trimmed where both don't fit, not the
-         * name. Second line: the state or roles. (The tooltip has the full name.) */
+         * else, and where several devices are on that hardware, the name, then the hardware in
+         * smaller text, trimmed where both don't fit, not the name. Second line: the state or
+         * roles. (The tooltip has the full name.) */
         const auto& snap = service.Get();
-        if (!d.adapter.empty() && GenericName(d, d.flow == Flow::Output ? snap.outputs : snap.inputs))
+        if (NamedByHardware(d, d.flow == Flow::Output ? snap.outputs : snap.inputs))
             row.text = d.adapter;
         std::wstring status = Status(d);
         // A spatial sound change (from its menu) on a device that isn't the default output, whose
@@ -1791,7 +1806,8 @@ struct AudioPanel::Impl
             const auto& e = elements[level];
             if (e.flow == Flow::Output)
                 return T(L"Sound is going through this device now");
-            return service.Listening(e.id) ? T(L"Microphone input level") : T(L"An app is recording from this microphone");
+            return service.Listening(e.id) ? T(L"Microphone input level. Lightswitch listens only while this page is open, and records nothing")
+                                           : T(L"An app is recording from this microphone");
         }
         // The device in use, whole; for a microphone whose level only an app's recording shows,
         // why
@@ -2933,7 +2949,7 @@ void AudioPanel::DiscardResources()
 
 std::wstring DeviceRowName(const audio::Device& d, const std::vector<audio::Device>& same_flow)
 {
-    if (!d.adapter.empty() && GenericName(d, same_flow))
+    if (NamedByHardware(d, same_flow))
         return d.adapter;
     return d.full_name.empty() ? d.name : d.full_name;
 }

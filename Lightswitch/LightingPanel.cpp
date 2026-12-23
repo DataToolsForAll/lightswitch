@@ -672,13 +672,18 @@ float LightingPanel::Layout(float new_width)
             lamp_devices++;
     }
     if (status.devices.empty())
-        AddNotice(y, T(L"No lighting devices found so far; any that turn up appear here. Display and Audio work without them."), false, Action::Rescan,
-                  T(L"Rescan")); // lang: a button: look for devices again
+        AddNotice(y,
+                  lights_seen ? T(L"No lighting devices found so far; any that turn up appear here. Display and Audio work without them.")
+                              : T(L"No lighting devices found so far. When one turns up, it appears here with its colors, effects and scenes. "
+                                  L"Display and Audio work without one."),
+                  false, Action::Rescan, T(L"Rescan")); // lang: a button: look for devices again
     if (status.openrgb_hint)
         AddNotice(y,
-                  // lang: %1: names: "ASUS, RGB memory"
-                  lang::Fill(T(L"OpenRGB isn't installed. It may be able to control the lighting on hardware found here: %1."),
-                             { status.openrgb_hint_text }),
+                  status.openrgb_install_failed
+                      ? std::wstring(T(L"OpenRGB was not installed. Check your internet connection and try again, or get it from openrgb.org."))
+                      // lang: %1: names: "ASUS, RGB memory"
+                      : lang::Fill(T(L"The free program OpenRGB isn't installed. It may be able to control the lighting on hardware found here: %1."),
+                                   { status.openrgb_hint_text }),
                   false, Action::InstallOpenRGB, T(L"Install OpenRGB"));
     else if (status.openrgb_restarting)
         AddNotice(y, status.openrgb_status, false); // (how far the restart is)
@@ -750,6 +755,7 @@ float LightingPanel::Layout(float new_width)
         AddNotice(y, T(L"Lighting is off, so switched-on devices are dark. Quitting Lightswitch hands them back to their own software."), false);
 
     // ---- The master card: switch, brightness, the main look
+    const size_t before_card = elements.size();
     float card_top = y;
     float inner_left = pad_x + 12.f, inner_right = right - 12.f;
     size_t card_index = elements.size();
@@ -790,6 +796,11 @@ float LightingPanel::Layout(float new_width)
     y += 2.f;
     elements[card_index].rect.bottom = y;
     y += 12.f;
+    if (status.devices.empty() && !lights_seen) {
+        // Never a light on this PC: nothing the card could change (the notice above says when it comes)
+        elements.resize(before_card);
+        y = card_top;
+    }
 
     // ---- The groups made from what was found
     bool first = true;

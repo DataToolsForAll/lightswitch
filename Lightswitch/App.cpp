@@ -24,6 +24,7 @@
 #include "Menus.hpp"
 #include "MicMute.hpp"
 #include "Modal.hpp"
+#include "NightLight.hpp"
 #include "Presets.hpp"
 #include "Remote.hpp"
 #include "ResourceIds.h"
@@ -677,8 +678,13 @@ void Controller::LockChanged(bool locked)
 
 bool Controller::ToggleHdr(const char* origin, bool by_user, std::optional<bool> to)
 {
-    if (!hdr.BeginSwitch(origin, to))
+    if (!hdr.BeginSwitch(origin, to)) {
+        // A middle click on the icon or the hotkey, where there is nothing to switch: not without a word
+        if (by_user && hdr.Current() == hdrctl::State::Unavailable)
+            ShowNotice(pc.Of(availability::Hdr) == availability::State::Never ? ui_text::Get(TXT_TIP_NO_HDR)
+                                                                              : std::wstring(T(L"The HDR display is off or not connected")));
         return false;
+    }
     // A switch by hand while a listed program runs is the user's choice, not one to undo later
     if (by_user) {
         hdr_for_programs.UserSwitched();
@@ -1583,6 +1589,7 @@ void Controller::BuildLightingIcon()
                 lighting_tray->ReturnFocus();
         };
         lighting_flyout = std::make_unique<Flyout>(*brightness, lighting.get(), nullptr, std::move(on), Flyout::Kind::Lighting);
+        lighting_flyout->SetSeen(pc.Seen());
     }
     lighting_icon_state = LightingAlpha();
     lighting_tray->Show(LightingTooltip());
@@ -1712,8 +1719,11 @@ void Controller::PcChanged()
         pc.Note(Feature::Screen, status.ScreenShown());
         pc.Note(Feature::Razer, status.razer_present);
     }
-    if (flyout)
-        flyout->SetSeen(pc.Seen());
+    if (brightness)
+        pc.Note(Feature::SeveralDisplays, brightness->GetState().size() > 1);
+    for (Flyout* f : { flyout.get(), lighting_flyout.get() })
+        if (f)
+            f->SetSeen(pc.Seen());
 }
 
 menus::Shape Controller::MenuShape()
@@ -1725,6 +1735,7 @@ menus::Shape Controller::MenuShape()
     shape.screen = pc.Of(availability::Screen);
     shape.hdr_on = hdr.Current() == hdrctl::State::On;
     shape.hdr_switching = hdr.Switching();
+    shape.night_light = nightlight::IsSupported();
     shape.lighting = lighting != nullptr;
     shape.audio_has_icon = settings::GetAudioTray();
     shape.lighting_has_icon = settings::GetLightingTray();
@@ -1861,7 +1872,7 @@ void Controller::Command(UINT id)
     }
     // Everything that opens a window of its own closes the flyouts first
     auto hide_flyout = [this] { HideFlyouts(); };
-    if (id >= CMD_MISSING_HDR && id <= CMD_MISSING_SENSORS) {
+    if (id >= CMD_MISSING_HDR && id <= CMD_MISSING_NIGHT) {
         hide_flyout();
         for (const menus::Missing& m : menus::NotAvailable(MenuShape()))
             if (m.command == id) {
@@ -1934,7 +1945,8 @@ void Controller::Command(UINT id)
                 for (const auto& d : audio->Get().inputs)
                     devices.inputs.emplace_back(d.id, DeviceRowName(d, audio->Get().inputs));
             }
-            scene_times::Show(window, *lighting, devices, [this] { scenes_by_time.RulesChanged(); });
+            scene_times::Show(window, *lighting, devices, [this] { scenes_by_time.RulesChanged(); },
+                              pc.Of(availability::Lights) != availability::State::Never);
         }
         break;
     case CMD_LIGHTING_SETUP:
@@ -2007,7 +2019,7 @@ void Controller::Command(UINT id)
         first_run::Choice chosen;
         {
             modal::Scope guide_loop;
-            chosen = first_run::Show(window, first_time);
+            chosen = first_run::Show(window, first_time, pc.Of(availability::Hdr) != availability::State::Never);
         }
         if (settings::GetTellVersions() != told)
             new_versions.SettingChanged();
@@ -2521,6 +2533,9 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         MSG queued;
         while (PeekMessageW(&queued, window, kMsgBrightness, kMsgBrightness, PM_REMOVE)) {
         }
+        // (a second display, connected or known only now)
+        if (pc.Of(availability::SeveralDisplays) != availability::State::Here && brightness->GetState().size() > 1)
+            PcChanged();
         if (flyout)
             flyout->OnBrightnessChanged();
         // While the flyout is open (a slider being dragged) the tooltip can't be seen anyway; how

@@ -150,13 +150,20 @@ std::vector<Missing> NotAvailable(const Shape& shape)
                            L"Display page.\n\n"
                            L"Use HDR, HDR for programs and Monitor backlight while HDR is on then appear in the menu, and the HDR switch "
                            L"in the window.") });
+    if (!shape.night_light)
+        // lang: menu not available
+        list.push_back({ CMD_MISSING_NIGHT, T(L"&Night light: Windows' setting can't be read"),
+                         T(L"Lightswitch couldn't read Windows' Night light setting, so its switch is left out.\n\n"
+                           L"If Night light was never used on this PC, switch it on once in Windows' Settings, under System, Display. The "
+                           L"switch then appears in the window. If it doesn't, Windows can't use Night light with this display or "
+                           L"graphics driver, or keeps the setting in a way this version of Lightswitch doesn't know.") });
     if (shape.lighting && shape.lights == State::Never)
         // lang: menu not available
         list.push_back({ CMD_MISSING_LIGHTS, T(L"&Lighting: no lighting device found (connect one, or install OpenRGB)"),
                          T(L"Lightswitch hasn't found a lighting device on this PC.\n\n"
                            L"Connect one, or install OpenRGB, which adds support for many mainboards, graphics cards and memory. The "
                            L"Lighting page finds new devices by itself and says what to do.\n\n"
-                           L"The lighting switch, scenes and lighting options then appear.") });
+                           L"The lighting switch, colors, scenes and lighting options then appear.") });
     if (shape.lighting && shape.screen == State::Never)
         // lang: menu not available
         list.push_back({ CMD_MISSING_SCREEN, T(L"&Stats page: needs a Lian Li Universal Screen on USB"),

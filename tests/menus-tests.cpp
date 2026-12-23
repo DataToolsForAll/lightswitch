@@ -126,6 +126,9 @@ int MenusTests()
     shape.lights = shape.screen = State::Never;
     Check(menus::NotAvailable(shape).empty(), "nothing is said of devices while the lighting doesn't run");
     shape = {};
+    shape.night_light = false;
+    Check(menus::NotAvailable(shape).size() == 1 && menus::NotAvailable(shape)[0].command == CMD_MISSING_NIGHT, "no Night light switch: said why");
+    shape = {};
     shape.hdr_switching = true;
     HMENU menu = menus::ForIcon(source, shape, nullptr);
     Check(Greyed(menu, CMD_HDR), "greyed while HDR is switching");

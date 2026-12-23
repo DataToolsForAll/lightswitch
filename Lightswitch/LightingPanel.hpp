@@ -80,6 +80,9 @@ public:
     std::wstring TipAt(float x, float y) const override;
     /// Engine status changed (devices appeared/disappeared)
     void OnStatusChanged();
+    /// Whether this PC has, or has had, lighting (see Availability.hpp). One that never had is told
+    /// so, without colors and effects that would do nothing.
+    void SetLightsSeen(bool yes) { lights_seen = yes; }
     /// Design aid (--render-flyout): every group open
     void ExpandAll(bool on);
 
@@ -186,6 +189,7 @@ private:
     Callbacks callbacks;
     std::vector<Element> elements;
     lighting::Status status;
+    bool lights_seen = true;
     lighting::Look main_look;
     std::array<std::optional<lighting::Look>, lighting::GroupCount> group_looks;
     std::array<bool, lighting::GroupCount> expanded {};
