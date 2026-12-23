@@ -2278,7 +2278,9 @@ struct Service::Impl
         WAVEFORMATEX* format = nullptr;
         if (FAILED(Note(listener.client->GetMixFormat(&format))) || !format)
             return false;
-        HRESULT hr = listener.client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, kListenBuffer, 0, format, nullptr);
+        // (Windows' volume mixer would list Lightswitch for it, at 1%: there is nothing to turn there)
+        HRESULT hr = listener.client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_NOPERSIST | AUDCLNT_SESSIONFLAGS_DISPLAY_HIDE,
+                                                 kListenBuffer, 0, format, nullptr);
         CoTaskMemFree(format);
         if (FAILED(Note(hr)) ||
             FAILED(listener.client->GetService(__uuidof(IAudioCaptureClient), Out(listener.capture))) ||
