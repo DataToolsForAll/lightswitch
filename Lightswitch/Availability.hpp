@@ -19,8 +19,9 @@ enum Feature : unsigned
     Lights = 2, ///< any lighting device (or OpenRGB, which brings them)
     Screen = 4, ///< a Lian Li Universal Screen
     Razer = 8,  ///< a Razer device
+    SeveralDisplays = 16, ///< more than one display at a time
 };
-constexpr unsigned kEverything = Hdr | Lights | Screen | Razer;
+constexpr unsigned kEverything = Hdr | Lights | Screen | Razer | SeveralDisplays;
 
 enum class State
 {
@@ -44,12 +45,14 @@ struct Traces
     bool device_switches = false;    ///< a lighting device was found once
     bool screen_switch = false;      ///< the Universal Screen was
     bool razer_answers = false;      ///< a Razer device was asked what it can do
+    bool linked_displays = false;    ///< Link displays is on
 };
 
 constexpr unsigned Inferred(const Traces& t)
 {
     return (t.hdr_programs || t.backlight_in_hdr || t.hdr_hotkey ? unsigned(Hdr) : 0u) | (t.device_switches || t.screen_switch ? unsigned(Lights) : 0u)
-        | (t.screen_switch ? unsigned(Screen) : 0u) | (t.razer_answers ? unsigned(Razer) : 0u);
+        | (t.screen_switch ? unsigned(Screen) : 0u) | (t.razer_answers ? unsigned(Razer) : 0u)
+        | (t.linked_displays ? unsigned(SeveralDisplays) : 0u);
 }
 
 /// What is there now and what was seen so far; new ones are stored as they turn up. A note about

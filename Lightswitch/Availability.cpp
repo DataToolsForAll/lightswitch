@@ -56,7 +56,8 @@ Memory::Memory()
                       .hdr_hotkey = HasValue(app_ids::settings_key, L"HotkeyHdrOnOff"),
                       .device_switches = HasValues(devices),
                       .screen_switch = HasValue(devices.c_str(), L"lianli|screen"),
-                      .razer_answers = HasValues(Key(L"Lighting\\Razer")) });
+                      .razer_answers = HasValues(Key(L"Lighting\\Razer")),
+                      .linked_displays = settings::GetLinkDisplays() });
 }
 
 bool Memory::Note(Feature feature, bool is_here)
@@ -68,7 +69,11 @@ bool Memory::Note(Feature feature, bool is_here)
         DWORD value = seen;
         RegSetKeyValueW(settings::UserHive(), Key(L"Brightness").c_str(), kValue, REG_DWORD, &value, sizeof(value));
         hdrlog::Write("This PC: %s seen for the first time; its controls are shown from now on",
-                      feature == Hdr ? "an HDR display" : feature == Lights ? "lighting" : feature == Razer ? "a Razer device" : "a Universal Screen");
+                      feature == Hdr                   ? "an HDR display"
+                          : feature == Lights          ? "lighting"
+                          : feature == Razer           ? "a Razer device"
+                          : feature == SeveralDisplays ? "a second display"
+                                                       : "a Universal Screen");
     }
     return Of(feature) != before;
 }

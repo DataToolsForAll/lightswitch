@@ -1589,6 +1589,7 @@ void Controller::BuildLightingIcon()
 }
 
 /* Lighting moves to a notification icon of its own, or back, as audio does (MoveAudio) */
+        lighting_flyout->SetSeen(pc.Seen());
 void Controller::MoveLighting(bool to_own_icon)
 {
     if (!lighting)
@@ -1712,8 +1713,11 @@ void Controller::PcChanged()
         pc.Note(Feature::Screen, status.ScreenShown());
         pc.Note(Feature::Razer, status.razer_present);
     }
-    if (flyout)
-        flyout->SetSeen(pc.Seen());
+    if (brightness)
+        pc.Note(Feature::SeveralDisplays, brightness->GetState().size() > 1);
+    for (Flyout* f : { flyout.get(), lighting_flyout.get() })
+        if (f)
+            f->SetSeen(pc.Seen());
 }
 
 menus::Shape Controller::MenuShape()
@@ -1934,7 +1938,8 @@ void Controller::Command(UINT id)
                 for (const auto& d : audio->Get().inputs)
                     devices.inputs.emplace_back(d.id, DeviceRowName(d, audio->Get().inputs));
             }
-            scene_times::Show(window, *lighting, devices, [this] { scenes_by_time.RulesChanged(); });
+            scene_times::Show(window, *lighting, devices, [this] { scenes_by_time.RulesChanged(); },
+                              pc.Of(availability::Lights) != availability::State::Never);
         }
         break;
     case CMD_LIGHTING_SETUP:
@@ -2528,6 +2533,9 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         if (!flyout || !flyout->IsVisible())
             RefreshTooltip();
         else
+        // (a second display, connected or known only now)
+        if (pc.Of(availability::SeveralDisplays) != availability::State::Here && brightness->GetState().size() > 1)
+            PcChanged();
             DisplayLevelFollows();
         MonitorsChecked();
         return 0;

@@ -672,8 +672,11 @@ float LightingPanel::Layout(float new_width)
             lamp_devices++;
     }
     if (status.devices.empty())
-        AddNotice(y, T(L"No lighting devices found so far; any that turn up appear here. Display and Audio work without them."), false, Action::Rescan,
-                  T(L"Rescan")); // lang: a button: look for devices again
+        AddNotice(y,
+                  lights_seen ? T(L"No lighting devices found so far; any that turn up appear here. Display and Audio work without them.")
+                              : T(L"No lighting devices found so far. When one turns up, it appears here with its colors, effects and scenes. "
+                                  L"Display and Audio work without one."),
+                  false, Action::Rescan, T(L"Rescan")); // lang: a button: look for devices again
     if (status.openrgb_hint)
         AddNotice(y,
                   // lang: %1: names: "ASUS, RGB memory"
@@ -752,6 +755,7 @@ float LightingPanel::Layout(float new_width)
     // ---- The master card: switch, brightness, the main look
     float card_top = y;
     float inner_left = pad_x + 12.f, inner_right = right - 12.f;
+    const size_t before_card = elements.size();
     size_t card_index = elements.size();
     elements.push_back({ Kind::Card, D2D1::RectF(pad_x, card_top, right, card_top) });
     y += 10.f;
@@ -792,6 +796,11 @@ float LightingPanel::Layout(float new_width)
     y += 12.f;
 
     // ---- The groups made from what was found
+    if (status.devices.empty() && !lights_seen) {
+        // Never a light on this PC: nothing the card could change (the notice above says when it comes)
+        elements.resize(before_card);
+        y = card_top;
+    }
     bool first = true;
     for (int g = 0; g < lighting::GroupCount; g++) {
         size_t before = elements.size();

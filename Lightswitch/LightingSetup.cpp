@@ -1276,7 +1276,9 @@ struct Window
     {
         auto st = engine->GetStatus();
         // A line for each kind of lighting this PC has: none for a maker or a program that isn't here
-        std::wstring text = st.master ? T(L"Lighting control: on") : T(L"Lighting control: off (switched-on devices are dark)");
+        std::wstring text = st.master ? T(L"Lighting control: on")
+            : st.devices.empty()           ? T(L"Lighting control: off")
+                                           : T(L"Lighting control: off (switched-on devices are dark)");
         // lang: %1: a program or a maker; %2: how it is: "Connected"
         auto line = [&text](const wchar_t* name, const std::wstring& how) { text += L"\r\n" + lang::Fill(T(L"%1: %2"), { name, how }); };
         if (st.openrgb_installed || st.openrgb_connected || st.openrgb_service || st.openrgb_hint || st.devices.empty())

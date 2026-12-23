@@ -518,6 +518,7 @@ struct Window
     std::vector<Rule> rules;
     std::vector<std::wstring> scenes; ///< as they were when the window opened, then the ready ones
     size_t saved = 0;                 ///< how many of them the user saved
+    bool lights = true;               ///< this PC has, or has had, lighting
     AudioDevices devices;             ///< the same
     std::vector<std::wstring> device_ids; ///< the "When a device connects" list's devices, in its order
     const std::function<void()>* changed = nullptr;
@@ -672,7 +673,11 @@ struct Window
         });
         SendMessageW(input, CB_SETCURSEL, 0, 0);
         Child(WC_BUTTONW, T(L"Add"), (have_any ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON) | WS_TABSTOP, ID_ADD);
-        Child(L"STATIC", saved ? L"" : T(L"Save your own scenes with Scenes… on the Lighting page."), SS_CENTERIMAGE, ID_NOTE);
+        Child(L"STATIC",
+              !lights     ? T(L"Scenes need a lighting device. Sound and Mic work without one.") // lang: Sound and Mic: the lists above
+                  : saved ? L""
+                          : T(L"Save your own scenes with Scenes… on the Lighting page."),
+              SS_CENTERIMAGE, ID_NOTE);
         Child(WC_BUTTONW, T(L"Close"), (have_any ? BS_PUSHBUTTON : BS_DEFPUSHBUTTON) | WS_TABSTOP, ID_CLOSE);
         // Enter adds what was just picked; with nothing to pick it closes
         SendMessageW(hwnd, DM_SETDEFID, have_any ? ID_ADD : ID_CLOSE, 0);
@@ -968,7 +973,7 @@ INT_PTR CALLBACK WindowProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
 
 } // namespace
 
-void Show(HWND owner, const lighting::Engine& engine, const AudioDevices& devices, const std::function<void()>& changed)
+void Show(HWND owner, const lighting::Engine& engine, const AudioDevices& devices, const std::function<void()>& changed, bool lights)
 {
     // Asked for again from the menu while it is open: the one that is open comes forward
     if (open_window) {
@@ -981,6 +986,7 @@ void Show(HWND owner, const lighting::Engine& engine, const AudioDevices& device
         registered = InitCommonControlsEx(&controls) != FALSE;
     }
     Window window;
+    window.lights = lights;
     window.scenes = engine.ListPresets();
     window.saved = window.scenes.size();
     for (const auto& ready : lighting::ready_scenes::All())

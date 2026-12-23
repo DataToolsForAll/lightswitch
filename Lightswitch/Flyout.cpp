@@ -1244,7 +1244,8 @@ struct Flyout::Impl : reader::Host
             float label_w = std::min(MeasureText(ui_text::Get(TXT_LINK_DISPLAYS), fmt_message, 1000.f),
                                      right - pad_x - redetect_w - toggle_width - 24.f);
             float toggle_left = pad_x + label_w + 12.f;
-            link_toggle_rect = D2D1::RectF(toggle_left, cy - toggle_height / 2, toggle_left + toggle_width, cy + toggle_height / 2);
+            if (LinkShown())
+                link_toggle_rect = D2D1::RectF(toggle_left, cy - toggle_height / 2, toggle_left + toggle_width, cy + toggle_height / 2);
             redetect_rect = D2D1::RectF(right - redetect_w, y, right, y + control_height);
             y += control_height;
         }
@@ -1778,6 +1779,8 @@ struct Flyout::Impl : reader::Host
             for (int i = 0; i < 3; i++)
                 if (Contains(screen_mode_rects[i], x, y))
                     return { Target::ScreenMode, i };
+    /// Link displays: on a PC that has, or has had, more than one
+    bool LinkShown() const { return display_count > 1 || (seen & availability::SeveralDisplays); }
             if (Contains(screen_picture_rect, x, y))
                 return { Target::ScreenPicture, -1 };
             if (Contains(screen_background_rect, x, y))
@@ -1796,7 +1799,7 @@ struct Flyout::Impl : reader::Host
         if (tab == kDisplayTab) {
             // (the switch's name is part of it)
             auto link_hit = D2D1::RectF(link_row.left, link_toggle_rect.top, link_toggle_rect.right, link_toggle_rect.bottom);
-            if (Contains(ToggleHitRect(link_hit), x, y))
+            if (LinkShown() && Contains(ToggleHitRect(link_hit), x, y))
                 return { Target::LinkDisplays, -1 };
             if (Contains(redetect_rect, x, y))
                 return { Target::Redetect, -1 };
@@ -2862,12 +2865,14 @@ struct Flyout::Impl : reader::Host
     void DrawLinkRow()
     {
         const auto& c = colors;
-        bool enabled = Enabled({ Target::LinkDisplays, -1 });
-        auto label_rect = D2D1::RectF(link_row.left, link_row.top, link_toggle_rect.left - 4.f, link_row.bottom);
-        DrawTextIn(ui_text::Get(TXT_LINK_DISPLAYS), fmt_message, label_rect, enabled ? c.text : c.text_disabled);
-        DrawSwitch(link_toggle_rect, link_pos, link_knob, enabled, Target::LinkDisplays);
-        if (show_focus && FocusTarget() == HitResult { Target::LinkDisplays, -1 })
-            DrawFocusRect(link_toggle_rect, toggle_height / 2);
+        if (LinkShown()) {
+            bool enabled = Enabled({ Target::LinkDisplays, -1 });
+            auto label_rect = D2D1::RectF(link_row.left, link_row.top, link_toggle_rect.left - 4.f, link_row.bottom);
+            DrawTextIn(ui_text::Get(TXT_LINK_DISPLAYS), fmt_message, label_rect, enabled ? c.text : c.text_disabled);
+            DrawSwitch(link_toggle_rect, link_pos, link_knob, enabled, Target::LinkDisplays);
+            if (show_focus && FocusTarget() == HitResult { Target::LinkDisplays, -1 })
+                DrawFocusRect(link_toggle_rect, toggle_height / 2);
+        }
         DrawButton(redetect_rect, ui_text::Get(TXT_REDETECT), { Target::Redetect, -1 });
     }
 
@@ -4165,6 +4170,8 @@ void Flyout::SetLightingTab(bool shown)
         // Lighting has gone to its own notification icon: back to the displays
         impl->EndPageCapture();
         if (impl->panel)
+    if (impl->panel)
+        impl->panel->SetLightsSeen((seen & availability::Lights) != 0);
             impl->panel->MouseLeave();
         impl->tab = kDisplayTab;
         impl->scroll = 0.f;

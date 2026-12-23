@@ -35,6 +35,7 @@ int AvailabilityTests()
     Check(Inferred({ .hdr_hotkey = true }) == Hdr && Inferred({ .razer_answers = true }) == Razer, "a shortcut for HDR, a Razer device's answers");
     Check(Inferred({ .device_switches = true }) == Lights, "a device's switch is stored once it was found");
     Check(Inferred({ .device_switches = true, .screen_switch = true }) == (Lights | Screen), "the Universal Screen's too");
+    Check(Inferred({ .linked_displays = true }) == SeveralDisplays, "displays were linked: there were several");
 
     using hotkeys::Action;
     int ordinary = 0, all = 0;

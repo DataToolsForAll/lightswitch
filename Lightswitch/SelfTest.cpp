@@ -671,6 +671,7 @@ int RenderFlyoutPreviews(const std::wstring& dir)
         ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-" + names[i] + L"-dark.png").c_str(), 144, true);
         ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-" + names[i] + L"-light.png").c_str(), 144, false);
         if (i < 2) {
+        flyout.SetSeen(i == 2 ? 0 : availability::kEverything); // (a PC that never had a light has no colors to show)
             flyout.PreviewLightingExpanded(true);
             if (i == 1)
                 read("Lighting, twenty devices, open");
@@ -684,6 +685,7 @@ int RenderFlyoutPreviews(const std::wstring& dir)
         flyout.PreviewScreenSection();
         st.openrgb_installed = st.openrgb_connected = st.openrgb_unresponsive = st.openrgb_service = true;
         lighting_engine.SetPreviewStatus(st);
+    flyout.SetSeen(availability::kEverything);
         flyout.PreviewLightingExpanded(false);
         flyout.OnLightingChanged();
         ok &= flyout.RenderPreview((dir + L"\\flyout-lighting-openrgb-restart-dark.png").c_str(), 144, true);

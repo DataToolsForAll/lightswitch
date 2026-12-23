@@ -145,8 +145,9 @@ private:
 std::wstring WhenText(const Rule& rule, const std::function<std::wstring(const std::wstring&)>& device);
 
 /// The "Scenes by time" window, owned by `owner`. Every change is stored at once and then
-/// reported through `changed`. Returns when the window is closed.
-void Show(HWND owner, const lighting::Engine& engine, const AudioDevices& devices, const std::function<void()>& changed);
+/// reported through `changed`. Returns when the window is closed. `lights`: this PC has, or has had,
+/// lighting; without it the window says that scenes need some.
+void Show(HWND owner, const lighting::Engine& engine, const AudioDevices& devices, const std::function<void()>& changed, bool lights = true);
 
 } // namespace scene_times
 

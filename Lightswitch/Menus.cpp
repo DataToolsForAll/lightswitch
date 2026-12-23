@@ -156,7 +156,7 @@ std::vector<Missing> NotAvailable(const Shape& shape)
                          T(L"Lightswitch hasn't found a lighting device on this PC.\n\n"
                            L"Connect one, or install OpenRGB, which adds support for many mainboards, graphics cards and memory. The "
                            L"Lighting page finds new devices by itself and says what to do.\n\n"
-                           L"The lighting switch, scenes and lighting options then appear.") });
+                           L"The lighting switch, colors, scenes and lighting options then appear.") });
     if (shape.lighting && shape.screen == State::Never)
         // lang: menu not available
         list.push_back({ CMD_MISSING_SCREEN, T(L"&Stats page: needs a Lian Li Universal Screen on USB"),
