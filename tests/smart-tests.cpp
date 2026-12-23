@@ -102,6 +102,7 @@ void TextTests()
               && CleanId(std::string(65, 'a')).empty(),
           "ids");
     Check(Tag("net|wled|aabbccddeeff").size() == 4 && Tag("a") != Tag("b"), "tags");
+    Check(Tag("net|wled|aabbccddeeff|light") == Tag("net|wled|aabbccddeeff"), "a light's zone tells nothing more about its address");
 }
 
 void ColorTests()
@@ -185,6 +186,14 @@ void ProtocolTests()
     auto panels = turned("0");
     Check(panels && panels->panels == std::vector<uint16_t> { 20, 1, 300 } && panels->now.effect == "Northern Lights" && panels->now.level == 40, "Nanoleaf's panels, left to right");
     Check(turned("180")->panels == std::vector<uint16_t> { 300, 1, 20 }, "Nanoleaf's panels, hung upside down");
+    Check(turned("1e308").has_value(), "Nanoleaf's panels, turned by an absurd number");
+    {
+        std::string far_off = layout;
+        far_off.replace(far_off.find("TURN"), 4, "45");
+        far_off.replace(far_off.find("\"x\":200,\"y\":0"), 13, "\"x\":1e308,\"y\":1e308");
+        auto rest = nanoleaf::ReadInfo(far_off);
+        Check(rest && rest->panels == std::vector<uint16_t> { 20, 1 }, "Nanoleaf: a panel at an impossible place is left out");
+    }
     auto packet = nanoleaf::Frame({ 300, 1 }, { 0x112233, 0x445566 }, 1);
     Check(packet == std::vector<uint8_t> { 0, 2, 1, 44, 0x11, 0x22, 0x33, 0, 0, 1, 0, 1, 0x44, 0x55, 0x66, 0, 0, 1 }, "Nanoleaf's frame");
     Check(nanoleaf::ReadToken("{\"auth_token\":\"abcdefgh12345678\"}") == "abcdefgh12345678" && nanoleaf::ReadToken("{\"auth_token\":\"../../../new\"}").empty(), "Nanoleaf's token");

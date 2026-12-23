@@ -74,6 +74,7 @@ void VersionTests()
     Expect(!WorthTelling(own, *Version::Parse("0.12.1"), "", "0.12.1"), "nor one told before");
     Expect(WorthTelling(own, *Version::Parse("0.12.2"), "0.12.1", "0.12.1"), "but the next one is");
     Expect(WorthTelling(own, *Version::Parse("0.12.1"), "nonsense", "?"), "a damaged note keeps nothing back");
+    Expect(WorthTelling(own, *Version::Parse("0.12.1"), "999999.0.0", ""), "nor does skipping a version there never was");
 }
 
 const std::string kDigest(64, 'a');

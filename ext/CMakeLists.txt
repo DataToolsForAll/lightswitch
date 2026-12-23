@@ -25,7 +25,7 @@ set_target_properties(libusb PROPERTIES
 if(NOT MSVC)
     target_compile_options(libusb PRIVATE -w)
     # No runtime DLLs: the library stands alone like the executables
-    target_link_options(libusb PRIVATE -static)
+    target_link_options(libusb PRIVATE -static $<$<CONFIG:Release>:-s>)
 endif()
 
 # tinyuz (MIT) compression, used for Lian Li wireless RGB uploads
