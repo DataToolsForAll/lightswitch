@@ -2752,8 +2752,11 @@ struct Unit
      * receiver) gets its frame now, and again every second for the next three minutes, or
      * every five seconds after a frame that took a second or more (see Dev::reassert_until); its
      * brightness is checked with the next frame, and the Mouse Dock Pro's is set to full again
-     * (one write, no read, see Prepare). A window that is still open is not made longer: the
-     * displays or the lock going back and forth start no new three minutes until it is over. A
+     * (one write, no read, see Prepare). Each time counts from its own moment, also while an
+     * earlier window is open: Synapse starts over with every lock and unlock (seen: Lightswitch
+     * started two minutes before an unlock had stopped 55 seconds after it, and Synapse set the
+     * devices up until 71 seconds after it). It is the same when the PC is locked: Synapse then
+     * puts every device on an effect of its own (a rainbow), and they are to be dark. A
      * device reached through a dock is left to its half-minute resend: each of its frames reads
      * its answer through the dock, and every read of the dock can hold it for five seconds.
      * Returns whether this unit has a device of the first kind. */
@@ -2768,10 +2771,8 @@ struct Unit
                 if (d.relayed)
                     continue;
                 any = true;
-                if (clock::now() >= d.reassert_until) {
-                    d.reassert_until = until;
-                    d.reassert_next = {};
-                }
+                d.reassert_until = std::max(d.reassert_until, until);
+                d.reassert_next = {};
                 // (Synapse starts over each time, so its brightness is waited out in full)
                 d.adopt_after = std::max(d.adopt_after, until);
                 d.sent.clear();
@@ -3253,7 +3254,7 @@ void Devices::SetAllowed(const std::set<std::string>& usb_keys, const std::set<s
     impl->cond.notify_all();
 }
 
-void Devices::Reassert()
+void Devices::Reassert(bool back)
 {
     std::lock_guard lock(impl->mutex);
     if (!impl->enabled)
@@ -3263,9 +3264,10 @@ void Devices::Reassert()
     for (auto& [key, unit] : impl->units)
         any |= unit->Reassert(until);
     if (any)
-        hdrlog::Write("Razer direct: somebody is back: the Razer devices get their frame again every second for three minutes, "
-                      "every five seconds after a slow one (Synapse sets them up again for up to about two minutes after an "
-                      "unlock, a wake or the displays coming on)");
+        hdrlog::Write("Razer direct: %s: the Razer devices get their frame again every second for three minutes, "
+                      "every five seconds after a slow one (Synapse sets them up again %s)",
+                      back ? "somebody is back" : "nobody is looking",
+                      back ? "for up to about two minutes after an unlock, a wake or the displays coming on" : "when the PC is locked");
 }
 
 void Devices::Rescan()

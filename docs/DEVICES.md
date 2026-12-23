@@ -210,7 +210,9 @@ better.
   sometimes never finishes Lightswitch's (or any program's) read of its answer, and Windows would
   wait five seconds for it, holding up every other command to the dock meanwhile, Synapse's too.
   Lightswitch cancels such a read after a quarter of a second, reads the dock's answers less often,
-  and does not read its brightness (it always reads 0). Brightness is set without saving it to the
+  and does not read its brightness (it always reads 0). It can't cancel Synapse's own reads: while the
+  dock's mouse is on its cable or away, Synapse keeps asking for it, and the dock then takes a new
+  color a few seconds late. Brightness is set without saving it to the
   device, and a device that can report its own brightness has that back when Lightswitch quits or
   Razer is switched to Synapse's Chroma SDK. A wireless mouse asleep at that moment gets it at the
   end of the next run; a quit waits at most 1.5 seconds for the dock. While Synapse runs, a keyboard

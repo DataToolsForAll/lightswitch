@@ -4617,7 +4617,7 @@ struct Engine::Impl
             const bool music_was_turned = std::exchange(music_turned, false);
             bool changed = std::exchange(devices_changed, false);
             bool reopen_lianli = std::exchange(lianli_reconnect, false);
-            bool reassert = std::exchange(razer_reassert, false);
+            bool reassert = std::exchange(razer_reassert, false), back = !away;
             device_levels = false;
             bool switches = std::exchange(switches_changed, false);
             bool leave = leaving && !left_native;
@@ -4627,7 +4627,7 @@ struct Engine::Impl
             if (was_dirty || music_was_turned || changed || reassert)
                 changed_at = now;
             if (reassert)
-                razer_direct_devs->Reassert();
+                razer_direct_devs->Reassert(back);
             if (changed) {
                 razer_direct_devs->Rescan();
                 lamp_devs->Rescan();
@@ -5849,6 +5849,9 @@ void Engine::SetAway(bool away)
         if (impl->away == away || impl->leaving)
             return;
         impl->away = away;
+        // (Synapse puts the Razer devices on an effect of its own when the PC is locked; coming back: SomebodyBack)
+        if (away)
+            impl->razer_reassert = true;
         // (only a change from lit to dark has anything to settle; with the master off it was dark)
         if (away && impl->master)
             impl->dark_since = GetTickCount64();

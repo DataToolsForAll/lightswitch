@@ -110,12 +110,12 @@ public:
     /// gets no lighting command until it is switched on too.
     void SetAllowed(const std::set<std::string>& usb_keys, const std::set<std::string>& device_ids);
     void Rescan();
-    /// Somebody is back (an unlock, a wake, the displays on): the devices on USB themselves (not
+    /// Somebody is back (an unlock, a wake, the displays on), or nobody is looking any more (Synapse
+    /// puts its own effect on them when the PC is locked): the devices on USB themselves (not
     /// reached through a dock or receiver) get their frame now and every second for the next
     /// three minutes while Synapse sets them up again (every five seconds after a frame that took
-    /// a second or more), and the Mouse Dock Pro its brightness again. A three minutes still
-    /// running is not made longer.
-    void Reassert();
+    /// a second or more), and the Mouse Dock Pro its brightness again.
+    void Reassert(bool back);
 
 private:
     struct Impl;

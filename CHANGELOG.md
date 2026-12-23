@@ -103,6 +103,8 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 - **Razer:** a keyboard turned to 0 with its own keys stays dark, and the keys work right after an
   unlock. Synapse switching a keyboard off while you are away is no longer taken for its keys. A mouse
   behind the Mouse Dock Pro gets its own brightness back when it can report it.
+- **Razer devices go dark when you lock the PC**, and no longer show Synapse's rainbow. After an unlock
+  Lightswitch repaints them for the full three minutes, also when you had just locked the PC before.
 - **Drive Razer devices directly** can be switched off only with Synapse 3. Synapse 4 takes other
   programs' colors and shows none of them. Razer devices that are on stay on when you change the
   option, and no longer flash for some seconds when you go back.
