@@ -571,7 +571,7 @@ struct Window
     std::wstring name;
     unsigned leds = 0;
     lighting::Group group = lighting::Group::FansStrips; ///< what a new part starts in
-    std::vector<lighting::SplitPart> parts;
+    std::vector<lighting::SplitPart> parts, applied; ///< ... and as the zone is split now
 
     int Scale(int v) const { return MulDiv(v, dpi, 96); }
     int Selected() const { return ListView_GetNextItem(list, -1, LVNI_SELECTED); }
@@ -710,7 +710,7 @@ struct Window
         Child(WC_BUTTONW, T(L"Identify"), BS_PUSHBUTTON | WS_TABSTOP, ID_IDENTIFY); // lang: a button: lights it up, so you see which one it is
         Child(WC_BUTTONW, T(L"Apply"), BS_DEFPUSHBUTTON | WS_TABSTOP, ID_APPLY);
         Child(WC_BUTTONW, T(L"Close"), BS_PUSHBUTTON | WS_TABSTOP, ID_DONE);
-        parts = engine->GetZoneSplit(key);
+        parts = applied = engine->GetZoneSplit(key);
         FillList(parts.empty() ? -1 : 0);
     }
 
@@ -823,6 +823,7 @@ struct Window
     void Apply()
     {
         engine->SetZoneSplit(key, parts);
+        applied = parts;
         SetTimer(owner, 1, 300, nullptr); // Lighting setup lists the rows again
     }
 
@@ -912,6 +913,18 @@ struct Window
             break;
         case ID_DONE:
         case IDCANCEL:
+            if (parts != applied) { // (a dozen fans named by hand aren't lost with one click)
+                const HWND window = hwnd;
+                int answer;
+                {
+                    modal::Scope scope;
+                    answer = MessageBoxW(window, T(L"Save your changes?"), T(L"Lightswitch — Lighting setup"), MB_YESNOCANCEL | MB_ICONQUESTION);
+                }
+                if (answer == IDCANCEL || !IsWindow(window))
+                    break;
+                if (answer == IDYES)
+                    Apply();
+            }
             DestroyWindow(hwnd);
             break;
         }
@@ -939,6 +952,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         return 0;
     case DM_GETDEFID: // (Enter, see TakesDialogKeys)
         return MAKELRESULT(ID_APPLY, DC_HASDEFID);
+    case WM_CLOSE:
+        if (w)
+            w->OnCommand(ID_DONE, 0);
+        return 0;
     case WM_GETMINMAXINFO:
         {
             auto* mmi = reinterpret_cast<MINMAXINFO*>(lParam);
