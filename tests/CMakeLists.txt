@@ -44,6 +44,7 @@ add_executable(lightswitch-tests
                menus-tests.cpp
                ready-scenes-tests.cpp
                engine-tests.cpp
+               screen-flash-tests.cpp
                remote-tests.cpp
                ../Lightswitch/Menus.cpp
                ../Lightswitch/Menus.hpp
@@ -85,6 +86,7 @@ add_executable(lightswitch-tests
                ../Lightswitch/lighting/ScreenColors.cpp
                ../Lightswitch/lighting/Timing.cpp
                ../Lightswitch/lighting/VendorPrograms.cpp
+               ../Lightswitch/lighting/ScreenFlash.hpp
                ../Lightswitch/lighting/VendorPrograms.hpp
                ../Lightswitch/lighting/ClosePrograms.cpp
                ../Lightswitch/lighting/ClosePrograms.hpp

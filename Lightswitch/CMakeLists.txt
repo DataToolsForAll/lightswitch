@@ -157,6 +157,7 @@ add_executable(Lightswitch
                lighting/ScreenColors.hpp
                lighting/ScreenColors.cpp
                lighting/OpenRGBClient.hpp
+               lighting/ScreenFlash.hpp
                lighting/OpenRGBClient.cpp
                lighting/RazerChroma.hpp
                lighting/RazerChroma.cpp

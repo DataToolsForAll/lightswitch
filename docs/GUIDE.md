@@ -313,7 +313,9 @@ left of the picture to the right, the vivid parts counting most, eased so they d
 With HDR on, the picture is read in HDR and brought down to the display's SDR white. On some
 laptops with two graphics cards Windows doesn't allow that, and the picture is taken five times a
 second. When there is no picture to follow, the lights show the look's color and the editor says
-so.
+so. When the picture flashes more than three times a second, the lights don't follow the flashing:
+the part of the picture that flashes becomes an even light until it stops. Cuts and movement
+come through as they are.
 
 **Beat** and **Spectrum** follow the sound of the default output, from any app, only while a look
 uses one of them and the lights are on. They listen to the output, never to a microphone, and keep
