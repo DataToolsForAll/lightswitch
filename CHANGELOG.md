@@ -13,8 +13,8 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   with simulated lights only so far: please report how yours do.
 - **Beat and Spectrum**, two effects that follow whatever plays on the PC. **Beat** pulses with the
   bass, **Spectrum** shows low to high notes along each zone. They listen to the sound output, never
-  to a microphone, and no light flashes more than three times a second. Tried with made-up sound only
-  so far.
+  to a microphone, and no light flashes more than three times a second. Tried with a test beat
+  so far, not with much music.
 - **Key colors.** Single keys of a keyboard, or single LEDs of a strip or fan, can have a color of
   their own on top of any effect: the **Keys** or **LEDs** button beside its name on the Lighting
   page. Scenes remember them. The Razer Pro Type Ergo, with fewer lights than keys, shows which keys
@@ -28,8 +28,7 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   shortcut, in the settings menu under **Hotkeys…**.
 - **Update from inside Lightswitch.** **Look for a new version**, under **Help and
   troubleshooting**, shows what is new. **Update now** downloads it from GitHub, checks it and
-  installs it. If that fails, you keep the version you have. Tried with a stand-in for GitHub
-  only.
+  installs it. If that fails, you keep the version you have.
 - **Tell me about new versions**, in the settings menu and off at first, asks GitHub once a week and
   shows one notice when there is a newer version. It downloads nothing.
 - **Screen readers.** Narrator, NVDA and others can read and use every control of the flyout.

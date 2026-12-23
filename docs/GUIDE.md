@@ -325,7 +325,7 @@ come through as they are.
 
 **Beat** and **Spectrum** follow the sound of the default output, from any app, only while a look
 uses one of them and the lights are on. They listen to the output, never to a microphone, and keep
-and send nothing. They were tried with made-up sound only so far.
+and send nothing. They were tried with a test beat so far, not with much music.
 
 - **Beat** pulses with the bass, in the second color on strong beats.
 - **Spectrum** goes from low notes in the first color to high notes in the second. A zone with a
