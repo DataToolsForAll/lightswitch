@@ -768,11 +768,11 @@ struct Flyout::Impl : reader::Host
             if (g == groups.end())
                 groups.push_back({ s->hdr_state, name_of(*s) });
             else
-                g->second += L", " + name_of(*s);
+                g->second += T(L", ") + name_of(*s);
         }
         std::wstring text;
         for (const auto& [hdr, names] : groups)
-            text += (text.empty() ? L"" : L", ") + names + L" – " + HdrTag(hdr);
+            text += (text.empty() ? L"" : T(L", ")) + names + L" – " + HdrTag(hdr);
         return text;
     }
 
@@ -810,7 +810,7 @@ struct Flyout::Impl : reader::Host
                 others_same = false;
         }
         std::wstring dash = L" – ";
-        return ui_text::Get(TXT_PRIMARY) + dash + HdrTag(primary->hdr_state) + L", " + ui_text::Get(TXT_SECONDARY) + dash
+        return ui_text::Get(TXT_PRIMARY) + dash + HdrTag(primary->hdr_state) + T(L", ") + ui_text::Get(TXT_SECONDARY) + dash
             + (others_same && others ? HdrTag(*others) : ui_text::Get(TXT_MIXED));
     }
 
@@ -2080,12 +2080,12 @@ struct Flyout::Impl : reader::Host
             const Item& s = items[hit.index];
             item.role = Role::Slider;
             item.id = L"display" + s.key + (s.all ? L"*" : L"") + (s.kind == brightness::Kind::SdrContent ? L"s" : L"b");
-            item.name = LabelFor(s) + L", " + s.name + CardHead(s) + (s.displays.empty() ? L"" : L", " + s.displays);
+            item.name = LabelFor(s) + T(L", ") + s.name + CardHead(s) + (s.displays.empty() ? L"" : T(L", ") + s.displays);
             item.number = s.value;
             if (!s.has_value)
                 item.value = T(L"unknown"); // lang: a brightness, as a screen reader says it
             else if (std::wstring note = NoteFor(s); !note.empty())
-                item.value = std::to_wstring(s.value) + L", " + note;
+                item.value = std::to_wstring(s.value) + T(L", ") + note;
             item.rect = s.row;
             break;
         }
@@ -2136,7 +2136,7 @@ struct Flyout::Impl : reader::Host
     {
         for (const Item& first : items)
             if (first.first && first.key == item.key && first.all == item.all)
-                return (first.role.empty() ? L"" : L", " + first.role) + (first.tag.empty() ? L"" : L", " + first.tag);
+                return (first.role.empty() ? L"" : T(L", ") + first.role) + (first.tag.empty() ? L"" : T(L", ") + first.tag);
         return {};
     }
 
@@ -2178,7 +2178,7 @@ struct Flyout::Impl : reader::Host
                     text(L"message", ui_text::Get(ready ? TXT_NO_DISPLAYS : TXT_DETECTING), message_rect);
                 for (size_t i = 0; i < items.size(); i++)
                     if (items[i].note)
-                        text(L"note" + std::to_wstring(i), items[i].name + CardHead(items[i]) + L", " + items[i].note_text, items[i].caption);
+                        text(L"note" + std::to_wstring(i), items[i].name + CardHead(items[i]) + T(L", ") + items[i].note_text, items[i].caption);
             } else if (ScreenTabShown() && !screen_on_usb) {
                 text(L"screen", lang::Fill(T(L"%1 is not on USB"), { screen_title }), screen_note); // lang: %1 is "Universal Screen"
             } else if (ScreenTabShown()) {

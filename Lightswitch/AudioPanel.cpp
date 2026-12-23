@@ -523,6 +523,12 @@ struct AudioPanel::Impl
         return d ? Label(*d) : std::wstring();
     }
 
+    /// An app's name; Windows' own sounds are ours to name
+    static std::wstring AppName(const audio::App& a)
+    {
+        return a.system_sounds ? std::wstring(T(L"System sounds")) : a.name; // lang: Windows' own sounds, as the volume mixer calls them
+    }
+
     /// An app and the device it plays on, whole: "Spotify on Speakers (Steam Streaming Speakers)"
     std::wstring AppOn(const std::wstring& key) const
     {
@@ -530,7 +536,7 @@ struct AudioPanel::Impl
         if (!a)
             return {};
         std::wstring device = LabelOf(a->device_id);
-        return device.empty() ? a->name : lang::Fill(T(L"%1 on %2"), { a->name, device }); // lang: an app and the sound device it plays on
+        return device.empty() ? AppName(*a) : lang::Fill(T(L"%1 on %2"), { AppName(*a), device }); // lang: an app and the sound device it plays on
     }
 
     /// Whether a device's volume is muted, as shown (false where it has none)
@@ -1239,7 +1245,7 @@ struct AudioPanel::Impl
             }
             auto& name = Add(Kind::AppName, D2D1::RectF(text_left, y + 4.f, caption_left - 8.f, y + 22.f));
             name.id = a.key;
-            name.text = a.name;
+            name.text = AppName(a);
             // Second line: the icon (a mute button), the slider and the value
             float top = y + 22.f, cy = top + (app_h - 22.f) / 2;
             auto& mute = Add(Kind::AppMute, D2D1::RectF(pad_x + 6.f, cy - button / 2, pad_x + 6.f + button, cy + button / 2));
@@ -2390,12 +2396,12 @@ struct AudioPanel::Impl
             AppendMenuW(menu, MF_STRING | (target ? 0u : MF_GRAYED), cmd, text.c_str());
         };
         if (active) {
-            role_item(cmd_default, d.default_audio, Role::Audio, T(L"Use as the &default device"), // lang: menu device
-                      T(L"Stop using as &default"),                                                // lang: a sound device
-                      T(L"Stop using as &default (moves to %1)")); // lang: a sound device; %1 is the one that takes its place
-            role_item(cmd_comms, d.default_comms, Role::Communications, T(L"Use as the default &communications device"), // lang: menu device
-                      T(L"Stop using for &calls"),                                                                       // lang: a sound device
-                      T(L"Stop using for &calls (moves to %1)")); // lang: a sound device; %1 is the one that takes its place
+            role_item(cmd_default, d.default_audio, Role::Audio, T(L"Use as the &default device"), // lang: menu device; place default
+                      T(L"Stop using as &default"),                                                // lang: a sound device; menu device; place default
+                      T(L"Stop using as &default (moves to %1)")); // lang: a sound device; menu device; place default; %1 is the one that takes its place
+            role_item(cmd_comms, d.default_comms, Role::Communications, T(L"Use as the default &communications device"), // lang: menu device; place calls
+                      T(L"Stop using for &calls"),                                                                       // lang: a sound device; menu device; place calls
+                      T(L"Stop using for &calls (moves to %1)")); // lang: a sound device; menu device; place calls; %1 is the one that takes its place
         }
         // Mute for any device, not only the default one the page's mute button acts on: the
         // headset's microphone used for calls can be muted without making it the default
@@ -2423,7 +2429,7 @@ struct AudioPanel::Impl
         bool order_items = false;
         if (service.Remembering()) {
             const Role roles[2] = { Role::Audio, Role::Communications };
-            // lang: which device takes over when one is unplugged; menu device
+            // lang: which device takes over when one is unplugged; menu device; menu disabled device
             const wchar_t* titles[2] = { T(L"Default device &order"), T(L"Device orde&r for calls") };
             for (int r = 0; r < 2; r++) {
                 std::vector<std::wstring> order = service.Choices(d.flow, roles[r]);
@@ -2464,8 +2470,8 @@ struct AudioPanel::Impl
         if (active || order_items)
             AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, cmd_enable, enabled ? T(L"D&isable")   // lang: a sound device, in Windows; menu device
-                                                             : T(L"&Enable")); // lang: a sound device, in Windows; its menu has only Properties besides
-        AppendMenuW(menu, MF_STRING, cmd_properties, T(L"&Properties…")); // lang: Windows' own window about a device; menu device
+                                                             : T(L"&Enable")); // lang: a sound device, in Windows; menu disabled device
+        AppendMenuW(menu, MF_STRING, cmd_properties, T(L"&Properties…")); // lang: Windows' own window about a device; menu device; menu disabled device
 
         POINT pt = from_button ? callbacks.to_screen(e.rect.right, e.rect.bottom + 2.f) : callbacks.to_screen(x, y);
         UINT align = from_button ? TPM_RIGHTALIGN : TPM_LEFTALIGN;

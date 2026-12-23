@@ -2239,18 +2239,18 @@ void Controller::FansDone(int profile, bool started, unsigned long exit_code)
     sensor_helper_busy = false;
     hdrlog::Write("Fans: the helper's %s ended with %lu", profile == 0 ? "fans-board" : profile == 1 ? "fans-quieter" : "fans-cooler", exit_code);
     if (exit_code == 0) {
-        Balloon(profile == 0 ? T(L"The board runs its fans again.")
-                             : T(L"Lightswitch runs the fans from now on, by the CPU's temperature. The pump stays with the board."));
+        Balloon(profile == 0 ? T(L"The board runs its fans again.") // lang: max 250
+                             : T(L"Lightswitch runs the fans from now on, by the CPU's temperature. The pump stays with the board.")); // lang: max 250
         return;
     }
     // (the chip didn't answer while they were given back: only that calls for doing something)
-    const wchar_t* text = exit_code == 14 ? T(L"The fans may still run at the speed Lightswitch set. Restart the PC to give them back to the board.")
-        : exit_code == 13                 ? T(L"Switch on Memory temperatures and CPU fan first, then choose again.")
-        : exit_code == 11                 ? T(L"The board still runs the fans: none can be taken now. Close other programs that set fans, then choose again.")
-        : exit_code == 12                 ? T(L"The fans' service couldn't be changed. Choose again to retry.")
-        : exit_code == ~0ul && started    ? T(L"The sensor helper didn't finish within a minute. Check Case and CPU fans in the menu, then choose again.")
-        : exit_code == ~0ul               ? T(L"Nothing was changed. Administrator rights were not granted.")
-                                          : T(L"The fans couldn't be changed. Check the diagnostics log for details.");
+    const wchar_t* text = exit_code == 14 ? T(L"The fans may still run at the speed Lightswitch set. Restart the PC to give them back to the board.") // lang: max 250
+        : exit_code == 13                 ? T(L"Switch on Memory temperatures and CPU fan first, then choose again.") // lang: max 250
+        : exit_code == 11                 ? T(L"The board still runs the fans: none can be taken now. Close other programs that set fans, then choose again.") // lang: max 250
+        : exit_code == 12                 ? T(L"The fans' service couldn't be changed. Choose again to retry.") // lang: max 250
+        : exit_code == ~0ul && started    ? T(L"The sensor helper didn't finish within a minute. Check Case and CPU fans in the menu, then choose again.") // lang: max 250
+        : exit_code == ~0ul               ? T(L"Nothing was changed. Administrator rights were not granted.") // lang: max 250
+                                          : T(L"The fans couldn't be changed. Check the diagnostics log for details."); // lang: max 250
     Balloon(text, NIIF_WARNING);
 }
 

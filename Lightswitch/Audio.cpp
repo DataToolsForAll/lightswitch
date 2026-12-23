@@ -1906,7 +1906,7 @@ struct Service::Impl
         }
         for (auto& app : apps) {
             if (app.system_sounds)
-                app.name = T(L"System sounds"); // lang: Windows' own sounds, as the volume mixer calls them
+                app.name = L"System sounds"; // (the page has its own word for it)
             else if (app.name.empty() && !app.exe_path.empty())
                 app.name = ProgramName(app.exe_path);
             if (app.name.empty())

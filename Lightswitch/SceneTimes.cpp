@@ -605,6 +605,7 @@ struct Window
         Child(WC_BUTTONW, T(L"Remove"), BS_PUSHBUTTON | WS_TABSTOP, ID_REMOVE);
         Child(L"STATIC", T(L"When:"), SS_CENTERIMAGE, ID_TIME_LABEL); // lang: before a list: "At a time", "When a program starts"...; max 12
         HWND when = Child(WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, ID_WHEN);
+        // lang: what a scene is applied at; max 34
         for (const wchar_t* text : { T(L"At a time"), T(L"When a program starts"), T(L"When a program closes"), T(L"When the PC locks"),
                                      T(L"When the PC unlocks"), T(L"When a device connects") }) // lang: max 34
             SendMessageW(when, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));

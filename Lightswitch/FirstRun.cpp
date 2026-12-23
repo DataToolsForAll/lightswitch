@@ -31,7 +31,7 @@ info_window::Page GuidePage(bool first_time, bool starts_at_sign_in, bool tells_
     page.small_print = T(L"To see this again: right-click the icon, then Help and troubleshooting, Quick guide."); // lang: the names are those in the menu
     // Offered, never pre-ticked: ticked only when they are on already
     page.choices = {
-        { CHK_AUTOSTART, T(L"&Start Lightswitch when I sign in"), starts_at_sign_in },
+        { CHK_AUTOSTART, T(L"&Start Lightswitch when I sign in"), starts_at_sign_in }, // lang: menu welcome
         { CHK_TELL, T(L"&Tell me about new versions (asks GitHub once a week)"), tells_of_versions }, // lang: menu welcome
     };
     page.buttons = {
