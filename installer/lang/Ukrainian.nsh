@@ -21,7 +21,7 @@ ${Text} WelcomeUnsigned "This file is not code-signed yet, so Windows shows its 
 
 ${Text} ComponentsTop "Tick the shortcuts you want. ${NAME} itself is always installed." ; not translated yet
 
-; instead of the one above when a version is installed; "Install" is the button: $(^InstallBtn) is its text in your language
+; instead of the one above when a version is installed; "Install" is the button below, as NSIS names it in your language (InstallBtn in its .nlf file)
 ${Text} ComponentsTopUpdate "Tick the shortcuts you want. Click Install to start: ${NAME} is closed first if it is running." ; not translated yet
 
 ; the three boxes on that page

@@ -820,7 +820,7 @@ struct AudioPanel::Impl
     {
         float right = width - pad_x;
         float top = y + (effect_h - chip_h) / 2, bottom = top + chip_h;
-        std::wstring enh = T(L"Enhancements"); // lang: a button: Windows' audio enhancements, on or off; max 16
+        std::wstring enh = T(L"Enhancements"); // lang: a button: Windows' audio enhancements, on or off; max 14
         float enh_w = 10.f + 16.f + 6.f + Measure(enh, fmt_line.p) + 14.f;
         // (in a language with a long word for it, "Spatial" beside it keeps room for a few letters)
         if (float both = right - right_inset - left - 8.f; flow == Flow::Output)
