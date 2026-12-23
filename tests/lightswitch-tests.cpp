@@ -759,6 +759,17 @@ static void StartTests()
     Check(PickAtStart(order, L"hdmi", nullptr, all).empty(), "a device never chosen doesn't");
     Check(PickAtStart(order, headset, &speakers, [](const std::wstring& id) { return id != L"speakers"; }).empty(),
           "nor one that can't be used");
+    // What came while Lightswitch wasn't running
+    Check(PickAtStart(order, speakers, &speakers, all, [](const std::wstring& id) { return id == L"headset"; }).empty(),
+          "a device ahead of the pick has come meanwhile: the order decides");
+    Check(PickAtStart(order, headset, &headset, all, [](const std::wstring& id) { return id == L"speakers"; }) == headset,
+          "one behind it hasn't any say");
+    const std::set<std::wstring> came { L"headset" };
+    Check(DecideRestore({ order, headset, speakers, true, false, all, [&](const std::wstring& id) { return came.count(id) != 0; } }).empty(),
+          "a device ahead of the pick came and Windows gave it the role at once: it keeps it");
+    Check(DecideRestore({ { L"speakers", L"headset" }, headset, speakers, true, false, all, [&](const std::wstring& id) { return came.count(id) != 0; } })
+              == speakers,
+          "one behind the pick gives it back");
 }
 
 /// A headset switched off (Nova Lite says so) counts as back only once it is reported on

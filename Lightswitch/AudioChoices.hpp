@@ -115,6 +115,10 @@ inline std::wstring DecideRestore(const RestoreInput& in)
     if (in.force)
         return best == in.current ? std::wstring() : best;
     std::wstring best_arrived = Wanted(in.list, [&](const std::wstring& id) { return in.usable(id) && in.arrived(id); });
+    // (one that came and that Windows gave the role to at once: a pick behind it in the order doesn't take it back)
+    if (!best_arrived.empty() && best_arrived == in.current
+        && (in.manual_override.empty() || Outranks(in.list, best_arrived, in.manual_override)))
+        return {};
     if (!best_arrived.empty() && best_arrived != in.current
         && (!in.usable(in.current) || Outranks(in.list, best_arrived, in.current)))
         return best_arrived;
@@ -132,12 +136,17 @@ inline std::wstring DecideRestore(const RestoreInput& in)
  * At the start of the program: the device the role is to be on though one ahead of it in the order
  * is there too, or empty when the order decides. It is the one last picked by hand (`picked`),
  * wherever Windows has moved the role meanwhile: starting again is no reason to undo a pick.
- * An earlier version stored none (`picked` null): then the one in use stays.
+ * An earlier version stored none (`picked` null): then the one in use stays. A device ahead of the
+ * pick that has come since the program last looked (`came`) gets the role, as it would have had the
+ * program been running.
  */
 inline std::wstring PickAtStart(const std::vector<std::wstring>& list, const std::wstring& current, const std::wstring* picked,
-                                const std::function<bool(const std::wstring&)>& usable)
+                                const std::function<bool(const std::wstring&)>& usable,
+                                const std::function<bool(const std::wstring&)>& came = [](const std::wstring&) { return false; })
 {
     const std::wstring& pick = picked ? *picked : current;
+    if (std::any_of(list.begin(), list.end(), [&](const std::wstring& id) { return Outranks(list, id, pick) && usable(id) && came(id); }))
+        return {};
     return RankOf(list, pick) < list.size() && usable(pick) ? pick : std::wstring();
 }
 

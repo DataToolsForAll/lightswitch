@@ -917,6 +917,7 @@ struct Service::Impl
     std::wstring restoring[2][2];
     std::wstring manual_override[2][2];
     std::wstring stored_picks[2][2]; ///< manual_override as it was last stored
+    std::vector<std::wstring> stored_there; ///< ... and the devices of the orders that could be used at the last look
     bool start_adopt = false;        ///< ... and what is in use then is the choice (Remember's `adopt`)
     bool start_pending = false;      ///< Remember came before Windows Audio answered: its look at the defaults is owed
     /// When each device became active while the program watched (see kArrivalSettleMs)
@@ -1513,6 +1514,8 @@ struct Service::Impl
         if (choices::WasChosen(was_still, now_was)) {
             Chose(f, r, now);
             manual_override[f][r] = now;
+            hdrlog::Write("Audio: default %s%s was set to %s in Windows or by another program; kept as the choice", f == 0 ? "output" : "input",
+                          r == 1 ? " for calls" : "", Tag(now).c_str());
             return;
         }
         // Accept a newly connected unranked Bluetooth device when Windows moves the role to it
@@ -1668,10 +1671,40 @@ struct Service::Impl
         SavePicks();
     }
 
+    /// An audio device in the log: the start of its own number (names can hold their owner's)
+    static std::string Tag(const std::wstring& id)
+    {
+        size_t at = id.rfind(L'{');
+        std::string tag;
+        for (size_t i = at == std::wstring::npos ? 0 : at + 1; i < id.size() && tag.size() < 8; i++)
+            tag += id[i] < 0x80 ? char(id[i]) : '?';
+        return tag;
+    }
+
+    /// Which devices of the orders could be used at the last look, for the next start (see PickAtStart)
+    void SaveThere()
+    {
+        std::vector<std::wstring> now;
+        for (int f = 0; f < 2; ++f)
+            for (const auto& d : f == 0 ? snapshot.outputs : snapshot.inputs)
+                for (int r = 0; r < 2; ++r)
+                    if (d.state == State::Active && !headset_power.off.count(d.id)
+                        && choices::RankOf(chosen[f][r], d.id) < chosen[f][r].size()) {
+                        now.push_back(d.id);
+                        break;
+                    }
+        std::sort(now.begin(), now.end());
+        if (stored_there != now) {
+            stored_there = now;
+            settings::SetAudioThere(now);
+        }
+    }
+
     void SavePicks()
     {
         if (!remember || !snapshot.available)
             return;
+        SaveThere();
         bool same = true;
         for (int f = 0; f < 2; ++f)
             for (int r = 0; r < 2; ++r)
@@ -1685,6 +1718,9 @@ struct Service::Impl
     void StartChoices(bool adopt)
     {
         bool known = settings::GetAudioPicked(stored_picks);
+        std::vector<std::wstring> there;
+        const bool there_known = settings::GetAudioThere(there);
+        auto came = [&](const std::wstring& id) { return there_known && std::find(there.begin(), there.end(), id) == there.end(); };
         Forced forced;
         for (int f = 0; f < 2; ++f) {
             const auto& list = f == 0 ? snapshot.outputs : snapshot.inputs;
@@ -1700,7 +1736,7 @@ struct Service::Impl
                 }
                 if (adopt)
                     continue;
-                manual_override[f][r] = choices::PickAtStart(chosen[f][r], now, known ? &stored_picks[f][r] : nullptr, usable);
+                manual_override[f][r] = choices::PickAtStart(chosen[f][r], now, known ? &stored_picks[f][r] : nullptr, usable, came);
                 forced.to[f][r] = manual_override[f][r];
                 forced.role[f][r] = true;
             }
@@ -1726,6 +1762,9 @@ struct Service::Impl
                 choices::RestoreInput in { chosen[f][r], current[f][r], manual_override[f][r],
                                            windows_moved[f][r], force, usable, is_arrived };
                 std::wstring want = forced.to[f][r].empty() ? choices::DecideRestore(in) : forced.to[f][r];
+                // (a device ahead of the pick came and has the role now: that pick is over)
+                if (is_arrived(current[f][r]) && choices::Outranks(chosen[f][r], current[f][r], manual_override[f][r]))
+                    manual_override[f][r].clear();
                 if (want.empty() || want == current[f][r]) {
                     if (current[f][r] == restoring[f][r])
                         restoring[f][r].clear();
@@ -1750,7 +1789,7 @@ struct Service::Impl
                     restoring[f][r] = want;
                     if (manual_override[f][r] != want)
                         manual_override[f][r].clear();
-                    hdrlog::Write("Audio: restored default %s%s", f == 0 ? "output" : "input", r == 1 ? " for calls" : "");
+                    hdrlog::Write("Audio: restored default %s%s (%s)", f == 0 ? "output" : "input", r == 1 ? " for calls" : "", Tag(want).c_str());
                 } else {
                     hdrlog::Write("Audio: Windows refused default %s%s restore", f == 0 ? "output" : "input",
                                   r == 1 ? " for calls" : "");
@@ -2077,6 +2116,10 @@ struct Service::Impl
         if (!device || device->state != State::Active || !config)
             return false;
         int f = FlowIndex(device->flow), r = RoleIndex(role);
+        /* Picked as the default while one device had both roles: calls go with it, as when it is
+         * picked in Windows' settings. Else a microphone chosen here would stay unused by the programs
+         * that talk to people. Two devices that share the roles go on sharing them. */
+        const bool calls_too = role == Role::Audio && !current[f][0].empty() && current[f][0] == current[f][1];
         bool ok;
         if (role == Role::Audio) {
             bool console = SUCCEEDED(config->SetDefaultEndpoint(id.c_str(), eConsole));
@@ -2085,13 +2128,15 @@ struct Service::Impl
         } else {
             ok = SUCCEEDED(config->SetDefaultEndpoint(id.c_str(), eCommunications));
         }
-        hdrlog::Write(ok ? "Audio: default %s%s set" : "Audio: Windows refused default %s%s",
-                      f == 0 ? "output" : "input", r == 1 ? " for calls" : "");
-        if (ok && remember) {
-            Chose(f, r, id);
-            manual_override[f][r] = id;
-            restoring[f][r].clear();
-        }
+        const bool calls_ok = ok && calls_too && SUCCEEDED(config->SetDefaultEndpoint(id.c_str(), eCommunications));
+        hdrlog::Write(ok ? "Audio: default %s%s set (%s)" : "Audio: Windows refused default %s%s (%s)",
+                      f == 0 ? "output" : "input", r == 1 ? " for calls" : calls_ok ? ", for calls too," : "", Tag(id).c_str());
+        for (int role_set = 0; role_set < 2; ++role_set)
+            if (ok && remember && (role_set == r || (role_set == 1 && calls_ok))) {
+                Chose(f, role_set, id);
+                manual_override[f][role_set] = id;
+                restoring[f][role_set].clear();
+            }
         Refresh();
         return ok;
     }

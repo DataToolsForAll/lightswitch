@@ -96,6 +96,11 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 - **Starting Lightswitch no longer changes your default device.** It went back to the first one in
   the order at every start. Now the device you picked last stays.
 - Changing one device order leaves the microphone and the device for calls alone.
+- **Picking a microphone or output as the default makes it the one for calls too**, as in Windows'
+  settings, unless you gave calls a device of their own. Before, programs for calls stayed on the old
+  one.
+- **A device ahead in your order gets its role back** also when it connected while Lightswitch wasn't
+  running, or when Windows gave it the role a moment before Lightswitch did.
 - "Microphone muted" is said only when every microphone is. The red light waits until the hotkey is
   set or a light is chosen, and leaves lights alone that are off.
 - Devices, volumes and the hotkey work again by themselves after Windows' audio service restarts,

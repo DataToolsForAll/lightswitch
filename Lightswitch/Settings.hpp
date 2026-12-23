@@ -63,6 +63,10 @@ std::vector<std::pair<std::wstring, int>> GetAudioVolumes();
 /// false when nothing was stored yet, by an earlier version
 bool GetAudioPicked(std::wstring (&picked)[2][2]);
 void SetAudioPicked(const std::wstring (&picked)[2][2]);
+/// The audio devices that could be used when Lightswitch last looked (a note about this PC, not in
+/// the settings file); false when none was stored yet
+bool GetAudioThere(std::vector<std::wstring>& ids);
+void SetAudioThere(const std::vector<std::wstring>& ids);
 void SetAudioVolumes(const std::vector<std::pair<std::wstring, int>>& volumes);
 /// The Audio page's sections folded to their heading: 1 output, 2 input, 4 the volume mixer
 unsigned GetAudioFolded();

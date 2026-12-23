@@ -409,6 +409,19 @@ void SetVersionNote(VersionNote note, const std::wstring& text)
     WriteShortText(kNotesKey.c_str(), VersionNoteName(note), text);
 }
 
+bool GetAudioThere(std::vector<std::wstring>& ids)
+{
+    if (RegGetValueW(UserHive(), kNotesKey.c_str(), L"AudioThere", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+        return false;
+    ids = ReadList(L"AudioThere", 32, kNotesKey.c_str());
+    return true;
+}
+
+void SetAudioThere(const std::vector<std::wstring>& ids)
+{
+    WriteList(L"AudioThere", ids, kNotesKey.c_str());
+}
+
 std::vector<std::wstring> GetMicsMuted()
 {
     return ReadList(L"MicsMuted", 64, kNotesKey.c_str());

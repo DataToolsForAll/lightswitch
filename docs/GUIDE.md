@@ -432,7 +432,8 @@ written back to it. Lightswitch keeps only which devices you chose and their vol
   with a level bar along its bottom while sound goes through it. A click on a device makes it the
   default (the one sound plays through). Its icon mutes it when it is the default or the
   communications device, or is muted; on another device it makes it the default. The **star**
-  is filled green on the default device; on another it makes that one the default. The
+  is filled green on the default device; on another it makes that one the default, for calls too
+  while one device has both roles. The
   **phone** is filled green on the default communications device (for calls); on another it
   makes that one the communications device. Clicked where it is filled, either gives the role
   to another device, which the tooltip names.
