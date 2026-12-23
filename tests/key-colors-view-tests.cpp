@@ -479,6 +479,7 @@ void SizeTests()
         z.shown = false;
         Used u(z, w, h);
         Check(u.Find(Part::Swatch)->rect.top >= u.Find(Part::Keys)->rect.bottom, "the colors under the keys on a small window");
+        Check(u.Item(L"note") && u.Item(L"note")->name.find(L"isn’t lit") != std::wstring::npos, "and a screen reader still says that it isn't lit");
     }
     // Any size, any number of LEDs: nothing overlaps the keys' place, and the last LED can be reached
     for (auto [w, h] : { std::pair(533.f, 330.f), std::pair(640.f, 280.f), std::pair(667.f, 352.f), std::pair(600.f, 400.f), std::pair(659.f, 500.f), std::pair(904.f, 541.f), std::pair(2500.f, 1300.f) })

@@ -241,7 +241,8 @@ public:
         const auto& c = colors;
         if (heading_rect.bottom > heading_rect.top)
             ui.Text(Heading(), fmt_heading, heading_rect, c.text);
-        ui.Text(note, fmt_note, note_rect, c.text_secondary);
+        if (note_rect.bottom > note_rect.top)
+            ui.Text(note, fmt_note, note_rect, c.text_secondary);
         DrawKeys(ui);
         ui.FillRect(D2D1::RectF(0, client_h - footer_h, client_w, client_h), c.footer);
         ui.Hairline(D2D1::RectF(0, client_h - footer_h, client_w, client_h), c.separator);
@@ -504,7 +505,7 @@ private:
 
     /// `compact`: for a small or highly scaled display. The keys get the room of the heading (the
     /// window was opened for that device) and of the line that says what is selected, which goes to
-    /// the foot. `no_note`: nor is there room for what is out of the ordinary.
+    /// the foot. `no_note`: nor is there room for what is out of the ordinary; a screen reader still says it.
     void LayoutAs(bool compact, bool no_note = false)
     {
         std::optional<std::pair<Part, int>> was_hover;
@@ -522,8 +523,10 @@ private:
         y += compact ? 0.f : 28.f;
         note = Note();
         // (what is out of the ordinary is said wherever there is room)
-        if (no_note || (compact && connected && zone.shown && !pressing && !note_held)) {
+        if (compact && connected && zone.shown && !pressing && !note_held) {
             note.clear();
+            note_rect = {};
+        } else if (no_note) {
             note_rect = {};
         } else {
             float h = TextHeight(note, right - left);
