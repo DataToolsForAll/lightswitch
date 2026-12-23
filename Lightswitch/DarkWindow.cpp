@@ -241,11 +241,56 @@ LRESULT DrawHeader(HWND header, NMCUSTOMDRAW& draw)
     RECT rc = { draw.rc.right - 1, draw.rc.top, draw.rc.right, draw.rc.bottom };
     Fill(draw.hdc, rc, Mix(kField, kText, 20));
     rc = draw.rc;
-    InflateRect(&rc, -MulDiv(6, dpi, 96), 0);
+    InflateRect(&rc, -MulDiv(4, dpi, 96), 0);
     SetTextColor(draw.hdc, kText);
     SetBkMode(draw.hdc, TRANSPARENT);
     DrawTextW(draw.hdc, text, -1, &rc, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     return CDRF_SKIPDEFAULT;
+}
+
+/// A list's row, all of it: the dark class lays the accent color of Windows' light parts over a
+/// selected one, whatever this program says
+void DrawRow(HWND list, HDC dc, int row)
+{
+    const UINT state = ListView_GetItemState(list, row, LVIS_SELECTED | LVIS_FOCUSED);
+    const bool selected = state & LVIS_SELECTED, keyboard = GetFocus() == list;
+    // (30 percent: white is read on it with any accent color)
+    const COLORREF back = selected ? (keyboard ? Mix(kField, Accent(), 30) : Mix(kField, kText, 20))
+                          : ListView_GetHotItem(list) == row ? Mix(kField, kText, 8)
+                                                             : kField;
+    RECT rc;
+    if (!ListView_GetItemRect(list, row, &rc, LVIR_BOUNDS))
+        return;
+    Fill(dc, rc, back);
+    HGDIOBJ old = SelectObject(dc, reinterpret_cast<HGDIOBJ>(SendMessageW(list, WM_GETFONT, 0, 0)));
+    HWND header = ListView_GetHeader(list);
+    const int columns = header ? std::max(1, Header_GetItemCount(header)) : 1;
+    for (int i = 0; i < columns; i++) {
+        RECT cell;
+        if (i ? !ListView_GetSubItemRect(list, row, i, LVIR_BOUNDS, &cell) : !ListView_GetItemRect(list, row, &cell, LVIR_LABEL))
+            continue;
+        if (i == 0 && (ListView_GetExtendedListViewStyle(list) & LVS_EX_CHECKBOXES)) {
+            // (the list made room for it at the scale it was made at: on another monitor it may be less)
+            const int size = std::max(1, std::min(BoxSize(list), int(cell.left - rc.left) * 7 / 8));
+            DrawBox(dc, (rc.left + cell.left - size) / 2, (rc.top + rc.bottom - size) / 2, size, back, ListView_GetCheckState(list, row) != 0, true, false);
+        }
+        wchar_t text[512] = {};
+        ListView_GetItemText(list, row, i, text, int(std::size(text)));
+        InflateRect(&cell, -(i ? 6 : 2), 0);
+        SetTextColor(dc, kText);
+        SetBkMode(dc, TRANSPARENT);
+        DrawTextW(dc, text, -1, &cell, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    }
+    SelectObject(dc, old);
+    if (selected) {
+        HBRUSH line = CreateSolidBrush(keyboard ? Accent() : kBorder);
+        FrameRect(dc, &rc, line);
+        DeleteObject(line);
+    } else if ((state & LVIS_FOCUSED) && keyboard && !(SendMessageW(list, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)) {
+        SetTextColor(dc, kText);
+        SetBkColor(dc, back);
+        DrawFocusRect(dc, &rc);
+    }
 }
 
 /// A list's rows, its groups' names, and what it says when it is empty: the dark class shows a
@@ -266,54 +311,28 @@ LRESULT DrawList(NMLVCUSTOMDRAW& draw)
         group.cchHeader = int(std::size(name));
         ListView_GetGroupInfo(list, row, &group);
         RECT rc = draw.nmcd.rc;
+        ListView_GetGroupRect(list, row, LVGGR_HEADER, &rc); // (that of the message is not only the name's)
         Fill(dc, rc, kField);
-        LOGFONTW large {};
-        GetObjectW(reinterpret_cast<HFONT>(SendMessageW(list, WM_GETFONT, 0, 0)), sizeof(large), &large);
-        large.lfHeight = MulDiv(large.lfHeight, 4, 3); // (as in the light theme)
-        HFONT font = CreateFontIndirectW(&large);
-        HGDIOBJ old = SelectObject(dc, font);
+        HGDIOBJ old = SelectObject(dc, reinterpret_cast<HGDIOBJ>(SendMessageW(list, WM_GETFONT, 0, 0)));
         SetTextColor(dc, kText);
         SetBkMode(dc, TRANSPARENT);
-        rc.left += MulDiv(12, dpi, 96);
+        rc.left += MulDiv(8, dpi, 96);
         RECT words = rc;
         DrawTextW(dc, name, -1, &words, DT_SINGLELINE | DT_CALCRECT | DT_NOPREFIX);
         DrawTextW(dc, name, -1, &rc, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
         SelectObject(dc, old);
-        DeleteObject(font);
         const LONG middle = (rc.top + rc.bottom) / 2 + 1;
         Fill(dc, { words.right + MulDiv(6, dpi, 96), middle, rc.right - MulDiv(12, dpi, 96), middle + 1 }, Mix(kField, kText, 30));
         return CDRF_SKIPDEFAULT;
     }
-    auto back = [&] {
-        const UINT state = ListView_GetItemState(list, row, LVIS_SELECTED);
-        if (state & LVIS_SELECTED)
-            return GetFocus() == list ? Mix(kField, Accent(), 40) : Mix(kField, kText, 20);
-        return ListView_GetHotItem(list) == row ? Mix(kField, kText, 8) : kField;
-    };
-    const DWORD ex = ListView_GetExtendedListViewStyle(list);
     switch (draw.nmcd.dwDrawStage) {
     case CDDS_PREPAINT:
+        // (over the lines between the columns, which would show in the gaps between the rows)
+        Fill(dc, draw.nmcd.rc, kField);
         return CDRF_NOTIFYITEMDRAW | (ListView_GetItemCount(list) ? 0 : CDRF_NOTIFYPOSTPAINT);
-    case CDDS_ITEMPREPAINT: {
-        // (drawn as a row that isn't selected, on a color that says it is)
-        draw.clrText = kText;
-        draw.clrTextBk = back();
-        RECT rc;
-        ListView_GetItemRect(list, row, &rc, LVIR_BOUNDS);
-        Fill(dc, rc, draw.clrTextBk);
-        draw.nmcd.uItemState &= ~UINT(CDIS_SELECTED | CDIS_HOT);
-        return ex & LVS_EX_CHECKBOXES ? CDRF_NOTIFYPOSTPAINT : CDRF_DODEFAULT;
-    }
-    case CDDS_ITEMPOSTPAINT: {
-        RECT rc, words;
-        ListView_GetItemRect(list, row, &rc, LVIR_BOUNDS);
-        ListView_GetItemRect(list, row, &words, LVIR_LABEL);
-        rc.right = words.left;
-        Fill(dc, rc, back());
-        const int size = BoxSize(list);
-        DrawBox(dc, (rc.left + rc.right - size) / 2, (rc.top + rc.bottom - size) / 2, size, back(), ListView_GetCheckState(list, row) != 0, true, false);
-        return CDRF_DODEFAULT;
-    }
+    case CDDS_ITEMPREPAINT:
+        DrawRow(list, dc, row);
+        return CDRF_SKIPDEFAULT;
     case CDDS_POSTPAINT: {
         NMLVEMPTYMARKUP empty {};
         empty.hdr = { list, UINT_PTR(GetDlgCtrlID(list)), LVN_GETEMPTYMARKUP };
@@ -335,11 +354,16 @@ LRESULT DrawList(NMLVCUSTOMDRAW& draw)
     return CDRF_DODEFAULT;
 }
 
-/// The hint in an empty field, which Windows writes in a gray that is too dark here
+/// The hint in an empty field, and what is in a disabled one, which Windows writes in a gray that is
+/// too dark here
 void DrawHint(HWND edit)
 {
     wchar_t hint[128] = {};
-    if (GetWindowTextLengthW(edit) || !SendMessageW(edit, EM_GETCUEBANNER, WPARAM(hint), LPARAM(std::size(hint))) || !hint[0])
+    if (!IsWindowEnabled(edit) && !(GetWindowLongPtrW(edit, GWL_STYLE) & ES_MULTILINE))
+        GetWindowTextW(edit, hint, int(std::size(hint)));
+    if (!hint[0] && (GetWindowTextLengthW(edit) || !SendMessageW(edit, EM_GETCUEBANNER, WPARAM(hint), LPARAM(std::size(hint)))))
+        return;
+    if (!hint[0])
         return;
     HideCaret(edit);
     RECT rc;
