@@ -374,13 +374,16 @@ class File:
     def __init__(self, path):
         self.path, self.code, self.name = path, "", ""
         self.entries = {}  # English -> (translation, line, the translator's own notes)
+        self.before = {}  # English -> the lines that say what it was before, until it is translated
 
     def read(self, problems):
-        english, english_line, notes = None, 0, []
+        english, english_line, notes, before = None, 0, [], []
         for number, line in enumerate(self.path.read_text(encoding="utf-8-sig").splitlines(), 1):
             line = line.rstrip()
             if line.startswith("# note:"):
                 notes.append(line)
+            if line.startswith("# before:"):
+                before.append(line)
             if not line or line.startswith("#"):
                 continue
             what, colon, rest = line.partition(":")
@@ -400,7 +403,9 @@ class File:
                 english = rest
             elif what == self.code and english is not None:
                 self.entries.setdefault(english, (rest, number, notes))
-                english, notes = None, []
+                if before:
+                    self.before.setdefault(english, before)
+                english, notes, before = None, [], []
             else:
                 problems.error(self.path, number, f'"{what}:" isn\'t "en:" nor "{self.code}:"')
         if self.code + ".txt" != self.path.name:
@@ -433,6 +438,8 @@ class File:
                 near = difflib.get_close_matches(key, gone, 1, 0.75)
                 if near:
                     out += [f"# before: {escape(near[0])}", f"# before: {escape(gone[near[0]][0])}"]
+                else:
+                    out += self.before.get(key, [])  # (from an earlier run: the old translation is nowhere else)
             out += notes
             out += [f"en: {escape(key)}", f"{self.code}: {escape(translation)}".rstrip()]
         with open(self.path, "w", encoding="utf-8", newline="\n") as f:
