@@ -3073,20 +3073,31 @@ struct Engine::Impl
 
     /* OpenRGB.exe, where Lightswitch may start it: only a copy in a folder normal users can't
      * write to (under Program Files, found there directly or through the machine-wide uninstall
-     * information). Looked up at most every 30 s. */
+     * information). Looked up at most every 30 s, and every five minutes where it isn't and nobody
+     * waits for it (see ExpectOpenRGB). */
     static std::wstring FindOpenRGB()
     {
         static std::mutex cache_mutex;
         static std::wstring cached;
-        static uint64_t next_lookup = 0;
+        static bool looked = false;
+        static uint64_t last_look = 0;
         std::lock_guard lock(cache_mutex);
         uint64_t now = GetTickCount64();
-        if (now < next_lookup)
+        if (!idle_pace::LookAgain(looked, !cached.empty(), now < openrgb_expected_until, now - last_look))
             return cached;
-        next_lookup = now + 30000;
+        looked = true;
+        last_look = now;
         cached = LookUpOpenRGB();
         return cached;
     }
+
+    /// OpenRGB may be installed any moment: somebody looks at Lightswitch, or asked for it
+    static void ExpectOpenRGB(uint64_t for_ms)
+    {
+        uint64_t until = GetTickCount64() + for_ms, before = openrgb_expected_until;
+        while (before < until && !openrgb_expected_until.compare_exchange_weak(before, until)) { }
+    }
+    static inline std::atomic<uint64_t> openrgb_expected_until = 0;
 
     static bool UnderProgramFiles(const std::wstring& path)
     {
@@ -4207,6 +4218,8 @@ struct Engine::Impl
         st.screen_colors_failed = screen_sampler.Running() && screen_sampler.Failed() && !screen_sampler.Latest();
         st.no_sound_to_follow = music_sampler.Failed();
         st.openrgb_connected = orgb_connected;
+        if (Watched(now))
+            ExpectOpenRGB(60000);
         st.openrgb_installed = !FindOpenRGB().empty();
         st.openrgb_service = OpenRGBServiceExists();
         st.openrgb_unresponsive = orgb_unresponsive;
@@ -4579,7 +4592,7 @@ struct Engine::Impl
             if (now >= next_hint) {
                 // (only worth the look while OpenRGB is nowhere)
                 openrgb_hint = FindOpenRGB().empty() && !OpenRGBServiceExists() ? environment::OpenRGBHardwareHint() : L"";
-                next_hint = now + 60000;
+                next_hint = now + 5 * 60 * 1000;
             }
 
             constexpr uint64_t min_frame_ms = 40;
@@ -5646,6 +5659,7 @@ bool Engine::StartOpenRGB()
 
 bool Engine::InstallOpenRGB()
 {
+    Impl::ExpectOpenRGB(30 * 60 * 1000); // (its download and its questions take a while)
     /* winget, by its full path (the App Installer's alias in the user's WindowsApps folder), as
      * the signed-in user without this program's rights: winget asks for its own elevation, and
      * the user sees its console and answers its questions. No shell in between. */
@@ -5937,6 +5951,7 @@ void Engine::Resumed()
 
 void Engine::RescanDevices()
 {
+    Impl::ExpectOpenRGB(60000);
     impl->smart->Retry();
     {
         std::lock_guard lock(impl->mutex);

@@ -366,6 +366,7 @@ private:
 
 void Link::Run()
 {
+    SetThreadDescription(GetCurrentThread(), L"Lightswitch smart light");
     std::unique_ptr<Driver> driver;
     std::map<std::string, Hold> holds;
     std::map<std::string, uint64_t> skip; // lamps the bridge doesn't have (now): when to ask again

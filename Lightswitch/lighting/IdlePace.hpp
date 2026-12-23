@@ -24,7 +24,14 @@ constexpr uint64_t kSettledMs = 60000;
 constexpr unsigned kDriverIdleMs = 5 * 60 * 1000;
 /// How often USB is listed again although Windows tells when a device comes or goes: in case it
 /// didn't, and more often while something is there that can drop out by itself
-constexpr unsigned kUsbListMs = 60000;
+constexpr unsigned kUsbListMs = 5 * 60 * 1000;
+
+/// Whether a program is looked for again (a walk through Windows' list of installed programs): often
+/// while it is there or `expected`, seldom while it isn't and nobody waits for it
+inline bool LookAgain(bool looked_before, bool found, bool expected, uint64_t since_last_look)
+{
+    return !looked_before || since_last_look >= (found || expected ? 30000u : 5u * 60 * 1000);
+}
 
 /// `changed_at`: when something last changed; `brisk`: something runs that needs every second
 inline unsigned Rest(bool animating, bool brisk, uint64_t now, uint64_t changed_at)

@@ -168,6 +168,9 @@ static void IdlePaceTests()
     }
     Check(!WirelessFollows(false, false, true, false) && !WirelessFollows(false, false, false, true), "... and nothing is woken while it is silent");
     Check(!WirelessFollows(true, true, true, true), "... nor all night for lights that are out");
+    Check(LookAgain(false, false, false, 0), "a program is looked for at the start");
+    Check(!LookAgain(true, false, false, 60000) && LookAgain(true, false, false, 300000), "... seldom while it isn't there");
+    Check(LookAgain(true, false, true, 30000) && LookAgain(true, true, false, 30000), "... and soon when it is waited for, or there");
     Check(kCalmMs * 2 <= 10000, "a still color is still resent every ten seconds");
     Check(RestUntil(5000, 4000) == kBriskMs && RestUntil(5000, 5010) == kBriskMs, "a try that is due");
     Check(RestUntil(5000, 9000) == 4000 && RestUntil(5000, 65000) == 60000, "asleep until the next try");

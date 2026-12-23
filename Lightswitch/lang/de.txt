@@ -127,6 +127,18 @@ de:
 en: dark pink
 de:
 
+# ---- AlienwareKey.cpp ----
+
+en: Alienware Command Center's key file has %1 byte, expected %2.|Alienware Command Center's key file has %1 bytes, expected %2.
+de:
+
+en: The key file has %1 byte, expected %2.|The key file has %1 bytes, expected %2.
+de:
+
+# there: into the settings folder
+en: The key file is a link. Copy the actual file there instead.
+de:
+
 # ---- App.cpp ----
 
 # between the items of a list
@@ -134,6 +146,8 @@ en: ,\s
 de: ,\s
 
 # a name and its value
+# %1: how it is reached: "OpenRGB"; %2: what it is: "Keyboard"
+# %1: a program or a maker; %2: how it is: "Connected"
 en: %1: %2
 de: %1: %2
 
@@ -343,8 +357,8 @@ de:
 en: Enhancements
 de:
 
-# after "Spatial: "; max 14
-en: not available
+# after "Spatial: ": no spatial sound exists for this device; max 14
+en: none
 de:
 
 # after "Spatial: "; max 14
@@ -381,6 +395,7 @@ en: Default, and for calls
 de:
 
 # a sound device: the default one
+# a button: puts the settings back as they were at first
 en: Default
 de:
 
@@ -511,6 +526,7 @@ en: Sound settings
 de:
 
 # a link: the audio page goes back into the main window
+# puts the page back into the main window; max 28
 en: Back into Lightswitch
 de:
 
@@ -849,6 +865,134 @@ de:
 en: Display %1
 de:
 
+# ---- ClosePrograms.cpp ----
+
+# the end of a list of names: "a and b", "a, b and c"
+en: %1 and %2
+de:
+
+# a list follows, one name a line
+en: Lightswitch will close:
+de:
+
+en: %1 (background service)
+de:
+
+en: %1 (runs with administrator rights)
+de:
+
+en: Each program is asked to close and is ended after 5 seconds if it's still open. Unsaved work in it is lost.
+de:
+
+en: Each background service is stopped and is ended if it's still running after 3 seconds.
+de:
+
+en: Closing a program that runs as administrator needs administrator rights.
+de:
+
+en: Stopping the background services and closing a program that runs as administrator need administrator rights.
+de:
+
+en: Stopping the background service needs administrator rights.
+de:
+
+en: Stopping the background services needs administrator rights.
+de:
+
+# for administrator rights
+en: Windows will ask once.
+de:
+
+en: This account isn't an administrator, so Windows will ask for an administrator's password. Without it, what needs those rights keeps running; the rest is closed all the same.
+de:
+
+en: Nothing is uninstalled or permanently disabled.
+de:
+
+# "Startup type" and "Manual" are Windows' own words in its Services window
+en: Services start again when Windows restarts. To stop one starting, set its Startup type to Manual in Windows Services.
+de:
+
+en: Closed programs stay closed until you open them again.
+de:
+
+en: Lightswitch quit before the programs were closed.
+de:
+
+# %2: one or several programs
+en: Closed: %2. It stays closed until you open it again.|Closed: %2. They stay closed until you open them again.
+de:
+
+# %2: one or several Windows services
+en: Stopped until Windows restarts: %2.|Stopped until Windows restarts: %2.
+de:
+
+# %2: one or several programs or services
+en: The administrator prompt was declined, so %2 keeps running.|The administrator prompt was declined, so %2 keep running.
+de:
+
+# %2: one or several programs or services; %3: a number
+en: Couldn't get administrator rights (error %3), so %2 keeps running.|Couldn't get administrator rights (error %3), so %2 keep running.
+de:
+
+# %2: one or several programs or services
+en: The administrator step didn't finish within a minute, and %2 is still running.|The administrator step didn't finish within a minute, and %2 are still running.
+de:
+
+# %2: one or several programs
+en: %2 could not be closed. See the log for details.|%2 could not be closed. See the log for details.
+de:
+
+# %2: one or several Windows services
+en: %2 did not stop. Restart Windows, or stop it in Windows Services.|%2 did not stop. Restart Windows, or stop them in Windows Services.
+de:
+
+# %2: one or several programs or services
+en: %2 started again by itself.|%2 started again by themselves.
+de:
+
+en: Nothing was left to close.
+de:
+
+# ---- ColorTools.hpp ----
+
+# a ready-made set of colors; max 24
+en: Pastel
+de:
+
+# a ready-made set of colors; max 24
+en: Neon
+de:
+
+# a ready-made set of colors; max 24
+en: Gothic
+de:
+
+# a ready-made set of colors; max 24
+en: Sunset
+de:
+
+# a ready-made set of colors; max 24
+en: Ocean
+de:
+
+# a ready-made set of colors; max 24
+en: Forest
+de:
+
+# a ready-made set of colors; max 24
+en: Ice
+de:
+
+# a ready-made set of colors; max 24
+en: White tones
+de:
+
+# ---- Environment.cpp ----
+
+en: RGB memory
+de:
+
 # ---- FirstRun.cpp ----
 
 en: Welcome to Lightswitch
@@ -971,6 +1115,7 @@ en: Rotation
 de:
 
 # the small screen's brightness; max 18
+# of the small USB screen
 en: Backlight
 de:
 
@@ -979,10 +1124,12 @@ en: Reconnect
 de:
 
 # a button; max 22
+# the small USB screen; max 28
 en: Reconnecting…
 de:
 
 # a tab: the small Universal Screen with stats or a picture; max 14
+# the group of small USB screens (Universal Screen); max 30
 en: Screen
 de: Screen
 
@@ -1063,6 +1210,7 @@ en: Picture
 de:
 
 # a switch: what the small USB screen in the PC shows; max 14
+# what the small USB screen shows; max 28
 en: Stats
 de:
 
@@ -1116,6 +1264,7 @@ en: Lightswitch — Install OpenRGB
 de:
 
 # what the small USB screen in the PC shows
+# what the small USB screen shows; max 28
 en: Stats on a picture
 de:
 
@@ -1162,6 +1311,9 @@ en: Programs (*.exe)
 de:
 
 en: Choose a program to use HDR for
+de:
+
+en: No programs yet
 de:
 
 en: Lightswitch — HDR for programs
@@ -1319,6 +1471,7 @@ de:
 en: Hue
 de:
 
+# from white to the full color
 en: Saturation
 de:
 
@@ -1376,6 +1529,7 @@ de:
 en: Color %2
 de:
 
+# %1: its number; %2: "red"
 en: Saved color %1, %2
 de:
 
@@ -1588,6 +1742,56 @@ de: %1 %%
 
 # ---- Lighting.cpp ----
 
+# max 30
+# kinds of devices, in the list of Lighting setup
+en: Motherboard
+de:
+
+# the memory modules (RAM); max 30
+en: Memory
+de:
+
+# max 30
+en: Graphics card
+de:
+
+# coolers and pumps; max 30
+en: Cooling
+de:
+
+# max 30
+en: Fans and strips
+de:
+
+# the PC's case; max 30
+en: Case
+de:
+
+# max 30
+en: Keyboard
+de:
+
+# max 30
+en: Mouse
+de:
+
+# max 30
+en: Mouse mat
+de:
+
+# max 30
+en: Headset
+de:
+
+# max 30
+en: Monitor
+de:
+
+# devices of no other group; max 30
+en: Other
+de:
+
+# max 30
 en: Smart lights
 de:
 
@@ -1597,25 +1801,325 @@ de:
 en: Music spectrum
 de:
 
+# an effect: no light; max 14
+# how a device's switch is, in a list; (zone): only this part of it is off
+en: Off
+de: Aus
+
+# an effect: one color that stays; max 14
+en: Static
+de:
+
+# an effect: gets brighter and darker; max 14
+en: Breathe
+de:
+
+# an effect: one color after the other; max 14
+en: Cycle
+de:
+
+# an effect: the colors of the rainbow run along; max 14
+en: Rainbow
+de:
+
+# an effect: from one color to another; max 14
+en: Gradient
+de:
+
+# an effect: the color follows a temperature; max 14
+en: Heat
+de:
+
+# an effect: the colors on the display; max 14
+# ("effect##" only tells it from the same English elsewhere: it isn't shown)
+en: effect##Screen
+de:
+
+# an effect: the lights pulse with the beat of the music; max 14
 en: Beat
 de:
 
+# an effect: the lights show how loud the low and high tones are; max 14
 en: Spectrum
+de:
+
+en: Windows Dynamic Lighting device
 de:
 
 en: Home network
 de:
 
+# kinds of devices, in the list of Lighting setup
+en: DRAM
+de:
+
+# kinds of devices, in the list of Lighting setup
+# what the lights follow; max 20
+en: GPU
+de:
+
+# kinds of devices, in the list of Lighting setup
+en: Cooler
+de:
+
+# kinds of devices, in the list of Lighting setup
+en: LED strip
+de:
+
+en: Headset stand
+de:
+
+en: Gamepad
+de:
+
+# a lamp; a kind of device
+en: Light
+de:
+
+en: Speaker
+de:
+
+# a kind of device: one that only exists in software
+en: Virtual
+de:
+
+# a kind of device: a drive
+en: Storage
+de:
+
+en: Microphone
+de:
+
+en: Accessory
+de:
+
+en: Keypad
+de:
+
+en: Laptop
+de:
+
+# a kind of device
+en: Unknown
+de:
+
+# how LEDs lie: rows x columns
+en: matrix %1 x %2
+de:
+
+# how LEDs lie: in a line
+# how LEDs lie
+en: linear
+de:
+
+# how LEDs lie: only one
+# how LEDs lie
+en: single
+de:
+
+en: Razer devices (through Synapse)
+de:
+
+en: Lian Li wireless receiver
+de:
+
+en: Lian Li wireless fans and coolers
+de:
+
+en: Lian Li Vision 9.2 screen
+de:
+
+en: Game controller
+de:
+
+en: Peripheral
+de:
+
+# a kind of device: lights for a room or a desk
+en: Scene
+de:
+
+en: Notification light
+de:
+
+# a kind of device: lights in a PC's case
+en: Chassis
+de:
+
+# a kind of device: clothes, a watch
+en: Wearable
+de:
+
+en: Furniture
+de:
+
+# a kind of device: a lit picture
+en: Art
+de:
+
+# the heads of a list's columns
+en: Device
+de:
+
+# Released: Lightswitch has let go of the device
+en: Starting
+de:
+
+# Released: Lightswitch has let go of the device
+en: Released
+de:
+
+en: Connected
+de:
+
+en: USB unavailable
+de:
+
+en: Wireless dongle busy or missing (close L-Connect)
+de:
+
+en: Wireless dongle error, reconnecting
+de:
+
+en: Synapse's Chroma SDK stopped responding. Restart Synapse, or drive Razer devices directly.
+de:
+
+# the only row of a device that has no zones
+en: Whole device
+de:
+
+# a row of LEDs that has no name, by its number
+en: zone %1
+de:
+
+# a part of a zone, by its number
+en: Part %1
+de:
+
+# which LEDs of a zone: "13–24 of Channel 1"
+en: %1–%2 of %3
+de:
+
+# the LEDs that are in no part
+en: Rest
+de:
+
+en: Lightswitch can also control this device directly. Turn on only one of the two.
+de:
+
+# how LEDs lie
+en: matrix
+de:
+
+# max 40
+en: Built-in modes only
+de:
+
+# max 44
+en: LED layout is read when turned on
+de:
+
+# max 44
+en: Can’t be reached on this USB connection
+de:
+
+en: Windows lists the device but not its lighting interface. Plug it into another USB port, then Rescan.
+de:
+
+# a wireless mouse through its dock
+en: Connected through the Razer %1
+de:
+
+en: Synapse decides which devices show the lighting
+de:
+
+en: All Razer devices
+de:
+
+en: Often the same lighting as a motherboard in OpenRGB. Turn on only one of the two.
+de:
+
+# the only zone of a device: its LEDs
+en: Lamps
+de:
+
+en: lamps, left to right
+de:
+
+# max 44
+en: Windows Dynamic Lighting controls it
+de:
+
+# the names of Windows' own settings, as Windows has them in the language
+en: Windows controls this device. To control it from here, turn off “Use Dynamic Lighting on my devices” in Settings > Personalization > Dynamic Lighting.
+de:
+
+# the names of Windows' own settings, as Windows has them in the language
+en: If its colors flicker, turn Dynamic Lighting off for it in Settings > Personalization > Dynamic Lighting.
+de:
+
+# max 44
+en: Needs Alienware Command Center’s key file
+de:
+
+# %1: a file's path
+en: Install Alienware Command Center, or copy its AW2725QF_ODMKey.bin to %1, then Rescan.
+de:
+
+# max 44
+en: Not supported in this version
+de:
+
+en: Its lighting needs an authentication step this version doesn't support
+de:
+
+# the parts of a monitor that are lit
+en: Logo, number and power button
+de:
+
+en: Wireless receiver
+de:
+
+# how LEDs lie: "6 rows of 22"
+en: %1 rows of %2
+de:
+
+en: %1, LED count unverified
+de:
+
+# max 44
 en: Only fans and coolers are paired
+de:
+
+# max 44
+en: Paired devices appear when turned on
+de:
+
+# max 44
+en: Busy: close L-Connect
+de:
+
+en: LCD
+de:
+
+# of a small screen
+en: backlight
 de:
 
 en: LED ring 2
 de:
 
+en: LED ring
+de:
+
+# how LEDs lie: in a ring
+en: ring
+de:
+
 en: LCD 2
 de:
 
-en: Light
+en: panels, left to right
 de:
 
 en: Untested
@@ -1627,7 +2131,7 @@ de:
 en: Made from public information and never tried on a real one. Please say on GitHub whether it works.
 de:
 
-en: Lian Li wireless fans and coolers
+en: Wireless fans
 de:
 
 en: %1 fans of %2
@@ -1669,12 +2173,253 @@ de:
 en: Another program uses UDP port 4002, where Govee lights answer. Close it, then Rescan.
 de:
 
+en: Restarting: closing OpenRGB…
+de:
+
+en: Restarting: OpenRGB is closed, starting it again…
+de:
+
+en: Restarting: OpenRGB is starting…
+de:
+
+en: Restarting: OpenRGB is back, looking for its devices…
+de:
+
+en: Initializing: %1 device so far…|Initializing: %1 devices so far…
+de:
+
+en: OpenRGB did not come back. Start it yourself, or try again.
+de:
+
+en: Restart complete: %1 device|Restart complete: %1 devices
+de:
+
+en: OpenRGB stopped responding
+de:
+
+en: %1 device|%1 devices
+de:
+
+en: OpenRGB isn't installed
+de:
+
+en: OpenRGB isn't running. This version can't be limited to this PC. Update it.
+de:
+
+en: OpenRGB isn't running
+de:
+
+# follows "Razer: "
+en: controlled directly by Lightswitch
+de:
+
+en: Razer devices are locked by another program
+de:
+
+# how the small USB screen is, beside its name; max 32
+en: Not on USB: resetting its port
+de:
+
+# how the small USB screen is, beside its name; max 32
+en: Not on USB: try Reconnect
+de:
+
+# here: with the button below
+en: Close them here.
+de:
+
+# here: with the button below
+en: Close it here.
+de:
+
+en: The background services start again when Windows restarts.
+de:
+
+en: They stay closed until you open them again.
+de:
+
+en: It stays closed until you open it again.
+de:
+
+en: Open %1, turn off its control of those devices, then press Rescan.
+de:
+
+# in quotes: the start of the option's text there
+en: The Razer devices have been locked for over 10 seconds. Restart Synapse, or turn on “Drive Razer devices directly” in Lighting setup.
+de:
+
+# a small USB screen from Lian Li; max 24
+en: Vision 9.2 screen
+de:
+
 # ---- LightingPanel.cpp ----
+
+en: %1 °C
+de:
+
+# max 22
+en: First color
+de:
+
+# max 22
+en: Second color
+de:
+
+# a temperature follows, "40 °C"; max 22
+en: First color at
+de:
+
+# a temperature follows, "70 °C"; max 22
+en: Second color at
+de:
+
+# %1: CPU or GPU; %2: a temperature with its unit
+en: %1 now: %2
+de:
+
+en: No CPU temperature available. It needs the sensor helper, MSI Afterburner or LibreHardwareMonitor.
+de:
+
+en: No GPU temperature available.
+de:
+
+en: Windows gives no picture of the main display now, so the lights show this look's color. It is tried again every two seconds.
+de:
 
 en: There is no sound to follow now, so the lights show the first color. A program may have the sound output for itself, or no output is connected.
 de:
 
+# Reaction: how fast lights that follow the sound change; both: beside a slider; max 16
 en: Reaction
+de:
+
+# Reaction: how fast lights that follow the sound change; both: beside a slider; max 16
+en: Speed
+de:
+
+en: Brightness
+de: Helligkeit
+
+en: Use the main colors
+de:
+
+en: Use the group's colors
+de:
+
+# max 42
+en: %1 device · not controlled|%1 devices · not controlled
+de:
+
+# max 42
+en: %1 device · on|%1 devices · on
+de:
+
+# max 42
+en: %1 device · on (lighting off)|%1 devices · on (lighting off)
+de:
+
+# %2: how many of them are on; max 42
+en: %1 device · %2 on|%1 devices · %2 on
+de:
+
+en: %1 LED|%1 LEDs
+de:
+
+# … is what the button shows; max 44
+en: Set its LED count with the … button
+de:
+
+# a part of a device with lights of its own
+en: %1 zone|%1 zones
+de:
+
+# %1: "24 LEDs"; %2: a program's name
+en: %1 · %2 is running
+de:
+
+# a label before the name of one of the device's own effects; max 20
+en: Built-in mode
+de:
+
+en: No lighting devices found so far; any that turn up appear here. Display and Audio work without them.
+de:
+
+# a button: look for devices again
+en: Rescan
+de:
+
+# %1: names: "ASUS, RGB memory"
+en: OpenRGB isn't installed. It may be able to control the lighting on hardware found here: %1.
+de:
+
+en: Install OpenRGB
+de:
+
+en: OpenRGB stopped responding. Restart it with the button below.
+de:
+
+en: OpenRGB stopped responding. Restart it yourself.
+de:
+
+en: This OpenRGB version can't be limited to this PC, so Lightswitch won't start it. Update OpenRGB, or start its server yourself.
+de:
+
+en: Starting OpenRGB for motherboard, memory and other lighting…
+de:
+
+en: OpenRGB is installed but not running. Start it to control motherboard, memory and other lighting.
+de:
+
+en: Start OpenRGB
+de:
+
+en: OpenRGB's server is open to your network, not just this PC, so other devices can connect to it unless a firewall blocks port 6742. To change this, set the SDK server host in OpenRGB. Lightswitch still uses it.
+de:
+
+# %1: a program; %2: what it controls: "Corsair devices, and Corsair memory and coolers"; %3: whole sentences
+en: %1 runs as background services (no window to quit) and may control %2. %3
+de:
+
+# as the one before
+en: %1 is running and may control %2. %3
+de:
+
+# a button; it: another lighting program
+en: Close them
+de:
+
+# a button; it: another lighting program
+en: Close it
+de:
+
+en: Closing the other lighting programs…
+de:
+
+en: Windows Dynamic Lighting controls %1 device, so Lightswitch leaves it alone.|Windows Dynamic Lighting controls %1 devices, so Lightswitch leaves them alone.
+de:
+
+en: Open Dynamic Lighting settings
+de:
+
+en: Each device keeps its own lighting until you switch it on: all at once here, or one by one below.
+de:
+
+en: Switch on a device to control it. Until then, each device keeps its own lighting.
+de:
+
+# a button: all devices
+en: Switch on all
+de:
+
+en: Lighting is off, so switched-on devices are dark. Quitting Lightswitch hands them back to their own software.
+de:
+
+# opens the menu of saved lighting; max 16
+en: Scenes…
+de:
+
+# max 28
+en: Lighting setup…
 de:
 
 en: Smart lights…
@@ -1683,10 +2428,46 @@ de:
 en: Find smart lights…
 de:
 
+en: This group has its own color, shown by the small dot. Click to change it.
+de:
+
+en: Give this group its own color
+de:
+
+en: This zone has its own color, shown by the small dot. Click to change it.
+de:
+
+en: Give this zone its own color
+de:
+
+en: Saved color. Click to use it. Middle-click to replace it with the current color, or to clear it if they match. Right-click for more.
+de:
+
+en: Click to save the current color here
+de:
+
+en: Switch between your saved colors and the built-in palettes
+de:
+
+en: Saturation, from white to full color
+de:
+
 en: Identify, color single keys and more
 de:
 
 en: Identify, color single LEDs and more
+de:
+
+en: Identify, set the LED count, or split into parts
+de:
+
+en: Blends from the first color to the second along the zone
+de:
+
+en: Changes from the first color to the second as the GPU or CPU heats up
+de:
+
+en: Matches the colors on the main display, left to right along the zone
 de:
 
 en: Pulses with the beat of whatever plays on this PC. Strong beats show the second color.
@@ -1695,15 +2476,338 @@ de:
 en: Shows whatever plays on this PC, from low notes in the first color to high notes in the second
 de:
 
+en: Hide this group's devices
+de:
+
+en: Show this group's devices
+de:
+
+en: Save the current lighting as a scene, or load a saved one
+de:
+
+en: Set LED counts, split headers, restart OpenRGB, open the log or run the self-test
+de:
+
 en: WLED, Philips Hue, Nanoleaf and Govee lights on your home network
+de:
+
+en: Move lighting back into the Lightswitch flyout
+de:
+
+en: This device has no per-LED control. Choose one of its built-in modes.
+de:
+
+# for screen readers: opens a group's list; %1: "Keyboard"
+en: %1 devices
+de:
+
+en: Brightness, all lighting
+de:
+
+en: Color and effect
+de:
+
+en: Save the current color in slot %1
+de:
+
+# %1: "red"
+en: Color %1
+de:
+
+# %1: a set of colors: "Pastel"; %2: a number; %3: "red"
+en: %1 color %2, %3
+de:
+
+en: Color set
+de:
+
+# %1: "Rainbow"
+en: Effect %1
+de:
+
+# %1: CPU or GPU; Heat: the effect
+en: Heat follows the %1
+de:
+
+en: More options
 de:
 
 # ---- LightingSetup.cpp ----
 
-en: LED colors…
+en: Tick the items to show on the Universal Screen’s stats page and set their order (left to right, or top to bottom on a vertical screen). Changes apply immediately.
+de:
+
+en: Move up
+de:
+
+en: Move down
+de:
+
+en: Temperatures:
+de:
+
+en: Celsius (°C)
+de:
+
+en: Fahrenheit (°F)
+de:
+
+en: Clock:
+de:
+
+# the format of the clock
+en: Same as Windows
+de:
+
+en: 12-hour (3:45 PM)
+de:
+
+en: 24-hour (15:45)
+de:
+
+en: Colors:
+de:
+
+# for each item of the stats page; max 34
+en: A different color for each
+de:
+
+# max 34
+en: One color for all
+de:
+
+# a button: choose a color
+en: Choose…
+de:
+
+en: Lightswitch — Stats page
+de:
+
+en: Not split: one row for all %1 LEDs.|Not split: one row for all %1 LEDs.
+de:
+
+en: All %1 LEDs are in parts.|All %1 LEDs are in parts.
+de:
+
+# %1: a number; %3: the LEDs left over, one or more; "Rest" as it is translated alone
+en: %1 of %2 LEDs are in parts. The last %3 become a part named Rest.
+de:
+
+# %1 and %2: numbers of LEDs
+en: The parts add up to %1 LEDs, but the zone has %2. LEDs past the end are cut off.
+de:
+
+# %1: a number of LEDs (2 or more); %2: the zone's name; "Identify" is the button
+en: %2 has %1 LED. Split them into parts in chain order, starting from the first LED. Each part gets its own row, switch and color under the group you choose. Identify lights each part in a different color so you can check the order.|%2 has %1 LEDs. Split them into parts in chain order, starting from the first LED. Each part gets its own row, switch and color under the group you choose. Identify lights each part in a different color so you can check the order.
+de:
+
+# before a number field: "Parts of [12] LEDs each"
+en: Parts of
+de:
+
+# after a number field: "Parts of [12] LEDs each"
+en: LEDs each
+de:
+
+en: Split evenly
+de:
+
+# the heads of a list's columns; Part: of a row of LEDs
+en: Part
+de:
+
+# the heads of a list's columns; Part: of a row of LEDs
+# the heads of a list's columns
+en: LEDs
+de:
+
+# the heads of a list's columns; Part: of a row of LEDs
+en: Group
+de:
+
+en: Name:
+de:
+
+# a number follows
+en: LEDs:
+de:
+
+en: Group:
+de:
+
+en: Add part
+de:
+
+en: Don't split
+de:
+
+# a button: lights it up, so you see which one it is
+en: Identify
+de:
+
+en: Apply
+de:
+
+# a window's title; %1: the name of a row of LEDs
+en: Lightswitch — Split %1
+de:
+
+# a button: the selected device or zone
+en: Switch on
+de:
+
+en: Switch off
+de:
+
+en: Restarting…
+de:
+
+en: Reconnect the screen
+de:
+
+# a button: the other lighting programs
+en: Close them…
+de:
+
+en: Closing…
 de:
 
 en: Key colors…
+de:
+
+en: LED colors…
+de:
+
+# how a device's switch is, in a list; (zone): only this part of it is off
+en: Not supported
+de: Nicht unterstützt
+
+# how a device's switch is, in a list; (zone): only this part of it is off
+en: Off (zone)
+de:
+
+# how a device's switch is, in a list; (zone): only this part of it is off
+# after "HDR: "
+en: On
+de: Ein
+
+# how a device's switch is, in a list; (zone): only this part of it is off
+en: On (lighting off)
+de:
+
+# a number of LEDs, and how they lie: "24 (linear)"
+en: %1 (%2)
+de:
+
+# %1: how it is reached: "OpenRGB"; %2: what it is: "Keyboard"
+en: %1: %2, built-in modes only
+de:
+
+# %1: a program
+en: %1 is running
+de:
+
+en: All lighting devices and zones found. Lightswitch doesn't change a device until you switch it on, here or on the Lighting page.
+de:
+
+# header: the plug on the motherboard
+en: Set the LED count for each addressable header (most fans have 12). A header with several chained fans can be split into one row per fan.
+de:
+
+# Rescan: the button below
+en: If a device is missing or misbehaving, try Rescan or restart OpenRGB.
+de:
+
+en: If a device is missing or misbehaving, try Rescan.
+de:
+
+en: When asking for help, attach the self-test report.
+de:
+
+en: Lighting control: on
+de:
+
+en: Lighting control: off (switched-on devices are dark)
+de:
+
+# %1: how OpenRGB is: "5 devices"
+en: %1 (started by Lightswitch, stopped when it quits)
+de:
+
+# %1: the name of a small USB screen: "Universal Screen"; %2: how it is or what it shows: "Off"
+en: %1 LCD: %2
+de:
+
+# %1: a program; %2: whole sentences, what to do about it
+en: %1 runs as background services (no window to quit). %2
+de:
+
+# %1: a program; %2: whole sentences, what to do about it
+en: %1 is running. %2
+de:
+
+# the heads of a list's columns
+en: Zone
+de:
+
+# the heads of a list's columns
+en: Switch
+de:
+
+# the heads of a list's columns
+en: Connection and type
+de:
+
+# the heads of a list's columns
+en: Notes
+de:
+
+en: Use the group’s color
+de:
+
+# a button: sets the number of LEDs
+en: Set
+de:
+
+# a button: divides a row of LEDs into parts
+en: Split…
+de:
+
+en: Drive Razer devices directly (not through Synapse’s Chroma SDK)
+de:
+
+en: Open the log
+de:
+
+en: Run the self-test
+de:
+
+# a question; %1: programs: "a and b"
+en: Close %1?
+de:
+
+en: Lightswitch — Close other lighting programs
+de:
+
+en: No lighting devices found so far
+de:
+
+en: Lightswitch — Lighting setup
+de:
+
+# a kind of files in a file dialog; %1: "*.png; *.jpg"
+en: Pictures (%1)
+de:
+
+# a kind of files in a file dialog; %1: "*.png; *.jpg"
+# a kind of file, in Windows' dialog
+en: All files
+de:
+
+en: Picture or GIF for the Universal Screen
+de:
+
+en: Background picture for the stats page (Cancel keeps the current one)
 de:
 
 # ---- Main.cpp ----
@@ -1853,6 +2957,17 @@ de:
 en: New name for “%1”:
 de:
 
+# ---- RazerChroma.cpp ----
+
+en: Chroma SDK not installed. Install or update Razer Synapse.
+de:
+
+en: Chroma SDK failed to start (error %1). Is Synapse running?
+de:
+
+en: No Razer devices accepted the effect
+de:
+
 # ---- ReadyScenes.hpp ----
 
 en: Warm white
@@ -1865,21 +2980,6 @@ en: Evening
 de:
 
 en: Night (dim red)
-de:
-
-en: Ocean
-de:
-
-en: Forest
-de:
-
-en: Sunset
-de:
-
-en: Neon
-de:
-
-en: Rainbow
 de:
 
 en: %1 copy
@@ -1988,9 +3088,6 @@ de: HDR aus
 en: No HDR display
 de: Kein HDR-Bildschirm
 
-en: Brightness
-de: Helligkeit
-
 en: Windows did not switch HDR.
 de: Windows hat HDR nicht umgeschaltet.
 
@@ -2044,16 +3141,6 @@ de: Keine regelbaren Bildschirme gefunden
 # above a switch in the bottom bar; max 16
 en: HDR
 de: HDR
-
-# after "HDR: "
-en: On
-de: Ein
-
-en: Off
-de: Aus
-
-en: Not supported
-de: Nicht unterstützt
 
 en: Switching…
 de: Wird umgeschaltet…
@@ -2177,7 +3264,112 @@ de:
 en: %1 (scene deleted)
 de:
 
+en: Nothing yet: choose when and what below, then Add
+de:
+
 en: Lightswitch — Scenes by time and event
+de:
+
+# ---- ScreenBackground.cpp ----
+
+en: Drag the picture to move it and scroll to zoom. The frame marks what the Universal Screen shows, with the readings on top.
+de:
+
+en: That picture couldn't be shown here.
+de:
+
+# a button: use this picture
+en: Use
+de:
+
+en: No background
+de:
+
+en: That picture is too large. The maximum is 64 megapixels.
+de:
+
+en: That picture can't be opened.
+de:
+
+en: Lightswitch — Screen background
+de:
+
+# ---- ScreenPanel.cpp ----
+
+# these follow "Picture: "
+en: file not found
+de:
+
+en: not an image Windows can decode
+de:
+
+# follows "Picture: "; an animation without a picture in it
+en: no frames
+de:
+
+# follows "Picture: "
+en: picture too large
+de:
+
+# follows "Picture: "
+en: couldn't decode the picture
+de:
+
+# how the small USB screen is mounted; max 38
+en: Horizontal, turned right
+de:
+
+# how the small USB screen is mounted; max 38
+en: Horizontal, turned left
+de:
+
+# how the small USB screen is mounted; max 38
+en: Vertical
+de:
+
+# how the small USB screen is mounted; max 38
+en: Vertical, upside down
+de:
+
+# a part of the stats page
+en: Clock and date
+de:
+
+# what the lights follow; max 20
+en: CPU
+de:
+
+# a part of the stats page: how much is sent and received
+en: Network
+de:
+
+# nothing can be drawn for the small USB screen
+en: Graphics unavailable
+de:
+
+en: Picture: not enough memory
+de:
+
+# max 28
+en: Picture: no file chosen
+de:
+
+# %1: why the picture isn't shown: "file not found"
+en: Picture: %1
+de:
+
+# %1: a file's name
+en: Picture: %1 couldn't be converted
+de:
+
+# %1: the pictures of an animation; %2: a file's name
+en: Picture: %2 (%1 frame)|Picture: %2 (%1 frames)
+de:
+
+# ---- SelfTest.cpp ----
+
+# %1: one or several folders
+en: The self-test report could not be written (tried %1).
 de:
 
 # ---- SettingsFile.cpp ----
@@ -2224,10 +3416,6 @@ de:
 
 # a kind of file, in Windows' dialog
 en: Text files (*.txt)
-de:
-
-# a kind of file, in Windows' dialog
-en: All files
 de:
 
 # before: Imp&ort settings…
@@ -2655,4 +3843,80 @@ en: Lightswitch — New version
 de:
 
 en: Copied
+de:
+
+# ---- VendorPrograms.cpp ----
+
+en: Corsair devices, and Corsair memory and coolers
+de:
+
+en: Quit iCUE from its tray icon (or turn off its control of those devices), then press Rescan.
+de:
+
+en: ASUS motherboard, graphics card and memory lighting, and ROG devices
+de:
+
+en: Turn its lighting (Aura Sync) off, or quit Armoury Crate and its LightingService, then press Rescan.
+de:
+
+en: MSI motherboard, graphics card and memory lighting
+de:
+
+en: Remove or turn off Mystic Light in MSI Center (or quit it), then press Rescan.
+de:
+
+en: GIGABYTE and AORUS motherboard, graphics card and memory lighting
+de:
+
+en: Turn off RGB Fusion in GIGABYTE Control Center (or quit it), then press Rescan.
+de:
+
+en: ASRock motherboard lighting
+de:
+
+en: Quit Polychrome RGB, then press Rescan.
+de:
+
+en: Razer keyboards, mice, mats and headsets
+de:
+
+# in quotes: the start of the option's text in Lighting setup
+en: Synapse also controls these devices. In Lighting setup, turn off “Drive Razer devices directly”, or quit Synapse.
+de:
+
+en: Logitech keyboards, mice and headsets
+de:
+
+en: Quit G HUB (or turn its lighting off for those devices), then press Rescan.
+de:
+
+en: SteelSeries keyboards, mice and headsets
+de:
+
+en: Quit SteelSeries GG (or its Engine/Prism lighting), then press Rescan.
+de:
+
+en: NZXT coolers, fans, hubs and cases
+de:
+
+en: Quit NZXT CAM, then press Rescan.
+de:
+
+en: Lian Li fans, Strimers and the Universal Screen
+de:
+
+en: Closing L-Connect also stops its fan and pump curves until it runs again.
+de:
+
+en: Quit L-Connect, then press Rescan.
+de:
+
+en: Alienware monitor and PC lighting
+de:
+
+en: Turn its lighting (AlienFX) off for those devices, or quit it, then press Rescan.
+de:
+
+# "any RGB device it supports" follows "SignalRGB is running and may control"
+en: any RGB device it supports
 de:
