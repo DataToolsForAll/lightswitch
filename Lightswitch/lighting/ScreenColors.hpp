@@ -74,6 +74,9 @@ public:
     /// Copying runs while on (and starts from black)
     void Run(bool on);
     bool Running() const { return thread.joinable(); }
+    /// Any thread: the copying ends soon, without waiting for it. For when the thread that runs this
+    /// hangs elsewhere and won't come to Run(false).
+    void Quit() { quit = true; }
     /// The latest grid, eased; nullptr until the first picture
     std::shared_ptr<const Grid> Latest() const;
     /// The display couldn't be copied since the last picture (or at all): without a grid, the

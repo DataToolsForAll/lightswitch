@@ -82,6 +82,9 @@ public:
     /// (one thread; not while holding a lock that `changed` takes)
     void Run(bool on);
     bool Running() const;
+    /// Any thread: the listening ends soon, without waiting for it, and `changed` isn't called any
+    /// more. For when the thread that runs this hangs elsewhere and won't come to Run(false).
+    void Quit();
     /// Any thread: what the lights show now; nullptr while not running
     std::shared_ptr<const Levels> Latest() const;
     /// There has been no sound to follow for some seconds: no output device, or none that lets anybody listen
@@ -90,6 +93,7 @@ public:
 private:
     struct State;
     static void Loop(State& state);
+    static void Tell(State& state);
     std::function<void()> changed;
     Maker maker;
     unsigned give_up_ms;

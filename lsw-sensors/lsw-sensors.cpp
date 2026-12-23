@@ -536,7 +536,7 @@ public:
 private:
     memsensors::FullSection* full;
     memsensors::Section* section;
-    screenport::Watch screen;
+    screenport::Screens screen;
     const bool amd;
     const std::wstring maker = sensors::BoardName(L"BaseBoardManufacturer"), product = sensors::BoardName(L"BaseBoardProduct");
 
@@ -905,10 +905,23 @@ int Run()
 }
 
 /// look: what the screen's port reset would act on right now, and why. Reads the device tree only.
+int LookAtScreenPort(const screenport::Look& look);
 int LookAtScreenPort()
 {
-    screenport::Look look = screenport::Find(true);
     Print(L"Universal Screen USB port reset: a look at Windows' device tree (nothing is changed)");
+    screenport::Look look = screenport::Find(true);
+    const std::vector<std::wstring> pair = screenport::ReadPair();
+    if (!screenport::BothKnown(pair, look))
+        return LookAtScreenPort(look);
+    for (const std::wstring& hub : pair) {
+        Print(L"One of this PC's two screens, on the hub " + hub);
+        LookAtScreenPort(screenport::Find(true, hub));
+    }
+    return exit_ok;
+}
+
+int LookAtScreenPort(const screenport::Look& look)
+{
     for (const std::wstring& line : look.notes)
         Print(L"  " + line);
     if (!look.target) {

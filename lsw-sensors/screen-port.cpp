@@ -18,7 +18,8 @@
  * written only here, from those entries, under HKLM): then only a device Windows could not set up,
  * or a failed hub with the screen's hub's ids, on that very port is reset. A PC on which no such
  * hub was ever seen has nothing to reset. The worst it can do: reset the port where the screen's
- * hub or LCD was while nothing working is on it, at most 27 times in any 24 hours.
+ * hub or LCD was while nothing working is on it, at most 27 times in any 24 hours (with two
+ * screens: each one's port).
  *
  * The three cases (Find):
  *   A1  a device Windows could not set up (USB\VID_0000&PID_xxxx, code 10 or 43) on the very
@@ -32,15 +33,16 @@
  *       port: resetting that can leave the hub failed, and the resets then go on in a loop).
  * In A1 and A2 the parent hub must be running; every id is compared whole, ignoring case, as
  * Windows compares instance ids. A device disabled, without a driver or with any other problem
- * code is left alone. With a Universal Screen on USB nothing is done (one screen is looked after),
- * and only the LCD's drop counts in case B (a ring that fails while the LCD runs is not reset).
+ * code is left alone. With a Universal Screen on USB nothing is done for another, unless two were
+ * on USB at the same time once (Screens): then each is looked after by itself, by its own hub.
+ * Only the LCD's drop counts in case B (a ring that fails while the LCD runs is not reset).
  *
  * When (Watch::Tick): a look every 30 s. A case A device must have been failed for 15 s
  * (Windows' own retries come first); case B's LCD gone for 60 s while its hub ran (the tray's
  * Reconnect takes it away for some seconds on purpose), counting from a wake from sleep afresh.
  * Then a reset, and the next ones 1, 5 and 15 minutes and 1, 2 ... 23 hours after the first, at most 24 hours from the outage's start;
  * then none until the screen's hub runs again or the helper starts again. Never more than 27 in
- * any 24 hours, over all outages, while the helper runs. None while Windows re-enumerated the hub
+ * any 24 hours, over all outages of a screen, while the helper runs. None while Windows re-enumerated the hub
  * or its controller less than two minutes ago. The screen back on USB (its hub running with its
  * LCD) ends the outage; a port with nothing on it for 15 minutes after a reset only quiets it, and
  * if it fails again within the outage's 24 hours the schedule goes on. What it does goes into the block the tray reads
@@ -349,7 +351,7 @@ void FindFromMemory(Look& look, bool explain, bool had_parts)
 
 } // namespace
 
-Look Find(bool explain)
+Look Find(bool explain, const std::wstring& own)
 {
     Look look;
     auto note = [&](const std::wstring& s) {
@@ -423,9 +425,24 @@ Look Find(bool explain)
         look.screen_seen = true;
     }
     if (screen_hubs.empty()) {
-        FindFromMemory(look, explain, had_parts);
+        if (own.empty())
+            FindFromMemory(look, explain, had_parts);
         return look;
     }
+    const std::vector<const Node*> all_hubs = screen_hubs;
+    for (const Node* h : all_hubs) {
+        look.hubs.push_back(h->id);
+        if (h->running
+            && std::any_of(parts.begin(), parts.end(),
+                           [&](const Node& p) { return Same(p.parent, h->id) && StartsWith(p.id, screen_lcd_prefix) && p.running; }))
+            look.on_usb.push_back(h->id);
+    }
+    // One of two screens: the other one's hub is none of its business
+    for (size_t i = screen_hubs.size(); i-- > 0 && !own.empty();)
+        if (!Same(screen_hubs[i]->id, own)) {
+            screen_hubs.erase(screen_hubs.begin() + ptrdiff_t(i));
+            hub_children.erase(hub_children.begin() + ptrdiff_t(i));
+        }
 
     /* Where Windows' entries place the screen's hub, for the helper's memory (used once they no
      * longer do): a running one first, then one present, then the one that arrived last */
@@ -492,7 +509,7 @@ Look Find(bool explain)
                 if (!ReadNode(id, n) || !Same(n.parent, h->parent) || n.address != h->address)
                     continue;
                 bool screen = IsScreenPart(n.id)
-                    || std::any_of(screen_hubs.begin(), screen_hubs.end(), [&](const Node* s) { return Same(s->id, n.id); });
+                    || std::any_of(all_hubs.begin(), all_hubs.end(), [&](const Node* s) { return Same(s->id, n.id); });
                 on_port.push_back({ n.id, n.parent, n.address, n.arrival, screen });
             }
             if (const screenmemory::PortNode* later
@@ -723,6 +740,82 @@ void Watch::Remember(const Look& look)
     memory_seen = now;
 }
 
+std::vector<std::wstring> ReadPair()
+{
+    std::vector<std::wstring> pair;
+    wchar_t buf[2 * max_id + 4] = {};
+    DWORD size = DWORD(sizeof(buf) - 2 * sizeof(wchar_t));
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, screenmemory::key, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS)
+        return pair;
+    const LSTATUS read = RegGetValueW(key, nullptr, screenmemory::value_screens, RRF_RT_REG_MULTI_SZ, nullptr, buf, &size);
+    RegCloseKey(key);
+    if (read != ERROR_SUCCESS)
+        return pair;
+    for (const wchar_t* p = buf; *p; p += wcslen(p) + 1)
+        pair.push_back(p);
+    auto fine = [](const std::wstring& id) { return screenmemory::PlainUsbId(id) && StartsWith(id, screen_hub_prefix); };
+    if (pair.size() != 2 || !fine(pair[0]) || !fine(pair[1]) || Same(pair[0], pair[1]))
+        pair.clear();
+    return pair;
+}
+
+static void WritePair(const std::vector<std::wstring>& pair)
+{
+    std::wstring text;
+    for (const std::wstring& id : pair)
+        text += id + L'\0';
+    text += L'\0';
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, screenmemory::key, 0, nullptr, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key, nullptr)
+        != ERROR_SUCCESS)
+        return;
+    RegSetValueExW(key, screenmemory::value_screens, 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(text.c_str()),
+                   DWORD(text.size() * sizeof(wchar_t)));
+    RegCloseKey(key);
+}
+
+static bool Among(const std::vector<std::wstring>& ids, const std::wstring& id)
+{
+    return std::any_of(ids.begin(), ids.end(), [&](const std::wstring& x) { return Same(x, id); });
+}
+
+bool BothKnown(const std::vector<std::wstring>& pair, const Look& look)
+{
+    return pair.size() == 2 && Among(look.hubs, pair[0]) && Among(look.hubs, pair[1])
+        && std::all_of(look.on_usb.begin(), look.on_usb.end(), [&](const std::wstring& id) { return Among(pair, id); });
+}
+
+void Screens::Tick(uint64_t now)
+{
+    if (!pair_read) {
+        pair_read = true;
+        pair = ReadPair();
+        both = !pair.empty() && BothKnown(pair, Find(false));
+    }
+    first.own = both ? pair[0] : std::wstring();
+    second.own = both ? pair[1] : std::wstring();
+    const bool looked = first.Tick(now);
+    if (both)
+        second.Tick(now);
+    // (the one shown stays shown until the other has an outage and it has none)
+    const memsensors::PortBlock &shown = Block(), &other = (shows_second ? first : second).Block();
+    if (shown.state == uint8_t(PortState::None) && other.state != uint8_t(PortState::None))
+        shows_second = !shows_second;
+    if (!looked)
+        return;
+    const Look& look = first.Last();
+    if (look.forget)
+        pair.clear();
+    if (look.on_usb.size() == 2 && !(Among(pair, look.on_usb[0]) && Among(pair, look.on_usb[1]))) {
+        // (a screen that stayed in its place keeps its watch)
+        const bool swap = pair.size() == 2 && (Same(look.on_usb[0], pair[1]) || Same(look.on_usb[1], pair[0]));
+        pair = { look.on_usb[swap], look.on_usb[!swap] };
+        WritePair(pair);
+    }
+    both = BothKnown(pair, look);
+}
+
 void Watch::EndOutage()
 {
     block.state = uint8_t(PortState::None);
@@ -733,7 +826,16 @@ void Watch::EndOutage()
     gave_up = false;
 }
 
-void Watch::Tick(uint64_t now)
+bool Watch::Tick(uint64_t now)
+{
+    const uint64_t due = next_look;
+    if (now >= due)
+        last = Find(false, own);
+    Follow(now, now >= due);
+    return now >= due;
+}
+
+void Watch::Follow(uint64_t now, bool looked)
 {
     block.magic = memsensors::port_magic;
     block.max = max_cycles;
@@ -754,11 +856,12 @@ void Watch::Tick(uint64_t now)
             block.since += asleep;
     }
     last_tick = now;
-    if (now < next_look)
+    if (!looked)
         return;
     next_look = now + (block.last_at && now - block.last_at < watch_after_reset ? look_after_reset : look_every);
-    Look look = Find(false);
-    Remember(look);
+    const Look& look = last;
+    if (remembers)
+        Remember(look);
 
     // The screen is on USB: an outage is over, and the next one starts afresh
     if (look.back) {

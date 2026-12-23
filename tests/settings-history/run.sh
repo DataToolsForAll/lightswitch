@@ -27,7 +27,7 @@ build() {
   rm -rf "$obj"; mkdir -p "$obj"
   python "$(m "$here/patch.py")" "$(m "$src/Lightswitch")" "$(m "$obj")"
   for f in SetAudioTray SetAudioPicked; do grep -q "void $f(" "$src/Lightswitch/Settings.hpp" && flags+=("-DHAS_$f"); done
-  for f in SetLanguage SetTellVersions SetSkippedVersion SetVersionNote SetHdrOwed SetMicsMuted; do
+  for f in SetLanguage SetTellVersions SetSkippedVersion SetVersionNote SetHdrOwed SetMicsMuted SetSceneHotkeys; do
     grep -q "void $f(" "$src/Lightswitch/Settings.hpp" && flags+=("-DHAS_$f"); done
   [ -f "$src/Lightswitch/lighting/ReadyScenes.hpp" ] && flags+=(-DHAS_ReadyScenes)
   [ -f "$src/Lightswitch/lighting/net/SmartStore.hpp" ] && flags+=(-DHAS_SmartStore)

@@ -1509,7 +1509,7 @@ struct Window
         MeasureRazerBox();
         Child(WC_BUTTONW, T(L"Close them…"), BS_PUSHBUTTON | WS_TABSTOP, ID_CLOSE_PROGRAMS); // lang: a button: the other lighting programs
         Child(WC_BUTTONW, T(L"Rescan"), BS_PUSHBUTTON | WS_TABSTOP, ID_REFRESH); // lang: a button: look for devices again
-        Child(WC_BUTTONW, T(L"Open the log"), BS_PUSHBUTTON | WS_TABSTOP, ID_OPEN_LOG);
+        Child(WC_BUTTONW, T(L"Open diagnostics log"), BS_PUSHBUTTON | WS_TABSTOP, ID_OPEN_LOG);
         Child(WC_BUTTONW, T(L"Run the self-test"), BS_PUSHBUTTON | WS_TABSTOP, ID_SELFTEST);
         Child(WC_BUTTONW, T(L"Reconnect the screen"), BS_PUSHBUTTON | WS_TABSTOP, ID_RECONNECT_SCREEN);
         Child(WC_BUTTONW, T(L"Close"), BS_DEFPUSHBUTTON | WS_TABSTOP, ID_CLOSE);

@@ -59,6 +59,9 @@ static const wchar_t flyout_class_name[] = L"LightswitchFlyout";
 static constexpr UINT_PTR TIMER_ANIMATE = 1;
 /// The page on screen wants Tick about 30 times a second (the Audio page's level meters)
 static constexpr UINT_PTR TIMER_PAGE = 2;
+/// Runs once, a while after the flyout closed: what drawing holds is given back (see LetGoOfDrawing)
+static constexpr UINT_PTR TIMER_LET_GO = 3;
+static constexpr UINT let_go_ms = 10 * 60 * 1000;
 static constexpr UINT page_tick_ms = 33;
 /// The Night light state value changed (posted by nightlight::Watch while the flyout is open)
 static constexpr UINT WM_NIGHT_LIGHT_CHANGED = WM_APP + 41;
@@ -407,8 +410,7 @@ struct Flyout::Impl : reader::Host
             tab = kAudioTab;
         else if (kind == Kind::Lighting)
             tab = kLightingTab;
-        D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr,
-                          reinterpret_cast<void**>(&d2d_factory));
+        MakeFactory();
         DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                             reinterpret_cast<IUnknown**>(&dwrite_factory));
         is_win11 = winbuild::Current() >= winbuild::Win11_21H2;
@@ -495,9 +497,17 @@ struct Flyout::Impl : reader::Host
         fmt_menu_icon = MakeFormat(icon_font, 10.f, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
     }
 
+    bool MakeFactory()
+    {
+        if (!d2d_factory)
+            D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr,
+                              reinterpret_cast<void**>(&d2d_factory));
+        return d2d_factory != nullptr;
+    }
+
     void CreateDeviceResources()
     {
-        if (hwnd_target || !d2d_factory || !hwnd())
+        if (hwnd_target || !hwnd() || !MakeFactory())
             return;
         RECT rc;
         GetClientRect(hwnd(), &rc);
@@ -532,6 +542,16 @@ struct Flyout::Impl : reader::Host
         SafeRelease(brush);
         SafeRelease(hwnd_target);
         render_target = nullptr;
+    }
+
+    /** Drawing on the graphics card takes about 40 MB, nearly all of it the graphics driver's, and
+     * the factory keeps it (it holds the device), not the target alone. Somebody who opens the
+     * flyout once a day shouldn't pay for it all day: a while after it closed both go, and the next
+     * opening makes them again, as the first one after a start does. */
+    void LetGoOfDrawing()
+    {
+        DiscardDeviceResources();
+        SafeRelease(d2d_factory);
     }
 
     //-----------------------------------------------------------------------
@@ -3269,7 +3289,7 @@ struct Flyout::Impl : reader::Host
     /// button pressed, and the picture grown upwards to hold it.
     bool RenderToFile(const wchar_t* path, UINT preview_dpi, HMENU menu = nullptr)
     {
-        if (!d2d_factory)
+        if (!MakeFactory())
             return false;
         IWICImagingFactory* wic = nullptr;
         if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory,
@@ -3319,7 +3339,7 @@ struct Flyout::Impl : reader::Host
     /// Render a menu alone to an image file, with its submenu at `open` (-1: none) open beside it
     bool RenderMenuToFile(const wchar_t* path, UINT preview_dpi, HMENU menu, int open)
     {
-        if (!d2d_factory || !menu)
+        if (!menu || !MakeFactory())
             return false;
         IWICImagingFactory* wic = nullptr;
         if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_IWICImagingFactory,
@@ -3966,6 +3986,7 @@ void Flyout::Show(const RECT& anchor)
     if (!hwnd)
         return;
     impl->anchor = anchor;
+    KillTimer(hwnd, TIMER_LET_GO);
     // (opened, or opened again: sized to its page, not to a height kept while it was open)
     impl->held_viewport = -1.f;
     // The Audio page opens at its top, where the volumes are
@@ -4035,6 +4056,9 @@ void Flyout::Hide()
     impl->ShowPage(nullptr);
     impl->UpdatePageTimer();
     last_hide_time = GetTickCount64();
+    // (to the minute is near enough: Windows may let it go off together with something else)
+    if (impl->hwnd_target)
+        SetCoalescableTimer(hwnd, TIMER_LET_GO, let_go_ms, nullptr, 60 * 1000);
 }
 
 bool Flyout::IsVisible() const
@@ -4371,6 +4395,12 @@ LRESULT Flyout::WndProc(UINT message, WPARAM wParam, LPARAM lParam)
     case WM_TIMER:
         if (wParam == TIMER_ANIMATE) {
             impl->OnTimer();
+            return 0;
+        }
+        if (wParam == TIMER_LET_GO) {
+            KillTimer(hwnd, TIMER_LET_GO);
+            if (!IsVisible())
+                impl->LetGoOfDrawing();
             return 0;
         }
         if (wParam == TIMER_PAGE) {

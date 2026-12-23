@@ -364,7 +364,13 @@ void DrawKey(HWND box, HDC dc)
     HGDIOBJ old = SelectObject(dc, reinterpret_cast<HGDIOBJ>(SendMessageW(box, WM_GETFONT, 0, 0)));
     SetTextColor(dc, enabled ? kText : kGray);
     rc.left += 1;
-    DrawTextW(dc, key_text(WORD(SendMessageW(box, HKM_GETHOTKEY, 0, 0))).c_str(), -1, &rc, DT_SINGLELINE | DT_NOPREFIX);
+    const std::wstring words = key_text(WORD(SendMessageW(box, HKM_GETHOTKEY, 0, 0)));
+    DrawTextW(dc, words.c_str(), -1, &rc, DT_SINGLELINE | DT_NOPREFIX);
+    if (GetFocus() == box) {
+        SIZE size {};
+        GetTextExtentPoint32W(dc, words.c_str(), int(words.size()), &size);
+        SetCaretPos(rc.left + size.cx, 0);
+    }
     SelectObject(dc, old);
 }
 
@@ -384,6 +390,18 @@ LRESULT CALLBACK ControlProc(HWND control, UINT message, WPARAM wparam, LPARAM l
         LRESULT result = DefSubclassProc(control, message, wparam, lparam);
         DrawEdge(control);
         if (message != WM_NCPAINT && (drawn || kind == Kind::List))
+            InvalidateRect(control, nullptr, FALSE);
+        return result;
+    }
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+    case WM_KEYUP:
+    case WM_SYSKEYUP:
+    case HKM_SETHOTKEY: {
+        // (in case the box draws its new keys at once, in its own colors; HKM_SETHOTKEY is WM_USER + 1,
+        // something else for other controls)
+        LRESULT result = DefSubclassProc(control, message, wparam, lparam);
+        if (kind == Kind::Key)
             InvalidateRect(control, nullptr, FALSE);
         return result;
     }

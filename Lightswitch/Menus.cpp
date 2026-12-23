@@ -179,6 +179,37 @@ std::vector<Missing> NotAvailable(const Shape& shape)
                                  L"Install Lightswitch with its installer, for all users, to use it.")
                              : T(L"Reading them needs a helper that comes with the installed version of Lightswitch, not with the "
                                  L"portable one.") });
+    // What was there and isn't now stays where it was, greyed. A program can't tell whether it is only
+    // away: that can be said here
+    if (shape.hdr == State::Away)
+        // lang: menu not available
+        list.push_back({ CMD_MISSING_HDR, T(L"&HDR display: away for now, or gone for good?"),
+                         T(L"The HDR display is off or not connected. Its controls stay, greyed, until it is back.\n\n"
+                           L"If you don't have it any more, they can go. They come back by themselves once an HDR display is connected.\n\n"
+                           L"Do you want them to go?"),
+                         availability::Hdr });
+    if (shape.displays == State::Away)
+        // lang: menu not available
+        list.push_back({ CMD_MISSING_DISPLAYS, T(L"Second &display: away for now, or gone for good?"),
+                         T(L"Only one display is connected now. Link displays stays on the Display page until there is a second one.\n\n"
+                           L"If you don't have it any more, the switch can go. It comes back by itself once a second display is connected.\n\n"
+                           L"Do you want it to go?"),
+                         availability::SeveralDisplays });
+    if (shape.lighting && shape.lights == State::Away)
+        // lang: menu not available
+        list.push_back({ CMD_MISSING_LIGHTS, T(L"&Lighting: away for now, or gone for good?"),
+                         T(L"No lighting device is connected now. The lighting switch, scenes and options stay until there is one.\n\n"
+                           L"If you don't have any more, they can go. They come back by themselves once a lighting device is found, and "
+                           L"your colors and scenes are kept.\n\n"
+                           L"Do you want them to go?"),
+                         availability::Lights });
+    if (shape.lighting && shape.screen == State::Away)
+        // lang: menu not available
+        list.push_back({ CMD_MISSING_SCREEN, T(L"&Universal Screen: away for now, or gone for good?"),
+                         T(L"The Universal Screen isn't connected on USB. The Stats page item stays, greyed, until it is back.\n\n"
+                           L"If you don't have it any more, the item can go. It comes back by itself once a Universal Screen is connected.\n\n"
+                           L"Do you want it to go?"),
+                         availability::Screen });
     return list;
 }
 

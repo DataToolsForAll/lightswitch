@@ -489,13 +489,7 @@ void Sampler::Run(bool on)
         std::lock_guard lock(mutex);
         s = std::exchange(state, nullptr);
     }
-    s->quit = true;
-    {
-        std::lock_guard lock(s->changed_mutex);
-        s->changed = nullptr;
-        if (s->source)
-            s->source->Quit();
-    }
+    Tell(*s);
     // (the lights don't wait for an audio service that hangs)
     if (WaitForSingleObject(static_cast<HANDLE>(thread.native_handle()), 1000) == WAIT_OBJECT_0) {
         thread.join();
@@ -505,6 +499,27 @@ void Sampler::Run(bool on)
             s->source->Log("Windows' audio service doesn't answer; the thread that listened is left behind");
         thread.detach();
     }
+}
+
+/// Tells the thread to end
+void Sampler::Tell(State& state)
+{
+    state.quit = true;
+    std::lock_guard lock(state.changed_mutex);
+    state.changed = nullptr;
+    if (state.source)
+        state.source->Quit();
+}
+
+void Sampler::Quit()
+{
+    std::shared_ptr<State> s;
+    {
+        std::lock_guard lock(mutex);
+        s = state;
+    }
+    if (s)
+        Tell(*s);
 }
 
 void Sampler::Loop(State& state)

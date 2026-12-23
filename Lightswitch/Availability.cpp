@@ -60,14 +60,29 @@ Memory::Memory()
                       .linked_displays = settings::GetLinkDisplays() });
 }
 
+void Memory::Store() const
+{
+    DWORD value = seen;
+    RegSetKeyValueW(settings::UserHive(), Key(L"Brightness").c_str(), kValue, REG_DWORD, &value, sizeof(value));
+}
+
+void Memory::Forget(unsigned features)
+{
+    const unsigned left = Without(features, here, seen);
+    if (left == seen)
+        return;
+    hdrlog::Write("This PC: told that something isn't there any more (0x%X); its controls go until one is found", seen & ~left);
+    seen = left;
+    Store();
+}
+
 bool Memory::Note(Feature feature, bool is_here)
 {
     const State before = Of(feature);
     here = is_here ? here | feature : here & ~unsigned(feature);
     if (is_here && !(seen & feature)) {
         seen |= feature;
-        DWORD value = seen;
-        RegSetKeyValueW(settings::UserHive(), Key(L"Brightness").c_str(), kValue, REG_DWORD, &value, sizeof(value));
+        Store();
         hdrlog::Write("This PC: %s seen for the first time; its controls are shown from now on",
                       feature == Hdr                   ? "an HDR display"
                           : feature == Lights          ? "lighting"

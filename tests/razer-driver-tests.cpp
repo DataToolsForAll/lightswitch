@@ -36,6 +36,7 @@ extern "C" {
 #include "lighting/Timing.hpp"
 #include "Processes.hpp"
 #include "Settings.hpp"
+#include "ran-clock.hpp"
 
 namespace fake {
 
@@ -266,12 +267,20 @@ static void Check(bool ok, const char* what)
 
 template <class F> static bool Until(F done, int ms = 15000)
 {
-    for (auto end = fake::clock::now() + std::chrono::milliseconds(ms); fake::clock::now() < end; Sleep(10)) {
+    for (uint64_t end = ran_clock::Ms() + uint64_t(ms); ran_clock::Ms() < end; Sleep(10)) {
         std::lock_guard lock(fake::m);
         if (done())
             return true;
     }
     return false;
+}
+
+/// Until a unit has found so many devices
+static bool FoundAll(Unit& unit, size_t devices)
+{
+    for (const uint64_t end = ran_clock::Ms() + 15000; ran_clock::Ms() < end && unit.Infos().size() < devices;)
+        Sleep(10);
+    return unit.Infos().size() == devices;
 }
 
 namespace {
@@ -313,16 +322,14 @@ struct Desk
         c.iface = 0;
         f.interfaces = { c };
         unit = std::make_unique<Unit>(shared, f, true, std::set<std::string> { mouse_id }, std::map<std::wstring, std::wstring> {});
-        for (int i = 0; i < 400 && unit->Infos().size() < 2; i++)
-            Sleep(10);
-        Check(unit->Infos().size() == 2, "the mouse behind the dock is found");
+        Check(FoundAll(*unit, 2), "the mouse behind the dock is found");
     }
     void Light(int level) { unit->SetColors(mouse_id, std::vector<uint32_t>(10, 0xFFFFFF), level); }
     int64_t Quit()
     {
-        auto from = fake::clock::now();
+        const uint64_t from = ran_clock::Ms();
         unit.reset();
-        return std::chrono::duration_cast<std::chrono::milliseconds>(fake::clock::now() - from).count();
+        return int64_t(ran_clock::Ms() - from);
     }
     ~Desk()
     {
@@ -444,8 +451,7 @@ void KeyboardTests()
         c.iface = 0;
         f.interfaces = { c };
         auto unit = std::make_unique<Unit>(shared, f, true, std::set<std::string> { "keys" }, std::map<std::wstring, std::wstring> {});
-        for (int i = 0; i < 400 && unit->Infos().empty(); i++)
-            Sleep(10);
+        FoundAll(*unit, 1);
         const std::vector<uint32_t> white(10, 0xFFFFFF);
         unit->SetColors("keys", white, 40);
         Check(Until([&] { return keys.raw == 41; }), "the keyboard takes Lightswitch's level");
@@ -457,15 +463,18 @@ void KeyboardTests()
                 keys.raw = std::clamp(keys.raw + by, 0, 255);
             }
             turned.clear();
-            for (int i = 0; i < 300 && turned.empty(); i++) {
+            for (const uint64_t end = ran_clock::Ms() + 3000; ran_clock::Ms() < end && turned.empty();) {
                 Sleep(10);
                 unit->TakeAdopted(turned);
             }
             if (!turned.empty())
                 unit->SetColors("keys", turned[0].second ? white : std::vector<uint32_t>(10, 0), turned[0].second);
         };
-        // (on a busy PC the steps may come too far apart for one run: the last one is then pressed again)
-        for (int i = 0; i < 8 && (turned.empty() || turned[0].second != 0); i++)
+        // On a busy PC the driver may read the steps too far apart for one run. The last one is then
+        // pressed again, as somebody would: more often only where the PC did keep this waiting.
+        const uint64_t real = GetTickCount64(), ran = ran_clock::Ms();
+        auto kept_waiting = [&] { return GetTickCount64() - real > ran_clock::Ms() - ran + 300; };
+        for (int i = 0; i < (kept_waiting() ? 60 : 8) && (turned.empty() || turned[0].second != 0); i++)
             press(-13);
         Check(turned.size() == 1 && turned[0].second == 0, "its keys turn it to 0, and Lightswitch's level with it");
         Sleep(1500);
@@ -497,8 +506,7 @@ std::unique_ptr<Unit> Keyboard(Shared& shared, const std::wstring& path, uint16_
     c.iface = 0;
     f.interfaces = { c };
     auto unit = std::make_unique<Unit>(shared, f, true, std::set<std::string> { "board" }, std::map<std::wstring, std::wstring> {});
-    for (int i = 0; i < 400 && unit->Infos().empty(); i++)
-        Sleep(10);
+    FoundAll(*unit, 1);
     return unit;
 }
 

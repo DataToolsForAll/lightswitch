@@ -9,6 +9,7 @@
 
 #include "Modal.hpp"
 #include "Update.hpp"
+#include "ran-clock.hpp"
 
 #include <cstdio>
 #include <functional>
@@ -20,7 +21,14 @@
 namespace {
 
 /* The tests of a program file in use start a second copy of this very program, which only sleeps
- * for as long as it is told, and never gets to the tests. */
+ * for as long as it is told, and never gets to the tests. With "until-told" after that it ends as
+ * soon as the event of the test's process is set (SleepersEnd), so that its time can be long: a
+ * short one is over on a busy PC before the test has looked. */
+std::wstring SleepersEnd(DWORD test) { return L"Local\\lsw-update-test-end-" + std::to_wstring(test); }
+std::wstring SleepArguments()
+{
+    return L"--lsw-update-test-sleep 600000 until-told " + std::to_wstring(GetCurrentProcessId());
+}
 struct SleepingCopy
 {
     SleepingCopy()
@@ -28,7 +36,16 @@ struct SleepingCopy
         const wchar_t* line = wcsstr(GetCommandLineW(), L"--lsw-update-test-sleep ");
         if (!line)
             return;
-        Sleep(DWORD(_wtoi(line + 24)));
+        const DWORD ms = DWORD(_wtoi(line + 24));
+        if (const wchar_t* told = wcsstr(line, L"until-told ")) {
+            const DWORD test = DWORD(_wtoi(told + 11));
+            // (or when the test itself is gone)
+            HANDLE ends[] = { OpenEventW(SYNCHRONIZE, FALSE, SleepersEnd(test).c_str()), OpenProcess(SYNCHRONIZE, FALSE, test) };
+            if (ends[0] && ends[1])
+                WaitForMultipleObjects(2, ends, FALSE, ms);
+            ExitProcess(7);
+        }
+        Sleep(ms);
         ExitProcess(7);
     }
 } sleeping_copy;
@@ -335,9 +352,10 @@ Rules TestRules()
     Rules rules;
     rules.allowed = TestAddress;
     rules.use_proxy = false;
-    rules.step_ms = 1500;
-    rules.answer_ms = 4000;
-    rules.download_ms = 8000;
+    // (long enough for a busy PC: what is to run out is set shorter where it is tested)
+    rules.step_ms = 20000;
+    rules.answer_ms = 40000;
+    rules.download_ms = 60000;
     return rules;
 }
 
@@ -412,8 +430,8 @@ void NetTests(Server& server)
         char c;
         recv(s, &c, 1, 0);
     });
-    ULONGLONG start = GetTickCount64();
-    Expect(get("/silent") == Error::TimedOut && GetTickCount64() - start < 9000, "a server that says nothing", (long long)(GetTickCount64() - start));
+    uint64_t start = ran_clock::Ms();
+    Expect(get("/silent") == Error::TimedOut && ran_clock::Ms() - start < 9000, "a server that says nothing", (long long)(ran_clock::Ms() - start));
     rules = TestRules();
     rules.answer_ms = 700;
     server.On("/drip", [](SOCKET s, const std::string&) {
@@ -421,15 +439,15 @@ void NetTests(Server& server)
         for (int i = 0; i < 200 && Server::Send(s, "x"); i++)
             Sleep(50);
     });
-    start = GetTickCount64();
-    Expect(get("/drip") == Error::TimedOut && GetTickCount64() - start < 6000, "one that drips", (long long)(GetTickCount64() - start));
+    start = ran_clock::Ms();
+    Expect(get("/drip") == Error::TimedOut && ran_clock::Ms() - start < 6000, "one that drips", (long long)(ran_clock::Ms() - start));
     rules = TestRules();
     std::thread later([&] {
         Sleep(300);
         cancel = true;
     });
-    start = GetTickCount64();
-    Expect(get("/drip") == Error::Cancelled && GetTickCount64() - start < 6000, "cancelled in the middle");
+    start = ran_clock::Ms();
+    Expect(get("/drip") == Error::Cancelled && ran_clock::Ms() - start < 6000, "cancelled in the middle");
     later.join();
     cancel = false;
 
@@ -680,9 +698,12 @@ void HoldTests()
     exe = Folder(L"start") + L"\\sleeper.exe";
     CopyFileW(OwnExe().c_str(), exe.c_str(), FALSE);
     Expect(!Hold(exe, held), "a program held", GetLastError());
-    Problem started = StartNewCopy(held.path, L"--lsw-update-test-sleep 1200", 300);
+    HANDLE sleepers_end = CreateEventW(nullptr, TRUE, FALSE, SleepersEnd(GetCurrentProcessId()).c_str());
+    Problem started = StartNewCopy(held.path, SleepArguments(), 300);
     Expect(!started, "started while held", (long long)started.detail);
-    Expect(StartNewCopy(held.path, L"--lsw-update-test-sleep 0", 3000).error == Error::NotStarted, "one that ends at once counts as not started");
+    SetEvent(sleepers_end);
+    CloseHandle(sleepers_end);
+    Expect(StartNewCopy(held.path, L"--lsw-update-test-sleep 0", 60000).error == Error::NotStarted, "one that ends at once counts as not started");
     Expect(ProductVersion(held.path).empty() && !SignedBy(held, L"Microsoft Windows"), "no version, no signature");
     held = {};
     Expect(StartNewCopy(exe + L"x", L"", 10).error == Error::NotStarted, "a program that isn't there");
@@ -778,14 +799,62 @@ void SwapTests()
         else
             Expect(Read(dir + L"\\Lightswitch.exe") == "new" && Read(dir + L"\\lsw.exe") == "n2", "all new", moves);
     }
+    // The PC goes off after any change at all, of the update, of taking it back, and of putting that
+    // right: there is a whole program at its place every time, and the next start leaves one version
+    struct Stop
+    {
+    };
+    static int left;
+    swap_step = [] {
+        if (left-- == 0)
+            throw Stop {};
+    };
+    for (bool undo : { false, true })
+        for (int first = 0, cut = 1; cut; first++) {
+            cut = 0;
+            for (int second = 0, cut_again = 1; cut_again; second++) {
+                cut_again = 0;
+                old();
+                auto whole = [&] {
+                    const std::string program = Read(dir + L"\\Lightswitch.exe"), beside = Read(dir + L"\\lsw.exe");
+                    return (program == "old" || program == "new") && (beside == "o2" || beside == "n2");
+                };
+                left = first;
+                try {
+                    Swap swap(dir);
+                    swap.Do(files, "Lightswitch.exe");
+                    if (undo)
+                        swap.Undo();
+                } catch (Stop) {
+                    cut = 1;
+                }
+                Expect(whole(), "a program that starts, wherever the update stopped", first);
+                left = second;
+                try {
+                    Recover(dir);
+                } catch (Stop) {
+                    cut_again = 1;
+                }
+                Expect(whole(), "... and wherever putting it right did", first * 100 + second);
+                left = -1;
+                Expect(Recover(dir) && !There(both), "put right in the end", first * 100 + second);
+                const bool all_new = is_new();
+                DeleteFileW((dir + L"\\extra.txt").c_str()); // (a file the old version hadn't may stay)
+                Expect(is_old() || all_new, "one version, not two mixed", first * 100 + second);
+            }
+        }
+    left = -1;
+    swap_step = nullptr;
+
     // The program itself runs, as in earnest, and a second copy of it too
     old();
     std::wstring exe = dir + L"\\Lightswitch.exe";
     CopyFileW(OwnExe().c_str(), exe.c_str(), FALSE);
+    HANDLE sleepers_end = CreateEventW(nullptr, TRUE, FALSE, SleepersEnd(GetCurrentProcessId()).c_str());
     PROCESS_INFORMATION running[2] = {};
     for (PROCESS_INFORMATION& pi : running) {
         STARTUPINFOW si = { sizeof(si) };
-        std::wstring command = L"\"" + exe + L"\" --lsw-update-test-sleep 20000";
+        std::wstring command = L"\"" + exe + L"\" " + SleepArguments();
         Expect(CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi), "a copy runs");
     }
     {
@@ -798,13 +867,14 @@ void SwapTests()
     }
     for (PROCESS_INFORMATION& pi : running) {
         TerminateProcess(pi.hProcess, 0); // (this test's own)
-        WaitForSingleObject(pi.hProcess, 5000);
+        WaitForSingleObject(pi.hProcess, 60000);
         CloseHandle(pi.hProcess);
         CloseHandle(pi.hThread);
     }
     bool gone = false;
-    for (int i = 0; i < 30 && !gone; i++, Sleep(gone ? 0 : 100))
+    for (const uint64_t end = ran_clock::Ms() + 10000; !gone && ran_clock::Ms() < end; Sleep(gone ? 0 : 100))
         gone = Recover(dir);
+    CloseHandle(sleepers_end);
     Expect(gone && is_new() && !There(both), "cleared away once it has ended");
     // A link where the swap folder should be is not followed
     std::wstring target = Folder(L"target");
@@ -938,11 +1008,11 @@ void QuitTests()
     std::thread other([&] {
         Sleep(100);
         SendMessageW(window, quit, 0, 0);
-        for (int i = 0; i < 300 && !ended; i++)
+        for (const uint64_t end = ran_clock::Ms() + 5000; ran_clock::Ms() < end && !ended;)
             Sleep(10);
         PostMessageW(window, WM_NULL, 0, 0); // (so that a failure ends too)
     });
-    ULONGLONG start = GetTickCount64();
+    const uint64_t start = ran_clock::Ms();
     {
         modal::Scope scope;
         MSG msg;
@@ -950,7 +1020,7 @@ void QuitTests()
             DispatchMessageW(&msg);
     }
     ended = true;
-    Expect(GetTickCount64() - start < 2500, "a quit that is sent wakes the loop", (long long)(GetTickCount64() - start));
+    Expect(ran_clock::Ms() - start < 2500, "a quit that is sent wakes the loop", (long long)(ran_clock::Ms() - start));
     other.join();
     modal::SetQuitTarget(nullptr, 0, 0);
     DestroyWindow(window);
@@ -997,7 +1067,7 @@ int UpdateTests()
     HoldTests();
     SwapTests();
     QuitTests();
-    for (int i = 0; i < 30 && There(temp); i++, Sleep(100))
+    for (const uint64_t end = ran_clock::Ms() + 20000; There(temp) && ran_clock::Ms() < end; Sleep(50))
         RemoveAll(temp); // (Windows holds an ended program's file a moment)
     Expect(!There(temp), "the test's folder is gone");
     return failed;

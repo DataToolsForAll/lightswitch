@@ -260,9 +260,11 @@ static void LConnect(Pc& pc)
     std::wstring said = Run(plan, [&](unsigned ms) {
         // (the polite one gets the time it needs, on a busy PC too)
         if (std::exchange(first, false))
-            WaitForSingleObject(pc.copies[polite].process, 5000);
+            WaitForSingleObject(pc.copies[polite].process, 60000);
         return Quick(ms);
     }, pc.AsHost());
+    // (ended by force it is gone in a moment, a longer one on a busy PC)
+    WaitForSingleObject(pc.copies[polite + 1].process, 60000);
     Expect(!pc.copies[polite].Runs() && pc.copies[polite].ExitCode() == exit_polite, "one that closes when asked is not ended by force");
     Expect(!pc.copies[polite + 1].Runs() && pc.copies[polite + 1].ExitCode() == 1, "one that doesn't is ended after its 5 s");
     Expect(pc.copies[polite + 2].Runs(), "a program of the same file name in another folder is left alone");
@@ -297,7 +299,7 @@ static void Refused(Pc& pc)
     // Yes, but a service won't stop
     pc.step = [&](unsigned long&) {
         TerminateProcess(pc.copies[at].process, 1);
-        WaitForSingleObject(pc.copies[at].process, 5000);
+        WaitForSingleObject(pc.copies[at].process, 60000);
         pc.services[L"LConnectServiceWatcher"].running = false;
         return true;
     };
@@ -351,6 +353,8 @@ static void SignalRgb(Pc& pc)
         return true;
     };
     said = Run(plan, Quick, pc.AsHost());
+    for (size_t i : { at, at + 1 })
+        WaitForSingleObject(pc.copies[i].process, 60000);
     Expect(!pc.copies[at].Runs() && !pc.copies[at + 1].Runs() && Has(pc.command, L"stop \"SignalRgbService\"")
                && Has(said, L"Closed: SignalRGB.") && Has(said, L"SignalRGB service"),
            "SignalRGB is closed, its service too", said);

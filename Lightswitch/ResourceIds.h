@@ -69,6 +69,7 @@
 #define CMD_MISSING_SCREEN            0x4072
 #define CMD_MISSING_SENSORS           0x4073
 #define CMD_MISSING_NIGHT             0x4074
+#define CMD_MISSING_DISPLAYS          0x4075
 /* The Language submenu (LangUse.hpp): Automatic, English, then the others by name */
 #define CMD_LANGUAGE_FIRST            0x4100
 #define CMD_LANGUAGE_LAST             0x413F

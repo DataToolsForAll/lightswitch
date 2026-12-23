@@ -37,12 +37,21 @@ struct Look
     uint8_t seen_port = 0;
     bool from_memory = false;  ///< Windows identifies no hub of the screen: what is said comes from the helper's memory
     bool forget = false;       ///< ...and something else works on the remembered port now: the screen was moved or removed
+    /// Every hub that is a Universal Screen's (running or not), and those whose screen is on USB now
+    std::vector<std::wstring> hubs, on_usb;
     std::vector<std::wstring> notes; ///< why, line by line (only when asked for)
 };
 
 /// Looks at Windows' device tree and, only when that identifies no hub of the screen, at the
-/// helper's memory of where it was (ScreenPortMemory.h); changes nothing
-Look Find(bool explain);
+/// helper's memory of where it was (ScreenPortMemory.h); changes nothing. `own`: only the screen
+/// with this hub is looked after (one of two, see Screens); empty: any, and none while one is on USB
+Look Find(bool explain, const std::wstring& own = {});
+
+/// The hubs of two Universal Screens of this PC, once seen on USB at the same time; empty when there never were two
+std::vector<std::wstring> ReadPair();
+/// Whether both of `pair` can be looked after by what `look` found: Windows still lists both as a
+/// screen's, and no screen is on USB in a third place (one was moved: which one, nobody can tell)
+bool BothKnown(const std::vector<std::wstring>& pair, const Look& look);
 
 /// Windows re-enumerated the target's hub or its controller less than `window_ms` ago
 bool RecentlyReset(const Target& target, uint64_t window_ms);
@@ -64,13 +73,20 @@ class Watch
 public:
     /// The most resets in one outage, and in any 24 hours
     static constexpr uint16_t max_resets = 27;
-    /// Called every few seconds from the helper's loop
-    void Tick(uint64_t now);
+    /// `remembers`: keeps the memory of the port (one place, so one of two screens does)
+    explicit Watch(bool remembers = true) : remembers(remembers) { }
+    /// Called every few seconds from the helper's loop. True when it has looked (then see Last).
+    bool Tick(uint64_t now);
     const memsensors::PortBlock& Block() const { return block; }
+    const Look& Last() const { return last; }
+    /// The hub of the screen it looks after; empty: whichever there is
+    std::wstring own;
 
 private:
+    bool remembers;
+    Look last;
     memsensors::PortBlock block = {};
-    uint64_t next_look = 0;
+    uint64_t next_look = 0;        ///< (always 0 before the first)
     uint64_t last_tick = 0;        ///< the previous call: a long gap is the PC asleep
     memsensors::PortCase seen_kind = memsensors::PortCase::None;
     uint64_t seen_since = 0;       ///< when the present kind of outage was first seen
@@ -88,10 +104,31 @@ private:
     uint64_t memory_seen = 0;
     bool memory_read = false;
 
+    void Follow(uint64_t now, bool looked);
     void EndOutage();
     /// Writes where Windows' entries place the screen's hub when that differs from the memory (or
     /// only its Seen, once a day), and deletes the memory when the look says to forget it
     void Remember(const Look& look);
+};
+
+/**
+ * This PC's one or two Universal Screens, each with a Watch and so with the schedule and the limits
+ * of its own. A second screen is one that was on USB at the same time as another: Windows goes on
+ * listing the place a single screen was moved away from, and that is not a second one. The two are
+ * remembered beside the port (as "Screens"), since the usual drop is one that doesn't come up when
+ * the PC starts.
+ */
+class Screens
+{
+public:
+    void Tick(uint64_t now);
+    /// What the tray reads: the screen that has an outage; with none, the one that had the last
+    const memsensors::PortBlock& Block() const { return (shows_second ? second : first).Block(); }
+
+private:
+    Watch first, second { false };
+    std::vector<std::wstring> pair;
+    bool pair_read = false, both = false, shows_second = false;
 };
 
 } // namespace screenport

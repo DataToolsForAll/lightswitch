@@ -11,6 +11,7 @@ add_executable(Lightswitch
                HdrPrograms.cpp
                Hotkeys.hpp
                Hotkeys.cpp
+               SceneHotkeys.hpp
                NightLight.hpp
                NightLight.cpp
                Tray.hpp
@@ -158,6 +159,7 @@ add_executable(Lightswitch
                lighting/MusicSampler.cpp
                lighting/ScreenColors.hpp
                lighting/ScreenColors.cpp
+               lighting/ScreenFlash.hpp
                lighting/OpenRGBClient.hpp
                lighting/OpenRGBClient.cpp
                lighting/RazerChroma.hpp
