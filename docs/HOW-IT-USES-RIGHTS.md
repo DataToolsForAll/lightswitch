@@ -545,9 +545,6 @@ Lightswitch also reads, but never writes:
   at most 2 MB each. They are texts only: nothing in them is run, and one that lacks a value or has a
   wrong placeholder is left out.
 
-With a language other than English, `cabinet.dll` (Windows' own, System32 only) is loaded for a moment
-to unpack the texts.
-
 ### Registry
 
 | Where | Written by | What |
@@ -578,7 +575,7 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
 | `AutoDark` | 1 or 0: **Lighting off when locked or asleep** on or off, written when you change it (on when the value is missing) |
 | `BacklightInHdr` | 1 or 0: **Monitor backlight while HDR is on** on or off, written when you change it (off when the value is missing) |
 | `HotkeyLightingOnOff`, `HotkeyHdrOnOff`, `HotkeyNextScene`, `HotkeyPreviousScene`, `HotkeyBrighter`, `HotkeyDimmer`, `HotkeyMicMute` | The shortcut you set for each (key and Ctrl, Alt, Shift); removed when you clear it |
-| `Language` | The language you chose; missing for **Automatic** |
+| `Language` | The language chosen while trying a translation (see [CONTRIBUTING.md](../CONTRIBUTING.md#translations)); missing otherwise |
 | `UpdateTell` | 1 when **Tell me about new versions** is ticked |
 | `UpdateSkipped` | The version you chose **Skip this version** for |
 | `Brightness\UpdateLooked`, `UpdateFound`, `UpdateTold`, `UpdateRunning` | When GitHub last answered, the newer version it named, the one a notice was shown for, and an update that is under way. Not in the settings file |

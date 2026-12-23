@@ -45,9 +45,6 @@ The Lighting page and Lighting setup show the developer's own PC.
 - **`lsw` command** for scripts: `lsw hdr on`, `lsw scene "Warm white"`, `lsw lights off`,
   `lsw brightness 40`.
 - **Screen readers** such as Narrator and NVDA can read and use the flyout.
-- **15 languages:** English, Deutsch, Français, Español, Português (Brasil), Italiano, Nederlands,
-  Polski, Türkçe, Українська, Русский, 日本語, 한국어, 简体中文 and 繁體中文. The translations were not made
-  by native speakers. [Corrections are welcome](CONTRIBUTING.md#translations).
 
 <p>
   <a href="docs/images/audio-page-dark.png"><img src="docs/images/audio-page-top-dark.png" height="260" align="top" alt="The Audio page: the output volume, Enhancements, Spatial sound and the output devices, with the default one marked"></a>

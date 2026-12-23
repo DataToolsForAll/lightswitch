@@ -454,10 +454,13 @@ void Add(HMENU settings)
     if (at < 0)
         return;
 
+    // Nothing to choose from: English is the only one here, and nobody is trying a translation
+    std::vector<lang::Language> languages = lang::Languages(true);
+    if (languages.empty())
+        return;
     HMENU menu = CreatePopupMenu();
     if (!menu)
         return;
-    std::vector<lang::Language> languages = lang::Languages(true);
     auto name_of = [&](const std::string& code) {
         for (const auto& l : languages)
             if (l.code == code)

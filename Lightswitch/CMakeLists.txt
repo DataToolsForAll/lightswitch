@@ -201,7 +201,11 @@ set_source_files_properties(Resources.rc PROPERTIES OBJECT_DEPENDS
 
 # The languages: lang-pack (a small program made and run here, not shipped) checks lang/*.txt and
 # packs them into one resource. A mistake in one of them stops the build with its line.
-file(GLOB LANGUAGE_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/lang/*.txt")
+# Only finished ones are named here, by their code (de fr ...): a program half in English helps nobody.
+# With none the program is in English, and has a Language menu only for somebody trying a translation.
+set(LANGUAGES_FINISHED )
+set(LANGUAGE_FILES ${LANGUAGES_FINISHED})
+list(TRANSFORM LANGUAGE_FILES REPLACE "(.+)" "${CMAKE_CURRENT_SOURCE_DIR}/lang/\\1.txt")
 set(LANGUAGES_BIN "${CMAKE_CURRENT_BINARY_DIR}/languages.bin")
 set(LANG_PACK_SOURCES "${PROJECT_SOURCE_DIR}/tools/lang-pack.cpp" LangFile.hpp Lang.hpp)
 if(CMAKE_HOST_WIN32)

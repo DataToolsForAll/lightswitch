@@ -131,8 +131,10 @@ Var WelcomeText
 !insertmacro MUI_UNPAGE_INSTFILES
 
 ; The languages: NSIS' own texts and ours, from lang\<language>.nsh. It takes the one Windows shows,
-; and the first here where that isn't one of them; of two Chinese the first is for a region without its own.
+; and the first here where that isn't one of them.
 ; (A text that a file lacks stops the build. How to translate: the top of each file.)
+; Only languages the program itself has are named below. (The other files in lang\ wait for theirs; of two Chinese
+; TradChinese comes first.)
 !pragma warning error 6040
 !macro SetupText ID WORDS
   LangString ${ID} ${LANG_${SETUP_LANGUAGE}} "${WORDS}"
@@ -144,20 +146,6 @@ Var WelcomeText
   !include /CHARSET=UTF8 "${SRC}\installer\lang\${LANGUAGE}.nsh"
 !macroend
 !insertmacro SetupLanguage "English"
-!insertmacro SetupLanguage "German"
-!insertmacro SetupLanguage "French"
-!insertmacro SetupLanguage "Spanish"
-!insertmacro SetupLanguage "PortugueseBR"
-!insertmacro SetupLanguage "Italian"
-!insertmacro SetupLanguage "Dutch"
-!insertmacro SetupLanguage "Polish"
-!insertmacro SetupLanguage "Turkish"
-!insertmacro SetupLanguage "Ukrainian"
-!insertmacro SetupLanguage "Russian"
-!insertmacro SetupLanguage "Japanese"
-!insertmacro SetupLanguage "Korean"
-!insertmacro SetupLanguage "TradChinese"
-!insertmacro SetupLanguage "SimpChinese"
 
 ; A silent run shows nothing, and what it leaves behind (the shortcuts' comments) is the same on every PC
 !macro SilentIsEnglish

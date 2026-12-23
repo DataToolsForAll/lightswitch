@@ -27,10 +27,6 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   only.
 - **Tell me about new versions**, in the settings menu and off at first, asks GitHub once a week and
   shows one notice when there is a newer version. It downloads nothing.
-- **Other languages.** Deutsch, Français, Español, Português (Brasil), Italiano, Nederlands, Polski,
-  Türkçe, Українська, Русский, 日本語, 한국어, 简体中文 and 繁體中文, by Windows' display language or chosen
-  under **Language** in the settings menu. No native speaker has made or checked them:
-  corrections are welcome.
 - **Screen readers.** Narrator, NVDA and others can read and use every control of the flyout.
   Before, they found an empty window.
 - **Two people signed in to one PC.** Only the Lightswitch of whoever uses the PC drives the lights,

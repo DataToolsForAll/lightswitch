@@ -567,7 +567,6 @@ The gear in the flyout's bottom bar opens the settings menu:
   Memory temperatures and CPU fan
 - **Audio options**: Remember audio devices, Light up when microphone is muted, Audio in its own
   notification icon
-- **Language**
 - **Export and import**: Export settings…, Import settings…
 - **Help and troubleshooting**: Quick guide…, Full guide (opens your browser), Look for a new
   version… (it reads **New version** and its number once a newer one was found), Run the self-test,
@@ -661,13 +660,6 @@ under [The stats page](#the-stats-page). Where each item is in the menu is under
   brings the memory temperatures, and the CPU temperature and fan speeds from the mainboard, to
   the stats page, and resets the Universal Screen's USB port when the screen drops off USB. See
   [Administrator rights in detail](#administrator-rights-in-detail).
-- **Language** is the language of the menus and windows. **Automatic** follows Windows' display
-  language where Lightswitch has it, and is English otherwise. The change shows at once; a settings
-  window that is open changes the next time you open it. Windows' own dialogs stay in Windows'
-  language, and the log, the self-test report and `lsw` are always in English. In another language
-  the item still has "(Language)" behind its name, so you find the way back. The translations were
-  not made by native speakers. [CONTRIBUTING.md](../CONTRIBUTING.md#translations) says how to
-  correct one or try your own.
 - **Export settings…** writes everything Lightswitch stores for you to one text file: the switches,
   colors, scenes, hotkeys, the HDR for programs list, the scenes by time and the other options.
   **Import settings…** reads such a file, replaces the current settings with it and restarts

@@ -91,8 +91,8 @@ device with USBPcap while the vendor app changed colors".
 
 ## Translations
 
-Lightswitch's translations were not made by native speakers, so corrections are very welcome. For
-one, an issue with the old text and the better one is enough.
+Lightswitch is in English for now. It is ready for other languages, and one is added as soon as its
+texts are complete and a native speaker has read them. Help with that is very welcome.
 
 Each language is one text file, `Lightswitch/lang/<code>.txt`. Under every English text (`en:`)
 comes its translation; an empty one shows the English.
@@ -110,10 +110,11 @@ de: Erneut nach Bildschirmen suchen
 - Short is better than literal. Notes with `max 14` give the letters that fit.
 
 **To try yours without building anything**, put the file in `%APPDATA%\Lightswitch\lang` and choose it
-under **Language** in the settings menu. After a change, choose it again. **Help and
+under **Language**, which then appears in the settings menu. After a change, choose it again. **Help and
 troubleshooting** > **Open diagnostics log** lists the lines that have a mistake.
 
-**To start a new language:** `python tools/lang.py new sv Svenska`. `python tools/lang.py check` finds
+**To start a new language:** `python tools/lang.py new sv Svenska`. A finished one is named in
+`LANGUAGES_FINISHED` in `Lightswitch/CMakeLists.txt`, and in `installer/Lightswitch.nsi`. `python tools/lang.py check` finds
 mistakes, missing texts and texts that are probably too long.
 
 In the source, every text people see is `T(L"...")`, with values through `lang::Fill`. See the top of
