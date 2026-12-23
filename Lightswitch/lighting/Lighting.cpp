@@ -4459,8 +4459,8 @@ struct Engine::Impl
         st.screen_on_usb = lianli_presence.ring || lianli_presence.lcd || lianli_presence.vision;
         if (lianli_presence.vision && !lianli_presence.ring && !lianli_presence.lcd && !st.screen_reconnecting && !st.screen_port_returning)
             st.screen_name = T(L"Vision 9.2 screen"); // lang: a small USB screen from Lian Li; max 24
-        st.lianli_present |= lianli_presence.dongle || st.screen_on_usb || !lianli_seen.empty()
-            || st.screen_known;
+        // (not a Universal Screen that was there once: it may be sold)
+        st.lianli_present |= lianli_presence.dongle || st.screen_on_usb || !lianli_seen.empty();
         // Hardware only OpenRGB reaches, and no OpenRGB
         st.openrgb_hint_text = openrgb_hint;
         st.openrgb_hint = !openrgb_hint.empty() && !st.openrgb_installed && !st.openrgb_service && !st.openrgb_connected;

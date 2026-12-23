@@ -51,7 +51,7 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   don't have any more, such as a monitor you sold, can be taken away there too.
 - **Only what your PC can use.** A PC that never had a light sees no colors and effects on the
   Lighting page, and one that never had a second display sees no **Link displays**. Both appear with
-  the first one.
+  the first one. **Lighting setup** names Razer, Lian Li and OpenRGB only on a PC that has them.
 - **The settings windows follow Windows' dark theme**, and change with it while they are open.
 - **Link displays** names a display that can't be set, with the reason.
 - **Speakers and headphones on one sound chip** go by their own names on the Audio page. Before, both

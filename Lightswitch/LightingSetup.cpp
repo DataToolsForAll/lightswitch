@@ -1060,11 +1060,15 @@ struct Window
     UINT dpi = 96;
     int leds_label_w = 0; ///< "LEDs:" as wide as its text, so the gap after it is the row's gap
     int razer_box_w = 0;  ///< the Razer option as wide as its box and text, so "Close them" can follow it
-    /* What this PC has decides what is shown: the Razer option with a Razer device, "Close them"
-     * with a program it closes in the way, the OpenRGB button with OpenRGB, Reconnect with a
-     * Universal Screen. The row of the Razer option and "Close them" goes when neither is there. */
+    /* What is connected decides what is shown, so that no maker or program is named that means
+     * nothing to the user: the Razer option with a Razer device (or a receiver of one, whose mouse
+     * may sleep), "Close them" with a program it closes in the way, the OpenRGB button with OpenRGB,
+     * Reconnect with a Universal Screen. The row of the Razer option and "Close them" goes when
+     * neither is there. */
     bool show_razer = true, show_close = false, show_openrgb = true, show_reconnect = false;
-    bool razer_seen = false; ///< this PC has had a Razer device
+    /// This PC has a Universal Screen (its owner didn't say that it is gone): one that dropped off
+    /// USB is still named, with the button that brings it back
+    bool screen_seen = false;
     bool OptionRow() const { return show_razer || show_close || smart_low; }
     /// "Smart lights…" is at the end of the zone row, over Close; on a display too narrow for that row
     /// (a small one at a high scale, or a language with long words) it is a row lower, at the same end
@@ -1329,7 +1333,7 @@ struct Window
                                            : T(L"Lighting control: off (switched-on devices are dark)");
         // lang: %1: a program or a maker; %2: how it is: "Connected"
         auto line = [&text](const wchar_t* name, const std::wstring& how) { text += L"\r\n" + lang::Fill(T(L"%1: %2"), { name, how }); };
-        if (st.openrgb_installed || st.openrgb_connected || st.openrgb_service || st.openrgb_hint || st.devices.empty())
+        if (st.openrgb_installed || st.openrgb_connected || st.openrgb_service || st.openrgb_hint)
             // lang: %1: how OpenRGB is: "5 devices"
             line(L"OpenRGB", st.openrgb_ours ? lang::Fill(T(L"%1 (started by Lightswitch, stopped when it quits)"), { st.openrgb_status })
                                              : st.openrgb_status);
@@ -1337,7 +1341,8 @@ struct Window
             line(L"Razer", st.razer_status);
         if (st.lianli_present)
             line(L"Lian Li", st.lianli_status);
-        if (!st.screen_status.empty())
+        screen_seen |= st.ScreenShown();
+        if (!st.screen_status.empty() && screen_seen)
             // lang: %1: the name of a small USB screen: "Universal Screen"; %2: how it is or what it shows: "Off"
             text += L"\r\n" + lang::Fill(T(L"%1 LCD: %2"), { st.screen_name, st.screen_status });
         for (const auto& c : st.conflicts)
@@ -1352,15 +1357,15 @@ struct Window
         std::wstring intro = IntroText(st);
         if (TextOf(GetDlgItem(hwnd, ID_INTRO)) != intro)
             SetDlgItemTextW(hwnd, ID_INTRO, intro.c_str());
-        // (a mouse that sleeps or is switched off takes no option away)
-        bool razer = st.razer_present || razer_seen, closer = st.can_close || st.closing;
+        bool razer = st.razer_present, closer = st.can_close || st.closing;
+        bool reconnects = st.screen_can_reconnect && screen_seen;
         bool openrgb = st.openrgb_installed || st.openrgb_connected || st.openrgb_service;
         bool moved = razer != show_razer || closer != show_close || openrgb != show_openrgb
-            || st.screen_can_reconnect != show_reconnect;
+            || reconnects != show_reconnect;
         show_razer = razer;
         show_close = closer;
         show_openrgb = openrgb;
-        show_reconnect = st.screen_can_reconnect;
+        show_reconnect = reconnects;
         if (RECT rc; GetClientRect(hwnd, &rc) && (moved || StatusHeight(rc.right - 2 * Scale(kMargin)) != status_h || IntroHeight(rc.right) != intro_h))
             LayoutChildren();
         ShowWindow(GetDlgItem(hwnd, ID_RAZER_OPENRGB), show_razer ? SW_SHOW : SW_HIDE);
@@ -1832,7 +1837,7 @@ void Show(lighting::Engine& engine, unsigned seen)
     }
     instance = new Window;
     instance->engine = &engine;
-    instance->razer_seen = (seen & availability::Razer) != 0;
+    instance->screen_seen = (seen & availability::Screen) != 0;
     POINT pt;
     GetCursorPos(&pt);
     HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
