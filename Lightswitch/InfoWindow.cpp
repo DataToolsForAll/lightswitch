@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Lightswitch contributors
 #include "InfoWindow.hpp"
 
+#include "DarkWindow.hpp"
 #include "Modal.hpp"
 #include "WindowParts.hpp"
 
@@ -70,6 +71,7 @@ std::wstring AllTexts(const Page& page)
 
 Window::~Window()
 {
+    FreeOwner();
     if (hwnd)
         DestroyWindow(hwnd);
     if (font)
@@ -78,7 +80,7 @@ Window::~Window()
         DeleteObject(heading_font);
 }
 
-bool Window::Create(const std::wstring& caption, int width_)
+bool Window::Create(const std::wstring& caption, int width_, HWND owner_)
 {
     static bool registered = false;
     if (!registered) {
@@ -92,19 +94,25 @@ bool Window::Create(const std::wstring& caption, int width_)
         wc.lpszClassName = class_name;
         registered = RegisterClassExW(&wc) != 0;
     }
+    owner = owner_;
+    RECT over {};
     POINT pointer {};
     GetCursorPos(&pointer);
-    HMONITOR monitor = MonitorFromPoint(pointer, MONITOR_DEFAULTTOPRIMARY);
+    HMONITOR monitor = owner && GetWindowRect(owner, &over) ? MonitorFromWindow(owner, MONITOR_DEFAULTTOPRIMARY)
+                                                            : MonitorFromPoint(pointer, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO info = { sizeof(info) };
     GetMonitorInfoW(monitor, &info);
+    if (IsRectEmpty(&over))
+        over = info.rcWork;
     UINT other = 0;
     if (FAILED(GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi, &other)))
         dpi = 96;
     width = width_;
     MakeFonts();
     CreateWindowExW(0, class_name, caption.c_str(), WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
-                    (info.rcWork.left + info.rcWork.right) / 2, (info.rcWork.top + info.rcWork.bottom) / 2, 0, 0, nullptr, nullptr, g_module,
-                    this);
+                    (over.left + over.right) / 2, (over.top + over.bottom) / 2, 0, 0, owner, nullptr, g_module, this);
+    if (hwnd)
+        dark_window::Follow(hwnd);
     return hwnd != nullptr;
 }
 
@@ -162,7 +170,8 @@ void Window::Build(int had_focus)
     // In the order the Tab key goes, each field right after the words that name it
     if (page.icon) {
         HWND icon = Child(L"STATIC", L"", SS_ICON | SS_REALSIZECONTROL, ID_ICON);
-        HICON image = static_cast<HICON>(LoadImageW(g_module, MAKEINTRESOURCEW(ICO_PROGRAM), IMAGE_ICON, Scale(32), Scale(32), LR_SHARED));
+        HICON image = static_cast<HICON>(LoadImageW(page.shield ? nullptr : g_module, page.shield ? IDI_SHIELD : MAKEINTRESOURCEW(ICO_PROGRAM), IMAGE_ICON,
+                                                      Scale(32), Scale(32), LR_SHARED));
         SendMessageW(icon, STM_SETICON, reinterpret_cast<WPARAM>(image), 0);
     }
     MakeLive(Child(L"STATIC", page.heading, SS_NOPREFIX, ID_HEADING));
@@ -352,10 +361,17 @@ void Window::SetButtonText(int id, const std::wstring& text) { SetDlgItemTextW(h
 
 int Window::EnterButton() const { return page.enter || page.buttons.empty() ? page.enter : page.buttons[0].id; }
 
+void Window::FreeOwner()
+{
+    if (HWND was = std::exchange(owner, nullptr); was && IsWindow(was))
+        EnableWindow(was, TRUE);
+}
+
 void Window::Press(int id)
 {
     if (on_press && on_press(id)) {
         closing = true;
+        FreeOwner();
         // At once, also when the loop of a window opened since has to end first
         ShowWindow(hwnd, SW_HIDE);
     }
@@ -367,8 +383,8 @@ void Window::Paint(HDC dc)
     GetClientRect(hwnd, &rc);
     RECT top = rc, bottom = rc;
     top.bottom = bottom.top = strip;
-    FillRect(dc, &top, GetSysColorBrush(COLOR_WINDOW));
-    FillRect(dc, &bottom, GetSysColorBrush(COLOR_BTNFACE));
+    FillRect(dc, &top, dark_window::Brush(COLOR_WINDOW));
+    FillRect(dc, &bottom, dark_window::Brush(COLOR_BTNFACE));
 }
 
 LRESULT Window::Handle(UINT message, WPARAM wparam, LPARAM lparam)
@@ -381,9 +397,9 @@ LRESULT Window::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         // Labels, check boxes and the fields that are only read stand on the white part
         HDC dc = reinterpret_cast<HDC>(wparam);
         HWND control = reinterpret_cast<HWND>(lparam);
-        SetBkColor(dc, GetSysColor(COLOR_WINDOW));
-        COLORREF color = GetSysColor(COLOR_WINDOWTEXT);
-        if (GetDlgCtrlID(control) == ID_HEADING) {
+        SetBkColor(dc, dark_window::Color(COLOR_WINDOW));
+        COLORREF color = dark_window::Color(COLOR_WINDOWTEXT);
+        if (GetDlgCtrlID(control) == ID_HEADING && !dark_window::Now()) {
             // The heading's color in this look of Windows (its own in a contrast theme)
             if (HTHEME theme = OpenThemeData(hwnd, VSCLASS_TEXTSTYLE)) {
                 GetThemeColor(theme, TEXT_MAININSTRUCTION, 0, TMT_TEXTCOLOR, &color);
@@ -391,10 +407,10 @@ LRESULT Window::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             }
         }
         SetTextColor(dc, color);
-        return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
+        return reinterpret_cast<LRESULT>(dark_window::Brush(COLOR_WINDOW));
     }
     case WM_CTLCOLORBTN:
-        return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));
+        return reinterpret_cast<LRESULT>(dark_window::Brush(COLOR_BTNFACE));
     case WM_DPICHANGED: {
         dpi = HIWORD(wparam);
         const RECT& to = *reinterpret_cast<const RECT*>(lparam);
@@ -471,6 +487,8 @@ LRESULT CALLBACK Window::Proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lpa
 
 void Window::Run()
 {
+    if (owner)
+        EnableWindow(owner, FALSE);
     ShowWindow(hwnd, SW_SHOWNORMAL);
     SetForegroundWindow(hwnd);
     if (focus)
@@ -494,6 +512,7 @@ void Window::Run()
         if (modal::QuitRequested())
             break;
     }
+    FreeOwner();
     if (hwnd)
         DestroyWindow(hwnd);
 }

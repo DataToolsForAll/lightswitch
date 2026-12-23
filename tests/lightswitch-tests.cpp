@@ -64,6 +64,7 @@ int ScreenPortWatchTests(); // screen-port-tests.cpp
 int SceneHotkeysTests(); // scene-hotkeys-tests.cpp
 int ReadyScenesTests();  // ready-scenes-tests.cpp
 int AvailabilityTests(); // availability-tests.cpp
+int DarkWindowTests(); // dark-window-tests.cpp
 int MenusTests();        // menus-tests.cpp
 int RemoteTests();       // remote-tests.cpp
 
@@ -2050,6 +2051,7 @@ int main()
     failures += ScreenFlashTests();
     failures += SceneHotkeysTests();
     failures += AvailabilityTests();
+    failures += DarkWindowTests();
     failures += MenusTests();
     failures += RemoteTests();
     ProcessTests();

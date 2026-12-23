@@ -31,6 +31,11 @@ bool IsSystemDark()
     return PersonalizeValue(L"SystemUsesLightTheme", 0) == 0;
 }
 
+bool AreAppsDark()
+{
+    return PersonalizeValue(L"AppsUseLightTheme", 1) == 0;
+}
+
 bool TaskbarNeedsLightIcons()
 {
     // An accent-colored taskbar is dark enough for a light glyph whatever the mode says

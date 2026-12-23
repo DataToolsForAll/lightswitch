@@ -3,6 +3,7 @@
 #include "SmartLightsWindow.hpp"
 
 #include "Lang.hpp"
+#include "DarkWindow.hpp"
 #include "Modal.hpp"
 #include "ResourceIds.h"
 #include "WindowParts.hpp"
@@ -637,6 +638,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     switch (msg) {
     case WM_CREATE:
         w->hwnd = hwnd;
+        dark_window::Follow(hwnd);
         w->Create();
         w->MeasureButtons();
         w->Layout();

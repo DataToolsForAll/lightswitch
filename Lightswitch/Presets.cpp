@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Lightswitch contributors
 #include "Presets.hpp"
 
+#include "DarkWindow.hpp"
 #include "Hotkeys.hpp"
 #include "Modal.hpp"
 #include "Lang.hpp"
@@ -111,6 +112,7 @@ INT_PTR CALLBACK PromptProc(HWND dlg, UINT msg, WPARAM wParam, LPARAM lParam)
         {
             SetWindowLongPtrW(dlg, DWLP_USER, lParam);
             window_parts::ShowProgramIcon(dlg);
+            dark_window::Follow(dlg);
             auto* p = reinterpret_cast<Prompt*>(lParam);
             SetDlgItemTextW(dlg, id_text, p->text.c_str());
             SetDlgItemTextW(dlg, id_edit, p->value.c_str());

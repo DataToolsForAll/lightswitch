@@ -4,6 +4,7 @@
 
 #include "AppIds.h"
 #include "Lang.hpp"
+#include "DarkWindow.hpp"
 #include "Modal.hpp"
 #include "ResourceIds.h"
 #include "SceneHotkeys.hpp"
@@ -135,6 +136,22 @@ std::wstring KeyName(WORD key, bool for_log = false)
     if (scan && GetKeyNameTextW(param, name, int(std::size(name))) > 0)
         return s + name;
     return s + lang::Fill(for_log ? L"key %1" : T(L"key %1"), { std::to_wstring(vk) }); // lang: a key without a name; %1 is its number
+}
+
+/// What a hotkey box says in the dark theme, as Windows' own box says it in the light one
+std::wstring BoxText(WORD key)
+{
+    if (LOBYTE(key))
+        return KeyName(key);
+    // (only Ctrl, Alt or Shift held down so far: "Ctrl + ")
+    std::wstring s;
+    if (HIBYTE(key) & HOTKEYF_CONTROL)
+        s += T(L"Ctrl + ");
+    if (HIBYTE(key) & HOTKEYF_ALT)
+        s += T(L"Alt + ");
+    if (HIBYTE(key) & HOTKEYF_SHIFT)
+        s += T(L"Shift + ");
+    return s.empty() ? std::wstring(T(L"None")) : s; // lang: in a hotkey box: no key
 }
 
 //---------------------------------------------------------------------------------------------
@@ -606,6 +623,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     switch (msg) {
     case WM_CREATE:
         w->hwnd = hwnd;
+        dark_window::SetKeyText(BoxText);
+        dark_window::Follow(hwnd);
         w->Create();
         w->Layout();
         return 0;

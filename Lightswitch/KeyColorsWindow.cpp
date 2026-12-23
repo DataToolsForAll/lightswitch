@@ -6,6 +6,7 @@
 
 #include "KeyColorsWindow.hpp"
 
+#include "DarkWindow.hpp"
 #include "KeyColorsView.hpp"
 #include "Modal.hpp"
 #include "UiTheme.hpp"
@@ -171,10 +172,10 @@ struct Window final : public Owner
 
     void UpdateTheme()
     {
-        bool contrast = theme::IsHighContrast(), dark = theme::IsSystemDark();
+        bool contrast = theme::IsHighContrast(), dark = theme::AreAppsDark(); // (as the other settings windows)
         view->SetColors(ui_theme::MakeColors(dark, contrast, false), contrast);
-        BOOL dark_frame = dark && !contrast;
-        DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_frame, sizeof(dark_frame));
+        const bool dark_frame = dark && !contrast;
+        dark_window::TitleBar(hwnd, dark_frame);
         if (tip)
             SetWindowTheme(tip, dark_frame ? L"DarkMode_Explorer" : nullptr, nullptr);
     }

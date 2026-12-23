@@ -42,6 +42,8 @@ add_executable(lightswitch-tests
                ../Lightswitch/KeyNames.cpp
                ../Lightswitch/KeyNames.hpp
                availability-tests.cpp
+               dark-window-tests.cpp
+               ../Lightswitch/DarkWindow.hpp
                menus-tests.cpp
                ready-scenes-tests.cpp
                engine-tests.cpp

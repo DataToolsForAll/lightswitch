@@ -17,6 +17,9 @@ namespace theme {
 /// Whether the shell (taskbar, Start, flyouts) is dark: "Choose your mode" for Windows
 bool IsSystemDark();
 
+/// Whether programs' windows are dark: "Choose your default app mode"
+bool AreAppsDark();
+
 /// Whether a notification icon needs a light glyph: a dark taskbar, or one in the accent color
 bool TaskbarNeedsLightIcons();
 

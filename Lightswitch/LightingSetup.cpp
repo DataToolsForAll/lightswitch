@@ -3,6 +3,8 @@
 
 #include "KeyColorsWindow.hpp"
 #include "Lang.hpp"
+#include "DarkWindow.hpp"
+#include "InfoWindow.hpp"
 #include "Modal.hpp"
 #include "LightingSetup.hpp"
 
@@ -429,6 +431,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     switch (msg) {
     case WM_CREATE:
         w->hwnd = hwnd;
+        dark_window::Follow(hwnd);
         w->Create();
         w->FitHeight();
         return 0;
@@ -939,6 +942,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     switch (msg) {
     case WM_CREATE:
         w->hwnd = hwnd;
+        dark_window::Follow(hwnd);
         w->Create();
         w->Layout();
         return 0;
@@ -1707,7 +1711,26 @@ bool AskClosePrograms(HWND owner, lighting::Engine& engine, size_t program)
     cfg.cButtons = UINT(std::size(buttons));
     cfg.nDefaultButton = IDCANCEL;
     int button = IDCANCEL;
-    {
+    if (dark_window::Now()) {
+        // (a task dialog is white whatever the theme; the program's own window says the same)
+        info_window::Page page;
+        page.heading = instruction;
+        page.text = content;
+        page.buttons = { { IDOK, buttons[0].pszButtonText }, { IDCANCEL, buttons[1].pszButtonText } };
+        page.enter = page.closes = IDCANCEL;
+        page.icon = page.shield = plan.NeedsAdmin();
+        info_window::Window window;
+        if (window.Create(cfg.pszWindowTitle, 420, cfg.hwndParent)) {
+            window.on_press = [&button](int id) {
+                button = id;
+                return true;
+            };
+            window.Set(page);
+            asking = true;
+            window.Run();
+            asking = false;
+        }
+    } else {
         asking = true;
         modal::Scope dialog_loop;
         if (FAILED(TaskDialogIndirect(&cfg, &button, nullptr, nullptr)))
@@ -1725,6 +1748,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
     switch (msg) {
     case WM_CREATE:
         w->hwnd = hwnd;
+        dark_window::Follow(hwnd);
         w->Create();
         w->LayoutChildren();
         return 0;

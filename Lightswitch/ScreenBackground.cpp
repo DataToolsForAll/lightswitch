@@ -4,6 +4,7 @@
 #include "ScreenBackground.hpp"
 
 #include "Lang.hpp"
+#include "DarkWindow.hpp"
 #include "Modal.hpp"
 #include "WinSdk.h"
 #include "WindowParts.hpp"
@@ -240,7 +241,7 @@ struct Picker
         }
         // The strip with the buttons
         ID2D1SolidColorBrush* bar = nullptr;
-        const COLORREF face = GetSysColor(COLOR_BTNFACE); // (as the label on it has it, in a contrast theme too)
+        const COLORREF face = dark_window::Color(COLOR_BTNFACE); // (as the label on it has it, in a contrast theme too)
         rt->CreateSolidColorBrush(D2D1::ColorF(GetRValue(face) / 255.f, GetGValue(face) / 255.f, GetBValue(face) / 255.f), &bar);
         RECT rc;
         GetClientRect(hwnd, &rc);
@@ -341,6 +342,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     switch (msg) {
     case WM_CREATE:
         p->hwnd = hwnd;
+        dark_window::Follow(hwnd);
         p->Create();
         p->Layout();
         p->last_frame = p->Frame();
