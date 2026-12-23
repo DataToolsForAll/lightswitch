@@ -490,14 +490,23 @@ static void Neighbor()
     m.SetEnabled(true, false, false);
     Expect(Until([&] { return air.radios[0].uploads == 1 && m.GetDevices().size() == 1; }), "a neighbor's cables are not listed");
     // Opened again while its own cable is not heard yet
+    int opened;
     {
         std::lock_guard lock(TheBus().mutex);
         Expect(OnlyItsOwn(a, air, home), "nor sent anything");
         std::swap(air.radios[0], air.radios[2]);
         air.radios.pop_back();
-        a.sent.clear();
+        opened = a.tx->opened;
     }
     m.Reconnect();
+    // (its clock may go out once more before it is closed: what counts is what is sent once it is open again)
+    Expect(Until([&] {
+               if (a.tx->opened == opened)
+                   return false;
+               a.sent.clear();
+               return true;
+           }),
+           "Reconnect opens it again");
     Expect(!Until([&] { return !a.sent.empty(); }, 2500) && m.GetDevices().empty(), "opened again, it does not believe the neighbor's cables alone");
 }
 
