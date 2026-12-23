@@ -16,8 +16,9 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   to a microphone, and no light flashes more than three times a second. Tried with made-up sound only
   so far.
 - **Key colors.** Single keys of a keyboard, or single LEDs of a strip or fan, can have a color of
-  their own on top of any effect: **Key colors…** or **LED colors…** in a zone's **…** menu. Scenes
-  remember them. Not tried on a real keyboard yet.
+  their own on top of any effect: the **Keys** or **LEDs** button beside its name on the Lighting
+  page. Scenes remember them. The Razer Pro Type Ergo, with fewer lights than keys, shows which keys
+  share one, and some Razer mats, mice and docks show their lights where they are.
 - **Ready-made scenes.** Nine of them in the Scenes menu, from Warm white to Rainbow. They change
   colors only and never switch a device on or off. **Undo** brings back the lighting from before
   a scene, ready-made or your own.

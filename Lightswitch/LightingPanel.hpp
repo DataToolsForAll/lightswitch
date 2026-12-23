@@ -125,6 +125,7 @@ private:
         PaletteNext,
         PaletteName,
         Follow,     ///< on a line that shows something else than the main look: back to that
+        Lights,     ///< the colors of a zone's single keys or LEDs (index 1: keys; on: some have one)
         More,       ///< a zone's "…": identify, LED count, split (index: which it has)
         ColorPick,  ///< which of a look's two colors the editor works on (index 0: first, 1: second)
         Hue,

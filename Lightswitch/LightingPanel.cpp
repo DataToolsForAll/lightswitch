@@ -689,6 +689,16 @@ void LightingPanel::AddGroup(float& y, Group g)
         f.interactive = true;
         elements.push_back(f);
     };
+    const float lights_w = std::clamp(1.1f * std::max(LineWidth(T(L"Keys")), LineWidth(T(L"LEDs"))) + 14.f, 38.f, 70.f);
+    auto add_lights = [&](float x, float middle, const DeviceView& d, const ZoneView& z) {
+        Element k { Kind::Lights, D2D1::RectF(x, middle - 10.f, x + lights_w, middle + 10.f), Scope::Zone, g, z.key };
+        k.index = lighting::HasKeys(d, z) ? 1 : 0;
+        k.text = k.index ? T(L"Keys") : T(L"LEDs"); // lang: a small button: a color for each of them; max 8
+        k.on = z.key_colors;
+        k.interactive = true;
+        elements.push_back(k);
+        return x;
+    };
     const bool group_differs = Differs(Scope::Group, g, {});
     Element name { Kind::Name, D2D1::RectF(name_left, top + 2.f, dot_left - (group_differs ? 32.f : 4.f), top + 22.f), Scope::Group, g };
     name.text = T(lighting::GroupName(g));
@@ -757,6 +767,12 @@ void LightingPanel::AddGroup(float& y, Group g)
             // (over the group's where the line has no color dot)
             dtext_right = single ? dtext_right - 26.f : dtog_left - 66.f;
             add_follow(dtext_right + 2.f, dcy, single ? Scope::Zone : Scope::Device, single ? m.zones[0]->key : d.key);
+        }
+        /* "Keys" or "LEDs" beside the name: a color for each, where there is more than one. Where the
+         * name leaves no room it gives way. */
+        if (single && lighting::HasKeyColors(d, *m.zones[0])) {
+            const float text_w = 1.3f * std::max(LineWidth(d.name), 0.8f * LineWidth(line));
+            dtext_right = add_lights(std::min(left + text_w + 10.f, dtext_right - lights_w), dcy, d, *m.zones[0]) - 4.f;
         }
         if (folds) {
             Element fold { Kind::Chevron, D2D1::RectF(pad_x, dcy - 10.f, pad_x + 20.f, dcy + 10.f), Scope::Device, g, d.key };
@@ -838,6 +854,8 @@ void LightingPanel::AddGroup(float& y, Group g)
                 zname_right -= 26.f;
                 add_follow(zname_right + 2.f, zcy, Scope::Zone, z.key);
             }
+            if (lighting::HasKeyColors(d, z))
+                zname_right = add_lights(std::min(zleft + 1.2f * LineWidth(z.name) + 10.f, zname_right - lights_w), zcy, d, z) - 4.f;
             Element zn { Kind::Name, D2D1::RectF(zleft, y, zname_right, y + zrow), Scope::Zone, g, z.key };
             zn.text = z.name;
             zn.secondary = true; // zones in the lighter weight
@@ -1351,6 +1369,11 @@ void LightingPanel::Draw(const UiContext& ui)
         case Kind::Icon:
             ui.Text(e.text, ui.fmt_icon_small, e.rect, e.on ? c.accent : (e.secondary ? c.text_secondary : c.text));
             break;
+        case Kind::Lights:
+            // (in the accent color while some have a color of their own)
+            ui.Button(e.rect, hot, down, true, 5.f);
+            ui.Text(e.text, ui.fmt_small, e.rect, e.on ? c.accent : hot ? c.text : c.text_secondary);
+            break;
         case Kind::Follow:
             ui.ButtonBack(e.rect, hot, down);
             ui.Text(glyph_follow, ui.fmt_icon_small, e.rect, c.accent);
@@ -1645,6 +1668,8 @@ std::wstring LightingPanel::TipAt(float x, float y) const
         if (e.scope == Scope::Device)
             return e.on ? T(L"Hide this device's zones") : T(L"Show this device's zones");
         return e.on ? T(L"Hide this group's devices") : T(L"Show this group's devices");
+    case Kind::Lights:
+        return e.index ? T(L"Color single keys") : T(L"Color single LEDs");
     case Kind::Follow:
         // (a light whose group has a look of its own goes back to that)
         return e.scope != Scope::Group && SoleZone(e.group) == nullptr && LooksDiffer(LookOf(Scope::Group, e.group, {}), main_look)
@@ -1998,6 +2023,10 @@ void LightingPanel::Activate(const Element& e)
         else
             on_second.erase(IdOf(e));
         Changed(false);
+        break;
+    case Kind::Lights:
+        if (callbacks.key_colors)
+            callbacks.key_colors(e.key);
         break;
     case Kind::Follow:
         FollowMain(e.scope, e.group, e.key);
@@ -2377,6 +2406,10 @@ std::vector<reader::Item> LightingPanel::Describe() const
             item.name = e.scope == Scope::Device ? lang::Fill(T(L"%1 zones"), { who }) // lang: for screen readers: opens a device's list; %1: its name
                                                  : lang::Fill(T(L"%1 devices"), { who }); // lang: for screen readers: opens a group's list; %1: "Keyboard"
             item.on = e.on;
+            break;
+        case Kind::Lights:
+            item.role = Role::Button;
+            item.name = of(e.index ? T(L"Color single keys") : T(L"Color single LEDs"));
             break;
         case Kind::Follow:
             item.role = Role::Button;
