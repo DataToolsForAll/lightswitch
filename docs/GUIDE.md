@@ -170,8 +170,9 @@ saved-color slot, the gear) and a tooltip says what it does.
   (cool white), Evening, Night (dim red), Ocean, Forest, Sunset, Neon and Rainbow.
   - A ready-made scene changes colors, effect, speed and brightness for everything, and never
     switches a device or zone on or off. Colors that a group or zone had of its own go with it.
-    **Undo** in the same menu brings back the look from before, until you quit. The colors of
-    single keys stay, and so does a built-in mode chosen for a device.
+    The colors of single keys stay, and so does a built-in mode chosen for a device.
+  - **Undo** in the same menu brings back the lighting from before a scene, yours or ready-made,
+    until you quit. After several scenes in a row it is the lighting from before the first.
   - **Save the current lighting as a scene…** saves your own, with the colors of single keys.
     **Also remember which devices are on** is ticked at first. Unticked, the scene holds colors
     only, and the devices' switches and built-in modes stay as they are.

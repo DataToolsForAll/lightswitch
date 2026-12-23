@@ -435,8 +435,8 @@ public:
     SceneResult ApplyPreset(const std::wstring& name);
     /// A copy of a saved or ready scene under a name of its own (a ready one's holds looks only)
     bool CopyPreset(const std::wstring& from, const std::wstring& to);
-    /// The scene whose looks UndoPreset takes back; empty when there is nothing to take back.
-    /// Kept in memory: a whole preset applied, or the program ending, forgets it.
+    /// The scene UndoPreset takes back (its looks, and the switches it changed); empty when there is
+    /// nothing to take back. Kept in memory: the program ending forgets it.
     std::wstring UndoablePreset() const;
     bool UndoPreset();
     /// Whether any device's switch is on (as stored: a device may not have been found yet)

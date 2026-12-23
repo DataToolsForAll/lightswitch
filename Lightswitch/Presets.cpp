@@ -294,7 +294,7 @@ HMENU BuildMenu(lighting::Engine& engine, UINT dpi)
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(for_ready), T(L"Ready-made scenes (colors only)"));
     if (std::wstring scene = engine.UndoablePreset(); !scene.empty()) {
         separator();
-        AppendMenuW(menu, MF_STRING, undo, lang::Fill(T(L"U&ndo “%1” (back to the colors before)"), { label(scene) }).c_str()); // lang: menu scenes
+        AppendMenuW(menu, MF_STRING, undo, lang::Fill(T(L"U&ndo “%1” (back to the lighting before)"), { label(scene) }).c_str()); // lang: menu scenes
     }
     separator();
     AppendMenuW(menu, MF_STRING, save_new, T(L"&Save the current lighting as a scene…")); // lang: menu scenes
