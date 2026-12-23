@@ -34,6 +34,14 @@ inline unsigned Rest(bool animating, bool brisk, uint64_t now, uint64_t changed_
     return brisk || now - changed_at < kSettledMs ? kBriskMs : kCalmMs;
 }
 
+/// Wireless devices are given what happens now (the display's colors, the loudness of the music) once
+/// a second, not in frames: nothing "animates", but it needs every second. `sounds`: music plays now;
+/// `dark`: the lights are out (nobody looks, or Lighting is off), so there is nothing to follow
+inline bool WirelessFollows(bool dark, bool screen, bool music, bool sounds)
+{
+    return !dark && (screen || (music && sounds));
+}
+
 /// The OpenRGB thread's while not connected: until the next try, which `next_connect` says
 inline unsigned RestUntil(uint64_t now, uint64_t next_connect)
 {

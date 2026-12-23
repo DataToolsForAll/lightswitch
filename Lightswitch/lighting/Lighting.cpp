@@ -4420,6 +4420,7 @@ struct Engine::Impl
         std::array<int, lianli::lcd_count> last_screen;
         last_screen.fill(-1);
         std::string last_wireless;
+        bool wireless_follows = false;
         std::unique_lock lock(mutex);
         while (!quit) {
             bool was_dirty = std::exchange(dirty, false);
@@ -4523,6 +4524,7 @@ struct Engine::Impl
                         next_wireless_screen = now + 1000;
                     }
                 }
+                wireless_follows = idle_pace::WirelessFollows(s.dark, wireless_screen, wireless_music, s.sound && s.sound->moving);
                 if (!wireless_screen) {
                     wireless_screen_sent = false;
                     last_wireless_screen_gen = 0;
@@ -4575,7 +4577,7 @@ struct Engine::Impl
                 SaveLooksLocked();
             uint64_t tick = GetTickCount64();
             bool brisk = !animating
-                && (trouble || openrgb_restarting || look_unsaved || !group_looks_unsaved.empty() || !zone_looks_unsaved.empty()
+                && (trouble || wireless_follows || openrgb_restarting || look_unsaved || !group_looks_unsaved.empty() || !zone_looks_unsaved.empty()
                     || (next_heat && !away) || tick < screen_reconnect_until || tick < screen_back_until
                     || std::any_of(identify.begin(), identify.end(), [tick](const auto& i) { return i.second > tick; })
                     || Watched(tick));
@@ -4620,6 +4622,11 @@ struct Engine::Impl
             (void)razer.release();
         else
             razer.reset();
+        /* Here and not with this object: the window's thread, which destroys it, must not wait for
+         * a graphics driver that hangs, and an object that is left behind for another thread's sake
+         * must not go on copying the display and listening */
+        screen_sampler.Run(false);
+        music_sampler.Run(false);
     }
 
     /**
@@ -4723,8 +4730,12 @@ void Engine::LetGo()
     std::optional<Group> alert_group;
     uint32_t alert_color;
     Status status;
+    std::optional<ready_scenes::Undo> undo;
+    std::optional<std::pair<std::string, keycolors::Colors>> key_preview;
     {
         std::lock_guard lock(impl->mutex);
+        undo = impl->undo;
+        key_preview = impl->key_preview;
         alert_group = impl->alert_group;
         alert_color = impl->alert_color;
         status = impl->status;
@@ -4736,6 +4747,10 @@ void Engine::LetGo()
     impl->alert_group = alert_group;
     impl->alert_color = alert_color;
     impl->status = std::move(status);
+    // ... and what is only in memory: the way back from a scene, and what an open "Key colors" window tries out
+    impl->undo = std::move(undo);
+    impl->key_preview = std::move(key_preview);
+    impl->ShowKeyColorsLocked(); // (no thread runs yet)
     impl->HoldTimer();
 }
 
@@ -5590,7 +5605,8 @@ void Engine::SetPcGone(bool gone)
 
 void Engine::WaitForSmartLights(DWORD ms)
 {
-    if (!impl->drive_outputs || impl->smart->Lights().empty())
+    // (let go for another session: nothing is lit, and no thread would ever say so)
+    if (!impl->drive_outputs || !impl->thread.joinable() || impl->smart->Lights().empty())
         return;
     for (uint64_t until = GetTickCount64() + ms; GetTickCount64() < until; Sleep(20))
         if (impl->smart_rested == impl->pc_gone && impl->smart->Settled())

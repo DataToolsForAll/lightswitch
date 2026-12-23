@@ -345,6 +345,7 @@ private:
     }
 
 public:
+    /// The keyboard's language or the program's: the keys' names are in either
     void LanguageChanged()
     {
         language = GetKeyboardLayout(0);

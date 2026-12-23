@@ -14,6 +14,7 @@
 #include "App.hpp"
 #include "AppIds.h"
 #include "LimitedStart.hpp"
+#include "Modal.hpp"
 #include "ResourceIds.h"
 #include "SelfTest.hpp"
 #include "Settings.hpp"
@@ -449,15 +450,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int)
     InitCommonControlsEx(&controls);
 
     int exit_code = 2;
+    modal::SetDialogKeys([](HWND w) { return lighting_setup::TakesDialogKeys(w) || smart_lights_window::TakesDialogKeys(w); });
     if (app::CreateMainWindow()) {
         MSG msg {};
         while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
             // Lighting setup's windows have no loop of their own: their keys go as in a dialog
-            if (msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST && msg.hwnd) {
-                HWND root = GetAncestor(msg.hwnd, GA_ROOT);
-                if (root && (lighting_setup::TakesDialogKeys(root) || smart_lights_window::TakesDialogKeys(root)) && IsDialogMessageW(root, &msg))
-                    continue;
-            }
+            if (modal::DialogKey(msg))
+                continue;
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

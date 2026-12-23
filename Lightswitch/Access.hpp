@@ -144,6 +144,8 @@ public:
     bool GetObject(WPARAM wParam, LPARAM lParam, LRESULT& result);
     /// What a client asked for, carried out once its call has returned
     void Do();
+    /// The window has another title (another language)
+    void Rename(std::wstring name);
     /// After each repaint: tells the clients what changed. Free while there are none.
     void Changed();
     /// The window's provider, with a reference for the caller (GetObject hands it to Windows; the

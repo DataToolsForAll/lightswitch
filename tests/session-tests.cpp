@@ -156,6 +156,18 @@ static void IdlePaceTests()
     Check(Rest(false, false, 1000000, 990000) == kBriskMs, "just changed: every second");
     Check(Rest(false, true, 1000000, 0) == kBriskMs, "looked at: every second");
     Check(Rest(false, false, 1000000, 0) == kCalmMs, "settled and nobody looks: calm");
+    // Ten minutes of a song (or of the Screen effect) on wireless devices alone: nothing has changed since it began
+    for (bool screen : { false, true }) {
+        unsigned longest = 0;
+        for (uint64_t now = 1000; now < 600000;) {
+            unsigned rest = Rest(false, WirelessFollows(false, screen, !screen, true), now, 1000);
+            longest = std::max(longest, rest);
+            now += rest;
+        }
+        Check(longest == kBriskMs, "wireless devices follow the music and the display every second, however long it goes on");
+    }
+    Check(!WirelessFollows(false, false, true, false) && !WirelessFollows(false, false, false, true), "... and nothing is woken while it is silent");
+    Check(!WirelessFollows(true, true, true, true), "... nor all night for lights that are out");
     Check(kCalmMs * 2 <= 10000, "a still color is still resent every ten seconds");
     Check(RestUntil(5000, 4000) == kBriskMs && RestUntil(5000, 5010) == kBriskMs, "a try that is due");
     Check(RestUntil(5000, 9000) == 4000 && RestUntil(5000, 65000) == 60000, "asleep until the next try");

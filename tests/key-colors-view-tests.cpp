@@ -386,6 +386,30 @@ void ReaderTests()
     Check(u.owner.closed == 1, "a button");
 }
 
+/// Another language while the window is open: the keys' names follow, and what was painted stays
+void LanguageTests()
+{
+    Used u(Keyboard());
+    const std::wstring key = L"key-" + std::to_wstring(u.Cell(0x01));
+    u.view.AccessPress(key);
+    u.view.AccessPress(L"color-2");
+    static lang::Table table;
+    table.code = "xx";
+    table.entries.push_back({ lang::Hash(L"Escape"), L"Fluchttaste" });
+    table.entries.push_back({ lang::Hash(L"Save"), L"Sichern" });
+    table.Sort();
+    lang::current.store(&table);
+    u.view.LanguageChanged();
+    auto item = u.Item(key);
+    Check(item && item->name == L"Fluchttaste", "a key's name in the new language");
+    Check(u.Find(Part::Save) && u.Find(Part::Save)->text == L"Sichern", "a button's text in the new language");
+    Check(item && item->on && u.view.Changed() && u.ColorOf(0x01) == u.owner.shown->at(size_t(u.view.Editor().GetLayout().cells[size_t(u.Cell(0x01))].led)),
+          "what is selected and painted stays");
+    lang::current.store(nullptr);
+    u.view.LanguageChanged();
+    Check(u.Item(key)->name == L"Escape", "and back");
+}
+
 /// What is said of LEDs doesn't call them keys, and the other way round
 void WordTests()
 {
@@ -519,6 +543,7 @@ int KeyColorViewTests()
     KeyboardTests();
     PressTests();
     ReaderTests();
+    LanguageTests();
     WordTests();
     ManyTests();
     ChangeTests();

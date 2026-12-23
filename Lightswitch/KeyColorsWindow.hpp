@@ -18,6 +18,10 @@ void Show(lighting::Engine& engine, std::string zone_key);
 /// The lighting's state may have changed: the device came or went, a scene was applied
 void Refresh();
 
+/// The program speaks another language: the window with its title and the keys' names, too. (It isn't
+/// closed: it may hold changes.)
+void LanguageChanged();
+
 /// Before the engine goes: closes without asking
 void Close();
 

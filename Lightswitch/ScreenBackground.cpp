@@ -511,7 +511,7 @@ Result Pick(HWND owner, const std::wstring& path, bool horizontal, screen::Crop&
                 DestroyWindow(hwnd);
             break;
         }
-        if (!IsDialogMessageW(hwnd, &msg)) {
+        if (!IsDialogMessageW(hwnd, &msg) && !modal::DialogKey(msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

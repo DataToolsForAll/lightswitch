@@ -603,8 +603,12 @@ void Controller::SessionEnds(LPARAM how)
         hdrlog::Write("Session ending: shutting down");
         // (within 4 s, before Windows says the program holds up the sign-out or shut-down)
         EndProcessAfter(4000, "Session ending");
-        if (lighting)
+        if (lighting) {
             lighting->SetPcGone(true);
+            // (with a window or menu open nothing is handed back, see Stop; the room's lights are)
+            if (modal::Active())
+                lighting->WaitForSmartLights(1500);
+        }
         Stop();
         return;
     }
@@ -632,11 +636,9 @@ void Controller::LetGo()
 void Controller::TakeBack()
 {
     AskLocked();
-    if (lighting) {
-        lighting->SetAway(settings::GetAutoDark() && session_locked); // (before a thread runs)
+    AwayChanged(); // (before a thread runs: nothing lights up that nobody can see)
+    if (lighting)
         lighting->TakeBack();
-    }
-    AwayChanged();
     if (audio) {
         audio->Refresh();
         audio->Remember(settings::GetAudioRemember(), false);
@@ -1788,9 +1790,9 @@ void Controller::PresetsMenu(HWND owner, POINT at)
         PostMessageW(window, WM_COMMAND, chosen, 0);
 }
 
-/// Another language: the flyouts, the menu and the tooltips are made again in it. (A window that
-/// is open keeps its texts until it is opened again; Lighting setup, which has no loop of its own,
-/// is closed.)
+/// Another language: the flyouts, the menu and the tooltips are made again in it. (The windows
+/// without a loop of their own are closed, but for Key colors, which may hold changes: it goes on
+/// in the new language.)
 void Controller::LanguageChanged()
 {
     // Never while a menu or dialog, one of the flyout's own perhaps, has its loop on the stack
@@ -1802,6 +1804,8 @@ void Controller::LanguageChanged()
     bool was_open = flyout && flyout->IsVisible();
     HideFlyouts();
     lighting_setup::Close();
+    smart_lights_window::Close();
+    key_colors_window::LanguageChanged();
     EndWheelTip();
     tray.ReloadMenu();
     int tab = flyout ? flyout->GetTab() : 0;
@@ -2587,7 +2591,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             // Windows waits a moment for this to return: time for the black frames to go out.
             suspending = true;
             AwayChanged();
-            if (lighting && settings::GetAutoDark())
+            if (lighting && Drives() && settings::GetAutoDark())
                 Sleep(500);
             if (lighting)
                 lighting->WaitForSmartLights(1000);
