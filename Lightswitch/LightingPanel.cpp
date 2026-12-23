@@ -971,8 +971,20 @@ void LightingPanel::Draw(const UiContext& ui)
         case Kind::Name:
             if (e.secondary)
                 ui.Text(e.text, ui.fmt_message, e.rect, e.enabled ? c.text : c.text_disabled);
-            else
-                ui.Text(e.text, ui.fmt_name, e.rect, e.enabled ? c.text : c.text_disabled);
+            else {
+                // (a device's number stays in sight: "Corsair Vengeance… (2)")
+                const size_t number = e.scope == Scope::Device ? lighting::NumberAt(e.text) : e.text.size();
+                const auto& ink = e.enabled ? c.text : c.text_disabled;
+                if (number < e.text.size() && ui.Measure(e.text, ui.fmt_name) + 1.f > e.rect.right - e.rect.left) {
+                    const std::wstring end = e.text.substr(number + 1);
+                    auto rest = e.rect;
+                    rest.right -= ui.Measure(end, ui.fmt_name) + 5.f;
+                    ui.Text(e.text.substr(0, number), ui.fmt_name, rest, ink);
+                    ui.Text(end, ui.fmt_name, D2D1::RectF(rest.right + 4.f, rest.top, e.rect.right + 1.f, rest.bottom), ink);
+                } else {
+                    ui.Text(e.text, ui.fmt_name, e.rect, ink);
+                }
+            }
             break;
         case Kind::Caption:
             {

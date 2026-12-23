@@ -6,6 +6,7 @@
 
 #include "lighting/LookAdoption.hpp"
 #include "lighting/ReadyScenes.hpp"
+#include "lighting/SameNames.hpp"
 
 #include <cstdio>
 
@@ -95,10 +96,44 @@ void LooksFromEarlierVersions()
     Check(!FollowsMain(main, own), "and so is an effect");
 }
 
+void DevicesOfOneName()
+{
+    auto device = [](const char* key, const wchar_t* name) {
+        DeviceView d;
+        d.key = key;
+        d.name = name;
+        return d;
+    };
+    std::vector<DeviceView> list { device("m|3", L"Memory"), device("m|1", L"MEMORY"), device("k", L"Keyboard"), device("m|2", L"Memory") };
+    TellApart(list);
+    Check(list[0].name == L"Memory (3)" && list[1].name == L"MEMORY (1)" && list[2].name == L"Keyboard" && list[3].name == L"Memory (2)",
+          "devices of one name are numbered by their keys, in any order found");
+    DeviceView board = device("b", L"Board");
+    for (auto [whole, name] : { std::pair { "h1", L"Fan 1" }, { "h1", L"Fan 2" }, { "h2", L"Fan 1" }, { "", L"Fan 1" } }) {
+        ZoneView z;
+        z.name = name;
+        z.whole = whole;
+        z.whole_name = std::string(whole) == "h1" ? L"Header 1" : L"Header 2";
+        board.zones.push_back(z);
+    }
+    std::vector<DeviceView> split { board };
+    TellApart(split);
+    const auto& zones = split[0].zones;
+    Check(zones[0].name == L"Fan 1 · Header 1" && zones[1].name == L"Fan 2" && zones[2].name == L"Fan 1 · Header 2" && zones[3].name == L"Fan 1",
+          "parts of one name on two headers say which header");
+    std::vector<DeviceView> nameless { device("a", L""), device("b", L"") };
+    TellApart(nameless);
+    Check(nameless[0].name.empty(), "no name, no number");
+    Check(NumberAt(L"Memory (12)") == 6 && NumberAt(L"Memory") == 6 && NumberAt(L"Desk (left)") == 11 && NumberAt(L"()") == 2 && NumberAt(L"A ()") == 4
+              && NumberAt(L"") == 0,
+          "where a name's number starts");
+}
+
 } // namespace
 
 int EngineTests()
 {
+    DevicesOfOneName();
     WhereKeyColorsAre();
     BackFromAScene();
     UndoOfADeviceUnderANewKey();

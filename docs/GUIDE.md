@@ -227,6 +227,10 @@ above it changes).
 
 <img src="images/lighting-many-devices-light.png" width="300" alt="The Lighting page in light mode with many sample devices, a notice about Corsair iCUE and one about Windows Dynamic Lighting">
 
+Devices of the same name, such as four memory modules, have a number behind it. **Identify** shows
+which is which. When several headers of one device were split, a part's name says which header it is on
+if another has a part of that name.
+
 A zone row has a **…** button when there is something to do with it (a right-click on the
 button, or the menu key with it in focus, opens the same menu):
 

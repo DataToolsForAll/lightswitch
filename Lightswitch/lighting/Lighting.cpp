@@ -17,6 +17,7 @@
 #include "Lighting.hpp"
 #include "LookAdoption.hpp"
 #include "ReadyScenes.hpp"
+#include "SameNames.hpp"
 #include "SceneKeys.hpp"
 #include "SlowBus.hpp"
 #include "IdlePace.hpp"
@@ -4383,7 +4384,8 @@ struct Engine::Impl
         std::stable_sort(st.devices.begin(), st.devices.end(), [](const DeviceView& a, const DeviceView& b) {
             if (a.group != b.group)
                 return int(a.group) < int(b.group);
-            return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0;
+            int by_name = _wcsicmp(a.name.c_str(), b.name.c_str());
+            return by_name != 0 ? by_name < 0 : a.key < b.key; // (those of one name in the order of their numbers)
         });
         for (const auto& d : st.devices)
             for (const auto& z : d.zones)
@@ -4440,6 +4442,7 @@ struct Engine::Impl
                 st.conflicts.push_back(std::move(c));
             }
         }
+        TellApart(st.devices); // (after the names were looked through for makers)
         st.closing = closing;
         if (close_result_at && GetTickCount64() - close_result_at < 180000)
             st.close_result = close_result;
@@ -5120,6 +5123,10 @@ std::optional<KeyZone> Engine::GetKeyZone(const std::string& zone_key) const
         out.key = zone.whole.empty() ? zone.key : zone.whole;
         out.device = device->name;
         out.name = zone.name;
+        for (const auto& d : impl->status.devices) // (told apart from others of the name, as they are listed)
+            for (const auto& z : d.zones)
+                if (z.key == zone.key)
+                    out.device = d.name, out.name = z.name;
         out.keyboard = HasKeys(*device, zone);
         out.shown = impl->master && !impl->away && impl->OnLocked(device->key, zone.key)
             && impl->ZoneLookLocked(zone.key, zone.group).brightness > 0;
