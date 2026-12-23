@@ -181,6 +181,14 @@ inline HFONT Refont(HWND parent, HFONT old, UINT dpi)
     return font;
 }
 
+/// What a list with nothing in it says in its middle: the answer to LVN_GETEMPTYMARKUP (the message then returns TRUE)
+inline void EmptyListText(LPARAM notification, const wchar_t* text)
+{
+    auto* empty = reinterpret_cast<NMLVEMPTYMARKUP*>(notification);
+    empty->dwFlags = EMF_CENTERED;
+    lstrcpynW(empty->szMarkup, text, int(std::size(empty->szMarkup)));
+}
+
 /**
  * The program's icon in the title bar and on the taskbar, as the windows with a class of their own
  * have it. A dialog with a modal frame (a task dialog has one) is drawn without an icon: that
