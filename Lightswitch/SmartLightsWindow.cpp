@@ -104,7 +104,8 @@ struct Window
             ListView_InsertColumn(list, i, &col);
         }
         ListView_EnableGroupView(list, TRUE);
-        for (auto [id, text] : { std::pair { kGroupAdded, T(L"Added") }, std::pair { kGroupFound, T(L"Found on your network") } }) {
+        // (what was found comes first: under two dozen lights added already nobody would see it)
+        for (auto [id, text] : { std::pair { kGroupFound, T(L"Found on your network") }, std::pair { kGroupAdded, T(L"Added") } }) {
             LVGROUP lg = { sizeof(lg) };
             lg.mask = LVGF_HEADER | LVGF_GROUPID;
             lg.pszHeader = const_cast<wchar_t*>(text);
