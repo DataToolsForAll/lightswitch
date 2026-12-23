@@ -465,7 +465,7 @@ struct Window
     {
         Places at {};
         int m = Scale(12), fh = RowHeight();
-        wchar_t intro[512] = {}, note[512] = {};
+        wchar_t intro[1024] = {}, note[512] = {};
         GetDlgItemTextW(hwnd, ID_INTRO, intro, int(std::size(intro)));
         GetDlgItemTextW(hwnd, ID_NOTE, note, int(std::size(note)));
         at.intro_h = TextHeight(intro);
