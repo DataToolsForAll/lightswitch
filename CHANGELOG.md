@@ -52,7 +52,7 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   PC never had is under **Not available on this PC**, which says what each item needs.
 - **Switch on all** on the Lighting page, while no device is switched on yet.
 - **Scenes:** **Save a copy**, and **Also remember which devices are on** can be unticked, so that a
-  scene changes colors only.
+  scene changes colors only. Updating a scene asks first.
 - **Many devices:** those of the same name are numbered, the list in Lighting setup stays where you scrolled it.
 - **HDR for programs** switches HDR off again even if Lightswitch or the PC was restarted while the
   program ran.

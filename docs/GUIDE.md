@@ -177,7 +177,7 @@ saved-color slot, the gear) and a tooltip says what it does.
     **Also remember which devices are on** is ticked at first. Unticked, the scene holds colors
     only, and the devices' switches and built-in modes stay as they are.
   - **Save a copy** makes one of your own from any scene. **Update with the current lighting**,
-    **Rename** and **Delete** are for your own.
+    **Rename** and **Delete** are for your own; updating and deleting ask first.
   - A scene switches the lighting on if it is off. If no device is switched on, Lightswitch says
     what to do.
   - Scenes also come on with a hotkey, at a time of day, on an event, or with `lsw`.

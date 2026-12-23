@@ -244,7 +244,7 @@ std::wstring Existing(lighting::Engine& engine, const std::wstring& name)
 
 bool OpensDialog(UINT id)
 {
-    return id == save_new || (id >= rename_base && id < delete_base + max_listed) || (id >= copy_base && id < copy_base + max_listed)
+    return id == save_new || (id >= update_base && id < update_base + max_listed) || (id >= rename_base && id < delete_base + max_listed) || (id >= copy_base && id < copy_base + max_listed)
         || (id >= ready_copy_base && id < ready_copy_base + max_ready);
 }
 
@@ -407,8 +407,11 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
         }
     } else if (id >= update_base && id < update_base + max_listed) {
         // (one that holds colors only goes on holding colors only)
-        if (const auto* name = pick(update_base))
-            engine.SavePreset(*name, engine.PresetHasSwitches(*name));
+        if (const auto* listed_name = pick(update_base)) {
+            const std::wstring name = *listed_name; // (a copy, as above)
+            if (Ask(owner, lang::Fill(T(L"Replace the scene “%1” with the current lighting?"), { name }), MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
+                engine.SavePreset(name, engine.PresetHasSwitches(name));
+        }
     } else if (id >= apply_base && id < apply_base + max_listed) {
         if (const auto* name = pick(apply_base))
             apply(*name);
