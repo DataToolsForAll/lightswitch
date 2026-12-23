@@ -126,6 +126,7 @@ private:
             dwrite->CreateEllipsisTrimmingSign(fmt, &sign);
             DWRITE_TRIMMING trimming = { DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0 };
             layout->SetTrimming(&trimming, sign);
+            layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING); // (it fills its place: it starts where that starts)
             if (sign)
                 sign->Release();
             if (cut && cut->size() < 200) {

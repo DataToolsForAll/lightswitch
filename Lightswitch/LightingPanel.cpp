@@ -1008,7 +1008,7 @@ void LightingPanel::Draw(const UiContext& ui)
                 bool trailing = e.scope == Scope::Zone && e.field == Field::None; // LED counts line up at the right (a slider's label stays left)
                 auto r = trailing ? e.rect : D2D1::RectF(e.rect.left, e.rect.top, e.rect.left + w, e.rect.bottom);
                 if (!trailing && ui.Measure(e.text, ui.fmt_caption) + 1.f > e.rect.right - e.rect.left)
-                    ui.Text(e.text, ui.fmt_message, e.rect, c.text_secondary); // (trimmed with an ellipsis)
+                    ui.Text(e.text, ui.fmt_caption, e.rect, c.text_secondary); // (trimmed with an ellipsis)
                 else
                     ui.Text(e.text, ui.fmt_caption, r, c.text_secondary);
             }
