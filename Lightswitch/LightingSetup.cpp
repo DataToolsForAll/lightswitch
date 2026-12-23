@@ -1101,7 +1101,7 @@ struct Window
             w += RepairWidth(i) + (i ? Scale(kGap) : 0);
         return std::max({ w, zone, option });
     }
-    int RepairWidth(size_t i) const { return Widest( kRepair[i], Scale(kRepairW[i])); }
+    int RepairWidth(size_t i) const { return Widest(kRepair[i], Scale(kRepairW[i])); }
     int IntroHeight(int width) const { return window_parts::HeightFor(hwnd, ID_INTRO, width - 2 * Scale(kMargin), Scale(52)); }
 
     /// The height of every row under the list and of every button: the zone row's, which has a field
@@ -1267,7 +1267,8 @@ struct Window
         if (st.lianli_present)
             line(L"Lian Li", st.lianli_status);
         if (!st.screen_status.empty())
-            line((st.screen_name + L" LCD").c_str(), st.screen_status);
+            // lang: %1: the name of a small USB screen: "Universal Screen"; %2: how it is or what it shows: "Off"
+            text += L"\r\n" + lang::Fill(T(L"%1 LCD: %2"), { st.screen_name, st.screen_status });
         for (const auto& c : st.conflicts)
             // lang: %1: a program; %2: whole sentences, what to do about it
             text += L"\r\n" + lang::Fill(c.windowless ? T(L"%1 runs as background services (no window to quit). %2") : T(L"%1 is running. %2"),

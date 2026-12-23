@@ -1933,11 +1933,10 @@ bool MainGpuIds(unsigned& vendor, unsigned& device)
 const wchar_t* RotationName(Rotation r)
 {
     switch (r) {
-    // lang: how the small USB screen is mounted; max 38
-    case Rotation::Right: return T(L"Horizontal, turned right");
-    case Rotation::Left: return T(L"Horizontal, turned left");
-    case Rotation::Upright: return T(L"Vertical");
-    case Rotation::UpsideDown: return T(L"Vertical, upside down");
+    case Rotation::Right: return T(L"Horizontal, turned right"); // lang: how the small USB screen is mounted; max 38
+    case Rotation::Left: return T(L"Horizontal, turned left"); // lang: how the small USB screen is mounted; max 38
+    case Rotation::Upright: return T(L"Vertical"); // lang: how the small USB screen is mounted; max 38
+    case Rotation::UpsideDown: return T(L"Vertical, upside down"); // lang: how the small USB screen is mounted; max 38
     }
     return L"";
 }
@@ -1955,12 +1954,11 @@ const wchar_t* ModeName(Mode m)
 const wchar_t* StatsTileName(StatsTile t)
 {
     switch (t) {
-    // lang: the parts of the stats page
-    case StatsTile::Clock: return T(L"Clock and date");
+    case StatsTile::Clock: return T(L"Clock and date"); // lang: a part of the stats page
     case StatsTile::Cpu: return T(L"CPU");
     case StatsTile::Gpu: return T(L"Graphics card");
     case StatsTile::Memory: return T(L"Memory");
-    case StatsTile::Network: return T(L"Network");
+    case StatsTile::Network: return T(L"Network"); // lang: a part of the stats page: how much is sent and received
     case StatsTile::Count: break;
     }
     return L"";

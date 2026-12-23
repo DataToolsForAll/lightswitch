@@ -123,22 +123,21 @@ static std::atomic<bool> razer_via_openrgb { true };
 
 const wchar_t* GroupName(Group group)
 {
-    // lang: the names of the groups on the Lighting page; max 30
     switch (group) {
-    case Group::Motherboard: return TLater(L"Motherboard");
-    case Group::Memory: return TLater(L"Memory"); // lang: the memory modules (RAM)
-    case Group::Graphics: return TLater(L"Graphics card");
-    case Group::Cooling: return TLater(L"Cooling"); // lang: coolers and pumps
-    case Group::FansStrips: return TLater(L"Fans and strips");
-    case Group::Case: return TLater(L"Case"); // lang: the PC's case
-    case Group::Keyboard: return TLater(L"Keyboard");
-    case Group::Mouse: return TLater(L"Mouse");
-    case Group::Mousemat: return TLater(L"Mouse mat");
-    case Group::Headset: return TLater(L"Headset");
-    case Group::Monitor: return TLater(L"Monitor");
-    case Group::Screen: return TLater(L"Screen"); // lang: the group of small USB screens (Universal Screen)
-    case Group::Other: return TLater(L"Other"); // lang: devices of no other group
-    case Group::Smart: return TLater(L"Smart lights");
+    case Group::Motherboard: return TLater(L"Motherboard"); // lang: max 30
+    case Group::Memory: return TLater(L"Memory"); // lang: the memory modules (RAM); max 30
+    case Group::Graphics: return TLater(L"Graphics card"); // lang: max 30
+    case Group::Cooling: return TLater(L"Cooling"); // lang: coolers and pumps; max 30
+    case Group::FansStrips: return TLater(L"Fans and strips"); // lang: max 30
+    case Group::Case: return TLater(L"Case"); // lang: the PC's case; max 30
+    case Group::Keyboard: return TLater(L"Keyboard"); // lang: max 30
+    case Group::Mouse: return TLater(L"Mouse"); // lang: max 30
+    case Group::Mousemat: return TLater(L"Mouse mat"); // lang: max 30
+    case Group::Headset: return TLater(L"Headset"); // lang: max 30
+    case Group::Monitor: return TLater(L"Monitor"); // lang: max 30
+    case Group::Screen: return TLater(L"Screen"); // lang: the group of small USB screens (Universal Screen); max 30
+    case Group::Other: return TLater(L"Other"); // lang: devices of no other group; max 30
+    case Group::Smart: return TLater(L"Smart lights"); // lang: max 30
     default: return L"";
     }
 }
@@ -192,8 +191,8 @@ const wchar_t* EffectShortName(Effect effect)
     case Effect::Gradient: return T(L"Gradient"); // lang: an effect: from one color to another; max 14
     case Effect::Heat: return T(L"Heat"); // lang: an effect: the color follows a temperature; max 14
     case Effect::Screen: return TC(L"effect", L"Screen"); // lang: an effect: the colors on the display; max 14
-    case Effect::Beat: return T(L"Beat");
-    case Effect::Spectrum: return T(L"Spectrum");
+    case Effect::Beat: return T(L"Beat"); // lang: an effect: the lights pulse with the beat of the music; max 14
+    case Effect::Spectrum: return T(L"Spectrum"); // lang: an effect: the lights show how loud the low and high tones are; max 14
     default: return L"";
     }
 }
@@ -1842,6 +1841,16 @@ struct Engine::Impl
         return Outputs() && (OnLocked(device, zone) || native_lit.count(zone));
     }
 
+    /// The name of an OpenRGB zone, or ours for one without a name (in the language in use)
+    static std::wstring ZoneName(const ZoneView& z)
+    {
+        if (!z.name.empty())
+            return z.name;
+        if (z.key.ends_with("|device"))
+            return T(L"Whole device"); // lang: the only row of a device that has no zones
+        return lang::Fill(T(L"zone %1"), { std::to_wstring(z.index + 1) }); // lang: a row of LEDs that has no name, by its number
+    }
+
     /* The zones of an OpenRGB device as they are listed: each zone whole, or as the parts it is
      * split into (mutex held). The parts follow the stored split in chain order, cut to the
      * LEDs the zone has now; LEDs left over after the last part form one more part. */
@@ -1852,10 +1861,10 @@ struct Engine::Impl
             auto sp = zone_split.find(z.key);
             if (sp == zone_split.end() || sp->second.empty() || !z.splittable) {
                 out.push_back(z);
-                if (z.name.empty())
-                    out.back().name = T(L"Whole device"); // lang: the only row of a device that has no zones
+                out.back().name = ZoneName(z);
                 continue;
             }
+            const std::wstring zone_name = ZoneName(z);
             unsigned at = 0;
             size_t number = 0;
             auto add = [&](const std::wstring& name, unsigned leds, Group group) {
@@ -1867,10 +1876,10 @@ struct Engine::Impl
                 p.group = group;
                 p.leds = leds;
                 // lang: which LEDs of a zone: "13–24 of Channel 1"
-                p.layout = lang::Fill(T(L"%1–%2 of %3"), { std::to_wstring(at + 1), std::to_wstring(at + leds), z.name });
+                p.layout = lang::Fill(T(L"%1–%2 of %3"), { std::to_wstring(at + 1), std::to_wstring(at + leds), zone_name });
                 p.index = z.index;
                 p.whole = z.key;
-                p.whole_name = z.name;
+                p.whole_name = zone_name;
                 p.whole_leds = z.leds;
                 p.first = at;
                 at += leds;
@@ -2104,7 +2113,8 @@ struct Engine::Impl
                 if (!zone_names.insert(zname).second)
                     zname += " #" + std::to_string(zi + 1);
                 v.key = d.key + "|" + zname;
-                v.name = Widen(zname);
+                if (!z.name.empty())
+                    v.name = Widen(zname); // (else: see ZoneName)
                 v.group = OpenRGBGroup(c, z);
                 v.leds = z.leds_count;
                 v.layout = z.type == 0 ? TLater(L"single") : z.type == 2 ? TLater(L"matrix") : TLater(L"linear"); // lang: how LEDs lie
@@ -2131,7 +2141,7 @@ struct Engine::Impl
                 // No zone at all (some controllers have only modes): one for the whole device
                 ZoneView v;
                 v.key = d.key + "|device";
-                v.name.clear(); // (see SplitZonesLocked)
+                v.name.clear(); // (see ZoneName)
                 v.group = OpenRGBGroup(c, orgb::Zone {});
                 v.leds = c.num_leds;
                 d.group = v.group;
