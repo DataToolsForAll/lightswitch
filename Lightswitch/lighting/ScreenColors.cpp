@@ -5,6 +5,7 @@
 #include "WinSdk.h"
 
 #include "Log.hpp"
+#include "ScreenFlash.hpp"
 
 #include <algorithm>
 #include <array>
@@ -520,6 +521,7 @@ void Sampler::Loop()
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     Capture capture;
     std::vector<Linear> cells, eased;
+    FlashHold flashes;
     unsigned columns = 0, rows = 0;
     auto last = std::chrono::steady_clock::now(), picture_at = last;
     while (!quit) {
@@ -560,7 +562,7 @@ void Sampler::Loop()
                 step(eased[i].g, cells[i].g);
                 step(eased[i].b, cells[i].b);
             }
-            auto grid = std::make_shared<const Grid>(Summarize(columns, rows, eased));
+            auto grid = std::make_shared<const Grid>(flashes.Pass(Summarize(columns, rows, eased), uint32_t(GetTickCount64())));
             std::lock_guard lock(mutex);
             // Only what looks different counts as new, so a still picture sends nothing to the lights
             if (!latest || !(*latest == *grid)) {

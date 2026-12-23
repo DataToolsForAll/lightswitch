@@ -15,6 +15,7 @@ add_executable(lightswitch-tests
                ../ext/tinyuz/decompress/tuz_dec.c
                board-sensors-tests.cpp
                fake-buses.hpp
+               ran-clock.hpp
                fan-process-tests.cpp
                fan-tests.cpp
                sim-chip.hpp
@@ -44,6 +45,9 @@ add_executable(lightswitch-tests
                menus-tests.cpp
                ready-scenes-tests.cpp
                engine-tests.cpp
+               screen-flash-tests.cpp
+               screen-port-tests.cpp
+               scene-hotkeys-tests.cpp
                remote-tests.cpp
                ../Lightswitch/Menus.cpp
                ../Lightswitch/Menus.hpp
@@ -83,6 +87,7 @@ add_executable(lightswitch-tests
                ../Lightswitch/lighting/OpenRGBClient.cpp
                ../Lightswitch/lighting/OpenRGBClient.hpp
                ../Lightswitch/lighting/ScreenColors.cpp
+               ../Lightswitch/lighting/ScreenFlash.hpp
                ../Lightswitch/lighting/Timing.cpp
                ../Lightswitch/lighting/VendorPrograms.cpp
                ../Lightswitch/lighting/VendorPrograms.hpp

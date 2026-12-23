@@ -538,7 +538,7 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl;
 
-    void End();
+    void End(unsigned smart_ms = 1500);
 };
 
 } // namespace lighting

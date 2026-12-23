@@ -8,6 +8,7 @@
 #include "usb-sim.hpp"
 
 #include "WinSdk.h"
+#include "ran-clock.hpp"
 
 #include <ole2.h>
 #include <wincodec.h>
@@ -48,6 +49,9 @@ static const std::wstring own_folder = [] {
     wchar_t self[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, self, MAX_PATH);
     std::wstring dir = std::wstring(temp) + L"\\lightswitch-tests-" + std::to_wstring(std::hash<std::wstring>()(self) % 100000);
+    // (and one for each suite: they run side by side, and each empties its folder as it starts)
+    if (const wchar_t* only = wcsstr(GetCommandLineW(), L" --only "))
+        dir += std::wstring(L"-") + (only + 8);
     if (wcsstr(GetCommandLineW(), L" --stand-in ")) // (started by closing-tests.cpp, from a folder in there)
         return dir;
     std::error_code ignored;
@@ -60,16 +64,36 @@ static const std::wstring own_folder = [] {
 /// Looks (under the bus's lock) until `what` is so, a few seconds at most
 static bool Until(const std::function<bool()>& what, unsigned ms = 30000)
 {
-    for (auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);;) {
+    for (const uint64_t end = ran_clock::Ms() + ms;;) {
         {
             std::lock_guard lock(TheBus().mutex);
             if (what())
                 return true;
         }
-        if (std::chrono::steady_clock::now() >= end)
+        if (ran_clock::Ms() >= end)
             return false;
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+}
+
+/* What a ring was made to show, one after another. A frame goes out in three packets, and the driver
+ * sends one that stays the same again every five seconds: on a busy PC that happens in the middle
+ * of a test. So a frame that comes again counts once, but only as often as the time allows. */
+static std::vector<Bytes> RingShows(const Screen& s, uint64_t ms)
+{
+    std::vector<Bytes> shows;
+    size_t again = 0;
+    for (size_t i = 0; i + 3 <= s.ring_packets.size(); i += 3) {
+        Bytes frame;
+        for (size_t p = i; p < i + 3; p++)
+            frame.insert(frame.end(), s.ring_packets[p].begin(), s.ring_packets[p].end());
+        if (!shows.empty() && shows.back() == frame)
+            again++;
+        else
+            shows.push_back(std::move(frame));
+    }
+    Expect(again <= ms / 5000, "a ring's frame goes out again only after five seconds", std::to_string(again) + " times in " + std::to_string(ms) + " ms");
+    return shows;
 }
 
 static Content Plain(unsigned leds, uint8_t r, uint8_t g, uint8_t b)
@@ -133,6 +157,7 @@ static void OneOfEach()
     Receiver receiver(air, 1, { 4 }, home);
     Screen screen(1, { 6 });
     auto jpeg = std::make_shared<Bytes>(3000, uint8_t(0x5a));
+    const uint64_t begun = GetTickCount64();
     {
         Manager m(false);
         m.SetContent("02:aa:00:00:00:24", Plain(132, 10, 20, 30));
@@ -144,7 +169,7 @@ static void OneOfEach()
                "nothing is opened or sent while everything is off");
         m.SetEnabled(true, true, true);
         Expect(Until([&] {
-                   return air.radios[0].uploads == 1 && air.radios[1].uploads == 1 && screen.ring_packets.size() == 3
+                   return air.radios[0].uploads == 1 && air.radios[1].uploads == 1 && screen.ring_packets.size() >= 3
                        && !screen.commands.empty() && screen.commands.back().code == 0x65;
                }),
                "the cables, the ring and the LCD get what they should show");
@@ -170,9 +195,10 @@ static void OneOfEach()
             Expect(f.channel == 8 && f.target == 0xFF, "the clock goes to all, on the cables' channel");
         }
     Expect(clocks > 0 && receiver.address_asked == 0, "one receiver gets its clock and is not asked for its address");
-    Expect(screen.ring_packets.size() == 6, "the ring got its frame and the dark one");
-    for (const auto& p : screen.ring_packets)
-        Append(out, p);
+    const auto ring = RingShows(screen, GetTickCount64() - begun);
+    Expect(ring.size() == 2 && screen.ring_packets.size() % 3 == 0, "the ring got its frame and the dark one", std::to_string(ring.size()));
+    for (const auto& frame : ring)
+        Append(out, frame);
     std::string codes;
     for (const auto& c : screen.commands) {
         char hex[4];
@@ -680,7 +706,7 @@ static void TwoScreens()
     m.SetScreenBrightness(25, 1);
     m.SetScreenPicture(jpeg);
     m.SetEnabled(all);
-    Expect(Until([&] { return Shows(one, *jpeg) && Shows(two, *jpeg) && one.ring_packets.size() == 3 && two.ring_packets.size() == 3; }),
+    Expect(Until([&] { return Shows(one, *jpeg) && Shows(two, *jpeg) && one.ring_packets.size() >= 3 && two.ring_packets.size() >= 3; }),
            "both screens get the picture, and both rings their colors");
     auto ring = [](const Screen& s) { return s.ring_packets.empty() ? 0 : s.ring_packets[0][4]; };
     Expect(ring(one) + ring(two) == 5, "each ring its own");

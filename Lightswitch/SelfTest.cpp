@@ -573,6 +573,7 @@ int RenderFlyoutPreviews(const std::wstring& dir)
         icon_menu(L"tray-menu-lighting-options", all, true, CMD_AUTO_DARK, true);
         icon_menu(L"tray-menu-audio-options", all, true, CMD_AUDIO_REMEMBER, true);
         icon_menu(L"tray-menu-away", away, true, CMD_HOTKEYS);
+        icon_menu(L"tray-menu-away-missing", away, true, CMD_MISSING_HDR, true);
         icon_menu(L"tray-menu-ordinary", ordinary, true, CMD_HOTKEYS);
         icon_menu(L"tray-menu-ordinary-missing", ordinary, true, CMD_MISSING_HDR, true);
         // The fans, as they are while fan control is unlocked and another program set them

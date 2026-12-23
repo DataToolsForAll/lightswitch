@@ -196,8 +196,8 @@ saved-color slot, the gear) and a tooltip says what it does.
   lights dark too. It is on at first; switch it off in the settings menu, under **Lighting
   options**. Smart lights light the room, so they have a rule of their own (see
   [Smart lights](#smart-lights)).
-- **Hotkeys** for lighting on or off, HDR on or off, the next and the previous scene,
-  lighting brighter or dimmer, and microphone mute. They work in every program.
+- **Hotkeys** for lighting on or off, HDR on or off, the next and the previous scene, single
+  scenes, lighting brighter or dimmer, and microphone mute. They work in every program.
 - **Lian Li Universal Screen.** Show a picture, a GIF or a live stats page (clock, CPU, graphics
   card, memory, network) on the 8.8 inch screen, from its own **Screen** tab in the flyout.
 - **Export and import** of all your settings, as one text file, for a reinstall or a second
@@ -260,8 +260,8 @@ Beside that link is **Find smart lights…** (**Smart lights…** once you added
 every device and zone with its switch, LED count, connection and notes, and has the buttons to
 switch a zone on or off, identify it, use the group's color, set its LED count (**Set**), split it
 (**Split…**) and color its keys or LEDs (**Key colors…** or **LED colors…**). It also has **Smart
-lights…**, **Rescan**, **Open the log** and **Run the self-test**. What only some PCs have is shown
-only on those: a status line for OpenRGB, Razer and Lian Li where they are there, the tick box
+lights…**, **Rescan**, **Open diagnostics log** and **Run the self-test**. What only some PCs have is
+shown only on those: a status line for OpenRGB, Razer and Lian Li where they are there, the tick box
 **Drive Razer devices directly (not through Synapse’s Chroma SDK)** with a Razer device, **Restart
 OpenRGB** (**Start OpenRGB** when Lightswitch has none to restart) with OpenRGB installed, **Close
 them…** while a lighting program it can close is in the way (see
@@ -313,7 +313,9 @@ left of the picture to the right, the vivid parts counting most, eased so they d
 With HDR on, the picture is read in HDR and brought down to the display's SDR white. On some
 laptops with two graphics cards Windows doesn't allow that, and the picture is taken five times a
 second. When there is no picture to follow, the lights show the look's color and the editor says
-so.
+so. When the picture flashes more than three times a second, the lights don't follow the flashing:
+the part of the picture that flashes becomes an even light until it stops. Cuts and movement
+come through as they are.
 
 **Beat** and **Spectrum** follow the sound of the default output, from any app, only while a look
 uses one of them and the lights are on. They listen to the output, never to a microphone, and keep
@@ -550,7 +552,7 @@ back, as if the cable were replugged. It tries 15 seconds after the drop (a minu
 LCD dropped off the screen's own hub), then after 1, 5 and 15 minutes and every hour, at most 27
 times in a day; the log and the Screen tab say what it did. It leaves the screen alone while it
 is disabled in Device Manager, and while anything else, such as a firmware updater, is on its
-port.
+port. With two screens it looks after each of them, once both were connected at the same time.
 
 If that does not bring the screen back, or the setting is off, switch the PC's power supply off
 for a minute, or unplug the screen's USB cable and plug it in again. Restarting Windows does not
@@ -580,7 +582,9 @@ Items for something this PC has never had (an HDR display, lighting, a Lian Li U
 sensor helper of an installed copy), and Night light where Windows' setting can't be read, are under
 **Not available on this PC**. Click one to read what it needs. It appears in its place once
 Lightswitch sees such a device. Something that was there before and isn't now, such as a monitor that
-is switched off, stays in its place, greyed, and says why.
+is switched off, stays in its place, greyed, and says why. If you don't have it any more, choose it
+under **Not available on this PC**: Lightswitch asks, and takes its controls away until one is
+connected again.
 
 A right-click on the tray icon opens the icon's menu: **Use HDR**, **Lighting…** (the flyout at
 its Lighting page), **Scenes**, **Audio…** (its Audio page, while audio has no icon of its own),
@@ -631,7 +635,9 @@ under [The stats page](#the-stats-page). Where each item is in the menu is under
 - **Hotkeys…** gives a keyboard shortcut to each of: lighting on or off, HDR on or off, next scene,
   previous scene, lighting brighter, lighting dimmer (in steps of 10), microphone mute. None is set
   at first. Next and previous scene go on from the scene that came on last and say its name by the
-  icon; with no scene saved, they go through the ready-made ones. A PC
+  icon; with no scene saved, they go through the ready-made ones. Up to eight scenes, your own or
+  ready-made, can have a shortcut each: on the right, choose the scene, then press the keys in the box
+  beside it. A scene you rename keeps its shortcut, and one you delete frees it. A PC
   without HDR or lighting shows only the shortcuts it can use. Microphone mute mutes every
   microphone, and one that connects while they are muted too. Pressed again, it switches those on
   that it muted, and always the default one; if it muted none, all of them. While muted, the audio

@@ -10,6 +10,7 @@
 #include <optional>
 
 #include <string>
+#include <vector>
 
 namespace lighting {
 class Engine;
@@ -21,6 +22,7 @@ enum class SceneResult;
  * at first). Each is stored as a DWORD under the settings key, in the hotkey control's form: the
  * virtual key in the low byte, the HOTKEYF_ modifiers in the next; none stored, or 0, is no
  * shortcut. They are registered on the main window, whose WM_HOTKEY carries out the action.
+ * Up to eight scenes can have a shortcut of their own too (SceneHotkeys.hpp).
  */
 namespace hotkeys {
 
@@ -41,8 +43,14 @@ void RegisterAll(HWND window);
 void UnregisterAll(HWND window);
 /// The action of a WM_HOTKEY's wParam, if it is one of ours
 std::optional<Action> FromId(WPARAM id);
+/// The scene of a WM_HOTKEY's wParam (as Engine::ApplyPreset takes it), if it is a scene's
+std::optional<std::wstring> SceneFromId(WPARAM id);
 /// For the log
 const char* LogName(Action action);
+
+/// A scene was given another name (its shortcut goes with it), or was deleted (its shortcut is free)
+void SceneRenamed(const std::wstring& from, const std::wstring& to);
+void SceneDeleted(const std::wstring& scene);
 
 /// Applies the saved preset after (+1) or before (-1) the one that came on last (by a hotkey, the menu,
 /// a rule or lsw), in the order the scenes menu lists them. With none saved it goes through the
@@ -65,7 +73,8 @@ constexpr bool RowApplies(Action action, unsigned seen)
 
 /// Opens the Hotkeys window (`seen`: see RowApplies) and returns when it closes. The shortcuts are off on `window` while
 /// it is open (so pressing one assigns it instead of carrying it out) and registered again after.
-void Show(HWND window, unsigned seen);
+/// `saved`: the user's own scenes, to give shortcuts to besides the ready-made ones; null: no rows for scenes.
+void Show(HWND window, unsigned seen, const std::vector<std::wstring>* saved = nullptr);
 
 } // namespace hotkeys
 

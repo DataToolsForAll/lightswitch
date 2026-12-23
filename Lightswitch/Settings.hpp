@@ -103,6 +103,10 @@ void SetHdrOwed(bool owed);
 std::vector<std::wstring> GetMicsMuted();
 void SetMicsMuted(const std::vector<std::wstring>& ids);
 
+/// The scenes with a hotkey of their own, as scene_hotkeys stores them
+std::vector<std::wstring> GetSceneHotkeys();
+void SetSceneHotkeys(const std::vector<std::wstring>& texts);
+
 /// This executable's full path
 std::wstring ExePath();
 

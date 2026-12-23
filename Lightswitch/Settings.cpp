@@ -227,6 +227,16 @@ static void WriteList(const wchar_t* name, const std::vector<std::wstring>& text
     RegCloseKey(key);
 }
 
+std::vector<std::wstring> GetSceneHotkeys()
+{
+    return ReadList(L"SceneHotkeys", 32);
+}
+
+void SetSceneHotkeys(const std::vector<std::wstring>& texts)
+{
+    WriteList(L"SceneHotkeys", texts);
+}
+
 std::vector<std::wstring> GetAudioChoices(int flow, int role)
 {
     return ReadList(AudioChoicesName(flow, role), 8);

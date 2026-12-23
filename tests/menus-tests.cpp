@@ -106,11 +106,11 @@ int MenusTests()
                         Check(Has(m, CMD_QUIT) && Has(m, CMD_HOTKEYS) && Has(m, CMD_GUIDE) && Has(m, CMD_LIGHTING_SETUP) && Has(m, CMD_SCENE_TIMES)
                                   && Has(m, CMD_SIGN_IN_START) && Has(m, CMD_EXPORT_SETTINGS),
                               "what any PC can use is there");
-                        Check(Has(m, CMD_HDR_PROGRAMS) == (hdr != State::Never) && Has(m, CMD_MISSING_HDR) == (hdr == State::Never), "HDR: in its place, or listed");
+                        Check(Has(m, CMD_HDR_PROGRAMS) == (hdr != State::Never) && Has(m, CMD_MISSING_HDR) == (hdr != State::Here), "HDR: in its place, or listed");
                         Check(Has(m, CMD_SCREEN_STATS) == (screen != State::Never) && Greyed(m, CMD_SCREEN_STATS) == (screen == State::Away)
-                                  && Has(m, CMD_MISSING_SCREEN) == (screen == State::Never),
+                                  && Has(m, CMD_MISSING_SCREEN) == (screen != State::Here),
                               "the stats page: in its place, greyed while the screen is away, or listed");
-                        Check(Has(m, CMD_AUTO_DARK) == (lights != State::Never) && Has(m, CMD_MISSING_LIGHTS) == (lights == State::Never), "lighting options");
+                        Check(Has(m, CMD_AUTO_DARK) == (lights != State::Never) && Has(m, CMD_MISSING_LIGHTS) == (lights != State::Here), "lighting options");
                         Check(!s.lighting_has_icon || Has(m, CMD_LIGHTING_TRAY), "the lighting icon's switch stays while there is that icon");
                         Check(s.sensors_missing || !s.sensors_on || Has(m, CMD_MEMORY_TEMPS), "a sensor helper that was installed can be removed");
                     }
@@ -128,6 +128,18 @@ int MenusTests()
     shape = {};
     shape.night_light = false;
     Check(menus::NotAvailable(shape).size() == 1 && menus::NotAvailable(shape)[0].command == CMD_MISSING_NIGHT, "no Night light switch: said why");
+    // What was there and is away can be said to be gone; what never was has nothing to forget
+    shape = {};
+    shape.hdr = shape.lights = shape.screen = shape.displays = State::Away;
+    unsigned gone = 0;
+    for (const menus::Missing& m : menus::NotAvailable(shape))
+        gone |= m.forget;
+    Check(menus::NotAvailable(shape).size() == 4
+              && gone == (availability::Hdr | availability::Lights | availability::Screen | availability::SeveralDisplays),
+          "each thing that is away can be forgotten");
+    shape.hdr = shape.lights = shape.screen = shape.displays = State::Never;
+    for (const menus::Missing& m : menus::NotAvailable(shape))
+        Check(!m.forget, "nothing to forget where nothing was");
     shape = {};
     shape.hdr_switching = true;
     HMENU menu = menus::ForIcon(source, shape, nullptr);

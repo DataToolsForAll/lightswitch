@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Lightswitch contributors
 #include "Presets.hpp"
 
+#include "Hotkeys.hpp"
 #include "Modal.hpp"
 #include "Lang.hpp"
 #include "SceneTimes.hpp"
@@ -385,7 +386,8 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
             const std::wstring name = *listed_name;
             if (Ask(owner, lang::Fill(T(L"Delete the scene “%1”? The current lighting won’t change."), { name }),
                     MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
-                engine.DeletePreset(name);
+                if (engine.DeletePreset(name))
+                    hotkeys::SceneDeleted(name);
         }
     } else if (id >= rename_base && id < rename_base + max_listed) {
         if (const auto* listed_name = pick(rename_base)) {
@@ -400,6 +402,7 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
             if (!engine.RenamePreset(name, to))
                 return true;
             const std::wstring now = lighting::Engine::CleanPresetName(to);
+            hotkeys::SceneRenamed(name, now);
             if (scene_times::RenameScene(name, now) && rules_changed)
                 rules_changed();
         }

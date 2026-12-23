@@ -341,6 +341,8 @@ private:
     void Command(UINT id);
     void Quit();
     void HotkeyPressed(hotkeys::Action action);
+    void SceneHotkeyPressed(const std::wstring& stored);
+    void TellScene(lighting::SceneResult result);
     void SceneTimeCheck();
     void SceneApplied();
     void SceneDevicesChanged();
@@ -1735,6 +1737,7 @@ menus::Shape Controller::MenuShape()
     shape.hdr = pc.Of(availability::Hdr);
     shape.lights = pc.Of(availability::Lights);
     shape.screen = pc.Of(availability::Screen);
+    shape.displays = pc.Of(availability::SeveralDisplays);
     shape.hdr_on = hdr.Current() == hdrctl::State::On;
     shape.hdr_switching = hdr.Switching();
     shape.night_light = nightlight::IsSupported();
@@ -1874,12 +1877,21 @@ void Controller::Command(UINT id)
     }
     // Everything that opens a window of its own closes the flyouts first
     auto hide_flyout = [this] { HideFlyouts(); };
-    if (id >= CMD_MISSING_HDR && id <= CMD_MISSING_NIGHT) {
+    if (id >= CMD_MISSING_HDR && id <= CMD_MISSING_DISPLAYS) {
         hide_flyout();
         for (const menus::Missing& m : menus::NotAvailable(MenuShape()))
             if (m.command == id) {
-                modal::Scope message_loop;
-                MessageBoxW(window, m.detail.c_str(), T(L"Not available on this PC"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+                int answer = 0;
+                {
+                    modal::Scope message_loop;
+                    answer = MessageBoxW(window, m.detail.c_str(), T(L"Not available on this PC"),
+                                         (m.forget ? MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION : MB_OK | MB_ICONINFORMATION) | MB_SETFOREGROUND);
+                }
+                if (m.forget && answer == IDYES) {
+                    PcChanged(); // (it may have come back while the question was open: then it stays)
+                    pc.Forget(m.forget);
+                    PcChanged();
+                }
             }
         return;
     }
@@ -2031,11 +2043,13 @@ void Controller::Command(UINT id)
             lighting_setup::Show(*lighting, pc.Seen());
         break;
     }
-    case CMD_HOTKEYS:
+    case CMD_HOTKEYS: {
         hide_flyout();
-        hotkeys::Show(window, pc.Seen());
+        const auto saved = lighting ? lighting->ListPresets() : std::vector<std::wstring>();
+        hotkeys::Show(window, pc.Seen(), lighting ? &saved : nullptr);
         MicIndicatorFollows(); // (a mute hotkey set or taken away: see GetMicMuteLight)
         break;
+    }
     case CMD_EXPORT_SETTINGS:
         hide_flyout();
         settings_file::Export(window);
@@ -2136,14 +2150,7 @@ void Controller::HotkeyPressed(hotkeys::Action action)
         const auto result = hotkeys::StepScene(*lighting, action == Action::NextScene ? 1 : -1);
         if (result == lighting::SceneResult::Failed)
             return;
-        if (std::wstring text = presets_ui::NoticeFor(result, *lighting); !text.empty()) {
-            Balloon(text);
-        } else {
-            // (which one it is: several may look alike)
-            const std::wstring scene = lighting->LastPreset();
-            const auto ready = lighting::ready_scenes::Find(scene);
-            ShowNotice(ready ? ready->name : scene, lighting_tray && lighting_tray->Visible() ? lighting_tray.get() : &tray);
-        }
+        TellScene(result);
         hdrlog::Write("Hotkeys: %s", hotkeys::LogName(action));
         break;
     }
@@ -2161,6 +2168,40 @@ void Controller::HotkeyPressed(hotkeys::Action action)
     default:
         return;
     }
+    LightingShown();
+    lighting_setup::Refresh();
+    key_colors_window::Refresh();
+}
+
+/// A scene that came on by a hotkey: which one it is (several may look alike), or why nothing is lit
+void Controller::TellScene(lighting::SceneResult result)
+{
+    if (std::wstring text = presets_ui::NoticeFor(result, *lighting); !text.empty()) {
+        Balloon(text);
+        return;
+    }
+    const std::wstring scene = lighting->LastPreset();
+    const auto ready = lighting::ready_scenes::Find(scene);
+    ShowNotice(ready ? ready->name : scene, lighting_tray && lighting_tray->Visible() ? lighting_tray.get() : &tray);
+}
+
+/// The shortcut of one scene
+void Controller::SceneHotkeyPressed(const std::wstring& stored)
+{
+    if (!lighting)
+        return;
+    const std::wstring scene = lighting::ready_scenes::Resolve(lighting->ListPresets(), stored);
+    if (scene.empty()) {
+        // (deleted by an earlier version, which doesn't know of its shortcut)
+        hdrlog::Write("Hotkeys: a scene that is gone; its shortcut is free now");
+        hotkeys::SceneDeleted(stored);
+        return;
+    }
+    const auto result = lighting->ApplyPreset(scene);
+    if (result == lighting::SceneResult::Failed)
+        return;
+    TellScene(result);
+    hdrlog::Write("Hotkeys: a scene's own shortcut");
     LightingShown();
     lighting_setup::Refresh();
     key_colors_window::Refresh();
@@ -2424,6 +2465,8 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
     case WM_HOTKEY:
         if (std::optional<hotkeys::Action> action = hotkeys::FromId(wparam))
             HotkeyPressed(*action);
+        else if (std::optional<std::wstring> scene = hotkeys::SceneFromId(wparam))
+            SceneHotkeyPressed(*scene);
         return 0;
 
     case kMsgTrayIcon: {

@@ -4880,7 +4880,10 @@ void Engine::LetGo()
         alert_color = impl->alert_color;
         status = impl->status;
     }
-    End();
+    /* Nobody waits for this copy's window now, and the lock that lets the other user's copy begin opens
+     * once this returns: a smart light slow to answer gets more time than at a quit, or it would be
+     * given back over what that copy shows. (That copy waits 10 s at most: sessions::Core.) */
+    End(5000);
     // What the pages read and set in between: the settings as stored, and what was last known
     impl = std::make_unique<Impl>(notify_wnd, notify_msg, drive_outputs);
     impl->away = away;
@@ -4902,7 +4905,7 @@ void Engine::TakeBack()
 }
 
 /// Ends the threads, which hand their devices back; one that hangs is left behind, and `impl` with it
-void Engine::End()
+void Engine::End(unsigned smart_ms)
 {
     {
         std::lock_guard lock(impl->mutex);
@@ -4924,6 +4927,11 @@ void Engine::End()
         }
     };
     join(impl->thread, "lighting");
+    if (left_behind) {
+        // (that thread runs these two: without it they would copy the display and listen for good)
+        impl->screen_sampler.Quit();
+        impl->music_sampler.Quit();
+    }
     join(impl->orgb_thread, "OpenRGB");
     // (one still at Windows' consent prompt is left behind too: the prompt can't be called off)
     join(impl->reconnect_thread, "screen reconnect");
@@ -4934,8 +4942,8 @@ void Engine::End()
     join(impl->close_thread, "close programs");
     // (a light that doesn't answer isn't waited for longer; WLED goes back to its own by itself)
     impl->smart->Stop();
-    if (!impl->smart->Wait(1500))
-        hdrlog::Write("Smart lights: not all could be given back in 1.5 s");
+    if (!impl->smart->Wait(smart_ms))
+        hdrlog::Write("Smart lights: not all could be given back in %u ms", smart_ms);
     if (impl->drive_outputs)
         timing::Hold(false); // (nothing is paced any more)
     if (left_behind)

@@ -93,11 +93,19 @@ bool RemoveFolder(const std::wstring& folder)
     return RemoveDirectoryW(folder.c_str()) != 0;
 }
 
-/// A rename within a volume, tried for two seconds: antivirus programs open a new file for a moment
-bool Rename(const std::wstring& from, const std::wstring& to)
+/// Something on the disk has changed (the tests stop there)
+void Stepped()
+{
+    if (swap_step)
+        swap_step();
+}
+
+/// Tried for two seconds: antivirus programs open a new file for a moment
+template <typename Try>
+bool Retry(Try&& attempt)
 {
     for (int tries = 0;; tries++) {
-        if (MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH))
+        if (attempt())
             return true;
         DWORD error = GetLastError();
         if ((error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED && error != ERROR_LOCK_VIOLATION) || tries >= 20) {
@@ -108,9 +116,66 @@ bool Rename(const std::wstring& from, const std::wstring& to)
     }
 }
 
+/// A rename within a volume
+bool Rename(const std::wstring& from, const std::wstring& to)
+{
+    if (!Retry([&] { return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH) != 0; }))
+        return false;
+    Stepped();
+    return true;
+}
+
 bool Exists(const std::wstring& path)
 {
     return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+/// Two names of one file (hard links)
+bool SameFile(const std::wstring& a, const std::wstring& b)
+{
+    BY_HANDLE_FILE_INFORMATION info[2] = {};
+    int n = 0;
+    for (const std::wstring* path : { &a, &b }) {
+        File file(CreateFileW(path->c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+        if (!file || !GetFileInformationByHandle(file.Get(), &info[n++]))
+            return false;
+    }
+    return info[0].dwVolumeSerialNumber == info[1].dwVolumeSerialNumber && info[0].nFileIndexHigh == info[1].nFileIndexHigh
+        && info[0].nFileIndexLow == info[1].nFileIndexLow;
+}
+
+/**
+ * Puts the file `from` in the place of `here`, whose old file is `keep` from then on. In between
+ * there is no moment without a file at `here`: the old file first gets its second name (a hard
+ * link), and then one rename puts the new one over the first. Windows does each whole or not at
+ * all, a power cut included, and lets a running program's file go from a name as long as it has
+ * another. Where there are no hard links (a USB stick with exFAT), the old file is moved away
+ * first and the new one after it. When it doesn't work, all is as it was.
+ */
+bool Replace(const std::wstring& from, const std::wstring& here, const std::wstring& keep)
+{
+    // (a file that another program holds can't go: seen before it gets a name that couldn't go either)
+    if (!Retry([&] {
+            return bool(File(CreateFileW(here.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0,
+                                         nullptr)));
+        }))
+        return false;
+    if (CreateHardLinkW(keep.c_str(), here.c_str(), nullptr)) {
+        Stepped();
+        if (Retry([&] { return MoveFileExW(from.c_str(), here.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0; })) {
+            Stepped();
+            return true;
+        }
+        DeleteFileW(keep.c_str());
+    }
+    if (!Rename(here, keep))
+        return false;
+    if (Rename(from, here))
+        return true;
+    DWORD error = GetLastError();
+    Rename(keep, here);
+    SetLastError(error);
+    return false;
 }
 
 class Hasher
@@ -757,20 +822,15 @@ Problem Swap::Do(const std::vector<Unpacked>& files, const std::string& last,
     }
 
     for (const std::wstring& name : names) {
-        std::wstring here = folder + L"\\" + name;
+        std::wstring here = folder + L"\\" + name, waiting = fresh + L"\\" + name;
         bool there = Exists(here);
-        if (there && !Rename(here, old + L"\\" + name)) {
+        if (there ? !Replace(waiting, here, old + L"\\" + name) : !Rename(waiting, here)) {
             DWORD error = GetLastError();
             Undo();
             return { Error::InUse, error };
         }
         if (there)
             kept.push_back(name);
-        if (!Rename(fresh + L"\\" + name, here)) {
-            DWORD error = GetLastError();
-            Undo();
-            return { Error::InUse, error };
-        }
         done.push_back(name);
     }
     return {};
@@ -779,11 +839,12 @@ Problem Swap::Do(const std::vector<Unpacked>& files, const std::string& last,
 bool Swap::Undo()
 {
     bool whole = true;
-    // The new files out of the way first, then the old ones back to their names
-    for (auto name = done.rbegin(); name != done.rend(); ++name)
-        whole &= Rename(folder + L"\\" + *name, fresh + L"\\" + *name);
-    for (auto name = kept.rbegin(); name != kept.rend(); ++name)
-        whole &= Rename(old + L"\\" + *name, folder + L"\\" + *name);
+    // The old files back in the place of the new ones, the program first; what had none goes
+    for (auto name = done.rbegin(); name != done.rend(); ++name) {
+        std::wstring here = folder + L"\\" + *name, waiting = fresh + L"\\" + *name;
+        bool had = std::find(kept.begin(), kept.end(), *name) != kept.end();
+        whole &= had ? Replace(old + L"\\" + *name, here, waiting) : Rename(here, waiting);
+    }
     done.clear();
     kept.clear();
     if (whole)
@@ -805,11 +866,19 @@ bool Recover(const std::wstring& folder)
     if (!Entries(fresh).empty()) {
         bool whole = true;
         for (const Entry& e : Entries(old)) {
-            std::wstring here = folder + L"\\" + e.name, waiting = fresh + L"\\" + e.name;
-            if (Exists(here) && !Exists(waiting))
-                whole &= Rename(here, waiting);
-            if (!Exists(here))
-                whole &= Rename(old + L"\\" + e.name, here);
+            std::wstring here = folder + L"\\" + e.name, waiting = fresh + L"\\" + e.name, kept = old + L"\\" + e.name;
+            if (!Exists(here)) {
+                whole &= Rename(kept, here);
+                continue;
+            }
+            // (cut off between a file's second name and its replacing: the two are one file. Either
+            // the old one hasn't been replaced yet, or the new one was about to be)
+            if (SameFile(here, kept))
+                continue;
+            if (Exists(waiting) && SameFile(here, waiting))
+                DeleteFileW(waiting.c_str());
+            if (!Exists(waiting))
+                whole &= Replace(kept, here, waiting);
         }
         if (!whole)
             return false;

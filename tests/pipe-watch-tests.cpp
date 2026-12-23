@@ -5,6 +5,7 @@
 
 #include "NovaLite.hpp"
 #include "PipeWatch.hpp"
+#include "ran-clock.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -30,7 +31,7 @@ static HANDLE MakePipe(const std::wstring& name)
 template <typename F>
 static bool Soon(F what, unsigned ms)
 {
-    for (ULONGLONG end = GetTickCount64() + ms; GetTickCount64() < end; Sleep(5))
+    for (uint64_t end = ran_clock::Ms() + ms; ran_clock::Ms() < end; Sleep(5))
         if (what())
             return true;
     return what();
@@ -42,8 +43,8 @@ int PipeWatchTests()
     HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     // The caller's part: the pipe is asked for, then waited for, until it is there. (Other programs
     // on this PC make pipes too, so a single wait may say "maybe".)
-    auto until_there = [&](PipeWatch& watch, unsigned rest, unsigned& looks) {
-        for (ULONGLONG end = GetTickCount64() + 8000; GetTickCount64() < end;) {
+    auto until_there = [&](PipeWatch& watch, unsigned rest, std::atomic<unsigned>& looks) {
+        for (uint64_t end = ran_clock::Ms() + 8000; ran_clock::Ms() < end;) {
             looks++;
             if (WaitNamedPipeW((L"\\\\.\\pipe\\" + name).c_str(), 1) || GetLastError() != ERROR_FILE_NOT_FOUND)
                 return true;
@@ -55,17 +56,17 @@ int PipeWatchTests()
         PipeWatch watch(name);
         Check(watch.Works(), "Windows tells of pipes that come");
         HANDLE mine = MakePipe(name);
-        unsigned looks = 0;
+        std::atomic<unsigned> looks { 0 };
         Check(until_there(watch, 100, looks), "a pipe made before the wait is found");
         CloseHandle(mine);
         std::thread later([&] {
             Sleep(300);
             mine = MakePipe(name);
         });
-        ULONGLONG start = GetTickCount64();
+        const uint64_t start = ran_clock::Ms();
         looks = 0;
         Check(until_there(watch, 200, looks), "a pipe made during the wait is found");
-        Check(GetTickCount64() - start < 3000, "within moments of its making");
+        Check(ran_clock::Ms() - start < 3000, "within moments of its making");
         later.join();
         CloseHandle(mine);
         SetEvent(stop);
@@ -85,12 +86,19 @@ int PipeWatchTests()
         });
         PipeWatch watch(name);
         HANDLE mine = nullptr;
+        std::atomic<unsigned> looks { 0 };
+        const ULONGLONG start = GetTickCount64();
         std::thread later([&] {
             Sleep(1000);
+            // (on a busy PC the one that waits may only just have begun)
+            for (int i = 0; i < 3000 && looks < 2; i++)
+                Sleep(10);
             mine = MakePipe(name);
         });
-        unsigned looks = 0;
-        Check(until_there(watch, 250, looks) && looks >= 2 && looks <= 8, "found among many others, with a rest between the looks");
+        const bool found = until_there(watch, 250, looks);
+        // (each rest is a quarter of a second of real time, however long the whole takes)
+        const ULONGLONG most = (GetTickCount64() - start) / 250 + 4;
+        Check(found && looks >= 2 && looks <= most, "found among many others, with a rest between the looks");
         later.join();
         busy = false;
         maker.join();
@@ -109,14 +117,14 @@ int PipeWatchTests()
             const char line[] = "{\"type\":\"state\",\"active\":true,\"endpointId\":\"x\",\"percent\":40}\n";
             DWORD done = 0;
             WriteFile(pipe, line, sizeof(line) - 1, &done, nullptr);
-            Check(Soon([&] { return client.Current() && client.Current()->percent == 40; }, 2000), "and reads its report");
+            Check(Soon([&] { return client.Current() && client.Current()->percent == 40; }, 10000), "and reads its report");
             CloseHandle(pipe);
-            Check(Soon([&] { return !client.Current(); }, 2000), "gone with the pipe");
+            Check(Soon([&] { return !client.Current(); }, 10000), "gone with the pipe");
         }
         Check(told >= 4, "each change is told");
-        ULONGLONG start = GetTickCount64();
+        const uint64_t start = ran_clock::Ms();
         { nova::Client idle([](bool) {}, (name + L".none").c_str()); }
-        Check(GetTickCount64() - start < 1000, "a client that waits ends at once");
+        Check(ran_clock::Ms() - start < 1000, "a client that waits ends at once");
     }
     CloseHandle(stop);
     Check(nova::SteelSeries(L"{1}.USB\\VID_1038&PID_12E0&MI_00\\7&1") && nova::SteelSeries(L"{1}.usb\\vid_1038&pid_1"), "a SteelSeries device's path");

@@ -265,8 +265,13 @@ Memory temperatures and CPU fan is on. The code is `lsw-sensors/screen-port.cpp`
   failed LCD (for example the screen in a firmware updater); a port where Windows lists a screen's hub
   that is gone, once another device (not one listed as `USB\VID_0000`) has arrived there after
   that hub; a screen's ring that fails while its
-  LCD runs (only the LCD's drop is handled). It looks after one screen: while a Universal Screen
-  is on USB it resets nothing, so on a PC with two, the second one's drop is not handled.
+  LCD runs (only the LCD's drop is handled). While a Universal Screen is on USB it does nothing
+  about the place of another one, since Windows goes on listing the port a screen was moved away
+  from.
+- *Two screens.* Once two Universal Screens were on USB at the same time, the helper knows both
+  hubs and looks after each by itself: its own port, its own schedule and its own limits. It
+  remembers the two hubs in the same registry key (`Screens`). While a screen is on USB in a third
+  place, so that one of them was moved, it does nothing about either.
 - *What it does to it.* One request, `IOCTL_USB_HUB_CYCLE_PORT`, for that port number, to that
   hub (opened by the device path Windows gives for it). Never a restart or re-enumeration of a
   hub, a root hub or a controller, and in the LCD's case never the hub's own port.
@@ -275,7 +280,7 @@ Memory temperatures and CPU fan is on. The code is `lsw-sensors/screen-port.cpp`
   (Reconnect takes it away on purpose for a few seconds). Then one reset, and the next ones 1, 5 and
   15 minutes and every hour after the first, within the 24 hours from the start of the outage (time
   asleep not counted); then none until the screen's hub runs again or the helper starts again. Never
-  more than 27 in any 24 hours, over all outages, until the helper starts again. None while Windows
+  more than 27 in any 24 hours for a screen, over all outages, until the helper starts again. None while Windows
   has set that hub or its controller up again in the last two minutes (their last arrival time in
   the device tree), and after a wake from sleep the 15 seconds or the minute are waited again. The
   screen back on USB ends the outage; a port that stays empty after a reset does not, so a port that
@@ -286,7 +291,8 @@ Memory temperatures and CPU fan is on. The code is `lsw-sensors/screen-port.cpp`
   now and why, and resets nothing.
 - *Why it is safe to offer.* The port is the screen's own, by its place next to the screen's
   hub; nothing a user writes can move it. The worst it can do is reset the port where the
-  screen's hub or LCD was while nothing working is on it, at most 27 times in any 24 hours; each
+  screen's hub or LCD was while nothing working is on it, at most 27 times in any 24 hours (with two
+  screens, each one's port); each
   reset of a failed device can bring up Windows' "USB device not recognized" notice.
 
 Lightswitch logs what the helper did and shows it on the Screen tab. When the helper is not
@@ -494,7 +500,7 @@ most.
 | `%LOCALAPPDATA%\Lightswitch\lcd-session.txt` | A small note about the Universal Screen's LCD connection |
 | `%LOCALAPPDATA%\Lightswitch\lcd-session-2.txt`, `lcd-session-3.txt` | The same for a second Universal Screen and for a Vision 9.2 screen |
 | `%LOCALAPPDATA%\Lightswitch\Update` | Only during an update: the download, in a folder with a random name that only you, administrators and Windows can open. Deleted afterwards, or a few seconds after the next start |
-| `Lightswitch-update`, beside a portable copy's `Lightswitch.exe` | Only during **Update now**: the new files, then the old ones until the new version has started. Deleted by the new version. An update that was cut off is undone at the next start |
+| `Lightswitch-update`, beside a portable copy's `Lightswitch.exe` | Only during **Update now**: the new files, then the old ones until the new version has started. Deleted by the new version. An update that was cut off is undone at the next start; at every moment of it there is a `Lightswitch.exe` that starts (on a drive with NTFS) |
 | `%LOCALAPPDATA%\Lightswitch\selftest.txt` and `selftest-*.png` | Only when you run the self-test, from the menu or with `--selftest` (or into the folder you name) |
 | `%TEMP%\Lightswitch\selftest.txt` and `selftest-*.png` | Only when you run the self-test and neither the log's folder nor the folder you name can be written |
 | A file or folder you name | Only for `--render-stats` and `--render-flyout` |
@@ -554,7 +560,7 @@ Lightswitch also reads, but never writes:
 | Windows' own per-app audio device preferences | Windows, when you pick **Play through** or **Record from** for an app | The device that app's program plays through or records from, or none for the default. Lightswitch asks Windows through the undocumented interface Windows' own "App volume and device preferences" page uses (`Windows.Media.Internal.AudioPolicyConfig`); Windows stores it where it keeps its own |
 | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Lightswitch` | Lightswitch, as you | Sign-in start, when you turn it on (`"<path>\Lightswitch.exe" --autostart`). An installed copy takes the entry over from a copy in another folder when it starts; a portable copy does that only when the other is gone |
 | `HKLM\SOFTWARE\Lightswitch`, value `MemorySensors` | `lsw-sensors.exe install` (removed by `uninstall`) | 1 while Memory temperatures and CPU fan are on (the name is the first version's, kept so upgrades find it) |
-| `HKLM\SOFTWARE\Lightswitch\ScreenPort`, values `Hub`, `Port`, `ScreenHub`, `Seen` | `lsw-sensors.exe run` (the helper, as SYSTEM) | Where the Universal Screen's hub was last seen: the hub above it, the port number, the screen's hub's own id and when (written when that changes, else at most once a day; deleted when something else works on that port). Kept when Memory temperatures and CPU fan is switched off and through upgrades; removed by the uninstaller. Every user can read it; the tray uses it read-only for the log and Reconnect |
+| `HKLM\SOFTWARE\Lightswitch\ScreenPort`, values `Hub`, `Port`, `ScreenHub`, `Seen`, `Screens` | `lsw-sensors.exe run` (the helper, as SYSTEM) | Where the Universal Screen's hub was last seen: the hub above it, the port number, the screen's hub's own id and when, and with two screens the ids of both hubs (written when that changes, else at most once a day; deleted when something else works on that port). Kept when Memory temperatures and CPU fan is switched off and through upgrades; removed by the uninstaller. Every user can read it; the tray uses it read-only for the log and Reconnect |
 | `HKLM\SOFTWARE\Lightswitch\Fans`, values `Unlocked`, `Profile`, `OtherProgram`, `Note` | `lsw-sensors.exe` | Fan control: allowed, the choice, whether another program was found setting the fans, and what the fans' registers held. Only there after `fans-unlock`. Kept through upgrades; removed by `fans-lock` and the uninstaller |
 | `HKLM\SOFTWARE\Lightswitch\Fans\Now` | The fans' service | What it does now and its last 40 events, for `fans-status` and the self-test. Gone when Windows restarts |
 | Task Scheduler, `\Lightswitch memory sensors` | `lsw-sensors.exe install` (removed by `uninstall`) | Starts the helper at sign-in (see above) |

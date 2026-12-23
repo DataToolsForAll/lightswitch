@@ -24,6 +24,7 @@ struct Shape
     availability::State hdr = availability::State::Here;
     availability::State lights = availability::State::Here;
     availability::State screen = availability::State::Here;
+    availability::State displays = availability::State::Here; ///< more than one of them
     bool hdr_on = false, hdr_switching = false;
     bool night_light = true;          ///< Windows' Night light can be read and switched
     bool lighting = true;             ///< the lighting engine runs
@@ -42,6 +43,8 @@ struct Missing
     UINT command;
     std::wstring row;    ///< the menu's line: what, and why
     std::wstring detail; ///< said when it is chosen: what would make it available
+    /// It was there once (this availability::Feature): `detail` then asks whether it is gone for good
+    unsigned forget = 0;
 };
 std::vector<Missing> NotAvailable(const Shape& shape);
 
