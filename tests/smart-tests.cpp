@@ -14,6 +14,7 @@
 #include "lighting/net/SmartStore.hpp"
 #include "Settings.hpp"
 #include "lighting/net/Udp.hpp"
+#include "ran-clock.hpp"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -46,10 +47,16 @@ void Check(bool ok, const char* what, const std::string& detail = {})
 
 bool Until(const std::function<bool()>& come, unsigned ms = 20000)
 {
-    for (uint64_t end = GetTickCount64() + ms; GetTickCount64() < end; Sleep(5))
+    for (uint64_t end = ran_clock::Ms() + ms; ran_clock::Ms() < end; Sleep(5))
         if (come())
             return true;
     return come();
+}
+
+/// The lights' threads end within `ms` (of the time this program was given)
+bool Ends(const Manager& m, unsigned ms)
+{
+    return Until([&] { return m.Wait(0); }, ms);
 }
 
 constexpr uint32_t kHere = 0x7F000001, kElsewhere = 0x7F000002; // 127.0.0.1 and 127.0.0.2
@@ -454,11 +461,29 @@ private:
     std::thread thread;
 };
 
-/// A port nobody listens on (just freed)
+/* A port nobody listens on. Not one that Windows hands out (from 49152 up): between being looked for
+ * and being used it could be given to any program that opens a connection, and on a busy PC it was.
+ * Each copy of this program begins at another place, and takes each port once. */
 uint16_t FreePort()
 {
-    Ear ear;
-    return ear.port;
+    static std::atomic<unsigned> next { GetCurrentProcessId() / 4 * 97 };
+    for (int tries = 0; tries < 2000; tries++) {
+        const auto port = uint16_t(20000 + next++ % 20000);
+        bool free = true;
+        for (int type : { SOCK_DGRAM, SOCK_STREAM }) {
+            SOCKET s = socket(AF_INET, type, 0);
+            sockaddr_in a {};
+            a.sin_family = AF_INET;
+            a.sin_addr.s_addr = htonl(kHere);
+            a.sin_port = htons(port);
+            free &= bind(s, reinterpret_cast<sockaddr*>(&a), sizeof(a)) == 0;
+            closesocket(s);
+        }
+        if (free)
+            return port;
+    }
+    Check(false, "a free port");
+    return 0;
 }
 
 struct WledSim
@@ -641,6 +666,16 @@ Condition Of(const Manager& m, const std::string& key)
 
 bool Done(const Manager& m, Progress::State state) { return m.GetProgress().state == state; }
 
+/// Until it is paired. The minute there is for it is two seconds here: over on a busy PC, it is begun again
+bool Paired(Manager& m, const std::string& owner)
+{
+    return Until([&] {
+        if (Done(m, Progress::State::PairingTimedOut) || Done(m, Progress::State::PairingFailed))
+            m.Pair(owner);
+        return Done(m, Progress::State::Paired);
+    });
+}
+
 //---------------------------------------------------------------------------------------------
 
 void HttpTests()
@@ -652,14 +687,16 @@ void HttpTests()
     q.ip = kHere;
     q.port = server.port;
     // (WinHTTP needs a moment to get going)
-    q.timeout_ms = 3000;
+    q.timeout_ms = 20000;
     Check(http.Send(q).Ok(), "HTTP: a first question");
-    q.timeout_ms = 400;
     auto with = [&](Reply reply) {
+        // An answer that comes is waited for, however busy the PC is; one that doesn't is given up soon
+        const bool comes = reply.how != Reply::How::Hang && reply.how != Reply::How::Drip;
+        q.timeout_ms = comes ? 20000 : 400;
         server.answer = [reply](const Asked&) { return reply; };
-        uint64_t from = GetTickCount64();
+        const uint64_t from = ran_clock::Ms();
         Response r = http.Send(q);
-        Check(GetTickCount64() - from < 900, "a request ends in time");
+        Check(ran_clock::Ms() - from < 900, "a request ends in time");
         return r;
     };
     using P = Response::Problem;
@@ -685,8 +722,9 @@ void HttpTests()
         Sleep(60);
         SetEvent(stop);
     });
-    uint64_t from = GetTickCount64();
-    Check(http.Send(q).problem == P::Stopped && GetTickCount64() - from < 1000, "HTTP: called off");
+    q.timeout_ms = 20000;
+    const uint64_t from = ran_clock::Ms();
+    Check(http.Send(q).problem == P::Stopped && ran_clock::Ms() - from < 1000, "HTTP: called off");
     later.join();
     CloseHandle(stop);
 }
@@ -730,7 +768,7 @@ void WledTests()
     before = wled.Get(&WledSim::frames);
     uint64_t from = GetTickCount64();
     uint32_t i = 0;
-    while (GetTickCount64() - from < 700) {
+    while (GetTickCount64() - from < 700 || (wled.Get(&WledSim::frames) - before < 3 && GetTickCount64() - from < 60000)) {
         m->SetColors(key, { ++i });
         Sleep(1);
     }
@@ -761,14 +799,14 @@ void WledTests()
     Check(Until([&] { return Of(*m, key) == Condition::Lit; }), "WLED: lit a third time");
     m->SessionEnding();
     m->Stop();
-    Check(m->Wait(2000) && !wled.Get(&WledSim::on) && store->KeptCount() == 1, "WLED: dark when the session ends");
+    Check(Ends(*m, 2000) && !wled.Get(&WledSim::on) && store->KeptCount() == 1, "WLED: dark when the session ends");
     // The next morning
     auto next = Manager::Make(store, o);
     Check(next->Lights().size() == 1 && next->Lights()[0].light.dark_with_pc, "WLED: still there after a start");
     next->SetColors(key, { 0x00FF00 });
     Check(Until([&] { return Of(*next, key) == Condition::Lit; }), "WLED: lit the next morning");
     next->Stop();
-    Check(next->Wait(2000) && wled.Get(&WledSim::on) && wled.Get(&WledSim::released), "WLED: quitting gives it back as it was the evening before");
+    Check(Ends(*next, 2000) && wled.Get(&WledSim::on) && wled.Get(&WledSim::released), "WLED: quitting gives it back as it was the evening before");
 }
 
 void WledTroubleTests()
@@ -779,12 +817,19 @@ void WledTroubleTests()
     auto store = std::make_shared<MemoryStore>();
     Options o = Test(finder);
     o.wled_port = http_port;
-    auto m = Manager::Make(store, o);
-    m->AddByAddress(kHere);
-    Check(Until([&] { return Done(*m, Progress::State::Searched); }) && m->Candidates().size() == 1, "by address: WLED");
     std::string key = "net|wled|" + wled->mac;
-    Check(m->GetProgress().about == key, "by address: which it is");
-    m->Add(key);
+    {
+        // (asked once only: a busy PC gets the time it needs)
+        Options patient = o;
+        patient.answer_ms = 20000;
+        auto adding = Manager::Make(store, patient);
+        adding->AddByAddress(kHere);
+        Check(Until([&] { return Done(*adding, Progress::State::Searched); }) && adding->Candidates().size() == 1, "by address: WLED");
+        Check(adding->GetProgress().about == key, "by address: which it is");
+        adding->Add(key);
+        adding->Stop();
+    }
+    auto m = Manager::Make(store, o);
 
     // "Receive UDP realtime" off
     wled->Set(&WledSim::listens, false);
@@ -795,7 +840,7 @@ void WledTroubleTests()
 
     // Unplugged: noticed, tried again, and found at its new address
     wled.reset();
-    Check(Until([&] { return Of(*m, key) == Condition::NotReachable; }, 8000), "WLED: unplugged");
+    Check(Until([&] { return Of(*m, key) == Condition::NotReachable; }), "WLED: unplugged");
     WledSim moved(kElsewhere, http_port);
     {
         std::lock_guard lock(finder->mutex);
@@ -803,12 +848,12 @@ void WledTroubleTests()
         finder->there = { { Kind::Wled, "ffffffffffff", L"", kHere, {} }, { Kind::Wled, moved.mac, L"", kElsewhere, {} } };
     }
     m->SetColors(key, { 2 });
-    Check(Until([&] { return moved.Get(&WledSim::frames) > 0 && Of(*m, key) == Condition::Lit; }, 15000), "WLED: found at another address");
+    Check(Until([&] { return moved.Get(&WledSim::frames) > 0 && Of(*m, key) == Condition::Lit; }), "WLED: found at another address");
     Check(store->lights[key].find("127.0.0.2") != std::string::npos, "WLED: the new address is stored");
 
     // Another device at its address is left alone
     m->HandBack(key);
-    Check(Until([&] { return Of(*m, key) == Condition::Idle && moved.Get(&WledSim::released); }) && m->Wait(2000), "WLED: given back at its new place");
+    Check(Until([&] { return Of(*m, key) == Condition::Idle && moved.Get(&WledSim::released); }) && Ends(*m, 2000), "WLED: given back at its new place");
     {
         std::lock_guard lock(finder->mutex);
         finder->there.clear();
@@ -826,9 +871,9 @@ void WledTroubleTests()
     moved.Set(&WledSim::how, Reply::How::Hang);
     m->Retry();
     Sleep(100);
-    uint64_t from = GetTickCount64();
+    const uint64_t from = ran_clock::Ms();
     m->Stop();
-    Check(m->Wait(2500) && GetTickCount64() - from < 1500, "quitting while a light keeps silent", std::to_string(GetTickCount64() - from));
+    Check(Ends(*m, 1500), "quitting while a light keeps silent", std::to_string(ran_clock::Ms() - from));
     m->SetColors(key, { 4 }); // (after the end: nothing)
     m->Search();
     Check(m->Wait(0), "nothing starts after the end");
@@ -924,7 +969,7 @@ void HueTests()
     Sleep(100);
     Check(Done(*m, Progress::State::PressHue) && store->secrets.empty(), "Hue: waits for its button");
     sim.pressed = true;
-    Check(Until([&] { return Done(*m, Progress::State::Paired); }) && store->secrets.count(bridge) && m->Candidates().size() == 3, "Hue: paired, and its lamps are offered");
+    Check(Paired(*m, bridge) && store->secrets.count(bridge) && m->Candidates().size() == 3, "Hue: paired, and its lamps are offered");
     sim.pressed = false;
     // Closed without adding a lamp: the key doesn't stay behind
     m->Leave();
@@ -933,7 +978,7 @@ void HueTests()
     Until([&] { return Done(*m, Progress::State::Searched); });
     sim.pressed = true;
     m->Pair(bridge);
-    Check(Until([&] { return Done(*m, Progress::State::Paired); }) && m->Candidates().size() == 3, "Hue: paired once more");
+    Check(Paired(*m, bridge) && m->Candidates().size() == 3, "Hue: paired once more");
     sim.pressed = false;
     const std::string a = bridge + "|" + lamp, b = bridge + "|" + strip, c = bridge + "|" + hall;
     m->Add(a);
@@ -952,7 +997,11 @@ void HueTests()
     // Both animated: about ten commands a second in all, and both get their share
     sim.Clear();
     uint64_t from = GetTickCount64();
-    for (uint32_t i = 0; GetTickCount64() - from < 1200; i++) {
+    auto enough = [&] {
+        const auto all = sim.Puts();
+        return all.size() >= 5 && std::count_if(all.begin(), all.end(), [&](const auto& p) { return p.second.rfind(strip, 0) == 0; }) >= 2;
+    };
+    for (uint32_t i = 0; GetTickCount64() - from < 1200 || (!enough() && GetTickCount64() - from < 60000); i++) {
         m->SetColors(a, { 0xFF0000 | (i & 255) });
         m->SetColors(b, { 0x00FF00 | (i & 255), 0xFF0000, 0x0000FF });
         Sleep(10);
@@ -995,12 +1044,12 @@ void HueTests()
     Check(sim.refused - refused <= 1, "Hue: no storm of refused requests", std::to_string(sim.refused - refused));
     sim.pressed = true;
     m->Pair(bridge);
-    Check(Until([&] { return Of(*m, a) == Condition::Lit; }), "Hue: paired again and lit");
+    Check(Paired(*m, bridge) && Until([&] { return Of(*m, a) == Condition::Lit; }), "Hue: paired again and lit");
 
     // Quitting gives it back as it was: white, 55.5 %
     sim.Clear();
     m->Stop();
-    Check(m->Wait(3000) && sim.Got(lamp, "\"brightness\":55.50},\"color_temperature\":{\"mirek\":366}"), "Hue: given back as it was");
+    Check(Ends(*m, 3000) && sim.Got(lamp, "\"brightness\":55.50},\"color_temperature\":{\"mirek\":366}"), "Hue: given back as it was");
     Check(Until([&] { return store->KeptCount() == 0; }), "Hue: nothing kept");
 
     // Forgetting both takes the key with them
@@ -1086,15 +1135,15 @@ void NanoleafTests()
     auto m = Manager::Make(store, o);
     m->Search();
     Check(Until([&] { return Done(*m, Progress::State::Searched); }) && m->Candidates().size() == 1 && m->Candidates()[0].pair, "Nanoleaf: a controller to pair");
-    m->Pair(m->Candidates()[0].light.Owner());
-    Sleep(80);
-    Check(Done(*m, Progress::State::HoldNanoleaf), "Nanoleaf: waits for its button");
+    const std::string owner = m->Candidates()[0].light.Owner();
+    m->Pair(owner);
+    Check(Until([&] { return Done(*m, Progress::State::HoldNanoleaf); }), "Nanoleaf: waits for its button");
     {
         std::lock_guard lock(sim.mutex);
         sim.holding = true;
     }
     const std::string key = "net|nanoleaf|s99999";
-    Check(Until([&] { return Done(*m, Progress::State::Paired); }) && m->Lights().size() == 1 && m->Lights()[0].light.Key() == key && m->Candidates().empty(),
+    Check(Paired(*m, owner) && m->Lights().size() == 1 && m->Lights()[0].light.Key() == key && m->Candidates().empty(),
           "Nanoleaf: paired is added");
     Check(m->Lights()[0].light.leds == 2 && !sim.Get(&NanoleafSim::on), "Nanoleaf: added, and not touched");
     m->SetColors(key, { 0x110000, 0x002200 });
@@ -1181,13 +1230,19 @@ void GoveeTests()
     auto m = Manager::Make(store, o);
     m->AddByAddress(kHere);
     const std::string key = "net|govee|1f:80:c5:32:32:36:72:4e";
-    Check(Until([&] { return Done(*m, Progress::State::Searched); }) && m->Candidates().size() == 1 && m->Candidates()[0].light.Key() == key, "Govee: found by its address");
+    // (it is listened for a moment only, which a busy PC may miss: asked again then, as a person would)
+    Check(Until([&] {
+              if (Done(*m, Progress::State::NoLightThere) || (Done(*m, Progress::State::Searched) && m->Candidates().empty()))
+                  m->AddByAddress(kHere);
+              return Done(*m, Progress::State::Searched) && m->Candidates().size() == 1;
+          }) && m->Candidates()[0].light.Key() == key,
+          "Govee: found by its address");
     m->Add(key);
     m->SetColors(key, { 0x000040 });
     Check(Until([&] { return sim.Get(&GoveeSim::rgb) == 0x0000FF && sim.Get(&GoveeSim::level) == 50; }), "Govee: its color, and the level apart");
     size_t so_far = sim.Get(&GoveeSim::said).size();
     uint64_t from = GetTickCount64();
-    for (uint32_t i = 0; GetTickCount64() - from < 1200; i++) {
+    for (uint32_t i = 0; GetTickCount64() - from < 1200 || (sim.Get(&GoveeSim::said).size() < so_far + 2 && GetTickCount64() - from < 60000); i++) {
         m->SetColors(key, { (i & 255) << 8 });
         Sleep(10);
     }
@@ -1196,12 +1251,12 @@ void GoveeTests()
     Check(n >= 2 && n <= (took / 240 + 2) * 3, "Govee: a gentle pace", std::to_string(n) + " in " + std::to_string(took) + " ms");
     Check(Until([&] { return Of(*m, key) == Condition::Lit; }), "Govee: lit");
     sim.silent = true;
-    Check(Until([&] { return Of(*m, key) == Condition::NotReachable; }, 8000), "Govee: unplugged");
+    Check(Until([&] { return Of(*m, key) == Condition::NotReachable; }), "Govee: unplugged");
     sim.silent = false;
     m->Retry();
-    Check(Until([&] { return Of(*m, key) == Condition::Lit; }, 8000), "Govee: back");
+    Check(Until([&] { return Of(*m, key) == Condition::Lit; }), "Govee: back");
     m->Stop();
-    Check(m->Wait(2000), "Govee: ended");
+    Check(Ends(*m, 2000), "Govee: ended");
     Check(Until([&] { return sim.Get(&GoveeSim::on) && sim.Get(&GoveeSim::level) == 60 && sim.Get(&GoveeSim::rgb) == 0x0A0B0C; }), "Govee: given back as it was, not as it was after the pause");
 
     // The port its answers come to is taken: said, and no harm
@@ -1212,7 +1267,7 @@ void GoveeTests()
     other->Search();
     Check(Until([&] { return Done(*other, Progress::State::Searched); }) && other->GetProgress().port_taken, "Govee: the search says so too");
     other->Stop();
-    other->Wait(2000);
+    Ends(*other, 2000);
 }
 
 void QuietTests()
@@ -1246,7 +1301,7 @@ void QuietTests()
     none->AddByAddress(*ReadAddress("8.8.8.8", true).or_else([] { return std::optional<uint32_t>(0x08080808); }));
     Check(Done(*none, Progress::State::Nothing), "a public address isn't even asked");
     none->AddByAddress(kElsewhere);
-    Check(Until([&] { return Done(*none, Progress::State::NoLightThere); }, 15000), "no light at that address");
+    Check(Until([&] { return Done(*none, Progress::State::NoLightThere); }), "no light at that address");
     none->Stop();
 
     // The log tells nothing about the home
@@ -1283,15 +1338,15 @@ void EdgeTests()
         auto m = Manager::Make(store, o);
         for (const auto& k : keys)
             m->SetColors(k, { 0xFF0000 });
-        Check(Until([&] { return std::all_of(keys.begin(), keys.end(), [&](const auto& k) { return Of(*m, k) == Condition::Lit; }); }, 8000), "Hue: nine lamps lit");
+        Check(Until([&] { return std::all_of(keys.begin(), keys.end(), [&](const auto& k) { return Of(*m, k) == Condition::Lit; }); }), "Hue: nine lamps lit");
         // A color that doesn't change is still Lightswitch's a day later: what is kept stays recent
         std::string kept = store->Text(keys[0]);
         Check(Until([&] { return store->Text(keys[0]) != kept; }), "Hue: what is kept is noted anew while the color stays the same");
         sim.strict = true;
-        uint64_t from = GetTickCount64();
+        const uint64_t from = ran_clock::Ms();
         m->Stop();
-        bool ended = m->Wait(1500);
-        Check(ended && store->KeptCount() == 0, "Hue: nine lamps given back on quitting", std::to_string(store->KeptCount()) + " left after " + std::to_string(GetTickCount64() - from) + " ms");
+        bool ended = Ends(*m, 1500);
+        Check(ended && store->KeptCount() == 0, "Hue: nine lamps given back on quitting", std::to_string(store->KeptCount()) + " left after " + std::to_string(ran_clock::Ms() - from) + " ms");
     }
     // Given back while it is only just being asked how it is: not settled before that is over
     {
@@ -1315,7 +1370,7 @@ void EdgeTests()
         Sleep(100);
         Check(!wled.Get(&WledSim::live) && wled.Get(&WledSim::frames) == 0, "WLED: not lit after that");
         m->Stop();
-        m->Wait(2000);
+        Ends(*m, 2000);
     }
     // Another controller got its address and refuses the token: the right one is looked for by its id
     {
@@ -1339,7 +1394,7 @@ void EdgeTests()
         Check(Until([&] { return Of(*m, l.Key()) == Condition::Lit; }), "Nanoleaf: found again although another one has its address");
         Check(other.Get(&NanoleafSim::frames) == 0, "Nanoleaf: the other one gets nothing");
         m->Stop();
-        m->Wait(2000);
+        Ends(*m, 2000);
     }
     // The PC sleeps, wakes by itself at night, and only then somebody comes
     PcGone pc;

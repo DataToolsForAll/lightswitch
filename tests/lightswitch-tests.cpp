@@ -2047,10 +2047,10 @@ int main()
     SceneTests();
     failures += ReadyScenesTests();
     failures += EngineTests();
-    failures += AvailabilityTests();
-    failures += SceneHotkeysTests();
-    failures += MenusTests();
     failures += ScreenFlashTests();
+    failures += SceneHotkeysTests();
+    failures += AvailabilityTests();
+    failures += MenusTests();
     failures += RemoteTests();
     ProcessTests();
     SensorTests();
