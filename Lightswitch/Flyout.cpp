@@ -158,6 +158,7 @@ enum class Target
     Panel,            // a control on the Lighting or Audio page (index = its place in the page's focus order)
     LightingSwitch,   // bottom bar: the lighting master switch (the same as the Lighting page's)
     DisplaySettings,  // bottom bar: Windows' display settings
+    Monitors,         // display page: the monitors off while a virtual display is used
     LinkDisplays,     // display page: the Link displays switch
     Redetect,         // display page: look for displays again
 };
@@ -303,6 +304,10 @@ struct Flyout::Impl : reader::Host
     D2D1_RECT_F link_row {};
     D2D1_RECT_F link_toggle_rect {};
     D2D1_RECT_F redetect_rect {};
+    // The row above it, while a virtual display is used: the monitors
+    bool monitors_shown = false, monitors_on = true, monitors_switching = false;
+    D2D1_RECT_F monitors_row {};
+    D2D1_RECT_F monitors_toggle_rect {};
     steady_clock::time_point redetect_until {}; ///< looking for displays: until the answer, or this long
 
     // Night light (bottom bar); its switch is left out where the state can't be read
@@ -392,6 +397,8 @@ struct Flyout::Impl : reader::Host
     float lighting_knob = 12.f;
     float link_pos = 0.f;      // Link displays
     float link_knob = 12.f;
+    float monitors_pos = 1.f;  // Monitors
+    float monitors_knob = 12.f;
     float settings_hover = 0.f;
     bool sliding = false;
     steady_clock::time_point slide_start;
@@ -627,6 +634,8 @@ struct Flyout::Impl : reader::Host
             return T(L"Turn all lighting on or off");
         case Target::DisplaySettings:
             return T(L"Windows display settings");
+        case Target::Monitors:
+            return monitors_on ? T(L"Turn the PC's monitors off and go on with the virtual display alone") : T(L"Turn the PC's monitors on again");
         case Target::LinkDisplays:
             if (forced_linked)
                 return T(L"Linked because there are too many displays to list separately");
@@ -1214,7 +1223,7 @@ struct Flyout::Impl : reader::Host
         if (OpenRgbRowShown())
             below += openrgb_row_height;
         openrgb_rect = {};
-        link_row = link_toggle_rect = redetect_rect = {};
+        link_row = link_toggle_rect = redetect_rect = monitors_row = monitors_toggle_rect = {};
         if (ScreenTabShown()) {
             LayoutScreenTab(y, right);
         } else if (FlyoutPage* page = CurrentPage()) {
@@ -1285,8 +1294,15 @@ struct Flyout::Impl : reader::Host
                 y += display_row_height;
             }
             close_card();
-            // Link displays (its name, then its switch) and Redetect at the right edge
             y += item_gap;
+            if (monitors_shown) {
+                monitors_row = D2D1::RectF(pad_x, y, right, y + control_height);
+                const float middle = y + control_height / 2;
+                const float name_w = std::min(MeasureText(T(L"Monitors"), fmt_message, 1000.f), right - pad_x - toggle_width - 24.f);
+                monitors_toggle_rect = D2D1::RectF(pad_x + name_w + 12.f, middle - toggle_height / 2, pad_x + name_w + 12.f + toggle_width, middle + toggle_height / 2);
+                y += control_height + 4.f;
+            }
+            // Link displays (its name, then its switch) and Redetect at the right edge
             link_row = D2D1::RectF(pad_x, y, right, y + control_height);
             float cy = y + control_height / 2;
             // (names too long for the row: Redetect has at most two fifths of it, Link displays what is left)
@@ -1851,6 +1867,8 @@ struct Flyout::Impl : reader::Host
             auto link_hit = D2D1::RectF(link_row.left, link_toggle_rect.top, link_toggle_rect.right, link_toggle_rect.bottom);
             if (LinkShown() && Contains(ToggleHitRect(link_hit), x, y))
                 return { Target::LinkDisplays, -1 };
+            if (monitors_shown && Contains(ToggleHitRect(D2D1::RectF(monitors_row.left, monitors_toggle_rect.top, monitors_toggle_rect.right, monitors_toggle_rect.bottom)), x, y))
+                return { Target::Monitors, -1 };
             if (Contains(redetect_rect, x, y))
                 return { Target::Redetect, -1 };
         }
@@ -1897,6 +1915,8 @@ struct Flyout::Impl : reader::Host
                 order.push_back({ Target::Slider, static_cast<int>(i) });
         }
         if (tab == kDisplayTab) {
+            if (Enabled({ Target::Monitors, -1 }))
+                order.push_back({ Target::Monitors, -1 });
             if (Enabled({ Target::LinkDisplays, -1 }))
                 order.push_back({ Target::LinkDisplays, -1 });
             order.push_back({ Target::Redetect, -1 });
@@ -1936,6 +1956,7 @@ struct Flyout::Impl : reader::Host
         case Target::LightingSwitch: return lighting != nullptr;
         // One display has nothing to link; more than fit on the screen are linked anyway
         case Target::LinkDisplays: return display_count > 1 && !forced_linked;
+        case Target::Monitors: return monitors_shown && !monitors_switching;
         // (greyed until the displays have answered, which can take seconds)
         case Target::Redetect: return steady_clock::now() >= redetect_until;
         case Target::OpenRGB: return OpenRgbRowShown() && !openrgb_restarting;
@@ -2012,6 +2033,10 @@ struct Flyout::Impl : reader::Host
             break;
         case Target::LightingSwitch:
             ToggleLighting();
+            break;
+        case Target::Monitors:
+            if (callbacks.toggle_monitors)
+                callbacks.toggle_monitors();
             break;
         case Target::LinkDisplays:
             // (the setting changes through the menu's command, which then calls SetLinked)
@@ -2146,6 +2171,7 @@ struct Flyout::Impl : reader::Host
             item.rect = s.row;
             break;
         }
+        case Target::Monitors: is_switch(T(L"Monitors"), monitors_on, monitors_toggle_rect); break;
         case Target::LinkDisplays: is_switch(ui_text::Get(TXT_LINK_DISPLAYS), linked, link_toggle_rect); break;
         case Target::Redetect: button(T(L"Redetect displays"), redetect_rect); break;
         case Target::Toggle:
@@ -2578,6 +2604,8 @@ struct Flyout::Impl : reader::Host
         bool link_hot = Enabled({ Target::LinkDisplays, -1 })
             && (pressed.target == Target::LinkDisplays || hover.target == Target::LinkDisplays);
         approach(link_knob, link_hot ? 14.f : 12.f);
+        approach(monitors_pos, monitors_on ? 1.f : 0.f, 0.002f);
+        approach(monitors_knob, pressed.target == Target::Monitors || (hover.target == Target::Monitors && !monitors_switching) ? 14.f : 12.f);
         approach(settings_hover, hover.target == Target::Settings ? 1.f : 0.f);
 
         if (sliding) {
@@ -2920,6 +2948,14 @@ struct Flyout::Impl : reader::Host
     void DrawLinkRow()
     {
         const auto& c = colors;
+        if (monitors_shown) {
+            const bool enabled = !monitors_switching;
+            DrawTextIn(T(L"Monitors"), fmt_message, D2D1::RectF(monitors_row.left, monitors_row.top, monitors_toggle_rect.left - 4.f, monitors_row.bottom), // lang: beside a switch: the PC's screens on or off; max 24
+                       enabled ? c.text : c.text_disabled);
+            DrawSwitch(monitors_toggle_rect, monitors_pos, monitors_knob, enabled, Target::Monitors);
+            if (show_focus && FocusTarget() == HitResult { Target::Monitors, -1 })
+                DrawFocusRect(monitors_toggle_rect, toggle_height / 2);
+        }
         if (LinkShown()) {
             bool enabled = Enabled({ Target::LinkDisplays, -1 });
             auto label_rect = D2D1::RectF(link_row.left, link_row.top, link_toggle_rect.left - 4.f, link_row.bottom);
@@ -4021,6 +4057,7 @@ void Flyout::Show(const RECT& anchor)
     impl->ReadLightingSwitch();
     impl->lighting_pos = impl->lighting_on ? 1.f : 0.f;
     impl->link_pos = impl->LinkShownOn() ? 1.f : 0.f;
+    impl->monitors_pos = impl->monitors_on ? 1.f : 0.f;
     impl->hover = {};
     impl->pressed = {};
     impl->show_focus = false;
@@ -4097,6 +4134,20 @@ void Flyout::SetHdrState(hdrctl::State status, bool switching)
     impl->Invalidate();
 }
 
+void Flyout::SetMonitors(bool shown, bool on, bool switching)
+{
+    if (impl->monitors_shown == shown && impl->monitors_on == on && impl->monitors_switching == switching)
+        return;
+    const bool relayout = impl->monitors_shown != shown;
+    impl->monitors_shown = shown;
+    impl->monitors_on = on;
+    impl->monitors_switching = switching;
+    if (relayout)
+        impl->Relayout();
+    impl->StartAnimation();
+    impl->Invalidate();
+}
+
 void Flyout::SetLinked(bool linked)
 {
     impl->linked = linked;
@@ -4123,6 +4174,7 @@ bool Flyout::RenderPreview(const wchar_t* path, UINT dpi, bool dark, HMENU menu,
     impl->ReadLightingSwitch();
     impl->lighting_pos = impl->lighting_on ? 1.f : 0.f;
     impl->link_pos = impl->LinkShownOn() ? 1.f : 0.f;
+    impl->monitors_pos = impl->monitors_on ? 1.f : 0.f;
     // A page drawn while the flyout is hidden is told it is on screen for the picture, so it has data
     bool told = !IsVisible() && impl->CurrentPage() && impl->shown_page != impl->CurrentPage();
     if (told)

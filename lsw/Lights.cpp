@@ -90,7 +90,7 @@ int Run(const remote::Request& request)
     const HWND asked = FindLightswitch(other);
     if (!asked)
         return Say(kNotRunning, other ? "Lightswitch is running for another user, so it can't be asked"
-                                      : "Lightswitch isn't running. Start it first (scenes, lights and brightness need it)");
+                                      : "Lightswitch isn't running. Start it first (scenes, lights, brightness and monitors need it)");
     HWND window = MakeWindow();
     if (!window)
         return Say(kNotRunning, "Windows refused what is needed to ask Lightswitch");
@@ -123,6 +123,12 @@ int Run(const remote::Request& request)
         return Say(kNoDeviceOn, "done, but no lighting device is switched on. Choose one on Lightswitch's Lighting page");
     case Answer::NoSuchScene:
         return Say(kNoSuchScene, "there is no scene of that name. \"lsw scene list\" shows them");
+    case Answer::NoVirtualDisplay:
+        return Say(kNoVirtualDisplay, "the monitors can only be switched while a virtual display is used, by a remote desktop program for example");
+    case Answer::MonitorsAreOn:
+    case Answer::MonitorsAreOff:
+        std::printf("Monitors: %s\n", Answer(int(result)) == Answer::MonitorsAreOn ? "on" : "off");
+        return 0;
     case Answer::NoLighting:
         return Say(kNotRunning, "Lightswitch's lighting isn't running");
     case Answer::Refused:

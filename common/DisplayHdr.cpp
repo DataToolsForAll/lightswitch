@@ -280,6 +280,15 @@ std::optional<State> SwitchAll(bool on, std::vector<SwitchStep>* steps)
     return greatest;
 }
 
+bool IsVirtualOutput(const OutputRef& output, std::uint32_t technology)
+{
+    if (technology == std::uint32_t(DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL))
+        return true;
+    Request<DISPLAYCONFIG_ADAPTER_NAME> adapter(DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME, ToLuid(output), output.target_id);
+    return adapter.Ask()
+        && IsSoftwareAdapter(std::wstring(adapter.adapterDevicePath, wcsnlen(adapter.adapterDevicePath, std::size(adapter.adapterDevicePath))));
+}
+
 std::vector<Screen> ListScreens(bool* complete)
 {
     std::vector<Screen> screens;

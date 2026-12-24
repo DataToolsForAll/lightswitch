@@ -8,7 +8,8 @@
 // What can use it: programs of the same user, on the same desktop, at the same or a higher
 // integrity level. Windows keeps WM_COPYDATA from a program of a lower one (a browser's page
 // process, a sandboxed app) from the window, and Lightswitch never asks it not to. All that can be
-// asked for is what a click in the flyout does: a scene, the lights on or off, their brightness.
+// asked for is what a click in the flyout does: a scene, the lights on or off, their brightness, the
+// monitors off (which asks on the screen, as the click does) or on.
 // Nothing in a request is a path, a command or a number of a menu item.
 #pragma once
 
@@ -36,8 +37,14 @@ enum class Verb : uint32_t
     LightsToggle,
     LightsStatus,
     Brightness, ///< `value`, 0-100
-    Last = Brightness,
+    MonitorsOn,
+    MonitorsOff,
+    MonitorsToggle,
+    MonitorsStatus,
+    Last = MonitorsStatus,
 };
+
+constexpr bool AboutMonitors(Verb verb) { return verb >= Verb::MonitorsOn && verb <= Verb::MonitorsStatus; }
 
 struct Request
 {
@@ -57,6 +64,9 @@ enum class Answer : int
     NoSuchScene = 3,
     NoLighting = 4, ///< the lighting isn't running
     Refused = 5,    ///< the asker isn't this user's, or the scene couldn't be applied
+    NoVirtualDisplay = 6, ///< the monitors: no virtual display is used, or there is no monitor
+    MonitorsAreOn = 7,
+    MonitorsAreOff = 8,
     Status = 0x1000 ///< plus 0x100 while the lights are on, plus their brightness
 };
 

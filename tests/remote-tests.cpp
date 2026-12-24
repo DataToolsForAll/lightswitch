@@ -102,8 +102,14 @@ int RemoteTests()
               && lights::Split(L"").saved.empty() && lights::Split(L"\n").ready.empty(),
           "the list of scenes, with and without saved ones");
 
+    Check(verb({ L"monitors", L"off" }) == Verb::MonitorsOff && verb({ L"Monitors", L"ON" }) == Verb::MonitorsOn
+              && verb({ L"monitors", L"toggle" }) == Verb::MonitorsToggle && verb({ L"monitors", L"status" }) == Verb::MonitorsStatus
+              && !lights::Parse({ L"monitors" }).request && !lights::Parse({ L"monitors", L"off", L"now" }).request,
+          "monitors");
+    Check(remote::AboutMonitors(Verb::MonitorsOff) && !remote::AboutMonitors(Verb::Brightness), "which are about the monitors");
+
     // What comes in
-    for (const Words& w : { Words { L"lights", L"on" }, Words { L"scene", L"list" }, Words { L"scene", L"Ocean" }, Words { L"brightness", L"70" } })
+    for (const Words& w : { Words { L"lights", L"on" }, Words { L"scene", L"list" }, Words { L"scene", L"Ocean" }, Words { L"brightness", L"70" }, Words { L"monitors", L"off" } })
         Check(Sent(*lights::Parse(w).request).has_value(), "what lsw sends is taken");
     Request r;
     Check(Sent(r).has_value() && !Sent(r, sizeof(r) - 1) && !Sent(r, 0) && !Sent(r, sizeof(r), 0) && !remote::Read(nullptr), "only a whole one with its mark");

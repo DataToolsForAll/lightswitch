@@ -21,6 +21,10 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   share one, and some Razer mats, mice and docks show their lights where they are.
 - **Drag sound devices into your order.** On the Audio page, drag a device up or down. The first
   usable one takes over when the one in use leaves. A headset's output and microphone move together.
+- **Monitors off while you use the PC from afar.** While a remote desktop or streaming program shows
+  the PC on a virtual display, a **Monitors** switch on the Display page turns the PC's own monitors
+  off and on. They come back by themselves if nobody confirms it, when the virtual display goes and
+  when Lightswitch quits. Also a hotkey and `lsw monitors off`.
 - **Ready-made scenes.** Nine of them in the Scenes menu, from Warm white to Rainbow. They change
   colors only and never switch a device on or off. **Undo** brings back the lighting from before
   a scene, ready-made or your own.
@@ -98,6 +102,8 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 
 **Sound**
 
+- **Razer lights stay on when Synapse would switch them off** after some minutes without input. Before,
+  a keyboard stayed dark until somebody was back, and the Mouse Dock Pro too.
 - **Starting Lightswitch no longer changes your default device.** It went back to the first one in
   the order at every start. Now the device you picked last stays.
 - Changing one device order leaves the microphone and the device for calls alone.

@@ -35,6 +35,7 @@ enum class Action
     Brighter,
     Dimmer,
     MicMute,
+    MonitorsOnOff,
     Count,
 };
 
@@ -68,7 +69,8 @@ inline bool SameShortcut(WORD a, WORD b)
 /// (availability::Feature bits)
 constexpr bool RowApplies(Action action, unsigned seen)
 {
-    return action == Action::MicMute || (seen & (action == Action::HdrOnOff ? availability::Hdr : availability::Lights));
+    return action == Action::MicMute
+        || (seen & (action == Action::HdrOnOff ? availability::Hdr : action == Action::MonitorsOnOff ? availability::VirtualDisplay : availability::Lights));
 }
 
 /// Opens the Hotkeys window (`seen`: see RowApplies) and returns when it closes. The shortcuts are off on `window` while

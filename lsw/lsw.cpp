@@ -8,8 +8,9 @@
 //   lsw scene list | <name>
 //   lsw lights on | off | toggle | status
 //   lsw brightness <0-100>
+//   lsw monitors on | off | toggle | status
 //
-// The last three are for the lighting and ask the running Lightswitch (Lights.cpp).
+// The last four ask the running Lightswitch (Lights.cpp).
 // "hdr" may be left out (lsw on, lsw status -m long). The exit codes are part of the contract
 // scripts rely on; they are listed in the help text below.
 
@@ -56,7 +57,11 @@ constexpr char kHelp[] =
     "  lsw lights status        print whether it is on, and its brightness\n"
     "  lsw brightness 0-100     set the lighting's brightness\n"
     "\n"
-    "Scenes, lights and brightness need Lightswitch to be running, signed in as the same user.\n"
+    "  lsw monitors off         turn the PC's monitors off while a virtual display is used (a\n"
+    "                           remote desktop program's); a question there confirms it\n"
+    "  lsw monitors on          turn them on again (or toggle, or status)\n"
+    "\n"
+    "Scenes, lights, brightness and monitors need Lightswitch to be running, signed in as the same user.\n"
     "\n"
     "The word \"hdr\" is optional (lsw on, lsw status -m long). Case does not matter, a mode\n"
     "may be shortened (-m l), and the option may be written --mode, -m=VALUE, /m or /mode:VALUE.\n"
@@ -69,6 +74,7 @@ constexpr char kHelp[] =
     "  scene, lights, brightness\n"
     "            0 done, 1 done but no lighting device is switched on, 4 Lightswitch isn't\n"
     "            running or doesn't answer, 5 there is no scene of that name\n"
+    "  monitors  0 done or under way, 4 as above, 6 no virtual display is used\n"
     "  any       3 the command line was not understood, -2 Windows is older than 10 version 1803\n";
 
 /// Console output in UTF-8 (display names can be in any script), with the user's code page

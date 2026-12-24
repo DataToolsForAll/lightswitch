@@ -46,6 +46,7 @@ const ActionInfo kActions[kCount] = {
     { L"HotkeyBrighter", TLater(L"Lighting brighter"), "lighting brighter", true },
     { L"HotkeyDimmer", TLater(L"Lighting dimmer"), "lighting dimmer", true },
     { L"HotkeyMicMute", TLater(L"Microphone mute on / off"), "microphone mute", false },
+    { L"HotkeyMonitorsOnOff", TLater(L"Monitors on / off"), "monitors on / off", false },
 };
 
 /// RegisterHotKey ids: the action's index plus one; the Hotkeys window tries a new shortcut

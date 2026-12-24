@@ -43,6 +43,10 @@ void SetAutoDark(bool on);
 bool GetMonitorDark();
 void SetMonitorDark(bool on);
 
+/// The monitors go off (MonitorSwitch.hpp) without asking whether they are to stay so. Of this PC: in no settings file
+bool GetMonitorsUnasked();
+void SetMonitorsUnasked(bool on);
+
 /// Audio in a notification icon of its own instead of a tab of the flyout (off unless switched on)
 bool GetAudioTray();
 void SetAudioTray(bool on);

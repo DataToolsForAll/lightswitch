@@ -360,6 +360,18 @@ void SetHdrOwed(bool owed)
     RegSetKeyValueW(UserHive(), kNotesKey.c_str(), L"HdrOwed", REG_DWORD, &value, sizeof(value));
 }
 
+bool GetMonitorsUnasked()
+{
+    DWORD value = 0, size = sizeof(value);
+    return RegGetValueW(UserHive(), kNotesKey.c_str(), L"MonitorsUnasked", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS && value;
+}
+
+void SetMonitorsUnasked(bool on)
+{
+    const DWORD value = on ? 1 : 0;
+    RegSetKeyValueW(UserHive(), kNotesKey.c_str(), L"MonitorsUnasked", REG_DWORD, &value, sizeof(value));
+}
+
 bool GetTellVersions()
 {
     return ReadDword(L"UpdateTell", 0) != 0;

@@ -89,6 +89,10 @@ std::optional<State> SwitchAll(bool on, std::vector<SwitchStep>* steps = nullptr
 /// empty or short list says nothing about what is connected.
 std::vector<Screen> ListScreens(bool* complete = nullptr);
 
+/// Whether an output has no physical screen behind it (ListScreens' `virtual_display`), for one that
+/// is connected but not part of the desktop too. `technology`: its DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.
+bool IsVirtualOutput(const OutputRef& output, std::uint32_t technology);
+
 /// The span of Windows' "SDR content brightness" slider, in nits
 inline constexpr float kSdrWhiteMinNits = 80.f;
 inline constexpr float kSdrWhiteMaxNits = 480.f;

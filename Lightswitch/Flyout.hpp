@@ -64,6 +64,8 @@ public:
         std::function<void()> return_focus;
         /// The Display page's "Link displays" switch: link or unlink (the setting, then SetLinked)
         std::function<void()> toggle_link_displays;
+        /// The Display page's "Monitors" switch (then SetMonitors)
+        std::function<void()> toggle_monitors;
         /// The Display page's "Redetect": look for displays again
         std::function<void()> redetect_displays;
         /// The bottom bar's monitor button: Windows' display settings (the flyout hides first)
@@ -102,6 +104,8 @@ public:
     void SetHdrState(hdrctl::State status, bool switching);
     /// Linked displays setting was changed
     void SetLinked(bool linked);
+    /// The "Monitors" switch: shown while they can be switched (a virtual display is used), on or off
+    void SetMonitors(bool shown, bool on, bool switching);
     /// System theme or accent color changed
     void OnThemeChanged();
     /// Lighting engine reports changed devices/status

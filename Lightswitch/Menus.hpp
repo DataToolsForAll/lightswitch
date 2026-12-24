@@ -26,6 +26,7 @@ struct Shape
     availability::State screen = availability::State::Here;
     availability::State displays = availability::State::Here; ///< more than one of them
     bool hdr_on = false, hdr_switching = false;
+    bool monitors = false, monitors_off = false; ///< they can be switched now (a virtual display is there), and are off
     bool night_light = true;          ///< Windows' Night light can be read and switched
     bool lighting = true;             ///< the lighting engine runs
     bool audio_has_icon = false;      ///< audio has an icon of its own, whose menu is the way to it

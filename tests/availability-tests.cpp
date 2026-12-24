@@ -31,9 +31,9 @@ int AvailabilityTests()
 
     // Sold, says its owner
     Check(Without(Hdr, 0, Hdr | Lights) == Lights && Of(Hdr, 0, Without(Hdr, 0, Hdr | Lights)) == State::Never, "forgotten: as on a PC that never had it");
-    Check(Without(Lights, 0, kEverything) == (Hdr | SeveralDisplays), "the last lighting device: no Razer one and no Universal Screen either");
+    Check(Without(Lights, 0, kEverything) == (Hdr | SeveralDisplays | VirtualDisplay), "the last lighting device: no Razer one and no Universal Screen either");
     Check(Without(Screen, 0, Lights | Screen | Razer) == (Lights | Razer), "the screen alone: the other lights stay");
-    Check(Without(Lights | Hdr, Lights | Razer, kEverything) == (Lights | Razer | SeveralDisplays), "what is there now isn't forgotten");
+    Check(Without(Lights | Hdr, Lights | Razer, kEverything) == (Lights | Razer | SeveralDisplays | VirtualDisplay), "what is there now isn't forgotten");
 
     // The first start after an update from a version that didn't remember
     Check(Inferred({}) == 0, "nothing set up says nothing");

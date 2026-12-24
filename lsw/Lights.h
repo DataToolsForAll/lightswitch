@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Lightswitch contributors
 //
-// lsw's words for the lights: "scene", "lights" and "brightness". The running Lightswitch does the
+// lsw's words for the lights and the monitors: "scene", "lights", "brightness" and "monitors". The running Lightswitch does the
 // work (common/RemoteControl.h); this program never opens a device.
 #pragma once
 
@@ -17,6 +17,7 @@ namespace lights {
 inline constexpr int kNoDeviceOn = 1;
 inline constexpr int kNotRunning = 4; ///< Lightswitch isn't running, or doesn't answer
 inline constexpr int kNoSuchScene = 5;
+inline constexpr int kNoVirtualDisplay = 6;
 
 /// A command line's words after "lsw", understood; or nothing, with the reason in `why`
 struct Parsed
@@ -55,7 +56,7 @@ inline Parsed Parse(const std::vector<std::wstring>& words)
     using remote::Verb;
     Parsed p;
     const std::wstring first = words.empty() ? std::wstring() : Lower(words[0]);
-    p.ours = first == L"scene" || first == L"lights" || first == L"brightness";
+    p.ours = first == L"scene" || first == L"lights" || first == L"brightness" || first == L"monitors";
     if (!p.ours)
         return p;
     remote::Request r;
@@ -83,6 +84,20 @@ inline Parsed Parse(const std::vector<std::wstring>& words)
                 }
                 r.name[i] = name[i];
             }
+        }
+    } else if (first == L"monitors") {
+        const std::wstring what = words.size() == 2 ? Lower(words[1]) : std::wstring();
+        if (what == L"on")
+            r.verb = Verb::MonitorsOn;
+        else if (what == L"off")
+            r.verb = Verb::MonitorsOff;
+        else if (what == L"toggle")
+            r.verb = Verb::MonitorsToggle;
+        else if (what == L"status")
+            r.verb = Verb::MonitorsStatus;
+        else {
+            p.why = "\"monitors\" needs one of on, off, toggle or status";
+            return p;
         }
     } else if (first == L"lights") {
         const std::wstring what = words.size() == 2 ? Lower(words[1]) : std::wstring();

@@ -51,6 +51,10 @@ add_executable(lightswitch-tests
                screen-port-tests.cpp
                scene-hotkeys-tests.cpp
                remote-tests.cpp
+               monitor-switch-tests.cpp
+               ../Lightswitch/MonitorSwitch.cpp
+               ../Lightswitch/MonitorSwitch.hpp
+               ../common/DisplayHdr.cpp
                ../Lightswitch/Menus.cpp
                ../Lightswitch/Menus.hpp
                ../Lightswitch/MicMute.hpp

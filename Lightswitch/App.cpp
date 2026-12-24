@@ -23,7 +23,9 @@
 #include "LightingSetup.hpp"
 #include "SmartLightsWindow.hpp"
 #include "Menus.hpp"
+#include "InfoWindow.hpp"
 #include "MicMute.hpp"
+#include "MonitorSwitch.hpp"
 #include "Modal.hpp"
 #include "NightLight.hpp"
 #include "Presets.hpp"
@@ -80,6 +82,7 @@ enum : UINT
     kMsgIconWheel,             ///< the wheel turned while the pointer is on an icon (wParam: its delta)
     kMsgFans,                  ///< the sensor helper's word for the fans returned
     kMsgNewVersion,            ///< the weekly look for a new version has an answer
+    kMsgMonitorsSwitched,      ///< the monitors were switched off or on, or could not be (see monitor_switch::Switch)
 };
 
 // Timers on the window
@@ -105,6 +108,7 @@ enum : UINT_PTR
     kTimerSessions,      ///< shortly after another session came or went: whose turn it is
     kTimerNewVersion,    ///< the weekly look for a new version, while that is on
     kTimerLanguage,      ///< the change to another language, held back while a menu or dialog is open
+    kTimerMonitors,      ///< the displays have changed, or the monitors are off: whether they are to come back
 };
 
 /// The notification icons: the program's own (the sun), audio's and lighting's
@@ -173,6 +177,9 @@ private:
     Tray tray;
     std::unique_ptr<sessions::Watch> sessions;
     HdrWatch hdr;
+    /// The monitors off while a virtual display is used
+    monitor_switch::Switch monitors;
+    bool asking_monitors = false; ///< whether they are to stay off
     hdr_programs::Watcher hdr_for_programs;
     scene_times::Scheduler scenes_by_time;
     update_watch::Watcher new_versions;
@@ -321,6 +328,12 @@ private:
     void MicIndicatorFollows();
     /// Says `text` for a moment by the icon that shows audio
     void ShowNotice(const std::wstring& text, Tray* icon = nullptr);
+    /// The monitors off or on; no `on`: whichever they aren't
+    remote::Answer SwitchMonitors(const char* origin, std::optional<bool> on = {});
+    void MonitorsSwitched(WPARAM wparam);
+    void AskMonitorsStayOff();
+    /// What there is to switch has perhaps changed: the menu, the flyout and the timer follow
+    void MonitorsFollow();
 
     // Lighting's own notification icon
     void BuildLightingIcon();
@@ -375,6 +388,7 @@ Controller::Controller(HWND window_)
     : window(window_)
     , tray({ window_, kMsgTrayIcon, kTimerTrayRetry })
     , hdr({ window_, kMsgHdrSwitched, kTimerHdrSettle, kTimerHdrPoll })
+    , monitors(window_, kMsgMonitorsSwitched)
     , hdr_for_programs({ window_, kTimerHdrPrograms })
     , scenes_by_time({ window_, kTimerSceneTimes, kTimerScenePrograms })
     , new_versions({ window_, kTimerNewVersion, kMsgNewVersion })
@@ -526,6 +540,7 @@ Flyout::Callbacks Controller::FlyoutCallbacks()
     on.return_focus = [this] { tray.ReturnFocus(); };
     // The Display page's Link displays and Redetect, and the bottom bar's display settings button
     on.toggle_link_displays = [this] { PostMessageW(window, WM_COMMAND, CMD_LINK_DISPLAYS, 0); };
+    on.toggle_monitors = [this] { PostMessageW(window, WM_COMMAND, CMD_MONITORS, 0); };
     on.redetect_displays = [this] { PostMessageW(window, WM_COMMAND, CMD_REDETECT, 0); };
     on.open_display_settings = [this] { PostMessageW(window, WM_COMMAND, CMD_WINDOWS_DISPLAY_SETTINGS, 0); };
     // Either way one flyout is destroyed, possibly the one asking: as a command, later
@@ -543,6 +558,7 @@ void Controller::BuildFlyout()
     flyout->SetHdrState(hdr.Current(), false);
     PcChanged();
     flyout->SetLinked(settings::GetLinkDisplays());
+    MonitorsFollow();
     flyout->SetAudioTab(!settings::GetAudioTray());
     flyout->SetLightingTab(!settings::GetLightingTray());
 }
@@ -604,6 +620,7 @@ void Controller::SessionEnds(LPARAM how)
         Quit();
         return;
     }
+    monitors.PutBack(1500);
     if (!lighting || !settings::GetAutoDark()) {
         hdrlog::Write("Session ending: shutting down");
         // (within 4 s, before Windows says the program holds up the sign-out or shut-down)
@@ -630,6 +647,7 @@ void Controller::SessionEnds(LPARAM how)
 void Controller::LetGo()
 {
     HideFlyouts();
+    monitors.PutBack(0);
     if (lighting)
         lighting->LetGo();
     if (audio)
@@ -1539,6 +1557,97 @@ void Controller::ToggleMicMute()
         AudioShown();
 }
 
+remote::Answer Controller::SwitchMonitors(const char* origin, std::optional<bool> on)
+{
+    using monitor_switch::Offer;
+    if (monitors.Busy())
+        return remote::Answer::Refused;
+    monitors.Look();
+    const bool to = on.value_or(monitors.Now() == Offer::On);
+    if (to != (monitors.Now() == Offer::On) && monitors.Now() != Offer::Nothing) {
+        MonitorsFollow();
+        return remote::Answer::Done; // (they are that way already)
+    }
+    if (monitors.Begin(to, origin)) {
+        MonitorsFollow();
+        return remote::Answer::Done;
+    }
+    MonitorsFollow();
+    return remote::Answer::NoVirtualDisplay;
+}
+
+void Controller::MonitorsSwitched(WPARAM wparam)
+{
+    const auto was = monitors.Finish(wparam);
+    MonitorsFollow();
+    if (!was.fresh)
+        return;
+    if (!was.done)
+        ShowNotice(was.on ? T(L"No monitor came on. It may be off at its own button, or not connected.") : T(L"Windows didn't switch the monitors off"));
+    else if (!was.on && !settings::GetMonitorsUnasked())
+        AskMonitorsStayOff();
+}
+
+/** On the virtual display, the only one now: whoever sees this can answer. Someone in front of the
+ * dark monitors can't, and gets them back. */
+void Controller::AskMonitorsStayOff()
+{
+    if (asking_monitors)
+        return;
+    constexpr int kSeconds = 15;
+    enum { kStay = 1, kBack, kUnasked };
+    info_window::Page page;
+    page.heading = T(L"The monitors are off");
+    page.text = lang::Fill(T(L"Keep them off? Without an answer they come back on in %1 seconds, in case nobody can see this."), { std::to_wstring(kSeconds) });
+    page.percent = 100;
+    page.small_print = T(L"They also come back on when this display goes, when Lightswitch quits and when the PC restarts.");
+    page.choices = { { kUnasked, T(L"Don't ask again"), false } };
+    page.buttons = { { kStay, T(L"Keep them off") }, { kBack, T(L"Turn them on") } };
+    page.enter = page.closes = kBack;
+    info_window::Window ask;
+    if (!ask.Create(T(L"Lightswitch — Monitors"), 400)) {
+        SwitchMonitors("the question that couldn't be asked", true);
+        return;
+    }
+    bool stay = false;
+    const ULONGLONG began = GetTickCount64();
+    ask.on_press = [&](int id) {
+        if (id == kUnasked)
+            return false;
+        stay = id == kStay;
+        if (stay && ask.Ticked(kUnasked))
+            settings::SetMonitorsUnasked(true);
+        return true;
+    };
+    ask.on_message = [&](UINT message, WPARAM, LPARAM) {
+        if (message != WM_TIMER)
+            return false;
+        const int gone = int(std::min<ULONGLONG>(GetTickCount64() - began, kSeconds * 1000ull));
+        ask.SetProgress(100 - gone / (kSeconds * 10), page.text);
+        return gone >= kSeconds * 1000 || !monitors.OffByUs(); // (on again meanwhile: nothing left to ask)
+    };
+    ask.Set(page);
+    SetTimer(ask.Handle(), 1, 250, nullptr);
+    asking_monitors = true;
+    ask.Run();
+    asking_monitors = false;
+    if (stay)
+        hdrlog::Write("Monitors: they stay off (answered)");
+    else if (monitors.OffByUs())
+        SwitchMonitors("the question whether they stay off, not answered with yes", true);
+}
+
+void Controller::MonitorsFollow()
+{
+    monitors.Look();
+    pc.Note(availability::VirtualDisplay, monitors.VirtualHere());
+    if (flyout)
+        flyout->SetMonitors(monitors.Now() != monitor_switch::Offer::Nothing, monitors.Now() != monitor_switch::Offer::On, monitors.Busy());
+    // (off, they are looked after: closely at first, and once a minute when nothing has helped for a while)
+    if (monitors.OffByUs())
+        SetTimer(window, kTimerMonitors, monitors.Tries() < 12 ? 5000 : 60000, nullptr);
+}
+
 void Controller::ShowNotice(const std::wstring& text, Tray* icon)
 {
     if (!icon)
@@ -1739,6 +1848,9 @@ menus::Shape Controller::MenuShape()
     shape.lights = pc.Of(availability::Lights);
     shape.screen = pc.Of(availability::Screen);
     shape.displays = pc.Of(availability::SeveralDisplays);
+    MonitorsFollow();
+    shape.monitors = monitors.Now() != monitor_switch::Offer::Nothing && !monitors.Busy();
+    shape.monitors_off = monitors.Now() == monitor_switch::Offer::On;
     shape.hdr_on = hdr.Current() == hdrctl::State::On;
     shape.hdr_switching = hdr.Switching();
     shape.night_light = nightlight::IsSupported();
@@ -1899,6 +2011,10 @@ void Controller::Command(UINT id)
     switch (id) {
     case CMD_HDR:
         ToggleHdr("the menu");
+        break;
+    case CMD_MONITORS:
+        hide_flyout();
+        SwitchMonitors("the menu or the flyout");
         break;
     case CMD_SIGN_IN_START:
         settings::SetStartAtSignIn(!settings::StartsAtSignIn());
@@ -2125,6 +2241,7 @@ void Controller::Quit()
     if (lighting_tray)
         lighting_tray->Hide();
     EndProcessAfter(6000, "Quit");
+    monitors.PutBack(3000);
     DestroyWindow(window);
 }
 
@@ -2134,6 +2251,12 @@ void Controller::HotkeyPressed(hotkeys::Action action)
     using hotkeys::Action;
     if (action == Action::MicMute) {
         ToggleMicMute();
+        return;
+    }
+    if (action == Action::MonitorsOnOff) {
+        hdrlog::Write("Hotkeys: %s", hotkeys::LogName(action));
+        if (SwitchMonitors("the hotkey") == remote::Answer::NoVirtualDisplay)
+            ShowNotice(T(L"The monitors can only be switched while a virtual display is used, by a remote desktop program for example"));
         return;
     }
     if (action == Action::HdrOnOff) {
@@ -2465,6 +2588,15 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             // (posted: this message comes in the middle of whatever is waiting, a menu or a call to
             // Windows, and lsw waits for the answer)
             PostMessageW(window, kMsgLighting, 0, 0);
+        }, [this](remote::Verb verb) {
+            using remote::Verb;
+            if (verb == Verb::MonitorsStatus) {
+                monitors.Look();
+                return monitors.Now() == monitor_switch::Offer::Nothing ? remote::Answer::NoVirtualDisplay
+                    : monitors.Now() == monitor_switch::Offer::On        ? remote::Answer::MonitorsAreOff
+                                                                          : remote::Answer::MonitorsAreOn;
+            }
+            return SwitchMonitors("lsw", verb == Verb::MonitorsToggle ? std::nullopt : std::optional(verb == Verb::MonitorsOn));
         });
 
     case WM_HOTKEY:
@@ -2604,6 +2736,10 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         return 0;
     }
 
+    case kMsgMonitorsSwitched:
+        MonitorsSwitched(wparam);
+        return 0;
+
     case kMsgNewVersion:
         TellOfVersion(new_versions.OnMessage(lparam));
         return 0;
@@ -2648,6 +2784,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             lighting_tray->FollowTaskbarDpi();
         if (hdr.OnDisplayChange())
             HdrChanged();
+        SetTimer(window, kTimerMonitors, 1500, nullptr); // (once the displays have settled)
         RedetectSoon(1000);
         return 0;
 
@@ -2817,6 +2954,11 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             // (an open Audio page reads the devices itself, far more often)
             if (audio && audio_tray && !(audio_flyout && audio_flyout->IsVisible()))
                 audio->Check();
+            break;
+        case kTimerMonitors:
+            KillTimer(window, kTimerMonitors);
+            monitors.Check();
+            MonitorsFollow();
             break;
         case kTimerRedetect:
             KillTimer(window, kTimerRedetect);

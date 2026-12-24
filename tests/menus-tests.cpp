@@ -46,7 +46,7 @@ HMENU Resource()
     Add(settings, Popup({ CMD_AUTO_DARK, CMD_MONITOR_DARK, CMD_LIGHTING_TRAY, CMD_MEMORY_TEMPS }));
     Add(settings, Popup({ CMD_AUDIO_REMEMBER, CMD_AUDIO_TRAY }));
     Add(settings, Popup({ CMD_EXPORT_SETTINGS, CMD_IMPORT_SETTINGS }));
-    HMENU menu = Popup({ CMD_HDR, CMD_LIGHTING_PAGE, CMD_AUDIO_PAGE, 0 });
+    HMENU menu = Popup({ CMD_HDR, CMD_MONITORS, CMD_LIGHTING_PAGE, CMD_AUDIO_PAGE, 0 });
     Add(menu, settings);
     Add(menu, Popup({ CMD_GUIDE, CMD_SELFTEST }));
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -115,6 +115,7 @@ int MenusTests()
                         Check(s.sensors_missing || !s.sensors_on || Has(m, CMD_MEMORY_TEMPS), "a sensor helper that was installed can be removed");
                     }
                     Check(Has(icon, CMD_HDR) == (hdr != State::Never) && Greyed(icon, CMD_HDR) == (hdr == State::Away), "Use HDR");
+                    Check(!Has(icon, CMD_MONITORS) && !Has(button, CMD_MONITORS), "no virtual display: nothing about the monitors");
                     Check(Has(icon, CMD_AUDIO_PAGE) == !s.audio_has_icon && Has(icon, 0x6000) == (lights != State::Never), "audio and scenes");
                     DestroyMenu(button);
                     DestroyMenu(icon);
@@ -146,7 +147,7 @@ int MenusTests()
     Check(Greyed(menu, CMD_HDR), "greyed while HDR is switching");
     DestroyMenu(menu);
     Check(!menus::ForButton(nullptr, shape) && !menus::ForIcon(nullptr, shape, Popup({ 0x6000 })), "no resource, no menu");
-    Check(Has(source, CMD_HDR) && Has(source, CMD_SCREEN_STATS) && !Greyed(source, CMD_HDR) && GetMenuItemCount(source) == 8, "the resource's menu isn't changed");
+    Check(Has(source, CMD_HDR) && Has(source, CMD_SCREEN_STATS) && !Greyed(source, CMD_HDR) && GetMenuItemCount(source) == 9, "the resource's menu isn't changed");
 
     // Opened again and again, nothing stays behind
     auto handles = [] { return GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS); };

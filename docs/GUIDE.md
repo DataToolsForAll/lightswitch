@@ -197,6 +197,14 @@ saved-color slot, the gear) and a tooltip says what it does.
   switched off with their own buttons, or only the virtual display of a streaming or remote desktop
   program left). Untick that one to see your lights while you use the PC from afar. Smart lights light the room, so they have a rule of their own (see
   [Smart lights](#smart-lights)).
+- **Monitors off while you use the PC from afar.** While a remote desktop or streaming program shows
+  the PC on a virtual display, the Display page has a **Monitors** switch. Off, the PC's own monitors
+  leave Windows' desktop and go to sleep, and everything is on the virtual display. A question there
+  asks whether they are to stay off; without an answer they come back after 15 seconds. They also come
+  back when the virtual display goes, when Lightswitch quits and when the PC restarts, each where it
+  was. The switch is also in the icon's menu, as a hotkey and as `lsw monitors off`. Windows' own
+  Remote Desktop needs none of this: it blanks the monitors itself. In front of dark monitors,
+  **Win+P** brings them back too. Not tried with many monitors yet.
 - **Hotkeys** for lighting on or off, HDR on or off, the next and the previous scene, single
   scenes, lighting brighter or dimmer, and microphone mute. They work in every program.
 - **Lian Li Universal Screen.** Show a picture, a GIF or a live stats page (clock, CPU, graphics
@@ -216,7 +224,8 @@ saved-color slot, the gear) and a tooltip says what it does.
     when a display that can do HDR did not end up in the requested state. A switch that did not
     take says why in one line on stderr.
   - **Lighting:** `lsw scene list`, `lsw scene "Warm white"`, `lsw lights on`, `off`, `toggle` or
-    `status`, and `lsw brightness 0-100`. These need Lightswitch to be running, signed in as the
+    `status`, `lsw brightness 0-100`, and
+    for the monitors `lsw monitors off`, `on`, `toggle` or `status`. These need Lightswitch to be running, signed in as the
     same user. A saved scene comes before a ready-made one of the same name, and the ready-made
     ones answer to their English names in any language. `lsw brightness` moves the main
     brightness: a group or zone with a color of its own keeps its own.

@@ -23,6 +23,7 @@
 #define CMD_QUIT                      0x4001
 #define CMD_HDR                       0x4010
 // (the three display commands are no longer in the menu: the flyout's controls post them)
+#define CMD_MONITORS                  0x4011 /* the monitors off, or on again, while a virtual display is used */
 #define CMD_LINK_DISPLAYS             0x4020
 #define CMD_REDETECT                  0x4023
 #define CMD_WINDOWS_DISPLAY_SETTINGS  0x4024

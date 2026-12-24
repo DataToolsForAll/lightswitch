@@ -20,6 +20,7 @@ BEGIN
     POPUP "Notification icon"
     BEGIN
         MENUITEM "Use &HDR",                          CMD_HDR // lang: place hdr
+        MENUITEM "Turn the &monitors off",            CMD_MONITORS // lang: place monitors
         MENUITEM "L&ighting…",                        CMD_LIGHTING_PAGE
         MENUITEM "&Audio…",                           CMD_AUDIO_PAGE
         MENUITEM SEPARATOR

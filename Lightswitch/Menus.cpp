@@ -101,6 +101,11 @@ void Fit(HMENU menu, const Shape& shape)
         EnableMenuItem(menu, CMD_HDR, MF_BYCOMMAND | (shape.hdr_switching ? MF_GRAYED : MF_ENABLED));
     }
 
+    if (!shape.monitors)
+        drop(CMD_MONITORS);
+    else if (shape.monitors_off)
+        SetItem(menu, CMD_MONITORS, T(L"Turn the &monitors on"), MFS_ENABLED); // lang: menu tray; place monitors
+
     if (shape.screen == State::Never)
         drop(CMD_SCREEN_STATS);
     else if (shape.screen == State::Away)

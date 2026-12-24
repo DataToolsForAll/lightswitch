@@ -72,13 +72,15 @@ Answer Do(HWND from, const Request& request, lighting::Engine& engine, bool& mov
         hdrlog::Write("lsw: lighting brightness %d%%", int(request.value));
         return Answer::Done;
     }
+    default: break;
     }
     return Answer::NotUnderstood;
 }
 
 } // namespace
 
-LRESULT Carry(HWND from, const COPYDATASTRUCT* data, lighting::Engine* engine, const std::function<void()>& changed)
+LRESULT Carry(HWND from, const COPYDATASTRUCT* data, lighting::Engine* engine, const std::function<void()>& changed,
+              const std::function<Answer(Verb)>& monitors)
 {
     const std::optional<Request> request = Read(data);
     if (!request)
@@ -87,6 +89,8 @@ LRESULT Carry(HWND from, const COPYDATASTRUCT* data, lighting::Engine* engine, c
         hdrlog::Write("lsw: a request from a program of another user, or none that can be told, was refused");
         return LRESULT(Answer::Refused);
     }
+    if (AboutMonitors(request->verb))
+        return LRESULT(monitors ? monitors(request->verb) : Answer::NotUnderstood);
     if (!engine)
         return LRESULT(Answer::NoLighting);
     bool moved = false;

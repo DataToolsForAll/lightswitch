@@ -4,6 +4,8 @@ add_executable(Lightswitch
                App.cpp
                HdrWatch.hpp
                HdrWatch.cpp
+               MonitorSwitch.hpp
+               MonitorSwitch.cpp
                HdrPrograms.hpp
                HdrWish.hpp
                HdrProgramsCore.hpp
