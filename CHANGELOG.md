@@ -17,7 +17,7 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   so far, not with much music.
 - **Key colors.** Single keys of a keyboard, or single LEDs of a strip or fan, can have a color of
   their own on top of any effect: the **Keys** or **LEDs** button beside its name on the Lighting
-  page. Scenes remember them. The Razer Pro Type Ergo, with fewer lights than keys, shows which keys
+  page. Drag a box around several, or clear them all at once. Scenes remember them. The Razer Pro Type Ergo, with fewer lights than keys, shows which keys
   share one, and some Razer mats, mice and docks show their lights where they are.
 - **Drag sound devices into your order.** On the Audio page, drag a device up or down. The first
   usable one takes over when the one in use leaves. A headset's output and microphone move together.
@@ -60,6 +60,9 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 - **Match all** at the top of the Lighting page gives every light the main color, effect and
   brightness, and **Undo** takes that back. A group, device or zone that differs shows an arrow
   that does the same for it alone. A collapsed group shows when a light in it has its own color.
+- **Two options for lights out.** **Lighting off when locked or asleep** no longer covers the monitors.
+  **Lighting off when the monitors are off** is an option of its own, so the lights can stay on while
+  you use the PC from afar. After the update, both are as the one option was.
 - **Devices with several zones can be collapsed** too. Those with more than four zones start collapsed.
 - **The settings windows follow Windows' dark theme**, and change with it while they are open.
 - **Link displays** names a display that can't be set, with the reason.

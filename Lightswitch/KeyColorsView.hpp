@@ -54,6 +54,7 @@ template<typename T> void Release(T*& p)
 enum class Part
 {
     Pick,
+    Colored, ///< selects what has a color of its own
     SelectNone,
     Press,   ///< press a key to select it
     Keys,    ///< all the keys: one stop, with a cell of its own
@@ -63,6 +64,7 @@ enum class Part
     Hue,
     Saturation,
     Clear,
+    ClearAll,
     Undo,
     Redo,
     Save,
@@ -292,6 +294,7 @@ private:
         Bar
     } drag = Drag::None;
     float from_x = 0, from_y = 0; ///< where a drag over the keys began, in keys
+    float to_x = 0, to_y = 0;     ///< ... and where it is now
     std::vector<bool> base;       ///< what was selected then and stays so
     int wheel = 0;
 
@@ -374,9 +377,9 @@ private:
                 ? T(L"This keyboard isn’t lit now, so its colors show once it is. Select keys, then choose a color.")
                 : T(L"These LEDs aren’t lit now, so their colors show once they are. Select LEDs, then choose a color.");
         if (zone.keyboard && editor.GetLayout().shared)
-            return T(L"On this keyboard, neighboring keys share a light and change together. Click keys or drag over them, then choose a color.");
-        return zone.keyboard ? T(L"Click keys or drag over them, then choose a color. The other keys keep the look.")
-                             : T(L"Click LEDs or drag over them, then choose a color. The other LEDs keep the look.");
+            return T(L"On this keyboard, neighboring keys share a light and change together. Drag a box around keys or click one, then choose a color. Ctrl adds more.");
+        return zone.keyboard ? T(L"Drag a box around keys or click one, then choose a color. Ctrl adds more. The other keys keep the look.")
+                             : T(L"Drag a box around LEDs or click one, then choose a color. Ctrl adds more. The other LEDs keep the look.");
     }
 
     std::wstring Summary() const
@@ -552,6 +555,8 @@ private:
         const PickText* picks = Picks(count);
         for (int i = 0; i < count; i++)
             chip(Part::Pick, i, PickName(picks[i].pick));
+        const bool any_colored = editor.AnyColored();
+        chip(Part::Colored, 0, T(L"Colored"), any_colored); // lang: a button: selects the keys or LEDs with a color of their own; max 12
         chip(Part::SelectNone, 0, T(L"None"), any);
         if (editor.GetLayout().keys) {
             x += 10.f;
@@ -609,6 +614,7 @@ private:
         for (int i = 0; i < Count() && !colored; i++)
             colored = editor.Selected(size_t(i)) && editor.ColorOf(size_t(i)) != none;
         from_left(Part::Clear, T(L"Clear"), colored);
+        from_left(Part::ClearAll, T(L"Clear all"), any_colored); // lang: a button: no key or LED keeps a color of its own; max 14
         from_left(Part::Undo, T(L"Undo"), editor.CanUndo());
         from_left(Part::Redo, T(L"Redo"), editor.CanRedo());
         float cancel = std::max(width_of(T(L"Cancel")), 72.f), save = std::max(width_of(T(L"Save")), 72.f);
@@ -748,6 +754,15 @@ private:
         }
         if (Count() == 0)
             ui.Text(T(L"This device hasn’t said yet which LEDs it has."), fmt_chip, area, c.text_secondary);
+        // The box being drawn around keys
+        if (drag == Drag::Keys && std::max(std::fabs(to_x - from_x), std::fabs(to_y - from_y)) * size > 4.f) {
+            auto o = Origin();
+            auto box = D2D1::RectF(o.x + std::min(from_x, to_x) * size, o.y + std::min(from_y, to_y) * size,
+                                   o.x + std::max(from_x, to_x) * size, o.y + std::max(from_y, to_y) * size);
+            if (!high_contrast)
+                ui.FillRect(box, UiAlpha(c.accent, 0.16f));
+            ui.StrokeRound(box, 1.f, c.accent, 1.f);
+        }
         // Where one is, in a layout that is larger than its place
         auto thumb = [&](float view, float content, float scroll, float from, float to, bool down) {
             if (content <= view + 0.5f)
@@ -785,8 +800,10 @@ private:
         switch (e.part) {
         case Part::Keys: return; // (DrawKeys)
         case Part::Pick:
+        case Part::Colored:
         case Part::SelectNone:
         case Part::Clear:
+        case Part::ClearAll:
         case Part::Undo:
         case Part::Redo:
         case Part::Cancel:
@@ -1012,6 +1029,10 @@ private:
             Relayout();
             break;
         }
+        case Part::Colored:
+            editor.SelectColored(add);
+            Relayout();
+            break;
         case Part::SelectNone:
             editor.SelectNone();
             Relayout();
@@ -1031,6 +1052,10 @@ private:
             break;
         case Part::Row: RowMenu(e.rect); break;
         case Part::Clear: Color(none, false); break;
+        case Part::ClearAll:
+            if (editor.ClearAll())
+                Edited();
+            break;
         case Part::Undo:
             if (editor.Undo())
                 Edited();
@@ -1081,6 +1106,8 @@ public:
     {
         show_focus = false;
         int at = ElementAt(x, y);
+        if (at < 0 && y > area.top - 8.f && y < area.bottom + 4.f) // (a box may begin beside the keys' card)
+            at = IndexOf(Part::Keys, 0);
         if (at < 0 || elements[size_t(at)].part != Part::Press) { // (its own click ends it)
             note_held = pressing;
             SetPressing(false);
@@ -1153,7 +1180,8 @@ public:
             else
                 Timer(timer_drag, 0);
             auto o = Origin();
-            editor.SelectBox(base, from_x, from_y, (x - o.x) / size, (y - o.y) / size);
+            to_x = (x - o.x) / size, to_y = (y - o.y) / size;
+            editor.SelectBox(base, from_x, from_y, to_x, to_y);
             Relayout();
         }
     }
@@ -1262,6 +1290,13 @@ public:
             switch (e.part) {
             case Part::Pick:
             case Part::SelectNone: break;
+            case Part::Colored:
+                tip_text = zone.keyboard ? T(L"Selects the keys that have a color of their own") : T(L"Selects the LEDs that have a color of their own");
+                break;
+            case Part::ClearAll:
+                tip_text = zone.keyboard ? T(L"All keys show the look again. Undo brings the colors back.")
+                                         : T(L"All LEDs show the look again. Undo brings the colors back.");
+                break;
             case Part::Press: tip_text = T(L"Select keys by pressing them on the keyboard"); break;
             case Part::Swatch:
                 tip_text = e.index < num_swatches ? std::wstring() : std::wstring(zone.keyboard ? T(L"Black: these keys stay dark") : T(L"Black: these LEDs stay dark"));
@@ -1488,6 +1523,7 @@ private:
             int count = 0;
             return std::wstring(L"select-") + Picks(count)[e.index].id;
         }
+        case Part::Colored: return L"select-colored";
         case Part::SelectNone: return L"select-none";
         case Part::Press: return L"press-a-key";
         case Part::Keys: return L"keys";
@@ -1497,6 +1533,7 @@ private:
         case Part::Hue: return L"hue";
         case Part::Saturation: return L"saturation";
         case Part::Clear: return L"clear";
+        case Part::ClearAll: return L"clear-all";
         case Part::Undo: return L"undo";
         case Part::Redo: return L"redo";
         case Part::Save: return L"save";
@@ -1570,6 +1607,7 @@ public:
             i.stop = e.stop;
             switch (e.part) {
             case Part::Pick: i.name = lang::Fill(T(L"Select %1"), { e.text }); break;
+            case Part::Colored: i.name = zone.keyboard ? T(L"Select the keys with a color of their own") : T(L"Select the LEDs with a color of their own"); break;
             case Part::SelectNone: i.name = T(L"Select none"); break;
             case Part::Press:
                 i.role = Role::Switch;

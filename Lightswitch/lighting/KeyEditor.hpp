@@ -92,6 +92,20 @@ public:
         Share();
         Settle();
     }
+    /// What has a color of its own
+    void SelectColored(bool add)
+    {
+        for (size_t i = 0; i < selected.size(); i++)
+            selected[i] = (add && selected[i]) || ColorOf(i) != keycolors::none;
+        Settle();
+    }
+    bool AnyColored() const
+    {
+        for (size_t i = 0; i < selected.size(); i++)
+            if (ColorOf(i) != keycolors::none)
+                return true;
+        return false;
+    }
     const std::vector<bool>& Selection() const { return selected; }
     void SetSelection(std::vector<bool> s)
     {
@@ -167,6 +181,15 @@ public:
             in_drag = in_drag || changed;
         else
             in_drag = false;
+        return changed;
+    }
+    /// Every cell gives its color up, in one step; what is selected stays so
+    bool ClearAll()
+    {
+        auto were = selected;
+        selected.assign(selected.size(), true);
+        bool changed = Paint(keycolors::none);
+        selected = std::move(were);
         return changed;
     }
     /// The slider was let go: the next color is a step of its own

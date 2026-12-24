@@ -201,6 +201,7 @@ private:
     /// The devices with several zones that were opened or closed by hand (FoldId). The others are
     /// open with a few zones and closed with many.
     std::map<std::string, bool> zones_shown;
+    void ClearKeyColors(const std::string& zone_key);
     static std::string FoldId(lighting::Group group, const std::string& device);
     bool ZonesShown(lighting::Group group, const lighting::DeviceView& device) const;
     Scope editor_scope = Scope::None;   ///< a group's or zone's color editor is open

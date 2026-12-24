@@ -386,6 +386,36 @@ void ReaderTests()
     Check(u.owner.closed == 1, "a button");
 }
 
+/// Many keys at once: a box from beside the keys, a second one added, what is colored, and all cleared
+void BoxTests()
+{
+    Used u(Keyboard());
+    const unsigned a = 0x1E, d = 0x20, j = 0x24, l = 0x26;
+    auto box = [&](D2D1_POINT_2F from, D2D1_POINT_2F to, bool ctrl) {
+        u.view.MouseDown(from.x, from.y, ctrl);
+        u.view.MouseMove(to.x, to.y);
+        u.view.MouseUp(to.x, to.y, ctrl);
+    };
+    Check(!u.Find(Part::ClearAll)->enabled && !u.Find(Part::Colored)->enabled, "nothing colored: nothing to clear");
+    box(u.KeyAt(a), u.KeyAt(d), false);
+    box(u.KeyAt(j), u.KeyAt(l), true);
+    Check(u.Selected() == 6, "Ctrl adds a second box to the first");
+    u.Click(Part::Swatch, 2);
+    u.Click(Part::SelectNone);
+    Check(u.Find(Part::ClearAll)->enabled && !u.Find(Part::Clear)->enabled, "Clear all needs no selection");
+    u.Click(Part::Colored);
+    Check(u.Selected() == 6 && u.Find(Part::Clear)->enabled, "Colored selects them again");
+    u.Click(Part::SelectNone);
+    u.Click(Part::ClearAll);
+    Check(!u.view.Editor().AnyColored() && u.ColorOf(a) == none && u.ColorOf(l) == none && u.owner.stored == 0, "Clear all: every key gives its color up, stored only with Save");
+    u.Click(Part::Undo);
+    Check(u.ColorOf(a) == red && u.ColorOf(l) == red, "Undo brings them back");
+    // From the margin left of the keys' card to its other corner: everything
+    const auto keys = u.Find(Part::Keys)->rect;
+    box({ keys.left - 6.f, keys.top + 1.f }, { keys.right - 1.f, keys.bottom - 1.f }, false);
+    Check(u.Selected() == u.view.Editor().Count(), "a box may begin beside the keys");
+}
+
 /// Another language while the window is open: the keys' names follow, and what was painted stays
 void LanguageTests()
 {
@@ -552,6 +582,7 @@ int KeyColorViewTests()
     KeyboardTests();
     PressTests();
     ReaderTests();
+    BoxTests();
     LanguageTests();
     WordTests();
     ManyTests();

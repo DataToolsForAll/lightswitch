@@ -189,12 +189,13 @@ saved-color slot, the gear) and a tooltip says what it does.
   - A scene switches the lighting on if it is off. If no device is switched on, Lightswitch says
     what to do.
   - Scenes also come on with a hotkey, at a time of day, on an event, or with `lsw`.
-- **Lights out when nobody is looking.** When the PC is locked, the displays switch off, the
-  PC goes to sleep or no display is on any more (the monitors switched off with their own
-  buttons, or only a streaming program's virtual display left), everything that is switched
-  on goes dark, and it comes back when you return. Signing out and shutting down leave the
-  lights dark too. It is on at first; switch it off in the settings menu, under **Lighting
-  options**. Smart lights light the room, so they have a rule of their own (see
+- **Lights out when nobody is looking.** Everything that is switched on goes dark, and comes back
+  when you return. Two options in the settings menu, under **Lighting options**, say when; both are
+  on at first. **Lighting off when locked or asleep**: when the PC is locked or goes to sleep;
+  signing out and shutting down leave the lights dark too. **Lighting off when the monitors are
+  off**: when Windows switches the displays off, or no display is on any more (the monitors
+  switched off with their own buttons, or only the virtual display of a streaming or remote desktop
+  program left). Untick that one to see your lights while you use the PC from afar. Smart lights light the room, so they have a rule of their own (see
   [Smart lights](#smart-lights)).
 - **Hotkeys** for lighting on or off, HDR on or off, the next and the previous scene, single
   scenes, lighting brighter or dimmer, and microphone mute. They work in every program.
@@ -349,14 +350,18 @@ been tried so far, so please report a key that is in the wrong place on yours.
 
 <img src="images/key-colors-dark.png" width="600" alt="The Key colors window with a sample keyboard: WASD in red, the numbers in yellow, the F keys in purple and the arrows in blue, buttons that select a group of keys, and the color choices below">
 
-- **Select:** click a key, or drag over several. **Ctrl** adds or takes out one, and **Shift**
-  selects up to the one you click. The buttons above select many at once: All, Letters, Numbers,
-  WASD, Arrows, F keys, Modifiers and Number pad on a keyboard; All, Every other, First half and
-  Second half on other zones. With **Ctrl** they add to the selection.
+- **Select:** click a key, or drag a box around several. With **Ctrl**, a click adds or takes out
+  one and a box adds what is in it; **Shift** selects up to the one you click. The buttons above
+  select many at once: All, Letters, Numbers, WASD, Arrows, F keys, Modifiers and Number pad on a
+  keyboard; All, Every other, First half and Second half on other zones; and on both **Colored**,
+  everything with a color of its own. With **Ctrl** they add to the selection.
 - **Press a key** selects the keys you press, until you click or a few seconds after the last one.
 - **Color:** the base colors, black (the key stays dark), your saved colors or a palette, and the
   hue and saturation bars. The arrow at the end of the second row chooses what that row shows.
-- **Clear** gives the selected keys back to the look. **Undo** and **Redo** go through what you did.
+- **Clear** gives the selected keys back to the look, **Clear all** every key, whatever is selected.
+  **Undo** and **Redo** go through what you did.
+- **Clear all key colors…** (**Clear all LED colors…**) in a zone's **…** menu on the Lighting page
+  does it for the whole device, all its zones, without opening the window. It asks first.
 - The device shows the colors while you choose, if it is switched on. **Save** keeps them, and
   **Cancel** drops them.
 
@@ -581,7 +586,8 @@ The gear in the flyout's bottom bar opens the settings menu:
 - **Lighting setup…**, **Scenes by time and event…**, **Stats page…**, **HDR for programs…**,
   **Hotkeys…**
 - **Start when signing in**, **Tell me about new versions**, **Monitor backlight while HDR is on**
-- **Lighting options**: Lighting off when locked or asleep, Lighting in its own notification icon,
+- **Lighting options**: Lighting off when locked or asleep, Lighting off when the monitors are off,
+  Lighting in its own notification icon,
   Memory temperatures and CPU fan
 - **Audio options**: Remember audio devices, Light up when microphone is muted, Audio in its own
   notification icon
@@ -665,12 +671,13 @@ under [The stats page](#the-stats-page). Where each item is in the menu is under
   It starts Lightswitch when you sign in to Windows, for your account only.
 - **Tell me about new versions** is off at first. It asks GitHub once a week for the latest version
   and shows one notice when there is a newer one (see [Install and update](#install-and-update)).
-- **Lighting off when locked or asleep** is on at first; what it does is described under
-  [The features in detail](#the-features-in-detail). A monitor that has never answered DDC/CI
+- **Lighting off when locked or asleep** and **Lighting off when the monitors are off** are on at
+  first; what they do is described under [The features in detail](#the-features-in-detail). Up to
+  0.11.1 they were one option; an update sets both as that one was. A monitor that has never answered DDC/CI
   cannot be told apart from one that is on, so while one is connected the lights stay on when
   the displays go off. How a display counts as off, and what happens at sign-out and shut-down,
   is in [DEVICES.md](DEVICES.md). With another person signed in and using the PC, your Lightswitch
-  hands its lights back until you return, whatever this setting says.
+  hands its lights back until you return, whatever these settings say.
 - **Audio in its own notification icon** and **Lighting in its own notification icon** are off at
   first. On, that page leaves the flyout for a tray icon of its own (see
   [The Audio tab](#the-audio-tab)).

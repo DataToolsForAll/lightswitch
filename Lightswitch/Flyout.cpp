@@ -3872,6 +3872,8 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
             if (actions & 8)
                 AppendMenuW(menu, MF_STRING | (actions & 32 ? MF_CHECKED : 0u), 4,
                             actions & 16 ? T(L"&Key colors…") : T(L"LED &colors…")); // lang: menu lighting device
+            if (actions & 64)
+                AppendMenuW(menu, MF_STRING, 5, actions & 16 ? T(L"C&lear all key colors…") : T(L"Cl&ear all LED colors…")); // lang: menu lighting device
             if (actions & 2)
                 AppendMenuW(menu, MF_STRING, 2, T(L"&Number of LEDs…")); // lang: menu lighting device
             if (actions & 4)
@@ -3883,6 +3885,17 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
                                               pt.y, impl->hwnd(), nullptr));
             }
             DestroyMenu(menu);
+            if (chosen == 5) {
+                Hide();
+                modal::Scope modal_loop;
+                if (MessageBoxW(nullptr,
+                                actions & 16 ? T(L"Clear the colors of all single keys on this device?\n\nThey show its normal look again. Saved scenes keep their colors.")
+                                             : T(L"Clear the colors of all single LEDs on this device?\n\nThey show its normal look again. Saved scenes keep their colors."),
+                                actions & 16 ? T(L"Lightswitch — Key colors") : T(L"Lightswitch — LED colors"),
+                                MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_SETFOREGROUND)
+                    != IDYES)
+                    return 0;
+            }
             return chosen;
         };
         panel_callbacks.zone_setup = [this](const std::string& zone_key, bool split) {

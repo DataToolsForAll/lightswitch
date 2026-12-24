@@ -640,10 +640,13 @@ void LightingPanel::AddEditor(float& y, Scope scope, Group group, const std::str
 }
 
 /// What a zone's "more" button offers: bit 0 identify (it has to be lit), bit 1 the number of
-/// LEDs (an addressable header), bit 2 split into parts (a chain of LEDs, or a part of one)
+/// LEDs (an addressable header), bit 2 split into parts (a chain of LEDs, or a part of one), bits 3 to 5
+/// colors for single keys or LEDs (16: keys; 32: some have one), bit 6 clear those of the whole device
 static unsigned ZoneActions(const DeviceView& d, const ZoneView& z)
 {
     unsigned keys = lighting::HasKeyColors(d, z) ? 8u | (lighting::HasKeys(d, z) ? 16u : 0u) | (z.key_colors ? 32u : 0u) : 0u;
+    if (std::any_of(d.zones.begin(), d.zones.end(), [](const ZoneView& any) { return any.key_colors; }))
+        keys |= 64u;
     return (d.can_identify && z.driven ? 1u : 0u) | (z.resizable ? 2u : 0u) | (z.splittable || !z.whole.empty() ? 4u : 0u) | keys;
 }
 
@@ -1843,7 +1846,25 @@ void LightingPanel::ZoneMenu(const Element& more)
         callbacks.zone_setup(e.key, choice == 3);
     else if (choice == 4 && callbacks.key_colors)
         callbacks.key_colors(e.key);
+    else if (choice == 5)
+        ClearKeyColors(e.key);
     Changed(false);
+}
+
+/// No key or LED of the zone's device keeps a color of its own
+void LightingPanel::ClearKeyColors(const std::string& zone_key)
+{
+    for (const auto& d : status.devices) {
+        if (std::none_of(d.zones.begin(), d.zones.end(), [&](const ZoneView& z) { return z.key == zone_key; }))
+            continue;
+        std::vector<std::string> wholes;
+        for (const auto& z : d.zones)
+            if (z.key_colors)
+                wholes.push_back(z.whole.empty() ? z.key : z.whole);
+        for (const auto& key : wholes)
+            engine.SetKeyColors(key, {});
+        break;
+    }
 }
 
 bool LightingPanel::RButtonUp(float x, float y)

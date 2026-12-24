@@ -351,6 +351,20 @@ static void EditorTests()
     Check(box.SelectedCount() == 8, "a ready-made selection added");
     box.SelectNone();
     Check(box.SelectedCount() == 0, "none");
+    // Everything with a color, and all of it cleared at once
+    KeyEditor some(keylayout::FromChain(6), { none, red, none, blue });
+    some.Select(5);
+    Check(some.AnyColored(), "some have a color of their own");
+    some.SelectColored(false);
+    Check(some.SelectedCount() == 2 && some.Selected(1) && some.Selected(3), "those are selected");
+    some.SelectNone();
+    some.Select(0);
+    some.SelectColored(true);
+    Check(some.SelectedCount() == 3, "or added to the selection");
+    some.SelectNone();
+    some.Select(2);
+    Check(some.ClearAll() && some.Colors().empty() && !some.AnyColored() && some.SelectedCount() == 1, "all cleared, whatever is selected");
+    Check(!some.ClearAll() && some.Undo() && some.Colors() == Colors({ none, red, none, blue }) && !some.CanUndo(), "in one step, that can be taken back");
     KeyEditor empty;
     Check(empty.Count() == 0 && !empty.Paint(red) && empty.Colors().empty(), "an empty layout");
 }
