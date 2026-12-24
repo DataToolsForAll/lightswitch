@@ -317,16 +317,6 @@ struct AudioPanel::Impl
     std::optional<nova::Headset> last_headset;
     unsigned ticks = 0;
     std::map<std::wstring, Override> overrides;
-    /// Devices enabled or disabled here while the page is on screen, and the place their row had
-    /// then (in the list, or in the fold) and the state it was sorted by. They keep that place
-    /// until the page goes: otherwise an enabled device leaves the fold and the one above it moves
-    /// down under the mouse, Enable button and all, and a second click enables that one too.
-    struct Held
-    {
-        bool folded = false;
-        State was = State::Active;
-    };
-    std::map<std::wstring, Held> in_place;
     /// Just after Enable or the phone button, until then: presses on any Enable, and on the row
     /// and buttons of that device (an Enable becomes the phone and "…" buttons), do nothing. A
     /// double-click arrives as two clicks, and the second must not do something else or undo the
@@ -624,27 +614,10 @@ struct AudioPanel::Impl
         return !id.empty() && service.SpatialPending() && service.SpatialPendingId() == id;
     }
 
-    /// Before a device is enabled or disabled here: its row stays where it is (see `in_place`)
-    void Hold(const std::wstring& id)
-    {
-        const Device* d = service.Find(id);
-        if (!d || in_place.contains(id))
-            return;
-        in_place[id] = { d->state != State::Active, d->state };
-    }
-
     /// Where a device's row goes: false in the list, true in the fold
     bool Folded(const Device& d) const
     {
-        auto it = in_place.find(d.id);
-        return it != in_place.end() ? it->second.folded : d.state != State::Active;
-    }
-
-    /// The state a device's row is sorted by: the one it had when it was enabled or disabled here
-    State SortState(const Device& d) const
-    {
-        auto it = in_place.find(d.id);
-        return it != in_place.end() ? it->second.was : d.state;
+        return d.state != State::Active;
     }
 
     /// The level a device's meter shows, 0-1
@@ -1083,15 +1056,14 @@ struct AudioPanel::Impl
             row.interactive = true;
             y += fold_h;
         };
-        // The service's order, except that a device enabled or disabled here keeps its place
-        // and that the usable ones come in the order they were chosen or dragged to, then by name
+        // The usable ones first, in the order they were chosen or dragged to, then by name
         const int f = flow == Flow::Output ? 0 : 1;
         const auto& order = reorder ? reorder->rows[f] : arranged[f];
         std::vector<const Device*> rows;
         for (const auto& d : devices)
             rows.push_back(&d);
         std::stable_sort(rows.begin(), rows.end(), [&](const Device* a, const Device* b) {
-            int ra = Rank(SortState(*a)), rb = Rank(SortState(*b));
+            int ra = Rank(a->state), rb = Rank(b->state);
             if (ra != rb)
                 return ra < rb;
             if (ra == 0)
@@ -1120,9 +1092,7 @@ struct AudioPanel::Impl
         // The devices that can't be used now (switched off, or nothing in their jack) fold into one
         // line, so the ones in use stay together under the volume; opened, each is one click from
         // Enable or its menu
-        // (counted by what the devices are now: one just enabled here keeps its place under the
-        // line until the line is next clicked, but isn't counted as disabled)
-        int folded = 0, disabled = 0, unplugged = 0;
+        int disabled = 0, unplugged = 0;
         for (const Device* d : rows) {
             if (!Folded(*d)) {
                 if (reorder && reorder->flow == f && reorder->id == d->id) {
@@ -1133,11 +1103,7 @@ struct AudioPanel::Impl
                 }
                 continue;
             }
-            folded++;
-            if (d->state == State::Unplugged)
-                unplugged++;
-            else if (d->state == State::Disabled)
-                disabled++;
+            (d->state == State::Unplugged ? unplugged : disabled)++;
         }
         if (lifted) { // (last, so over the others)
             lifted_y = std::clamp(pointer_y - reorder->grab, rows_top[f], rows_top[f] + device_h * float(rows_shown[f].size() - 1));
@@ -1147,19 +1113,15 @@ struct AudioPanel::Impl
         }
         if (others > 0)
             add_show_all(true);
-        if (folded == 0)
+        if (disabled + unplugged == 0)
             return;
         bool open = unfolded[flow == Flow::Output ? 0 : 1];
-        // (only devices just enabled left under it: say so rather than "Disabled (0)")
-        // lang: a line that shows such sound devices; %1 is how many
-        const wchar_t* text = disabled + unplugged == 0 ? T(L"Just enabled (%1)")
-                              : unplugged == 0          ? T(L"Disabled (%1)")       // lang: sound devices; %1 is how many
-                              : disabled == 0           ? T(L"Not plugged in (%1)") // lang: sound devices; %1 is how many
-                                                        : T(L"Disabled or not plugged in (%1)");
-        int count = disabled + unplugged == 0 ? folded : disabled + unplugged;
+        const wchar_t* text = unplugged == 0 ? T(L"Disabled (%1)")                  // lang: a line that shows such sound devices; %1 is how many
+                              : disabled == 0 ? T(L"Not plugged in (%1)")            // lang: a line that shows such sound devices; %1 is how many
+                                              : T(L"Disabled or not plugged in (%1)"); // lang: a line that shows such sound devices; %1 is how many
         auto& fold = Add(Kind::Fold, D2D1::RectF(pad_x, y, right, y + fold_h));
         fold.flow = flow;
-        fold.text = lang::Fill(text, { std::to_wstring(count) });
+        fold.text = lang::Fill(text, { std::to_wstring(disabled + unplugged) });
         fold.on = open;
         fold.interactive = true;
         y += fold_h;
@@ -2417,9 +2379,10 @@ struct AudioPanel::Impl
             DeviceMenu(e, 0.f, 0.f, true);
             break;
         case Kind::Enable:
-            Hold(e.id);
+            // (it moves up among the usable ones, and another row comes to where it was: no press
+            // counts there for the time a double-click takes)
             enable_guard_until = GetTickCount64() + GetDoubleClickTime();
-            enable_guard_id = e.id;
+            enable_guard_id.clear();
             service.SetEnabled(e.id, true);
             Reread();
             break;
@@ -2453,17 +2416,8 @@ struct AudioPanel::Impl
             break;
         case Kind::Fold:
             {
-                // Closing: the devices of this direction enabled or disabled here take their usual
-                // places now (see `in_place`), so the line doesn't hide a device just switched on,
-                // nor leave one just switched off outside. Opening keeps them where they are: the
-                // line then stays under the mouse, and those under it show anyway.
                 bool& open = unfolded[e.flow == Flow::Output ? 0 : 1];
-                if (open)
-                    std::erase_if(in_place, [&](const auto& item) {
-                        const Device* d = service.Find(item.first);
-                        return !d || d->flow == e.flow;
-                    });
-                /* Either way rows may move under the mouse: released ones above the line, the
+                /* Either way rows may move under the mouse: the
                  * scroll pulled back when a scrolled page gets shorter, the rows revealed when it
                  * opens. The second click of a double-click, or a quick one on the line again,
                  * must not land on whatever moved there and make it the default. */
@@ -2679,7 +2633,6 @@ struct AudioPanel::Impl
             }
             return;
         case cmd_enable:
-            Hold(d.id);
             service.SetEnabled(d.id, !enabled);
             break;
         case cmd_properties:
@@ -2941,8 +2894,6 @@ struct AudioPanel::Impl
                 service.Listen(false);
                 listening = false;
             }
-            // Devices enabled or disabled while it was open take their usual places next time
-            in_place.clear();
             enable_guard_until = 0;
             return;
         }
