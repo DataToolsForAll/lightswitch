@@ -362,6 +362,12 @@ static void SignalRgb(Pc& pc)
 
 int ClosingTests()
 {
+    /* A shell with administrator rights (a build server's) hands its privileges down, and with the one
+     * for debugging any process can be ended, whatever that one allows: the "elevated" stand-in too. */
+    if (HANDLE token = nullptr; OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) {
+        AdjustTokenPrivileges(token, TRUE, nullptr, 0, nullptr, nullptr);
+        CloseHandle(token);
+    }
     // A desktop of the test's own, never switched to: the stand-ins' windows are on no screen
     HDESK own = CreateDesktopW(L"LightswitchTests", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
     if (!own) {
