@@ -59,6 +59,9 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 - **Only what your PC can use.** A PC that never had a light sees no colors and effects on the
   Lighting page, and one that never had a second display sees no **Link displays**. Both appear with
   the first one. **Lighting setup** names Razer, Lian Li and OpenRGB only on a PC that has them.
+- **Clearer pages and questions.** With four tabs, the flyout shows their names instead of icons
+  alone. A zone's LED count is on its **LEDs** button. Questions say what their buttons do, such as
+  **Replace** or **Delete**, and follow the dark theme.
 - **Clearer effect buttons**, each with a small picture of what it does in the colors you chose.
 - **A group with a single light acts as one.** Its color, effect and brightness are the same whether
   you change them for the group or for the light. Collapsing a group closes its color editor.

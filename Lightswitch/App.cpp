@@ -2011,12 +2011,9 @@ void Controller::Command(UINT id)
         hide_flyout();
         for (const menus::Missing& m : menus::NotAvailable(MenuShape()))
             if (m.command == id) {
-                int answer = 0;
-                {
-                    modal::Scope message_loop;
-                    answer = MessageBoxW(window, m.detail.c_str(), T(L"Not available on this PC"),
-                                         (m.forget ? MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION : MB_OK | MB_ICONINFORMATION) | MB_SETFOREGROUND);
-                }
+                using Buttons = std::vector<info_window::Page::Button>;
+                const int answer = info_window::Ask(window, app_ids::product, T(L"Not available on this PC") + (L"\n\n" + m.detail),
+                                                    m.forget ? Buttons { { IDYES, T(L"&Yes") }, { IDNO, T(L"&No") } } : Buttons { { IDNO, T(L"Close") } }, IDNO, IDNO);
                 if (m.forget && answer == IDYES) {
                     PcChanged(); // (it may have come back while the question was open: then it stays)
                     pc.Forget(m.forget);

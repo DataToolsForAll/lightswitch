@@ -107,6 +107,11 @@ private:
     static LRESULT CALLBACK Proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 };
 
+/// Asks one question and returns the button's id. `question`: its first paragraph is the heading, what
+/// follows it is said below. `closes`: what Escape and the window's X answer; `enter`: the button with the
+/// focus. Over `owner`, or in the middle of the screen where there is none to be seen.
+int Ask(HWND owner, const std::wstring& caption, const std::wstring& question, std::vector<Page::Button> buttons, int enter, int closes);
+
 } // namespace info_window
 
 #endif // INFOWINDOW_HPP_

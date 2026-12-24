@@ -4,6 +4,7 @@
 
 #include "DarkWindow.hpp"
 #include "Hotkeys.hpp"
+#include "InfoWindow.hpp"
 #include "Modal.hpp"
 #include "Lang.hpp"
 #include "SceneTimes.hpp"
@@ -227,10 +228,10 @@ bool AskName(HWND owner, const std::wstring& title, const std::wstring& text, st
     return !value.empty();
 }
 
-int Ask(HWND owner, const std::wstring& text, UINT flags)
+/// `yes`: what the button that does it says. Cancel has the focus where something would be lost for good
+bool Ask(HWND owner, const std::wstring& text, const wchar_t* yes, bool careful = false)
 {
-    modal::Scope scope;
-    return MessageBoxW(owner, text.c_str(), T(L"Lightswitch — Scenes"), flags | MB_SETFOREGROUND);
+    return info_window::Ask(owner, T(L"Lightswitch — Scenes"), text, { { IDOK, yes }, { IDCANCEL, T(L"Cancel") } }, careful ? IDCANCEL : IDOK, IDCANCEL) == IDOK;
 }
 
 /// The name of an existing preset that matches without case, or empty
@@ -338,7 +339,7 @@ static void SaveCopy(HWND owner, lighting::Engine& engine, const std::wstring& f
     if (!AskName(owner, T(L"Save a copy"), T(L"Name for the copy:"), name) || name == from)
         return;
     if (std::wstring old = Existing(engine, name); !old.empty()
-        && Ask(owner, lang::Fill(T(L"A scene named “%1” already exists. Replace it?"), { old }), MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+        && !Ask(owner, lang::Fill(T(L"A scene named “%1” already exists. Replace it?"), { old }), T(L"&Replace"))) // lang: a button: the scene gets the new contents
         return;
     engine.CopyPreset(from, name);
 }
@@ -368,7 +369,7 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
                      T(L"Also &remember which devices are on"), &with_switches))
             return true;
         if (std::wstring old = Existing(engine, name); !old.empty()
-            && Ask(owner, lang::Fill(T(L"Replace the scene “%1” with the current lighting?"), { old }), MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+            && !Ask(owner, lang::Fill(T(L"Replace the scene “%1” with the current lighting?"), { old }), T(L"&Replace")))
             return true;
         engine.SavePreset(name, with_switches);
     } else if (id == undo) {
@@ -386,8 +387,7 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
         // (a copy of the name: a menu opened while the question is open lists the scenes anew)
         if (const auto* listed_name = pick(delete_base)) {
             const std::wstring name = *listed_name;
-            if (Ask(owner, lang::Fill(T(L"Delete the scene “%1”? The current lighting won’t change."), { name }),
-                    MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
+            if (Ask(owner, lang::Fill(T(L"Delete the scene “%1”?\n\nThe current lighting won’t change."), { name }), T(L"&Delete"), true)) // lang: a button: the scene is gone
                 if (engine.DeletePreset(name))
                     hotkeys::SceneDeleted(name);
         }
@@ -398,8 +398,7 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
             if (!AskName(owner, T(L"Rename scene"), lang::Fill(T(L"New name for “%1”:"), { name }), to) || to == name)
                 return true;
             if (std::wstring other = Existing(engine, to); !other.empty() && _wcsicmp(other.c_str(), name.c_str()) != 0
-                && Ask(owner, lang::Fill(T(L"A scene named “%1” already exists. Replace it?"), { other }), MB_OKCANCEL | MB_ICONQUESTION)
-                    != IDOK)
+                && !Ask(owner, lang::Fill(T(L"A scene named “%1” already exists. Replace it?"), { other }), T(L"&Replace")))
                 return true;
             if (!engine.RenamePreset(name, to))
                 return true;
@@ -412,7 +411,7 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
         // (one that holds colors only goes on holding colors only)
         if (const auto* listed_name = pick(update_base)) {
             const std::wstring name = *listed_name; // (a copy, as above)
-            if (Ask(owner, lang::Fill(T(L"Replace the scene “%1” with the current lighting?"), { name }), MB_OKCANCEL | MB_ICONQUESTION) == IDOK)
+            if (Ask(owner, lang::Fill(T(L"Replace the scene “%1” with the current lighting?"), { name }), T(L"&Replace")))
                 engine.SavePreset(name, engine.PresetHasSwitches(name));
         }
     } else if (id >= apply_base && id < apply_base + max_listed) {

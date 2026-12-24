@@ -693,10 +693,18 @@ void LightingPanel::AddGroup(float& y, Group g)
         elements.push_back(f);
     };
     const float lights_w = std::clamp(1.1f * std::max(LineWidth(T(L"Keys")), LineWidth(T(L"LEDs"))) + 14.f, 38.f, 70.f);
-    auto add_lights = [&](float x, float middle, const DeviceView& d, const ZoneView& z) {
-        Element k { Kind::Lights, D2D1::RectF(x, middle - 10.f, x + lights_w, middle + 10.f), Scope::Zone, g, z.key };
+    // ("linear", "single" and "matrix" say nothing to most; "3 fans of 40" does)
+    auto says_more = [](const std::wstring& layout) { return layout.find_first_of(L"0123456789") != std::wstring::npos; };
+    // `counted`: with their number, where nothing else says it
+    auto lights_text = [&](const DeviceView& d, const ZoneView& z, bool counted) {
+        return lighting::HasKeys(d, z) ? std::wstring(T(L"Keys")) : counted && z.leds ? TN(L"%1 LED|%1 LEDs", z.leds) : std::wstring(T(L"LEDs")); // lang: a small button: a color for each of them; max 8
+    };
+    auto lights_width = [&](const std::wstring& text) { return std::clamp(1.1f * LineWidth(text) + 14.f, lights_w, 90.f); };
+    auto add_lights = [&](float x, float middle, const DeviceView& d, const ZoneView& z, bool counted) {
+        const std::wstring text = lights_text(d, z, counted);
+        Element k { Kind::Lights, D2D1::RectF(x, middle - 10.f, x + lights_width(text), middle + 10.f), Scope::Zone, g, z.key };
         k.index = lighting::HasKeys(d, z) ? 1 : 0;
-        k.text = k.index ? T(L"Keys") : T(L"LEDs"); // lang: a small button: a color for each of them; max 8
+        k.text = text;
         k.on = z.key_colors;
         k.interactive = true;
         elements.push_back(k);
@@ -747,7 +755,7 @@ void LightingPanel::AddGroup(float& y, Group g)
         if (line.empty() && single) {
             const ZoneView& z = *m.zones[0];
             if (z.leds)
-                line = TN(L"%1 LED|%1 LEDs", z.leds) + (z.layout.empty() ? std::wstring() : std::wstring(L" · ") + T(z.layout.c_str()));
+                line = TN(L"%1 LED|%1 LEDs", z.leds) + (!says_more(z.layout) ? std::wstring() : std::wstring(L" · ") + T(z.layout.c_str()));
             else if (z.resizable)
                 line = T(L"Set its LED count with the … button"); // lang: … is what the button shows; max 44
         }
@@ -775,7 +783,7 @@ void LightingPanel::AddGroup(float& y, Group g)
          * name leaves no room it gives way. */
         if (single && lighting::HasKeyColors(d, *m.zones[0])) {
             const float text_w = 1.3f * std::max(LineWidth(d.name), 0.8f * LineWidth(line));
-            dtext_right = add_lights(std::min(left + text_w + 10.f, dtext_right - lights_w), dcy, d, *m.zones[0]) - 4.f;
+            dtext_right = add_lights(std::min(left + text_w + 10.f, dtext_right - lights_w), dcy, d, *m.zones[0], false) - 4.f;
         }
         if (folds) {
             Element fold { Kind::Chevron, D2D1::RectF(pad_x, dcy - 10.f, pad_x + 20.f, dcy + 10.f), Scope::Device, g, d.key };
@@ -843,28 +851,30 @@ void LightingPanel::AddGroup(float& y, Group g)
             float ztog_left = right - toggle_w;
             float zdot_left = ztog_left - 32.f;
             std::wstring zcap = z.leds ? std::to_wstring(z.leds) : (z.backlight ? L"" : L"—");
-            float cap_w = z.backlight ? 0.f : 44.f;
+            const bool lights = lighting::HasKeyColors(d, z); // (its button says how many there are)
+            float cap_w = z.backlight || lights ? 0.f : 44.f;
             unsigned zacts = ZoneActions(d, z);
-            float zmore_left = zdot_left - 44.f - 4.f - 24.f; // (under each other, also where there is no LED count)
+            float zmore_left = zdot_left - 4.f - 24.f;
+            float cap_right = (zacts ? zmore_left : zdot_left) - 4.f;
             if (zacts) {
                 Element mo { Kind::More, D2D1::RectF(zmore_left, zcy - 12.f, zmore_left + 24.f, zcy + 12.f), Scope::Zone, g, z.key };
                 mo.index = int(zacts);
                 mo.interactive = true;
                 elements.push_back(mo);
             }
-            float zname_right = (zacts ? zmore_left : zdot_left - cap_w) - 4.f;
+            float zname_right = cap_right - cap_w;
             if (!z.backlight && Differs(Scope::Zone, g, z.key)) {
                 zname_right -= 26.f;
                 add_follow(zname_right + 2.f, zcy, Scope::Zone, z.key);
             }
-            if (lighting::HasKeyColors(d, z))
-                zname_right = add_lights(std::min(zleft + 1.2f * LineWidth(z.name) + 10.f, zname_right - lights_w), zcy, d, z) - 4.f;
+            if (lights)
+                zname_right = add_lights(std::min(zleft + 1.2f * LineWidth(z.name) + 10.f, zname_right - lights_width(lights_text(d, z, true))), zcy, d, z, true) - 4.f;
             Element zn { Kind::Name, D2D1::RectF(zleft, y, zname_right, y + zrow), Scope::Zone, g, z.key };
             zn.text = z.name;
             zn.secondary = true; // zones in the lighter weight
             elements.push_back(zn);
             if (cap_w > 0.f) {
-                Element zc { Kind::Caption, D2D1::RectF(zdot_left - cap_w - 2.f, y, zdot_left - 4.f, y + zrow), Scope::Zone, g, z.key };
+                Element zc { Kind::Caption, D2D1::RectF(cap_right - cap_w, y, cap_right, y + zrow), Scope::Zone, g, z.key };
                 zc.text = zcap;
                 zc.secondary = true;
                 elements.push_back(zc);

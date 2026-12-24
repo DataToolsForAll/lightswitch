@@ -8,6 +8,7 @@
 
 #include "DarkWindow.hpp"
 #include "KeyColorsView.hpp"
+#include "InfoWindow.hpp"
 #include "Modal.hpp"
 #include "UiTheme.hpp"
 #include "WindowParts.hpp"
@@ -154,7 +155,7 @@ struct Window final : public Owner
         int answer;
         {
             Loop loop(*this);
-            answer = MessageBoxW(hwnd, T(L"Save your changes?"), Title(keyboard), MB_YESNOCANCEL | MB_ICONQUESTION);
+            answer = info_window::Ask(hwnd, Title(keyboard), T(L"Save your changes?"), { { IDYES, T(L"&Save") }, { IDNO, T(L"Do&n't save") }, { IDCANCEL, T(L"Cancel") } }, IDYES, IDCANCEL); // lang: a button: the changes are dropped
         }
         if (answer == IDYES)
             view->Store();

@@ -918,11 +918,8 @@ struct Window
         case IDCANCEL:
             if (parts != applied) { // (a dozen fans named by hand aren't lost with one click)
                 const HWND window = hwnd;
-                int answer;
-                {
-                    modal::Scope scope;
-                    answer = MessageBoxW(window, T(L"Save your changes?"), T(L"Lightswitch — Lighting setup"), MB_YESNOCANCEL | MB_ICONQUESTION);
-                }
+                const int answer = info_window::Ask(window, T(L"Lightswitch — Lighting setup"), T(L"Save your changes?"),
+                                                    { { IDYES, T(L"&Save") }, { IDNO, T(L"Do&n't save") }, { IDCANCEL, T(L"Cancel") } }, IDYES, IDCANCEL);
                 if (answer == IDCANCEL || !IsWindow(window))
                     break;
                 if (answer == IDYES)

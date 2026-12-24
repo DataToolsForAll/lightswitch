@@ -4,6 +4,7 @@
 
 #include "Lang.hpp"
 #include "DarkWindow.hpp"
+#include "InfoWindow.hpp"
 #include "Modal.hpp"
 #include "ResourceIds.h"
 #include "WindowParts.hpp"
@@ -533,8 +534,8 @@ struct Window
             + T(L"Lightswitch gives back what it lit and forgets the switch and colors it had here. Nanoleaf lights, and the last light "
                 L"of a Hue Bridge, have to be paired again if you want them back.");
         const HWND window = hwnd;
-        modal::Scope scope;
-        return MessageBoxW(window, text.c_str(), T(L"Lightswitch — Smart lights"), MB_OKCANCEL | MB_ICONQUESTION) == IDOK && IsWindow(window);
+        return info_window::Ask(window, T(L"Lightswitch — Smart lights"), text, { { IDOK, T(L"&Forget") }, { IDCANCEL, T(L"Cancel") } }, IDCANCEL, IDCANCEL) == IDOK // lang: a button: the light is not Lightswitch's any more
+            && IsWindow(window);
     }
 
     /// Ctrl+A: every light that is found and not added yet, or every one added, as the one the keyboard is at

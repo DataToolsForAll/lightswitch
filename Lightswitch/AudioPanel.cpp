@@ -1650,6 +1650,14 @@ struct AudioPanel::Impl
                         auto bar = D2D1::RectF(e.rect.left, cy - 9.f, e.rect.left + 3.f, cy + 9.f);
                         ui.FillRound(bar, 1.5f, c.accent);
                     }
+                    /* Under the mouse: a grip, as the row can be dragged to another place (the same
+                     * with the mouse on one of its buttons) */
+                    const Element* under = hover >= 0 && hover < int(elements.size()) ? &elements[hover] : nullptr;
+                    const int f = e.flow == Flow::Output ? 0 : 1;
+                    if (!e.off && rows_top[f] >= 0.f && rows_shown[f].size() > 1
+                        && (e.lifted || (!reorder && under && under->id == e.id && under->flow == e.flow)))
+                        for (int dot = 0; dot < 6; dot++)
+                            ui.FillCircle(e.rect.left + 5.5f + float(dot % 2) * 3.5f, cy - 5.f + float(dot / 2) * 5.f, 1.1f, c.text_secondary);
                     // (where the glyph is the mute button, that draws it, over its own highlight)
                     if (!e.glyph_button)
                         DrawDeviceGlyph(ui, e, e.rect.left, cy);

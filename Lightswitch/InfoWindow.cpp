@@ -517,4 +517,27 @@ void Window::Run()
         DestroyWindow(hwnd);
 }
 
+int Ask(HWND owner, const std::wstring& caption, const std::wstring& question, std::vector<Page::Button> buttons, int enter, int closes)
+{
+    Page page;
+    const size_t end = question.find(L"\n\n");
+    page.heading = question.substr(0, end);
+    if (end != std::wstring::npos)
+        page.text = question.substr(end + 2);
+    page.buttons = std::move(buttons);
+    page.enter = enter;
+    page.closes = closes;
+    int answer = closes;
+    Window window;
+    if (!window.Create(caption, 420, owner && IsWindowVisible(owner) ? owner : nullptr))
+        return closes;
+    window.on_press = [&answer](int id) {
+        answer = id;
+        return true;
+    };
+    window.Set(page);
+    window.Run();
+    return answer;
+}
+
 } // namespace info_window

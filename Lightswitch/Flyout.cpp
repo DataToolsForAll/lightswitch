@@ -14,6 +14,7 @@
 #include "LightingPanel.hpp"
 #include "LightingSetup.hpp"
 #include "Lang.hpp"
+#include "InfoWindow.hpp"
 #include "Modal.hpp"
 #include "NightLight.hpp"
 
@@ -263,6 +264,7 @@ struct Flyout::Impl : reader::Host
     D2D1_RECT_F popout_rects[4] {};
     float tab_gap = 4.f;         // between a tab's icon and its name
     bool tab_icons_only = false; // the names don't fit: every tab shows its icon alone
+    bool tab_words_only = false; ///< ... or the names alone
     float viewport_top = 0.f;
     float viewport_height = 0.f;
     float panel_height = 0.f;
@@ -1558,11 +1560,13 @@ struct Flyout::Impl : reader::Host
         auto fits = [&](float gap) {
             return 18.f + gap + std::max(widest, popout_w) + 2.f + 8.f <= inner_w;
         };
-        tab_icons_only = false;
+        tab_icons_only = tab_words_only = false;
         if (fits(4.f))
             tab_gap = 4.f;
         else if (fits(1.f))
             tab_gap = 1.f;
+        else if (std::max(widest, popout_w) + 6.f <= inner_w)
+            tab_words_only = true; // (a word says more than a picture)
         else
             tab_icons_only = true;
     }
@@ -1601,6 +1605,9 @@ struct Flyout::Impl : reader::Host
             float cx = (r.left + content_right) / 2;
             if (tab_icons_only) {
                 ui.Text(TabIcon(t), fmt_icon_small, D2D1::RectF(cx - 9.f, r.top, cx + 9.f, r.bottom), tab == t ? colors.accent : col);
+            } else if (tab_words_only) {
+                const float half = ui.Measure(TabText(t), fmt_small) / 2 + 1.f;
+                ui.Text(TabText(t), fmt_small, D2D1::RectF(cx - half, r.top, cx + half + 1.f, r.bottom), col);
             } else {
                 float text_w = ui.Measure(TabText(t), fmt_small) + 20.f + tab_gap;
                 auto icon_r = D2D1::RectF(cx - text_w / 2, r.top, cx - text_w / 2 + 18.f, r.bottom);
@@ -3928,13 +3935,11 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
             DestroyMenu(menu);
             if (chosen == 5) {
                 Hide();
-                modal::Scope modal_loop;
-                if (MessageBoxW(nullptr,
-                                actions & 16 ? T(L"Clear the colors of all single keys on this device?\n\nThey show its normal look again. Saved scenes keep their colors.")
-                                             : T(L"Clear the colors of all single LEDs on this device?\n\nThey show its normal look again. Saved scenes keep their colors."),
-                                actions & 16 ? T(L"Lightswitch — Key colors") : T(L"Lightswitch — LED colors"),
-                                MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION | MB_SETFOREGROUND)
-                    != IDYES)
+                if (info_window::Ask(nullptr, actions & 16 ? T(L"Lightswitch — Key colors") : T(L"Lightswitch — LED colors"),
+                                     actions & 16 ? T(L"Clear the colors of all single keys on this device?\n\nThey show its normal look again. Saved scenes keep their colors.")
+                                                  : T(L"Clear the colors of all single LEDs on this device?\n\nThey show its normal look again. Saved scenes keep their colors."),
+                                     { { IDOK, T(L"C&lear") }, { IDCANCEL, T(L"Cancel") } }, IDCANCEL, IDCANCEL) // lang: a button: the colors are gone
+                    != IDOK)
                     return 0;
             }
             return chosen;
@@ -3949,16 +3954,13 @@ Flyout::Flyout(brightness::Service& service, lighting::Engine* lighting, audio::
         };
         panel_callbacks.install_openrgb = [this]() {
             Hide();
-            int answer;
-            {
-                modal::Scope modal_loop;
-                answer = MessageBoxW(nullptr,
-                                     T(L"Install OpenRGB now?\n\nLightswitch will run \"winget install OpenRGB.OpenRGB\". winget "
-                                       L"opens its own window and may ask you to accept its source terms and for administrator "
-                                       L"rights. If winget isn't available, the OpenRGB website opens instead.\n\nOpenRGB is a "
-                                       L"separate free program with its own licence."), // lang: winget is Windows' own installer; the command in quotes stays
-                                     T(L"Lightswitch — Install OpenRGB"), MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND);
-            }
+            const int answer = info_window::Ask(
+                nullptr, T(L"Lightswitch — Install OpenRGB"),
+                T(L"Install OpenRGB now?\n\nLightswitch will run \"winget install OpenRGB.OpenRGB\". winget "
+                  L"opens its own window and may ask you to accept its source terms and for administrator "
+                  L"rights. If winget isn't available, the OpenRGB website opens instead.\n\nOpenRGB is a "
+                  L"separate free program with its own licence."), // lang: winget is Windows' own installer; the command in quotes stays
+                { { IDOK, T(L"&Install") }, { IDCANCEL, T(L"Cancel") } }, IDOK, IDCANCEL); // lang: a button: OpenRGB is installed
             if (answer == IDOK && impl->lighting)
                 impl->lighting->InstallOpenRGB();
         };
