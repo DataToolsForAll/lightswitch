@@ -88,7 +88,7 @@ public:
     enum class Next
     {
         Nothing,
-        On,       ///< no display is left: the monitors have to come back
+        On,       ///< no display is left, or somebody wants them on: the monitors have to come back
         OffAgain, ///< they came back by themselves right after going off (one reported in again as it fell asleep)
         Over,     ///< they are on again, by Windows or by hand: so be it
     };
@@ -97,8 +97,12 @@ public:
         off = true;
         since = now;
         again = 0;
+        wanted = false;
     }
     void WentOn() { off = false; }
+    /// Somebody has asked for them. It stays so until one is on: one that sleeps comes on once it reports in
+    void WantOn() { wanted = off; }
+    bool Wanted() const { return off && wanted; }
     bool Off() const { return off; }
     Next Look(const std::vector<Display>& displays, uint64_t now);
 
@@ -106,7 +110,7 @@ public:
     static constexpr int most_again = 2;
 
 private:
-    bool off = false;
+    bool off = false, wanted = false;
     uint64_t since = 0;
     int again = 0;
 };
@@ -134,11 +138,14 @@ public:
 
     /// False when that can't be done now, or one is under way
     bool Begin(bool on, const char* origin);
+    /// The monitors on, now or as soon as they can be: also while a switch is under way
+    void Back(const char* origin);
+    bool BackWanted() const { return keeper.Wanted(); }
     struct Finished
     {
         bool on = false, done = false, fresh = false; ///< fresh: asked for by someone, not a second try
     };
-    Finished Finish(WPARAM wparam);
+    Finished Finish(WPARAM wparam, LPARAM lparam);
     /// The displays may have changed, or some time has passed: puts right what has to be
     void Check();
     /// The program ends or another person's session takes over: the monitors come back. Waits at most so long.
@@ -152,9 +159,12 @@ private:
     bool busy = false;
     int tries = 0;
     Keeper keeper;
+    unsigned run = 0; ///< the last switch started
+    bool going_off = false;
     /// Shared with the thread, which may outlive this
     struct Shared
     {
+        std::atomic<unsigned> run { 0 }; ///< a switch off that isn't this one any more is not carried out
         std::mutex mutex;
         Desktop before;
     };

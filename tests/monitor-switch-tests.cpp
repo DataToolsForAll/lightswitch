@@ -243,6 +243,26 @@ void KeeperTests()
     Check(look(k, 8000) == Next::Over && !k.Off(), "twice, not for ever");
     k.WentOff(1000);
     Check(look(k, 1000 + Keeper::restless_ms) == Next::Over, "later it was somebody's wish");
+    // Somebody wants them on, whatever stands in the way at first
+    w = Desk();
+    SwitchOff(w, before);
+    k.WentOff(1000);
+    k.WantOn();
+    Check(look(k, 2000) == Next::On && look(k, 4000) == Next::On, "asked for: tried again until one is on");
+    w.Unplug(kLeft);
+    w.Unplug(kRight);
+    Check(look(k, 6000) == Next::Nothing && k.Wanted(), "none reports in: the virtual display is left in peace");
+    w.connected.push_back(kLeft);
+    Check(look(k, 8000) == Next::On, "one does: on");
+    w.on[kLeft] = { 100, 0 };
+    Check(look(k, 9000) == Next::Over && !k.Off(), "it came on by itself: never off again after that");
+    k.WentOff(1000);
+    Check(!k.Wanted(), "a new switch off starts afresh");
+    k.WentOn();
+    k.WantOn();
+    Check(!k.Wanted(), "nothing to want while they are on");
+
+    w = Desk();
     w.Unplug(kTablet);
     k.WentOff(1000);
     Check(look(k, 2000) == Next::Over, "Windows brought them back as the virtual display went: done");

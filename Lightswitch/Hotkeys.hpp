@@ -42,6 +42,9 @@ enum class Action
 /// Registers every stored shortcut on `window` (and logs what could not be)
 void RegisterAll(HWND window);
 void UnregisterAll(HWND window);
+/// What is stored, or which of it applies, was changed: Windows has the same ones as they. (Not while the
+/// Hotkeys window is open: it registers them as it closes.)
+void RegisterAgain();
 /// The action of a WM_HOTKEY's wParam, if it is one of ours
 std::optional<Action> FromId(WPARAM id);
 /// The scene of a WM_HOTKEY's wParam (as Engine::ApplyPreset takes it), if it is a scene's

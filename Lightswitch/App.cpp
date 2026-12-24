@@ -330,7 +330,7 @@ private:
     void ShowNotice(const std::wstring& text, Tray* icon = nullptr);
     /// The monitors off or on; no `on`: whichever they aren't
     remote::Answer SwitchMonitors(const char* origin, std::optional<bool> on = {});
-    void MonitorsSwitched(WPARAM wparam);
+    void MonitorsSwitched(WPARAM wparam, LPARAM lparam);
     void AskMonitorsStayOff();
     /// What there is to switch has perhaps changed: the menu, the flyout and the timer follow
     void MonitorsFollow();
@@ -1562,6 +1562,12 @@ remote::Answer Controller::SwitchMonitors(const char* origin, std::optional<bool
     using monitor_switch::Offer;
     if (!settings::GetMonitorSwitch())
         return remote::Answer::MonitorsSwitchedOff;
+    // On is never lost: one that can't be done now is done as soon as it can
+    if (on.value_or(monitors.Now() == Offer::On) && monitors.OffByUs()) {
+        monitors.Back(origin);
+        MonitorsFollow();
+        return remote::Answer::Done;
+    }
     if (monitors.Busy())
         return remote::Answer::Refused;
     monitors.Look();
@@ -1578,9 +1584,9 @@ remote::Answer Controller::SwitchMonitors(const char* origin, std::optional<bool
     return monitors.OutOfReach() ? remote::Answer::NoMonitor : remote::Answer::NoVirtualDisplay;
 }
 
-void Controller::MonitorsSwitched(WPARAM wparam)
+void Controller::MonitorsSwitched(WPARAM wparam, LPARAM lparam)
 {
-    const auto was = monitors.Finish(wparam);
+    const auto was = monitors.Finish(wparam, lparam);
     MonitorsFollow();
     if (!was.fresh)
         return;
@@ -1608,7 +1614,8 @@ void Controller::AskMonitorsStayOff()
     page.enter = page.closes = kBack;
     info_window::Window ask;
     if (!ask.Create(T(L"Lightswitch — Monitors"), 400)) {
-        SwitchMonitors("the question that couldn't be asked", true);
+        monitors.Back("the question that couldn't be asked");
+        MonitorsFollow();
         return;
     }
     bool stay = false;
@@ -1635,8 +1642,10 @@ void Controller::AskMonitorsStayOff()
     asking_monitors = false;
     if (stay)
         hdrlog::Write("Monitors: they stay off (answered)");
-    else if (monitors.OffByUs())
-        SwitchMonitors("the question whether they stay off, not answered with yes", true);
+    else {
+        monitors.Back("the question whether they stay off, not answered with yes");
+        MonitorsFollow();
+    }
 }
 
 void Controller::MonitorsFollow()
@@ -1653,7 +1662,7 @@ void Controller::MonitorsFollow()
                             monitors.Now() == monitor_switch::Offer::Off, monitors.Busy(), monitors.OutOfReach());
     // (off, they are looked after: closely at first, and once a minute when nothing has helped for a while)
     if (monitors.OffByUs())
-        SetTimer(window, kTimerMonitors, monitors.Tries() < 12 ? 5000 : 60000, nullptr);
+        SetTimer(window, kTimerMonitors, monitors.Tries() >= 12 ? 60000 : monitors.BackWanted() ? 1500 : 5000, nullptr);
 }
 
 void Controller::ShowNotice(const std::wstring& text, Tray* icon)
@@ -2053,10 +2062,11 @@ void Controller::Command(UINT id)
             monitors.PutBack(0); // (off now, there would be no switch left to turn them on)
         settings::SetMonitorSwitch(on);
         hdrlog::Write("Monitors: the experimental switch is %s", on ? "there" : "gone");
+        if (on)
+            settings::SetMonitorsUnasked(false); // (it asks again)
         KillTimer(window, kTimerMonitors);
         MonitorsFollow();
-        hotkeys::UnregisterAll(window);
-        hotkeys::RegisterAll(window);
+        hotkeys::RegisterAgain();
         break;
     }
     case CMD_MONITOR_DARK:
@@ -2763,7 +2773,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
     }
 
     case kMsgMonitorsSwitched:
-        MonitorsSwitched(wparam);
+        MonitorsSwitched(wparam, lparam);
         return 0;
 
     case kMsgNewVersion:

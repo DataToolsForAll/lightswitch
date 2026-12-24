@@ -354,14 +354,15 @@ struct Window
         NONCLIENTMETRICSW ncm = { sizeof(ncm) };
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, dpi);
         font = lang::UiFont(ncm.lfMessageFont);
+        const bool monitors = settings::GetMonitorSwitch();
         for (int i = 0; i < kCount; i++) {
-            keys[i] = Load(i);
-            // (the monitors' only with their option: without it the shortcut isn't registered either)
-            shown[i] = RowApplies(Action(i), seen, settings::GetMonitorSwitch()) || (keys[i] && Action(i) != Action::MonitorsOnOff);
+            // (without the option for the monitors theirs isn't registered, and in nobody's way)
+            keys[i] = Action(i) == Action::MonitorsOnOff && !monitors ? WORD(0) : Load(i);
+            shown[i] = keys[i] || RowApplies(Action(i), seen, monitors);
         }
         std::wstring intro = T(L"Click a box and press the keys. Include Ctrl or Alt, or use F13 to F24 on their own. "
                                L"The shortcuts work in any program while Lightswitch is running.");
-        if (std::count(shown, shown + kCount, true) < kCount)
+        if (std::count(shown, shown + kCount, true) < kCount - (monitors ? 0 : 1))
             intro += std::wstring(L" ") + T(L"More shortcuts appear here once this PC has an HDR display or a lighting device.");
         if (!scenes.empty())
             intro += std::wstring(L" ") + T(L"On the right, choose a scene and give it a shortcut of its own.");
@@ -716,8 +717,7 @@ std::optional<std::wstring> SceneFromId(WPARAM id)
     return std::nullopt;
 }
 
-/// The stored scenes were changed: Windows has the same ones as they
-static void RegisterAgain()
+void RegisterAgain()
 {
     if (HWND window = registered_on) {
         UnregisterAll(window);
