@@ -107,7 +107,8 @@ struct Action
  * - A device that kept answering has not lost its setting.
  * - Without Synapse there are only the keys.
  *
- * Where that can't tell yet, a device that went dark is left dark (nobody sees a difference) until
+ * What is Lightswitch's stays so: a device that Synapse switched off is set to its level again at
+ * once. Where the evidence can't tell yet (a dim one, a step or two from 0), it is left dark until
  * a moment after somebody is there: then it is the keys' 0, or it is set to the level again.
  */
 class Watch
@@ -207,6 +208,8 @@ public:
                 key = true;
             } else if (coarse) {
                 key = false; // (no steps to be seen: turned up again, as a device that lost its setting)
+            } else if (away && !gap && (!step || OnTheMinute(now.ms - input, dt)) && synapse()) {
+                key = false; // (Synapse's idle switch-off: further than keys go at once, or right when it is due)
             } else if (gap || synapse()) {
                 // Left dark until it is clear (see Settle)
                 dark = Dark::Doubtful;
@@ -309,6 +312,9 @@ private:
         No,
         Doubtful,
     };
+
+    /// Synapse switches off so many whole minutes after the last input, and looks every five seconds
+    static bool OnTheMinute(int64_t idle, int64_t since_read) { return idle % 60000 <= 5500 + since_read; }
 
     void Forget()
     {

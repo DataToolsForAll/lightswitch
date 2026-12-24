@@ -215,9 +215,12 @@ better.
   color a few seconds late. Brightness is set without saving it to the
   device, and a device that can report its own brightness has that back when Lightswitch quits or
   Razer is switched to Synapse's Chroma SDK. A wireless mouse asleep at that moment gets it at the
-  end of the next run; a quit waits at most 1.5 seconds for the dock. While Synapse runs, a keyboard
-  that goes dark with nobody at the PC is taken to be switched off by Synapse: it is set to
-  Lightswitch's level a few seconds after somebody is back. When a device is switched off,
+  end of the next run; a quit waits at most 1.5 seconds for the dock. Synapse switches some devices
+  off after a while without input ("Switch off lighting", in Synapse). A device Lightswitch drives
+  is set to its level again at once, and the Mouse Dock Pro, which doesn't say its brightness, within
+  about half a minute. Only a dim keyboard, a press or two from 0, may stay dark until somebody is
+  back, as its own keys could have done that. To have the lights go out while you are away, use
+  **Lighting off when the monitors are off**. When a device is switched off,
   Lightswitch stops sending and Synapse takes over again. The exception: Lightswitch keeps a Chroma
   SDK session open in Synapse so that Synapse stands back, and while a dock, a stand, another
   accessory, a Razer LampArray device or a Razer device Lightswitch has not yet identified is

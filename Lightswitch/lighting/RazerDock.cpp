@@ -438,6 +438,7 @@ struct Dev
     bool reassert_brightness = false;
     bool brightness_logged = false;
     bool brightness_unreadable = false; // its brightness reading is refused or ignores what was set
+        bool kept_lit = false; ///< set again only against Synapse's idle switch-off: nothing for the log
     bool brightness_seen = false; // it has read above 0 in this run, so its reading means something
     bool dark_said = false;       // it stayed at 0 after being turned up, and the log has said so
     /* Its own brightness (what its brightness keys set) follows Lightswitch's level, so there is
@@ -1842,8 +1843,7 @@ struct Unit
                 if (!stopping)
                     hdrlog::Write("Razer direct: %ls brightness 255 not sent (error %lu); tried again in half a minute",
                                   d.info.name.c_str(), err);
-            } else {
-                d.brightness_unreadable = true;
+            } else if (d.brightness_unreadable = true; !std::exchange(d.kept_lit, false)) {
                 hdrlog::Write("Razer direct: %ls brightness set to 255 (not stored): %s; its reading means nothing, so it is "
                               "not read", d.info.name.c_str(),
                               status == STATUS_SUCCESS ? "ok" : status == STATUS_NEW ? "sent, no answer" : "refused");
@@ -2364,6 +2364,14 @@ struct Unit
                      * read; turned up only when it is near 0) */
                     if (relayed_due)
                         d.prepared = false;
+                    /* Synapse switches the dock off too once nobody has used the PC for a while,
+                     * and it doesn't say so: from the first idle minute on its brightness is set
+                     * again with every check, without a line in the log. */
+                    if (relayed_due && !d.relayed && d.info.pid == mouse_dock_pro && d.brightness_unreadable
+                        && IdleMs() >= brightness_keys::Watch::away_ms && SynapseRuns()) {
+                        d.brightness_unreadable = false;
+                        d.kept_lit = true;
+                    }
                     // The hour's count of slow frames for a wireless device (see Dev::tally_since)
                     if (d.tally_since != clock::time_point {} && now - d.tally_since >= std::chrono::hours(1)) {
                         if (d.tally_slow)

@@ -82,24 +82,30 @@ void Readings()
     {
         Hand h(60); // 92
         Check(Is(h.Quiet(600000, 92, false), Action::Nothing), "nothing while away");
-        Check(Is(h.At(250, 0, false), Action::Nothing), "switched off while nobody is there: left so");
-        Check(Is(h.Quiet(600000, 0, false), Action::Nothing), "for as long as nobody is");
-        Check(Is(h.At(250, 0, true), Action::Nothing), "somebody is back: a moment for Synapse");
-        Check(Is(h.At(250, 255, true), Action::Set, 92), "Synapse's own level is not taken");
+        Check(Is(h.At(250, 0, false), Action::Set, 92), "switched off by Synapse while nobody is there: lit again at once");
+        h.watch.Wrote(true, 92, 92, 60, h.now.ms);
+        Check(Is(h.Quiet(600000, 92, false), Action::Nothing), "and it stays lit");
+        Check(Is(h.At(250, 255, true), Action::Set, 92), "Synapse's own level at the return is not taken");
         h.watch.Wrote(true, 92, 92, 60, h.now.ms);
         Check(Is(h.At(250, 105), Action::Adopt, 64), "but a key right after is");
     }
     {
         Hand h(60);
         h.Quiet(600000, 92, false);
-        h.At(250, 0, false);
-        h.At(250, 0, true);
-        Check(Is(h.Quiet(60000, 0, true), Action::Set, 92), "not lit again by Synapse: by Lightswitch");
+        Check(Is(h.At(250, 0, false), Action::Set, 92), "switched off: lit again");
         h.watch.Wrote(true, 92, 0, 60, h.now.ms);
         Check(Is(h.Quiet(5000, 0, true), Action::Set, 92), "one that ignored it is tried again soon");
         h.watch.Wrote(true, 92, 0, 60, h.now.ms);
         Check(Is(h.Quiet(20000, 0, true), Action::Nothing), "a device that ignores it is not written all the time");
         Check(Is(h.Quiet(20000, 0, true), Action::Set, 92), "but again after a while");
+    }
+    {
+        Hand h(20); // 10: one step from 0, and nobody there
+        h.Quiet(630000, 10, false);
+        Check(Is(h.At(250, 0, false), Action::Nothing), "a dim one, half a minute off Synapse's time: it may have been a key");
+        Hand due(20);
+        due.Quiet(599500, 10, false);
+        Check(Is(due.At(750, 0, false), Action::Set, 10), "but not right when Synapse's ten minutes are over");
     }
     {
         Hand h(20); // 10: one step from 0
