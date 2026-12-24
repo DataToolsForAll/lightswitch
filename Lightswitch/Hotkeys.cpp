@@ -356,7 +356,8 @@ struct Window
         font = lang::UiFont(ncm.lfMessageFont);
         for (int i = 0; i < kCount; i++) {
             keys[i] = Load(i);
-            shown[i] = keys[i] || RowApplies(Action(i), seen);
+            // (the monitors' only with their option: without it the shortcut isn't registered either)
+            shown[i] = RowApplies(Action(i), seen, settings::GetMonitorSwitch()) || (keys[i] && Action(i) != Action::MonitorsOnOff);
         }
         std::wstring intro = T(L"Click a box and press the keys. Include Ctrl or Alt, or use F13 to F24 on their own. "
                                L"The shortcuts work in any program while Lightswitch is running.");
@@ -668,7 +669,7 @@ void RegisterAll(HWND window)
     int registered = 0;
     for (int i = 0; i < kCount; i++) {
         WORD key = Load(i);
-        if (!key)
+        if (!key || (Action(i) == Action::MonitorsOnOff && !settings::GetMonitorSwitch()))
             continue;
         if (!Allowed(key)) {
             hdrlog::Write("Hotkeys: the stored shortcut for %s has no Ctrl or Alt; left out", kActions[i].log);

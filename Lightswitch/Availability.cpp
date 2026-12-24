@@ -88,7 +88,6 @@ bool Memory::Note(Feature feature, bool is_here)
                           : feature == Lights          ? "lighting"
                           : feature == Razer           ? "a Razer device"
                           : feature == SeveralDisplays ? "a second display"
-                          : feature == VirtualDisplay  ? "a virtual display"
                                                        : "a Universal Screen");
     }
     return Of(feature) != before;

@@ -55,6 +55,10 @@ BEGIN
                 MENUITEM "&Export settings…",         CMD_EXPORT_SETTINGS
                 MENUITEM "&Import settings…",         CMD_IMPORT_SETTINGS
             END
+            POPUP "E&xperimental"
+            BEGIN
+                MENUITEM "Switch the &monitors off while a virtual display is used", CMD_EXPERIMENTAL_MONITORS
+            END
         END
         POPUP "Help and &troubleshooting"
         BEGIN

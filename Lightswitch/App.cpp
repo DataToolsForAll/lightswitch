@@ -1560,6 +1560,8 @@ void Controller::ToggleMicMute()
 remote::Answer Controller::SwitchMonitors(const char* origin, std::optional<bool> on)
 {
     using monitor_switch::Offer;
+    if (!settings::GetMonitorSwitch())
+        return remote::Answer::MonitorsSwitchedOff;
     if (monitors.Busy())
         return remote::Answer::Refused;
     monitors.Look();
@@ -1639,8 +1641,13 @@ void Controller::AskMonitorsStayOff()
 
 void Controller::MonitorsFollow()
 {
+    // (experimental: without the option no display is asked, and no timer runs for it)
+    if (!settings::GetMonitorSwitch()) {
+        if (flyout)
+            flyout->SetMonitors(false, true, false);
+        return;
+    }
     monitors.Look();
-    pc.Note(availability::VirtualDisplay, monitors.VirtualHere());
     if (flyout)
         flyout->SetMonitors(monitors.Now() != monitor_switch::Offer::Nothing || monitors.OutOfReach(),
                             monitors.Now() == monitor_switch::Offer::Off, monitors.Busy(), monitors.OutOfReach());
@@ -1850,7 +1857,7 @@ menus::Shape Controller::MenuShape()
     shape.screen = pc.Of(availability::Screen);
     shape.displays = pc.Of(availability::SeveralDisplays);
     MonitorsFollow();
-    shape.monitors = monitors.Now() != monitor_switch::Offer::Nothing && !monitors.Busy();
+    shape.monitors = settings::GetMonitorSwitch() && monitors.Now() != monitor_switch::Offer::Nothing && !monitors.Busy();
     shape.monitors_off = monitors.Now() == monitor_switch::Offer::On;
     shape.hdr_on = hdr.Current() == hdrctl::State::On;
     shape.hdr_switching = hdr.Switching();
@@ -2040,6 +2047,18 @@ void Controller::Command(UINT id)
         settings::SetAutoDark(!settings::GetAutoDark());
         AwayChanged();
         break;
+    case CMD_EXPERIMENTAL_MONITORS: {
+        const bool on = !settings::GetMonitorSwitch();
+        if (!on)
+            monitors.PutBack(0); // (off now, there would be no switch left to turn them on)
+        settings::SetMonitorSwitch(on);
+        hdrlog::Write("Monitors: the experimental switch is %s", on ? "there" : "gone");
+        KillTimer(window, kTimerMonitors);
+        MonitorsFollow();
+        hotkeys::UnregisterAll(window);
+        hotkeys::RegisterAll(window);
+        break;
+    }
     case CMD_MONITOR_DARK:
         settings::SetMonitorDark(!settings::GetMonitorDark());
         AwayChanged();
@@ -2594,6 +2613,8 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             PostMessageW(window, kMsgLighting, 0, 0);
         }, [this](remote::Verb verb) {
             using remote::Verb;
+            if (!settings::GetMonitorSwitch())
+                return remote::Answer::MonitorsSwitchedOff;
             if (verb == Verb::MonitorsStatus) {
                 monitors.Look();
                 return monitors.OutOfReach()                           ? remote::Answer::NoMonitor
@@ -2789,7 +2810,8 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             lighting_tray->FollowTaskbarDpi();
         if (hdr.OnDisplayChange())
             HdrChanged();
-        SetTimer(window, kTimerMonitors, 1500, nullptr); // (once the displays have settled)
+        if (settings::GetMonitorSwitch())
+            SetTimer(window, kTimerMonitors, 1500, nullptr); // (once the displays have settled)
         RedetectSoon(1000);
         return 0;
 

@@ -31,9 +31,9 @@ int AvailabilityTests()
 
     // Sold, says its owner
     Check(Without(Hdr, 0, Hdr | Lights) == Lights && Of(Hdr, 0, Without(Hdr, 0, Hdr | Lights)) == State::Never, "forgotten: as on a PC that never had it");
-    Check(Without(Lights, 0, kEverything) == (Hdr | SeveralDisplays | VirtualDisplay), "the last lighting device: no Razer one and no Universal Screen either");
+    Check(Without(Lights, 0, kEverything) == (Hdr | SeveralDisplays), "the last lighting device: no Razer one and no Universal Screen either");
     Check(Without(Screen, 0, Lights | Screen | Razer) == (Lights | Razer), "the screen alone: the other lights stay");
-    Check(Without(Lights | Hdr, Lights | Razer, kEverything) == (Lights | Razer | SeveralDisplays | VirtualDisplay), "what is there now isn't forgotten");
+    Check(Without(Lights | Hdr, Lights | Razer, kEverything) == (Lights | Razer | SeveralDisplays), "what is there now isn't forgotten");
 
     // The first start after an update from a version that didn't remember
     Check(Inferred({}) == 0, "nothing set up says nothing");
@@ -46,12 +46,12 @@ int AvailabilityTests()
     using hotkeys::Action;
     int ordinary = 0, all = 0;
     for (int i = 0; i < int(Action::Count); i++) {
-        ordinary += hotkeys::RowApplies(Action(i), 0);
-        all += hotkeys::RowApplies(Action(i), kEverything);
+        ordinary += hotkeys::RowApplies(Action(i), 0, false);
+        all += hotkeys::RowApplies(Action(i), kEverything, true);
     }
-    Check(ordinary == 1 && hotkeys::RowApplies(Action::MicMute, 0), "the Hotkeys window of an ordinary PC: the microphone's row");
+    Check(ordinary == 1 && hotkeys::RowApplies(Action::MicMute, 0, false) && !hotkeys::RowApplies(Action::MonitorsOnOff, kEverything, false), "the Hotkeys window of an ordinary PC: the microphone's row");
     Check(all == int(Action::Count), "every row where there is everything");
-    Check(hotkeys::RowApplies(Action::HdrOnOff, Hdr) && !hotkeys::RowApplies(Action::NextScene, Hdr) && hotkeys::RowApplies(Action::NextScene, Lights),
+    Check(hotkeys::RowApplies(Action::HdrOnOff, Hdr, false) && !hotkeys::RowApplies(Action::NextScene, Hdr, false) && hotkeys::RowApplies(Action::NextScene, Lights, false),
           "each with its own kind of device");
     return failed;
 }

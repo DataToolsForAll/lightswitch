@@ -197,16 +197,17 @@ saved-color slot, the gear) and a tooltip says what it does.
   switched off with their own buttons, or only the virtual display of a streaming or remote desktop
   program left). Untick that one to see your lights while you use the PC from afar. Smart lights light the room, so they have a rule of their own (see
   [Smart lights](#smart-lights)).
-- **Monitors off while you use the PC from afar.** While a remote desktop or streaming program shows
-  the PC on a virtual display, the Display page has a **Monitors** switch. Off, the PC's own monitors
+- **Experimental: monitors off while you use the PC from afar.** Off at first; switch it on in the
+  settings menu under **Experimental**. While a remote desktop or streaming program shows the PC on
+  a virtual display, the Display page then has a **Monitors** switch. Off, the PC's own monitors
   leave Windows' desktop and go to sleep, and everything is on the virtual display. A question there
   asks whether they are to stay off; without an answer they come back after 15 seconds. They also come
   back when the virtual display goes, when Lightswitch quits and when the PC restarts, each where it
-  was. The switch is also in the icon's menu, as a hotkey and as `lsw monitors off`. Windows' own
-  Remote Desktop needs none of this: it blanks the monitors itself. In front of dark monitors,
-  **Win+P** brings them back too. Leave the monitors
-  switched on when you go: one that is off at its own button can't be turned on by any program, and
-  the switch then says so. Not tried with many monitors yet.
+  was. The switch is also in the icon's menu, as a hotkey and as `lsw monitors off`. Leave the
+  monitors switched on when you go: one that is off at its own button can't be turned on by any
+  program, and the switch then says so. In front of dark monitors, **Win+P** brings them back too.
+  Windows' own Remote Desktop needs none of this: it blanks the monitors itself. It has not been
+  tried with real monitors yet.
 - **Hotkeys** for lighting on or off, HDR on or off, the next and the previous scene, single
   scenes, lighting brighter or dimmer, and microphone mute. They work in every program.
 - **Lian Li Universal Screen.** Show a picture, a GIF or a live stats page (clock, CPU, graphics
@@ -603,6 +604,7 @@ The gear in the flyout's bottom bar opens the settings menu:
 - **Audio options**: Remember audio devices, Light up when microphone is muted, Audio in its own
   notification icon
 - **Export and import**: Export settings…, Import settings…
+- **Experimental**: Switch the monitors off while a virtual display is used
 - **Help and troubleshooting**: Quick guide…, Full guide (opens your browser), Look for a new
   version… (it reads **New version** and its number once a newer one was found), Run the self-test,
   Open diagnostics log

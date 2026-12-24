@@ -133,6 +133,7 @@ static void FillProgram(int n)
     SetAutoDark(!odd);
 #ifdef HAS_SetMonitorDark
     SetMonitorDark(odd);
+    SetMonitorSwitch(!odd);
 #endif
     SetGuideShown();
 #ifdef HAS_SetAudioTray
@@ -337,6 +338,7 @@ static void Dump()
     Out("program/AutoDark", GetAutoDark());
 #ifdef HAS_SetMonitorDark
     Out("later/MonitorDark", GetMonitorDark());
+    Out("later/MonitorSwitch", GetMonitorSwitch());
 #endif
     Out("program/GuideShown", GetGuideShown());
 #ifdef HAS_SetAudioTray

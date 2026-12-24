@@ -125,6 +125,8 @@ int Run(const remote::Request& request)
         return Say(kNoSuchScene, "there is no scene of that name. \"lsw scene list\" shows them");
     case Answer::NoVirtualDisplay:
         return Say(kNoVirtualDisplay, "the monitors can only be switched while a virtual display is used, by a remote desktop program for example");
+    case Answer::MonitorsSwitchedOff:
+        return Say(kNotEnabled, "this is experimental. Switch it on first in Lightswitch's settings menu, under Experimental");
     case Answer::NoMonitor:
         return Say(kNoMonitor, "the monitors are off at their own buttons, or not connected. Only their buttons can turn them on");
     case Answer::MonitorsAreOn:

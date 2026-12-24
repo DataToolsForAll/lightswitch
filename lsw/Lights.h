@@ -19,6 +19,7 @@ inline constexpr int kNotRunning = 4; ///< Lightswitch isn't running, or doesn't
 inline constexpr int kNoSuchScene = 5;
 inline constexpr int kNoVirtualDisplay = 6;
 inline constexpr int kNoMonitor = 7;
+inline constexpr int kNotEnabled = 8;
 
 /// A command line's words after "lsw", understood; or nothing, with the reason in `why`
 struct Parsed

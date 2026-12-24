@@ -21,10 +21,6 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   share one, and some Razer mats, mice and docks show their lights where they are.
 - **Drag sound devices into your order.** On the Audio page, drag a device up or down. The first
   usable one takes over when the one in use leaves. A headset's output and microphone move together.
-- **Monitors off while you use the PC from afar.** While a remote desktop or streaming program shows
-  the PC on a virtual display, a **Monitors** switch on the Display page turns the PC's own monitors
-  off and on. They come back by themselves if nobody confirms it, when the virtual display goes and
-  when Lightswitch quits. Also a hotkey and `lsw monitors off`.
 - **Ready-made scenes.** Nine of them in the Scenes menu, from Warm white to Rainbow. They change
   colors only and never switch a device on or off. **Undo** brings back the lighting from before
   a scene, ready-made or your own.
@@ -49,6 +45,11 @@ Two new parts can, once you use them: smart lights (your home network) and updat
   screen (its stats page) are listed as **Untested** and stay off until you switch them on.
 - **Lightswitch runs with User Account Control switched off** and in Windows' built-in Administrator
   account. It starts itself without administrator rights there. Not tried on such a PC yet.
+
+- **Experimental: monitors off while you use the PC from afar.** Off at first, in the settings menu
+  under **Experimental**. While a remote desktop or streaming program shows the PC on a virtual
+  display, a **Monitors** switch turns the PC's own monitors off and on. Tried with simulated
+  monitors only.
 
 ### Improved
 

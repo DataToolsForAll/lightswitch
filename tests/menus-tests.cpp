@@ -46,6 +46,7 @@ HMENU Resource()
     Add(settings, Popup({ CMD_AUTO_DARK, CMD_MONITOR_DARK, CMD_LIGHTING_TRAY, CMD_MEMORY_TEMPS }));
     Add(settings, Popup({ CMD_AUDIO_REMEMBER, CMD_AUDIO_TRAY }));
     Add(settings, Popup({ CMD_EXPORT_SETTINGS, CMD_IMPORT_SETTINGS }));
+    Add(settings, Popup({ CMD_EXPERIMENTAL_MONITORS }));
     HMENU menu = Popup({ CMD_HDR, CMD_MONITORS, CMD_LIGHTING_PAGE, CMD_AUDIO_PAGE, 0 });
     Add(menu, settings);
     Add(menu, Popup({ CMD_GUIDE, CMD_SELFTEST }));
@@ -104,7 +105,7 @@ int MenusTests()
                     Check(Tidy(button) && Tidy(icon), "no empty submenu or stray separator");
                     for (HMENU m : { button, icon }) {
                         Check(Has(m, CMD_QUIT) && Has(m, CMD_HOTKEYS) && Has(m, CMD_GUIDE) && Has(m, CMD_LIGHTING_SETUP) && Has(m, CMD_SCENE_TIMES)
-                                  && Has(m, CMD_SIGN_IN_START) && Has(m, CMD_EXPORT_SETTINGS),
+                                  && Has(m, CMD_SIGN_IN_START) && Has(m, CMD_EXPORT_SETTINGS) && Has(m, CMD_EXPERIMENTAL_MONITORS),
                               "what any PC can use is there");
                         Check(Has(m, CMD_HDR_PROGRAMS) == (hdr != State::Never) && Has(m, CMD_MISSING_HDR) == (hdr != State::Here), "HDR: in its place, or listed");
                         Check(Has(m, CMD_SCREEN_STATS) == (screen != State::Never) && Greyed(m, CMD_SCREEN_STATS) == (screen == State::Away)
@@ -115,7 +116,7 @@ int MenusTests()
                         Check(s.sensors_missing || !s.sensors_on || Has(m, CMD_MEMORY_TEMPS), "a sensor helper that was installed can be removed");
                     }
                     Check(Has(icon, CMD_HDR) == (hdr != State::Never) && Greyed(icon, CMD_HDR) == (hdr == State::Away), "Use HDR");
-                    Check(!Has(icon, CMD_MONITORS) && !Has(button, CMD_MONITORS), "no virtual display: nothing about the monitors");
+                    Check(!Has(icon, CMD_MONITORS) && !Has(button, CMD_MONITORS), "nothing to switch, or the option off: no such item");
                     Check(Has(icon, CMD_AUDIO_PAGE) == !s.audio_has_icon && Has(icon, 0x6000) == (lights != State::Never), "audio and scenes");
                     DestroyMenu(button);
                     DestroyMenu(icon);

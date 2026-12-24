@@ -21,9 +21,8 @@ enum Feature : unsigned
     Screen = 4, ///< a Lian Li Universal Screen
     Razer = 8,  ///< a Razer device
     SeveralDisplays = 16, ///< more than one display at a time
-    VirtualDisplay = 32,  ///< a remote desktop or streaming program's display
 };
-constexpr unsigned kEverything = Hdr | Lights | Screen | Razer | SeveralDisplays | VirtualDisplay;
+constexpr unsigned kEverything = Hdr | Lights | Screen | Razer | SeveralDisplays;
 
 enum class State
 {

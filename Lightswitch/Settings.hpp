@@ -43,6 +43,11 @@ void SetAutoDark(bool on);
 bool GetMonitorDark();
 void SetMonitorDark(bool on);
 
+/// Experimental: the monitors can be switched off while a virtual display is used (MonitorSwitch.hpp).
+/// Off unless switched on, and then nothing of it runs
+bool GetMonitorSwitch();
+void SetMonitorSwitch(bool on);
+
 /// The monitors go off (MonitorSwitch.hpp) without asking whether they are to stay so. Of this PC: in no settings file
 bool GetMonitorsUnasked();
 void SetMonitorsUnasked(bool on);

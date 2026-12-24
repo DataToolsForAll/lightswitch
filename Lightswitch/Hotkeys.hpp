@@ -66,11 +66,12 @@ inline bool SameShortcut(WORD a, WORD b)
 }
 
 /// Whether the Hotkeys window has a row for an action on a PC that has had `seen`
-/// (availability::Feature bits)
-constexpr bool RowApplies(Action action, unsigned seen)
+/// (availability::Feature bits); the monitors' with the experimental option for them
+constexpr bool RowApplies(Action action, unsigned seen, bool monitors)
 {
     return action == Action::MicMute
-        || (seen & (action == Action::HdrOnOff ? availability::Hdr : action == Action::MonitorsOnOff ? availability::VirtualDisplay : availability::Lights));
+        || (action == Action::MonitorsOnOff ? monitors
+                                            : (seen & (action == Action::HdrOnOff ? availability::Hdr : availability::Lights)) != 0);
 }
 
 /// Opens the Hotkeys window (`seen`: see RowApplies) and returns when it closes. The shortcuts are off on `window` while

@@ -58,7 +58,8 @@ constexpr char kHelp[] =
     "  lsw brightness 0-100     set the lighting's brightness\n"
     "\n"
     "  lsw monitors off         turn the PC's monitors off while a virtual display is used (a\n"
-    "                           remote desktop program's); a question there confirms it\n"
+    "                           remote desktop program's); a question there confirms it.\n"
+    "                           Experimental: switch it on in the settings menu first\n"
     "  lsw monitors on          turn them on again (or toggle, or status)\n"
     "\n"
     "Scenes, lights, brightness and monitors need Lightswitch to be running, signed in as the same user.\n"
@@ -75,7 +76,8 @@ constexpr char kHelp[] =
     "            0 done, 1 done but no lighting device is switched on, 4 Lightswitch isn't\n"
     "            running or doesn't answer, 5 there is no scene of that name\n"
     "  monitors  0 done or under way, 4 as above, 6 no virtual display is used,\n"
-    "            7 the monitors are off at their own buttons, or not connected\n"
+    "            7 the monitors are off at their own buttons, or not connected,\n"
+    "            8 the experimental option isn't switched on\n"
     "  any       3 the command line was not understood, -2 Windows is older than 10 version 1803\n";
 
 /// Console output in UTF-8 (display names can be in any script), with the user's code page

@@ -67,6 +67,7 @@ enum class Answer : int
     NoVirtualDisplay = 6, ///< the monitors: no virtual display is used
     MonitorsAreOn = 7,
     MonitorsAreOff = 8,
+    MonitorsSwitchedOff = 10, ///< the experimental option for it isn't switched on
     NoMonitor = 9, ///< off at their own buttons, or not connected: Windows sees none
     Status = 0x1000 ///< plus 0x100 while the lights are on, plus their brightness
 };

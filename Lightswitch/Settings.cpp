@@ -360,6 +360,16 @@ void SetHdrOwed(bool owed)
     RegSetKeyValueW(UserHive(), kNotesKey.c_str(), L"HdrOwed", REG_DWORD, &value, sizeof(value));
 }
 
+bool GetMonitorSwitch()
+{
+    return ReadDword(L"ExperimentalMonitors", 0) != 0;
+}
+
+void SetMonitorSwitch(bool on)
+{
+    WriteDword(L"ExperimentalMonitors", on ? 1 : 0);
+}
+
 bool GetMonitorsUnasked()
 {
     DWORD value = 0, size = sizeof(value);
