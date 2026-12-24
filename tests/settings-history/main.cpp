@@ -336,7 +336,7 @@ static void Dump()
     Out("program/BacklightInHdr", GetBacklightInHdr());
     Out("program/AutoDark", GetAutoDark());
 #ifdef HAS_SetMonitorDark
-    Out("program/MonitorDark", GetMonitorDark());
+    Out("later/MonitorDark", GetMonitorDark());
 #endif
     Out("program/GuideShown", GetGuideShown());
 #ifdef HAS_SetAudioTray

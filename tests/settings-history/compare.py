@@ -145,7 +145,12 @@ for old in tags:
         run(old, h, 'put', *args)
     a, r = dump(old, h), raw(old, h)
     run(new, h, 'load')
-    same(f'{old} to new', old, new, a, dump(new, h))
+    b = dump(new, h)
+    same(f'{old} to new', old, new, a, b)
+    # (the one option for lights out is two now: both as it was)
+    checks += 1
+    if b[1].get('later/MonitorDark') != a[1]['program/AutoDark']:
+        problems.append(f"{old} to new: lights out while the monitors are off is {b[1].get('later/MonitorDark')}, the old option was {a[1]['program/AutoDark']}")
     kept(f'{old} to new', r, raw(new, h), layout)
 
     # A file from the old version
