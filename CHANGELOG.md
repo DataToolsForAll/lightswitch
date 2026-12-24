@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.12.0 (beta) - Unreleased date to be set
+## 0.12.0 (beta) - 2026-12-24
 
 Your settings stay as they are. Lightswitch still connects to nothing outside your PC by itself.
 Two new parts can, once you use them: smart lights (your home network) and updating (GitHub).
