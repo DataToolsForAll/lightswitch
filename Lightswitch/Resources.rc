@@ -40,6 +40,7 @@ BEGIN
             POPUP "Li&ghting options"
             BEGIN
                 MENUITEM "Lighting off &when locked or asleep", CMD_AUTO_DARK
+                MENUITEM "Lighting off when the &monitors are off", CMD_MONITOR_DARK
                 MENUITEM "Lighting in its own notification i&con", CMD_LIGHTING_TRAY
                 MENUITEM "Memory &temperatures and CPU fan", CMD_MEMORY_TEMPS // lang: place temperatures
             END

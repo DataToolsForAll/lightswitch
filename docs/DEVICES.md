@@ -305,7 +305,8 @@ them.)
 - When the session is locked, the displays switch off or the PC goes to sleep, everything that
   is switched on goes dark, as with the master switch, and comes back when you unlock, the
   displays come on or the PC wakes. The master switch and the stored settings are not
-  changed. "Lighting off when locked or asleep" in the settings menu switches this off.
+  changed. "Lighting off when locked or asleep" and "Lighting off when the monitors are off" in
+  the settings menu switch this off, each for its part.
 - The same happens when no display is on any more, seen on two looks at least 3 seconds apart
   (so about 3 seconds after Windows notices the change, up to about 8 seconds for a monitor
   Windows keeps listing that only stops answering). A

@@ -7,6 +7,7 @@
 #include "Audio.hpp"
 #include "AudioChoices.hpp"
 #include "AudioPanel.hpp"
+#include "AwayRules.hpp"
 #include "Availability.hpp"
 #include "Brightness.hpp"
 #include "FanSettings.h"
@@ -394,7 +395,7 @@ Controller::Controller(HWND window_)
     AwayChanged(); // (starts asking the monitors whether they are on, if the setting is on)
     // Dark from the start when Windows' list of displays already says nobody can see the lights
     lighting = std::make_unique<lighting::Engine>(window, kMsgLighting, true,
-                                                  settings::GetAutoDark() && (monitors_off || session_locked), Drives());
+                                                  monitors_off || (settings::GetAutoDark() && session_locked), Drives());
     AwayChanged(); // (with Lighting off, the monitors are not asked)
     audio = std::make_unique<audio::Service>(window, kMsgAudio);
     for (const std::wstring& id : settings::GetMicsMuted())
@@ -442,27 +443,26 @@ Controller::~Controller()
 /// Lights out while nobody can see them, if the user wants that
 void Controller::AwayChanged()
 {
-    bool auto_dark = settings::GetAutoDark();
-    bool away = session_locked || suspending || displays_off || session_ending || !Drives();
-    /* The monitors are only asked while that can change something: not with the setting off,
-     * nor with Lighting off (before the lighting starts it counts as on), nor while the lights
-     * are out for another reason. Then a "no display is on" ends, and is judged afresh once they
-     * are asked again (until then every display counts as on). */
+    const away::Options options { settings::GetAutoDark(), settings::GetMonitorDark() };
+    away::Now now { session_locked, suspending, session_ending, displays_off, monitors_off, !Drives(),
+                    !lighting || lighting->OutputsEnabled() }; // (before the lighting starts it counts as on)
+    /* The monitors are only asked while that can change something (away::Watch). When that ends, a
+     * "no display is on" ends with it, and is judged afresh once they are asked again (until then
+     * every display counts as on). */
+    const bool watch = away::Watch(now, options);
     if (lighting)
         lighting->SetPcGone(pc_gone.Now(suspending || session_ending, !session_locked && !displays_off)); // (before the lights go dark: see there)
-    bool lit = !lighting || lighting->OutputsEnabled();
-    if (monitors_off && (!auto_dark || away || !lit)) {
+    if (monitors_off && !watch) {
         monitors_off = false;
         hdrlog::Write("Lights out for no display on: ended, as %s; the monitors are asked again afterwards",
-                      !auto_dark ? "the setting is off"
-                          : away ? "the session is locked or ending, the PC sleeps or Windows has the displays off"
-                                 : "Lighting is off");
+                      !options.monitors_off ? "the setting is off"
+                          : !now.lit         ? "Lighting is off"
+                                             : "the session is locked or ending, the PC sleeps or Windows has the displays off");
     }
     /* As the asking starts (at the start, after an unlock or a wake, or with the setting or
      * Lighting switched on), Windows' list of displays may already say that none is on (only virtual ones): then
      * the lights stay dark from the outset, rather than lighting up until the looks agree, and
      * come on at the first look that finds a display on. */
-    bool watch = auto_dark && !away && lit;
     std::wstring why;
     if (watch && !watching && !monitors_off && brightness::NoDisplayOn(why)) {
         monitors_off = true;
@@ -472,10 +472,11 @@ void Controller::AwayChanged()
     if (brightness)
         brightness->SetWatch(!watch ? brightness::Watch::Off : monitors_off ? brightness::Watch::Quick : brightness::Watch::Normal,
                              monitors_off);
+    now.none_on = monitors_off;
     if (lighting)
-        lighting->SetAway(auto_dark && (away || monitors_off));
-    // Back, with the setting on or off: other programs set their devices up again then
-    bool now_gone = away || monitors_off;
+        lighting->SetAway(away::Dark(now, options));
+    // Back, with the settings on or off: other programs set their devices up again then
+    bool now_gone = away::Nobody(now);
     bool returned = std::exchange(nobody_there, now_gone) && !now_gone;
     if (returned && lighting)
         lighting->SomebodyBack();
@@ -487,7 +488,7 @@ void Controller::AwayChanged()
 /// The brightness service has looked at the displays: whether any of them is on has changed
 void Controller::MonitorsChecked()
 {
-    if (!brightness || !Drives() || session_locked || suspending || displays_off || session_ending || !settings::GetAutoDark())
+    if (!brightness || !watching) // (an answer from before that ended)
         return;
     brightness::Presence presence = brightness->GetPresence();
     if (presence.none_on == monitors_off)
@@ -1922,6 +1923,10 @@ void Controller::Command(UINT id)
         settings::SetAutoDark(!settings::GetAutoDark());
         AwayChanged();
         break;
+    case CMD_MONITOR_DARK:
+        settings::SetMonitorDark(!settings::GetMonitorDark());
+        AwayChanged();
+        break;
     case CMD_LINK_DISPLAYS: {
         bool linked = !settings::GetLinkDisplays();
         settings::SetLinkDisplays(linked);
@@ -2669,7 +2674,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             // Windows waits a moment for this to return: time for the black frames to go out.
             suspending = true;
             AwayChanged();
-            if (lighting && Drives() && settings::GetAutoDark())
+            if (lighting && Drives() && (settings::GetAutoDark() || settings::GetMonitorDark()))
                 Sleep(500);
             if (lighting)
                 lighting->WaitForSmartLights(1000);

@@ -12,6 +12,7 @@
 
 #include "lighting/Lighting.hpp"
 #include "AudioChoices.hpp"
+#include "AwayRules.hpp"
 #include "Brightness.hpp"
 #include "FirstRun.hpp"
 #include "FlyoutKeys.hpp"
@@ -744,6 +745,38 @@ static void AudioChoiceTests()
           "forced restore enforces highest-priority usable device");
     Check(DecideRestore({ prio, L"beats", L"", false, true, only({ L"beats", L"arctis" }), none }).empty(),
           "forced restore does nothing when already on best usable device");
+}
+
+/// The lights go dark while nobody can see them, by two options
+static void AwayTests()
+{
+    using namespace away;
+    const Options both {}, lock_only { true, false }, monitors_only { false, true }, neither { false, false };
+    Now n;
+    for (const Options& o : { both, lock_only, monitors_only, neither })
+        Check(!Dark(n, o) && Watch(n, o) == o.monitors_off, "somebody at the PC: lit; the monitors are asked only with their option");
+    n.none_on = true;
+    Check(Dark(n, both) && Dark(n, monitors_only) && !Dark(n, lock_only) && !Dark(n, neither), "no monitor on (or only a virtual display): the monitors' option");
+    Check(Watch(n, monitors_only) && Nobody(n), "and they are asked on, to see one come back");
+    n = {};
+    n.displays_off = true;
+    Check(Dark(n, both) && Dark(n, monitors_only) && !Dark(n, lock_only) && !Watch(n, both), "displays switched off by Windows: the monitors' option too");
+    n = {};
+    n.locked = true;
+    Check(Dark(n, both) && Dark(n, lock_only) && !Dark(n, monitors_only) && !Dark(n, neither), "locked: the lock's option");
+    Check(!Watch(n, both) && Watch(n, monitors_only), "lit though locked: the monitors are asked still");
+    n = {};
+    n.suspending = true;
+    Check(Dark(n, lock_only) && Dark(n, monitors_only) && !Dark(n, neither) && !Watch(n, both), "asleep: either option");
+    n = {};
+    n.ending = true;
+    Check(Dark(n, lock_only) && !Dark(n, monitors_only) && !Watch(n, monitors_only), "signing out: the lock's option");
+    n = {};
+    n.others_turn = true;
+    Check(!Watch(n, both) && Nobody(n) && !Dark(n, neither), "another person's turn");
+    n = {};
+    n.lit = false;
+    Check(!Watch(n, both), "Lighting off: the monitors are left alone");
 }
 
 /// Devices dragged to another place on the audio page
@@ -2137,6 +2170,7 @@ int main()
     ScrubTests();
     AudioChoiceTests();
     ArrangeTests();
+    AwayTests();
     StartTests();
     HeadsetPowerTests();
     HotkeyTests();

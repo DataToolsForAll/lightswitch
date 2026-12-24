@@ -43,7 +43,7 @@ HMENU Resource()
 {
     HMENU settings = Popup({ CMD_LIGHTING_SETUP, CMD_SCENE_TIMES, CMD_SCREEN_STATS, CMD_HDR_PROGRAMS, CMD_HOTKEYS, 0, CMD_SIGN_IN_START,
                              CMD_BACKLIGHT_IN_HDR });
-    Add(settings, Popup({ CMD_AUTO_DARK, CMD_LIGHTING_TRAY, CMD_MEMORY_TEMPS }));
+    Add(settings, Popup({ CMD_AUTO_DARK, CMD_MONITOR_DARK, CMD_LIGHTING_TRAY, CMD_MEMORY_TEMPS }));
     Add(settings, Popup({ CMD_AUDIO_REMEMBER, CMD_AUDIO_TRAY }));
     Add(settings, Popup({ CMD_EXPORT_SETTINGS, CMD_IMPORT_SETTINGS }));
     HMENU menu = Popup({ CMD_HDR, CMD_LIGHTING_PAGE, CMD_AUDIO_PAGE, 0 });
@@ -110,7 +110,7 @@ int MenusTests()
                         Check(Has(m, CMD_SCREEN_STATS) == (screen != State::Never) && Greyed(m, CMD_SCREEN_STATS) == (screen == State::Away)
                                   && Has(m, CMD_MISSING_SCREEN) == (screen != State::Here),
                               "the stats page: in its place, greyed while the screen is away, or listed");
-                        Check(Has(m, CMD_AUTO_DARK) == (lights != State::Never) && Has(m, CMD_MISSING_LIGHTS) == (lights != State::Here), "lighting options");
+                        Check(Has(m, CMD_AUTO_DARK) == (lights != State::Never) && Has(m, CMD_MONITOR_DARK) == (lights != State::Never) && Has(m, CMD_MISSING_LIGHTS) == (lights != State::Here), "lighting options");
                         Check(!s.lighting_has_icon || Has(m, CMD_LIGHTING_TRAY), "the lighting icon's switch stays while there is that icon");
                         Check(s.sensors_missing || !s.sensors_on || Has(m, CMD_MEMORY_TEMPS), "a sensor helper that was installed can be removed");
                     }

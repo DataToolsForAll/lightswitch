@@ -131,6 +131,9 @@ static void FillProgram(int n)
     SetLinkDisplays(odd);
     SetBacklightInHdr(odd);
     SetAutoDark(!odd);
+#ifdef HAS_SetMonitorDark
+    SetMonitorDark(odd);
+#endif
     SetGuideShown();
 #ifdef HAS_SetAudioTray
     SetAudioTray(odd);
@@ -332,6 +335,9 @@ static void Dump()
     Out("program/LinkDisplays", GetLinkDisplays());
     Out("program/BacklightInHdr", GetBacklightInHdr());
     Out("program/AutoDark", GetAutoDark());
+#ifdef HAS_SetMonitorDark
+    Out("program/MonitorDark", GetMonitorDark());
+#endif
     Out("program/GuideShown", GetGuideShown());
 #ifdef HAS_SetAudioTray
     Out("#has", std::string("audio"));

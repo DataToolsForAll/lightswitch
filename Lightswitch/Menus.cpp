@@ -109,6 +109,7 @@ void Fit(HMENU menu, const Shape& shape)
     // (Lighting setup stays: it is where devices are looked for)
     if (shape.lights == State::Never) {
         drop(CMD_AUTO_DARK);
+        drop(CMD_MONITOR_DARK);
         if (!shape.lighting_has_icon)
             drop(CMD_LIGHTING_TRAY);
     }

@@ -55,6 +55,7 @@
 #define CMD_LIGHTING_TRAY             0x405A /* lighting in a notification icon of its own, or back */
 #define CMD_AUDIO_REMEMBER            0x405B /* give chosen default audio devices their role back */
 #define CMD_TELL_VERSIONS             0x405C /* look for new versions once a week, and say so */
+#define CMD_MONITOR_DARK              0x405D /* lights out while the monitors are off */
 /* Which lights show a muted microphone in red: CMD_MIC_LIGHT_BASE + settings::GetMicMuteLight() */
 #define CMD_MIC_LIGHT_BASE            0x4060
 #define CMD_MIC_LIGHT_LAST            0x406E

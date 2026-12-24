@@ -127,7 +127,19 @@ bool GetAutoDark()
 
 void SetAutoDark(bool on)
 {
+    // (from now on the two are apart: this one doesn't change the other)
+    SetMonitorDark(GetMonitorDark());
     WriteDword(L"AutoDark", on ? 1 : 0);
+}
+
+bool GetMonitorDark()
+{
+    return ReadDword(L"AutoDarkMonitors", GetAutoDark() ? 1 : 0) != 0;
+}
+
+void SetMonitorDark(bool on)
+{
+    WriteDword(L"AutoDarkMonitors", on ? 1 : 0);
 }
 
 bool GetAudioTray()

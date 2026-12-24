@@ -399,6 +399,7 @@ void FillSettings(HMENU menu, bool helper_busy, bool with_mic_light)
     tick(CMD_TELL_VERSIONS, settings::GetTellVersions());
     tick(CMD_BACKLIGHT_IN_HDR, settings::GetBacklightInHdr());
     tick(CMD_AUTO_DARK, settings::GetAutoDark());
+    tick(CMD_MONITOR_DARK, settings::GetMonitorDark());
     tick(CMD_AUDIO_TRAY, settings::GetAudioTray());
     tick(CMD_AUDIO_REMEMBER, settings::GetAudioRemember());
     tick(CMD_LIGHTING_TRAY, settings::GetLightingTray());

@@ -35,9 +35,13 @@ void SetLinkDisplays(bool link);
 bool GetBacklightInHdr();
 void SetBacklightInHdr(bool on);
 
-/// Lights out while the PC is locked, asleep or its displays are off (on unless switched off)
+/// Lights out while the PC is locked or asleep (on unless switched off)
 bool GetAutoDark();
 void SetAutoDark(bool on);
+/// Lights out while the monitors are off. Up to 0.11.1 that was part of the one above, so until it is
+/// set by itself it is as that one is
+bool GetMonitorDark();
+void SetMonitorDark(bool on);
 
 /// Audio in a notification icon of its own instead of a tab of the flyout (off unless switched on)
 bool GetAudioTray();
