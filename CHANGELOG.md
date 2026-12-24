@@ -102,8 +102,6 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 
 **Sound**
 
-- **Razer lights stay on when Synapse would switch them off** after some minutes without input. Before,
-  a keyboard stayed dark until somebody was back, and the Mouse Dock Pro too.
 - **Starting Lightswitch no longer changes your default device.** It went back to the first one in
   the order at every start. Now the device you picked last stays.
 - Changing one device order leaves the microphone and the device for calls alone.
@@ -121,6 +119,8 @@ Two new parts can, once you use them: smart lights (your home network) and updat
 
 **Lighting**
 
+- **Razer lights stay on when Synapse would switch them off** after some minutes without input. Before,
+  a keyboard stayed dark until somebody was back, and the Mouse Dock Pro too.
 - **Animated effects move on every zone** of memory and motherboards with several zones, not only on
   the first. They are sent no faster than OpenRGB carries them out, so a new color shows at once and
   not after seconds of the old effect.
