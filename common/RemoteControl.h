@@ -64,9 +64,10 @@ enum class Answer : int
     NoSuchScene = 3,
     NoLighting = 4, ///< the lighting isn't running
     Refused = 5,    ///< the asker isn't this user's, or the scene couldn't be applied
-    NoVirtualDisplay = 6, ///< the monitors: no virtual display is used, or there is no monitor
+    NoVirtualDisplay = 6, ///< the monitors: no virtual display is used
     MonitorsAreOn = 7,
     MonitorsAreOff = 8,
+    NoMonitor = 9, ///< off at their own buttons, or not connected: Windows sees none
     Status = 0x1000 ///< plus 0x100 while the lights are on, plus their brightness
 };
 

@@ -305,7 +305,7 @@ struct Flyout::Impl : reader::Host
     D2D1_RECT_F link_toggle_rect {};
     D2D1_RECT_F redetect_rect {};
     // The row above it, while a virtual display is used: the monitors
-    bool monitors_shown = false, monitors_on = true, monitors_switching = false;
+    bool monitors_shown = false, monitors_on = true, monitors_switching = false, monitors_out_of_reach = false;
     D2D1_RECT_F monitors_row {};
     D2D1_RECT_F monitors_toggle_rect {};
     steady_clock::time_point redetect_until {}; ///< looking for displays: until the answer, or this long
@@ -635,6 +635,8 @@ struct Flyout::Impl : reader::Host
         case Target::DisplaySettings:
             return T(L"Windows display settings");
         case Target::Monitors:
+            if (monitors_out_of_reach)
+                return T(L"The monitors are off at their own buttons, or not connected. Only their buttons can turn them on.");
             return monitors_on ? T(L"Turn the PC's monitors off and go on with the virtual display alone") : T(L"Turn the PC's monitors on again");
         case Target::LinkDisplays:
             if (forced_linked)
@@ -1956,7 +1958,7 @@ struct Flyout::Impl : reader::Host
         case Target::LightingSwitch: return lighting != nullptr;
         // One display has nothing to link; more than fit on the screen are linked anyway
         case Target::LinkDisplays: return display_count > 1 && !forced_linked;
-        case Target::Monitors: return monitors_shown && !monitors_switching;
+        case Target::Monitors: return monitors_shown && !monitors_switching && !monitors_out_of_reach;
         // (greyed until the displays have answered, which can take seconds)
         case Target::Redetect: return steady_clock::now() >= redetect_until;
         case Target::OpenRGB: return OpenRgbRowShown() && !openrgb_restarting;
@@ -2949,10 +2951,13 @@ struct Flyout::Impl : reader::Host
     {
         const auto& c = colors;
         if (monitors_shown) {
-            const bool enabled = !monitors_switching;
+            const bool enabled = Enabled({ Target::Monitors, -1 });
             DrawTextIn(T(L"Monitors"), fmt_message, D2D1::RectF(monitors_row.left, monitors_row.top, monitors_toggle_rect.left - 4.f, monitors_row.bottom), // lang: beside a switch: the PC's screens on or off; max 24
                        enabled ? c.text : c.text_disabled);
             DrawSwitch(monitors_toggle_rect, monitors_pos, monitors_knob, enabled, Target::Monitors);
+            if (monitors_out_of_reach)
+                DrawTextIn(T(L"Off at their own buttons"), fmt_message, // lang: beside the greyed switch "Monitors": why it can't turn them on; max 34
+                           D2D1::RectF(monitors_toggle_rect.right + 12.f, monitors_row.top, monitors_row.right, monitors_row.bottom), c.text_secondary);
             if (show_focus && FocusTarget() == HitResult { Target::Monitors, -1 })
                 DrawFocusRect(monitors_toggle_rect, toggle_height / 2);
         }
@@ -4134,10 +4139,12 @@ void Flyout::SetHdrState(hdrctl::State status, bool switching)
     impl->Invalidate();
 }
 
-void Flyout::SetMonitors(bool shown, bool on, bool switching)
+void Flyout::SetMonitors(bool shown, bool on, bool switching, bool out_of_reach)
 {
-    if (impl->monitors_shown == shown && impl->monitors_on == on && impl->monitors_switching == switching)
+    if (impl->monitors_shown == shown && impl->monitors_on == on && impl->monitors_switching == switching
+        && impl->monitors_out_of_reach == out_of_reach)
         return;
+    impl->monitors_out_of_reach = out_of_reach;
     const bool relayout = impl->monitors_shown != shown;
     impl->monitors_shown = shown;
     impl->monitors_on = on;

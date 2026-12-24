@@ -74,7 +74,8 @@ constexpr char kHelp[] =
     "  scene, lights, brightness\n"
     "            0 done, 1 done but no lighting device is switched on, 4 Lightswitch isn't\n"
     "            running or doesn't answer, 5 there is no scene of that name\n"
-    "  monitors  0 done or under way, 4 as above, 6 no virtual display is used\n"
+    "  monitors  0 done or under way, 4 as above, 6 no virtual display is used,\n"
+    "            7 the monitors are off at their own buttons, or not connected\n"
     "  any       3 the command line was not understood, -2 Windows is older than 10 version 1803\n";
 
 /// Console output in UTF-8 (display names can be in any script), with the user's code page

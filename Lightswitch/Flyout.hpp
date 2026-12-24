@@ -105,7 +105,8 @@ public:
     /// Linked displays setting was changed
     void SetLinked(bool linked);
     /// The "Monitors" switch: shown while they can be switched (a virtual display is used), on or off
-    void SetMonitors(bool shown, bool on, bool switching);
+    /// `out_of_reach`: off at their own buttons, which the row then says beside the greyed switch
+    void SetMonitors(bool shown, bool on, bool switching, bool out_of_reach = false);
     /// System theme or accent color changed
     void OnThemeChanged();
     /// Lighting engine reports changed devices/status

@@ -204,7 +204,9 @@ saved-color slot, the gear) and a tooltip says what it does.
   back when the virtual display goes, when Lightswitch quits and when the PC restarts, each where it
   was. The switch is also in the icon's menu, as a hotkey and as `lsw monitors off`. Windows' own
   Remote Desktop needs none of this: it blanks the monitors itself. In front of dark monitors,
-  **Win+P** brings them back too. Not tried with many monitors yet.
+  **Win+P** brings them back too. Leave the monitors
+  switched on when you go: one that is off at its own button can't be turned on by any program, and
+  the switch then says so. Not tried with many monitors yet.
 - **Hotkeys** for lighting on or off, HDR on or off, the next and the previous scene, single
   scenes, lighting brighter or dimmer, and microphone mute. They work in every program.
 - **Lian Li Universal Screen.** Show a picture, a GIF or a live stats page (clock, CPU, graphics

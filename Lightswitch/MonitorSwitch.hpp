@@ -125,6 +125,8 @@ public:
     bool Look();
     Offer Now() const { return offer; }
     bool VirtualHere() const { return virtual_here; }
+    /// A virtual display is used and Windows sees no monitor: off at its own button, or its cable is out. Only that button helps.
+    bool OutOfReach() const { return offer == Offer::Nothing && virtual_here; }
     bool OffByUs() const { return keeper.Off(); }
     bool Busy() const { return busy; }
     /// How often it has been put right since the last switch someone asked for

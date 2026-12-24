@@ -1573,7 +1573,7 @@ remote::Answer Controller::SwitchMonitors(const char* origin, std::optional<bool
         return remote::Answer::Done;
     }
     MonitorsFollow();
-    return remote::Answer::NoVirtualDisplay;
+    return monitors.OutOfReach() ? remote::Answer::NoMonitor : remote::Answer::NoVirtualDisplay;
 }
 
 void Controller::MonitorsSwitched(WPARAM wparam)
@@ -1642,7 +1642,8 @@ void Controller::MonitorsFollow()
     monitors.Look();
     pc.Note(availability::VirtualDisplay, monitors.VirtualHere());
     if (flyout)
-        flyout->SetMonitors(monitors.Now() != monitor_switch::Offer::Nothing, monitors.Now() != monitor_switch::Offer::On, monitors.Busy());
+        flyout->SetMonitors(monitors.Now() != monitor_switch::Offer::Nothing || monitors.OutOfReach(),
+                            monitors.Now() == monitor_switch::Offer::Off, monitors.Busy(), monitors.OutOfReach());
     // (off, they are looked after: closely at first, and once a minute when nothing has helped for a while)
     if (monitors.OffByUs())
         SetTimer(window, kTimerMonitors, monitors.Tries() < 12 ? 5000 : 60000, nullptr);
@@ -2255,7 +2256,10 @@ void Controller::HotkeyPressed(hotkeys::Action action)
     }
     if (action == Action::MonitorsOnOff) {
         hdrlog::Write("Hotkeys: %s", hotkeys::LogName(action));
-        if (SwitchMonitors("the hotkey") == remote::Answer::NoVirtualDisplay)
+        const remote::Answer answer = SwitchMonitors("the hotkey");
+        if (answer == remote::Answer::NoMonitor)
+            ShowNotice(T(L"The monitors are off at their own buttons, or not connected. Only their buttons can turn them on."));
+        else if (answer == remote::Answer::NoVirtualDisplay)
             ShowNotice(T(L"The monitors can only be switched while a virtual display is used, by a remote desktop program for example"));
         return;
     }
@@ -2592,7 +2596,8 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             using remote::Verb;
             if (verb == Verb::MonitorsStatus) {
                 monitors.Look();
-                return monitors.Now() == monitor_switch::Offer::Nothing ? remote::Answer::NoVirtualDisplay
+                return monitors.OutOfReach()                           ? remote::Answer::NoMonitor
+                    : monitors.Now() == monitor_switch::Offer::Nothing ? remote::Answer::NoVirtualDisplay
                     : monitors.Now() == monitor_switch::Offer::On        ? remote::Answer::MonitorsAreOff
                                                                           : remote::Answer::MonitorsAreOn;
             }
