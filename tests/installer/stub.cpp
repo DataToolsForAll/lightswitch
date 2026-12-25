@@ -10,7 +10,7 @@
 //   lsw-sensors.exe   install, uninstall: a "task" (the file task.txt), the setting in the
 //                     registry, and a running copy of itself, as the real helper has them
 //   lsw.exe           runs for a minute when asked for the HDR status
-//   icacls, schtasks, sc, explorer, msgbox (.exe, in the folder that stands for System32)
+//   stand-in-icacls, -schtasks, -sc, -explorer, and msgbox (.exe, in the folder that stands for System32)
 //
 // Every start is one line in log.txt. Files in the folder "behavior" make it act up:
 //   program-stays           Lightswitch.exe ignores Quit
@@ -202,6 +202,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR command_line, int)
     g_root = text;
     n = GetModuleFileNameW(nullptr, text, 1024);
     std::wstring path(text, n), name = path.substr(path.find_last_of(L'\\') + 1), args = command_line;
+    // (those that stand for Windows' tools say so in their names: tools/Test-Installer.ps1)
+    if (const std::wstring stand_in = L"stand-in-"; name.compare(0, stand_in.size(), stand_in) == 0)
+        name.erase(0, stand_in.size());
     int count = 0;
     std::vector<std::wstring> arg;
     if (PWSTR* v = CommandLineToArgvW(GetCommandLineW(), &count)) {

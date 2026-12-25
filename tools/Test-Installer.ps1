@@ -138,6 +138,10 @@ function Convert-Script([string]$Text) {
         'RequestExecutionLevel admin'                       = 'RequestExecutionLevel user'
         '$PROGRAMFILES64'                                   = $programFiles
         '$PROGRAMFILES32'                                   = "$room\Program Files (x86)"
+        # (Windows' tools: stand-ins that say what they are, also in their names. An antivirus program rightly
+        # suspects a program that only calls itself icacls.exe or explorer.exe)
+        '$SYSDIR\'                                          = "$system\stand-in-"
+        '$WINDIR\'                                          = "$system\stand-in-"
         '$SYSDIR'                                           = $system
         '$WINDIR'                                           = $system
         '$SMPROGRAMS'                                       = "$room\Start menu"
@@ -199,7 +203,26 @@ function Convert-Script([string]$Text) {
 function New-Stub([string]$Version, [string]$Path) {
     $rc = Join-Path $build 'version.rc'
     $numbers = ($Version -split '\.') -join ','
-    [IO.File]::WriteAllText($rc, "1 VERSIONINFO FILEVERSION $numbers,0 PRODUCTVERSION $numbers,0`r`nBEGIN`r`nEND`r`n")
+    [IO.File]::WriteAllText($rc, (@"
+1 VERSIONINFO FILEVERSION $numbers,0 PRODUCTVERSION $numbers,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Overbuilt Works"
+      VALUE "FileDescription", "Stand-in program of Lightswitch's installer test (tests/installer/stub.cpp)"
+      VALUE "FileVersion", "$Version"
+      VALUE "ProductName", "Lightswitch installer test"
+      VALUE "ProductVersion", "$Version"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END
+"@ + "`r`n"))
     Push-Location -LiteralPath $build
     try {
         [void](Invoke-Tool x86_64-w64-mingw32-windres @('version.rc', 'version.o'))
@@ -245,7 +268,7 @@ function New-Room {
     foreach ($d in $system, $programFiles, "$room\Program Files (x86)", "$room\Start menu", "$room\Desktop", $behavior, "$room\temp") {
         New-Item -ItemType Directory -Force -Path $d | Out-Null
     }
-    foreach ($tool in 'icacls', 'schtasks', 'sc', 'explorer', 'msgbox') {
+    foreach ($tool in 'stand-in-icacls', 'stand-in-schtasks', 'stand-in-sc', 'stand-in-explorer', 'msgbox') {
         Copy-Item -LiteralPath (Join-Path $build "stage-$new\Lightswitch.exe") -Destination (Join-Path $system "$tool.exe")
     }
     New-Item -Path "$branchPath\HKCU\$runKey" -Force | Out-Null
@@ -275,13 +298,16 @@ function Uninstall([switch]$Wait, [string]$From = $folderIn) {
     $p = Start-InRoom (Join-Path $From 'Uninstall.exe') $(if ($Wait) { "/S _?=$From" } else { '/S' })
     if (-not $p.WaitForExit(90000)) { Stop-Leftovers; return 'did not end' }
     if (-not $Wait) {
-        for ($i = 0; $i -lt 300; $i++) {
+        # (on a busy PC its copy may start a while after it has ended: gone counts once it was seen, or after 10 s)
+        $seen = $false
+        for ($i = 0; $i -lt 400; $i++) {
             $copies = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
                     $path = $null
                     try { $path = $_.Path } catch { $path = $null }
                     $path -and $path.StartsWith("$room\temp\", [StringComparison]::OrdinalIgnoreCase)
                 })
-            if (-not $copies.Count) { break }
+            if ($copies.Count) { $seen = $true }
+            elseif ($seen -or $i -ge 100 -or -not (Test-Path -LiteralPath (Join-Path $From 'Uninstall.exe'))) { break }
             Start-Sleep -Milliseconds 100
         }
     }
