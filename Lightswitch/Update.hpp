@@ -43,8 +43,8 @@ Problem Download(const Source& source, const Release& release, const Version& ow
                  const std::atomic<bool>& cancel, Progress& progress, Held& held, const Signer& own_signer = OwnSigner());
 
 /// The portable copy: the held zip's files in place of those beside `exe`, the program that runs. The new
-/// program takes that very name, also when someone gave it another one. Each program has to be signed by
-/// `own_signer` (see SignedAlike). `check_program` false: only for tests, whose files are no programs.
+/// program takes that very name, also when someone gave it another one. Each program and library has to be
+/// signed by `own_signer` (see SignedAlike). `check_program` false: only for tests, whose files are no programs.
 Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring& exe, Swap& swap, bool check_program = true,
                      const Signer& own_signer = OwnSigner());
 

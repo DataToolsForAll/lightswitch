@@ -107,9 +107,9 @@ public static class StandIn {
     $run = Invoke-Packing 'dry' '-SignDryRun'
     $shown = [regex]::Matches($run.Text, 'DRY RUN: .*? sign /v /fd SHA256 /tr http://timestamp\.acs\.microsoft\.com /td SHA256 /dlib "[^"]+" /dmdf "[^"]+" "([^"]+)"')
     $names = @($shown | ForEach-Object { Split-Path -Leaf $_.Groups[1].Value })
-    Check ($run.Code -eq 0 -and $names.Count -eq 5) "a dry run: five files ($($names -join ', '))"
-    Check (($names[0..2] -join ',') -eq 'Lightswitch.exe,lsw.exe,lsw-sensors.exe' -and $names[4] -like '*-Setup.exe') 'the programs first, the installer last, the uninstaller between'
-    Check (($names -notcontains 'libusb-1.0.dll') -and $run.Text -notmatch 'secret-') 'not libusb, and nothing of the metadata'
+    Check ($run.Code -eq 0 -and $names.Count -eq 6) "a dry run: six files ($($names -join ', '))"
+    Check (($names[0..3] -join ',') -eq 'Lightswitch.exe,lsw.exe,lsw-sensors.exe,libusb-1.0.dll' -and $names[5] -like '*-Setup.exe') 'the programs and the library first, the installer last, the uninstaller between'
+    Check ($run.Text -notmatch 'secret-') 'nothing of the metadata'
     Check (-not (Test-Path -LiteralPath $env:LSW_STAND_IN_LOG)) 'a dry run starts no signtool'
 
     $env:LSW_STAND_IN = 'nothing'
@@ -139,12 +139,12 @@ public static class StandIn {
     if ($signed.Count -ge 1) {
         $env:LSW_STAND_IN = 'copy:' + $signed[0].Path
         $run = Invoke-Packing 'one signer'
-        Check ($run.Code -eq 0 -and [regex]::Matches($run.Text, 'Signed, valid and time-stamped: ').Count -eq 5) 'one signer for all five files: packed'
+        Check ($run.Code -eq 0 -and [regex]::Matches($run.Text, 'Signed, valid and time-stamped: ').Count -eq 6) 'one signer for all six files: packed'
         Check ($run.Text -match 'time-stamped: signed-uninstaller\.exe' -and -not (Test-Path -LiteralPath (Join-Path $run.Build 'signed-uninstaller.exe'))) 'the uninstaller is among them'
         Check (-not $run.Text.Contains($signed[0].Name)) "the signer's name is not shown"
     }
     if ($signed.Count -ge 2) {
-        foreach ($which in 'lsw.exe', '-Setup.exe', '.tmp') {
+        foreach ($which in 'lsw.exe', 'libusb-1.0.dll', '-Setup.exe', '.tmp') {
             $env:LSW_STAND_IN = 'copy:' + $signed[0].Path + '|' + $which + '|' + $signed[1].Path
             $run = Invoke-Packing "another for $which"
             Check ($run.Code -ne 0 -and $run.Text -match 'has another signer than the files before it' -and $run.Text -notmatch 'Done:') "another signer for ${which}: stopped"
@@ -155,7 +155,7 @@ public static class StandIn {
     if ($RealSetup) {
         for ($i = 0; $i -lt 3; $i++) { [Environment]::SetEnvironmentVariable($vars[$i], $before[$vars[$i]]) }
         $run = Invoke-Packing 'real setup' '-SignDryRun'
-        Check ($run.Code -eq 0 -and [regex]::Matches($run.Text, 'DRY RUN').Count -eq 5) "this PC's own setup: complete ($(if ($run.Code) { $run.Text }))"
+        Check ($run.Code -eq 0 -and [regex]::Matches($run.Text, 'DRY RUN').Count -eq 6) "this PC's own setup: complete ($(if ($run.Code) { $run.Text }))"
     }
 } finally {
     foreach ($v in $vars) { [Environment]::SetEnvironmentVariable($v, $before[$v]) }

@@ -31,14 +31,17 @@ Every team member signs in to GitHub and to Azure with multi-factor authenticati
   and checked against its SHA-256, and every action it uses is pinned to a commit.
 - The workflow has no access to the signing account. It keeps the tag's programs as an artifact.
   The approver downloads them, and `tools/Build-Release.ps1 -PackageOnly` signs `Lightswitch.exe`,
-  `lsw.exe` and `lsw-sensors.exe`, makes the installer and the portable zip from the signed files,
+  `lsw.exe`, `lsw-sensors.exe` and `libusb-1.0.dll`, makes the installer and the portable zip from the signed files,
   signs the uninstaller and the installer, and writes `SHA256SUMS.txt`. The script stops when a
   signature isn't valid, has no time stamp or has another signer than the other files. These files then take the place of the unsigned ones in the draft release.
 - Every executable and the installer carry the same product name ("Lightswitch") and the same
   product and file version, set in one place (`build/Version.cmake` and `build/VersionInfo.rc.in`).
 
-What is not signed by this project: `libusb-1.0.dll` (a third-party library built from its
-source in the same workflow) and the portable zip as a file (the programs inside it are signed).
+`libusb-1.0.dll` is another project's library ([libusb](https://libusb.info)). It is signed here
+because the same workflow builds it from its source in `ext/libusb`. The signature says who built this
+file, not who wrote libusb. You can still put a build of your own in its place, as its licence allows:
+Lightswitch loads it without asking for a signature. The portable zip as a file is not signed; the
+programs and the library inside it are.
 
 ## Who the signature names, and what updates check
 
@@ -57,8 +60,7 @@ the signer from its own file when you choose **Update now**, so no name is writt
 
 The certificates change every day, which is why the subject is compared and not the certificate. If the
 subject ever has to change, the release notes will say that this one update is to be installed by hand.
-In the portable zip, `Lightswitch.exe` and `lsw.exe` are checked like this. `libusb-1.0.dll` carries no
-signature: the checksums alone vouch for it.
+In the portable zip, `Lightswitch.exe`, `lsw.exe` and `libusb-1.0.dll` are each checked like this.
 
 ## Privacy
 

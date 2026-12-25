@@ -163,7 +163,7 @@ class Swap
 {
 public:
     explicit Swap(std::wstring folder);
-    /// `check` judges each new program file (.exe), by its path in the swap folder, before anything is moved
+    /// `check` judges each new program and library (.exe, .dll), by its path in the swap folder, before anything is moved
     Problem Do(const std::vector<Unpacked>& files, const std::string& last,
                const std::function<Problem(const std::wstring& path)>& check = {});
     /// Back to the old files (when the new version doesn't start). False when not all went back.

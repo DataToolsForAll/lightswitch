@@ -704,6 +704,37 @@ void SignerTests(const std::wstring& temp)
             held = {};
         }
     }
+    // The library of the portable copy: one by the same signer gets as far as the program after it (which
+    // is no Lightswitch here), one without a signature or by somebody else does not
+    auto file = [](const std::wstring& path) {
+        Held held;
+        Hold(path, held);
+        const std::vector<uint8_t> whole = ReadHeld(held);
+        return std::string(whole.begin(), whole.end());
+    };
+    Release release;
+    release.version = *Version::Parse("0.12.1");
+    auto update_with = [&](const std::string& library, const std::string& program, const Signer& own) {
+        const std::wstring dir = Folder(L"library"), zip = temp + L"\\library.zip";
+        Write(dir + L"\\Lightswitch.exe", "old");
+        Write(dir + L"\\libusb-1.0.dll", "old library");
+        Write(zip, Zip({ { "libusb-1.0.dll", library }, { "Lightswitch.exe", program } }));
+        Held held;
+        Expect(!Hold(zip, held), "a zip with a library");
+        Swap swap(dir);
+        const Problem p = ReplaceFiles(held, release, dir + L"\\Lightswitch.exe", swap, true, own);
+        Expect(Read(dir + L"\\Lightswitch.exe") == "old" && Read(dir + L"\\libusb-1.0.dll") == "old library", "refused: all as it was");
+        return p.error;
+    };
+    for (const auto& [path, signer] : signed_files) {
+        const std::string by_them = file(path);
+        Expect(update_with(by_them, by_them, signer) == Error::OtherVersion, "a library by the same signer passes");
+        Expect(update_with("no signature", by_them, signer) == Error::Signature, "one without a signature doesn't");
+        Expect(update_with("no signature", by_them, none) == Error::OtherVersion, "an unsigned copy doesn't ask");
+        for (const auto& [other_path, other] : signed_files)
+            if (other.subject != signer.subject)
+                Expect(update_with(file(other_path), by_them, signer) == Error::Signature, "nor does somebody else's");
+    }
     int alike = 0, apart = 0;
     for (size_t i = 0; i < signed_files.size(); i++)
         for (size_t k = i + 1; k < signed_files.size(); k++) {

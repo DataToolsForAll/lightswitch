@@ -91,12 +91,6 @@ Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring
         }
     else
         own_name = program_name;
-    /* A signed copy takes no library it can't account for: one beside the program could be loaded into
-     * it. libusb is another project's, built with the programs and not signed. */
-    if (own_signer.state != Signer::State::Unsigned)
-        for (const Unpacked& f : files)
-            if (f.name.size() > 4 && _stricmp(f.name.c_str() + f.name.size() - 4, ".dll") == 0 && _stricmp(f.name.c_str(), "libusb-1.0.dll") != 0)
-                return { Error::Signature };
     return swap.Do(files, own_name, [&](const std::wstring& program) -> Problem {
         if (!check_program)
             return {};
@@ -105,6 +99,8 @@ Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring
             return p;
         if (own_signer.state != Signer::State::Unsigned && !SignedAlike(own_signer, SignerOf(held)))
             return { Error::Signature };
+        if (program.size() > 4 && _wcsicmp(program.c_str() + program.size() - 4, L".dll") == 0)
+            return {}; // (libusb has a version of its own)
         std::optional<Version> version = Version::Parse(ProductVersion(held.path));
         if (!version || !version->SameRelease(release.version))
             return { Error::OtherVersion };

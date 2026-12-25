@@ -48,8 +48,9 @@ only some of them set, or a file missing, the script stops before it builds anyt
   LIGHTSWITCH_SIGNTOOL       signtool.exe of the Windows SDK, for the same processor as the dlib
 The one who runs it must be signed in to Azure already (az login) and may sign with the profile;
 this script asks for no sign-in and shows nothing of the metadata file. Signed are the three
-programs, the uninstaller and the installer, each with a time stamp. Each is checked afterwards:
-Windows has to trust its signature, and all have to have the same signer. libusb-1.0.dll is another project's and stays as it is.
+programs, libusb-1.0.dll (another project's library, but built here from its source, and updates of
+a signed portable copy check it), the uninstaller and the installer, each with a time stamp. Each is checked afterwards:
+Windows has to trust its signature, and all have to have the same signer.
 
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File tools\Build-Release.ps1 -Toolchain D:\buildtools
@@ -272,7 +273,7 @@ if ($StageOnly) {
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 
 if ($signing) {
-    Invoke-Signing ($exe, $cli, $helper | ForEach-Object { Join-Path $stage $_ })
+    Invoke-Signing ($exe, $cli, $helper, 'libusb-1.0.dll' | ForEach-Object { Join-Path $stage $_ })
 }
 
 # Installer

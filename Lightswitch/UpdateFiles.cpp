@@ -887,8 +887,9 @@ Problem Swap::Do(const std::vector<Unpacked>& files, const std::string& last,
     }
     names.push_back(Wide(last));
     for (const std::wstring& name : names) {
-        bool program = name == names.back() || (name.size() > 4 && _wcsicmp(name.c_str() + name.size() - 4, L".exe") == 0);
-        if (!check || !program)
+        const wchar_t* end = name.size() > 4 ? name.c_str() + name.size() - 4 : L"";
+        const bool code = name == names.back() || _wcsicmp(end, L".exe") == 0 || _wcsicmp(end, L".dll") == 0;
+        if (!check || !code)
             continue;
         if (Problem refused = check(fresh + L"\\" + name)) {
             Recover(folder);
