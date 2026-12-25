@@ -32,6 +32,7 @@ enum
     ID_PROGRESS,
     ID_SMALL,
     ID_ICON,
+    ID_LINK,
 };
 
 constexpr int kMargin = 16, kGap = 12, kLongHeight = 190, kLongLeast = 60, kCompactLeast = 36;
@@ -84,7 +85,7 @@ bool Window::Create(const std::wstring& caption, int width_, HWND owner_)
 {
     static bool registered = false;
     if (!registered) {
-        INITCOMMONCONTROLSEX controls { sizeof(controls), ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS };
+        INITCOMMONCONTROLSEX controls { sizeof(controls), ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS | ICC_LINK_CLASS };
         InitCommonControlsEx(&controls);
         WNDCLASSEXW wc = { sizeof(wc) };
         wc.lpfnWndProc = Proc;
@@ -191,6 +192,15 @@ void Window::Build(int had_focus)
     }
     if (!compact && !page.small_print.empty())
         Child(L"STATIC", page.small_print, SS_NOPREFIX, ID_SMALL);
+    if (!page.link.text.empty()) {
+        HWND link = Child(WC_LINK, L"<a>" + page.link.text + L"</a>", WS_TABSTOP, ID_LINK);
+        // (Windows' blue for links can't be read on a dark window: there it is only underlined)
+        LITEM item {};
+        item.mask = LIF_ITEMINDEX | LIF_STATE;
+        item.state = item.stateMask = LIS_DEFAULTCOLORS;
+        if (dark_window::Now())
+            SendMessageW(link, LM_SETITEM, 0, reinterpret_cast<LPARAM>(&item));
+    }
     for (const Page::Choice& c : page.choices) {
         HWND box = Child(L"BUTTON", c.text, BS_AUTOCHECKBOX | BS_MULTILINE | BS_TOP | WS_TABSTOP, c.id);
         SendMessageW(box, BM_SETCHECK, c.on ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -247,6 +257,10 @@ int Window::Layout(int long_height)
         int high = TextHeight(page.small_print, font, inner);
         place(ID_SMALL, x, y, inner, high);
         y += high + gap;
+    }
+    if (GetDlgItem(hwnd, ID_LINK)) {
+        place(ID_LINK, x, y, std::min(inner, TextWidth(page.link.text) + Scale(4)), line + Scale(2));
+        y += line + Scale(2) + gap;
     }
     int box = GetSystemMetricsForDpi(SM_CXMENUCHECK, dpi) + Scale(6);
     for (const Page::Choice& c : page.choices) {
@@ -408,6 +422,14 @@ LRESULT Window::Handle(UINT message, WPARAM wparam, LPARAM lparam)
         }
         SetTextColor(dc, color);
         return reinterpret_cast<LRESULT>(dark_window::Brush(COLOR_WINDOW));
+    }
+    case WM_NOTIFY: {
+        const NMHDR& note = *reinterpret_cast<const NMHDR*>(lparam);
+        if (note.idFrom == ID_LINK && (note.code == NM_CLICK || note.code == NM_RETURN)) {
+            Press(page.link.id);
+            return 0;
+        }
+        break;
     }
     case WM_CTLCOLORBTN:
         return reinterpret_cast<LRESULT>(dark_window::Brush(COLOR_BTNFACE));

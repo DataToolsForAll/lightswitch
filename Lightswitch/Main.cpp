@@ -13,6 +13,7 @@
 
 #include "App.hpp"
 #include "AppIds.h"
+#include "InfoWindow.hpp"
 #include "LimitedStart.hpp"
 #include "Modal.hpp"
 #include "ResourceIds.h"
@@ -424,6 +425,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int)
      * Until its process has ended it may still store its own state (it hands the lights back as
      * it goes), so the file is written only after that, and before anything here reads it. */
     std::optional<SettingsImport> settings_import = SettingsImportAsked(args);
+    settings_file::say = [](HWND owner, const std::wstring& caption, const std::wstring& text, bool question) {
+        using Buttons = std::vector<info_window::Page::Button>;
+        const int no = question ? IDCANCEL : IDOK; // (Enter and Escape change nothing)
+        return info_window::Ask(owner, caption, text,
+                                question ? Buttons { { IDOK, T(L"&Replace settings") }, { IDCANCEL, T(L"Cancel") } } // lang: a button
+                                         : Buttons { { IDOK, T(L"Close") } },
+                                no, no)
+            == IDOK;
+    };
     if (settings_import)
         settings_file::WaitForOldCopy(settings_import->old_copy);
     // The same after a portable copy's update: it hands the devices back first

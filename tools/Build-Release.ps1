@@ -4,6 +4,7 @@ Builds the program from source and makes the two release files:
   <Product>-<version>-Setup.exe     the installer (per-machine, Program Files)
   <Product>-<version>-portable.zip  the same program to unzip anywhere (without the memory
                                     sensor helper, so no memory temperatures)
+  SHA256SUMS.txt                    their checksums
 Both carry the licence, the third-party notices, the credits and a short README.txt that
 points to the project.
 
@@ -30,8 +31,25 @@ executables in the stage folder are signed next, then -PackageOnly makes the ins
 zip from them.
 
 .PARAMETER PackageOnly
-Make the installer and the zip from <BuildDir>\stage as it is (no build). Needs a build in
-BuildDir made by an earlier run with -StageOnly.
+Make the installer and the zip from <BuildDir>\stage as it is (no build). Needs <BuildDir>\stage
+and <BuildDir>\version-info.txt, from an earlier run with -StageOnly or from the release
+workflow's artifact "lightswitch-stage-v<version>".
+
+.PARAMETER SignDryRun
+Goes through the signing without signing: checks what it needs and shows each command. Nothing
+is sent anywhere, and the files stay unsigned.
+
+.NOTES
+Code signing with Azure Artifact Signing. Off unless these environment variables are set; with
+only some of them set, or a file missing, the script stops before it builds anything:
+  LIGHTSWITCH_SIGN_METADATA  the metadata file (JSON: Endpoint, CodeSigningAccountName,
+                             CertificateProfileName). Keep it outside the repository.
+  LIGHTSWITCH_SIGN_DLIB      Azure.CodeSigning.Dlib.dll (Artifact Signing Client Tools)
+  LIGHTSWITCH_SIGNTOOL       signtool.exe of the Windows SDK, for the same processor as the dlib
+The one who runs it must be signed in to Azure already (az login) and may sign with the profile;
+this script asks for no sign-in and shows nothing of the metadata file. Signed are the three
+programs, the uninstaller and the installer, each with a time stamp, and each is checked
+afterwards. libusb-1.0.dll is another project's and stays as it is.
 
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File tools\Build-Release.ps1 -Toolchain D:\buildtools
@@ -42,7 +60,8 @@ param(
     [string]$OutDir,
     [switch]$Clean,
     [switch]$StageOnly,
-    [switch]$PackageOnly
+    [switch]$PackageOnly,
+    [switch]$SignDryRun
 )
 if ($StageOnly -and $PackageOnly) { throw '-StageOnly and -PackageOnly exclude each other' }
 
@@ -79,6 +98,68 @@ if (-not $PackageOnly -and (Test-Path -LiteralPath $buildFull)) {
         (Select-String -LiteralPath $cache -Pattern ('^CMAKE_PROJECT_NAME:STATIC=' + [regex]::Escape($product) + '$') -Quiet)
     if (-not $empty -and -not $ours) {
         throw "Not a build folder: $buildFull holds no CMake build of $product. Choose a new or empty folder, or delete it yourself."
+    }
+}
+
+# Signing: all of it checked before anything is built
+$signVars = 'LIGHTSWITCH_SIGN_METADATA', 'LIGHTSWITCH_SIGN_DLIB', 'LIGHTSWITCH_SIGNTOOL'
+$signUnset = @($signVars | Where-Object { -not [Environment]::GetEnvironmentVariable($_) })
+$signing = $signUnset.Count -eq 0
+if (-not $signing -and $signUnset.Count -lt $signVars.Count) { throw "Signing is set up in part only. Not set: $($signUnset -join ', ')" }
+if ($SignDryRun -and -not $signing) { throw "-SignDryRun needs $($signVars -join ', ')" }
+$env:LIGHTSWITCH_SIGN_DRYRUN = if ($SignDryRun) { '1' } else { $null }
+$signFile = Join-Path $PSScriptRoot 'Sign-File.cmd'
+if ($signing) {
+    foreach ($var in $signVars) {
+        $path = [Environment]::GetEnvironmentVariable($var)
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "${var}: there is no such file" }
+        $path = (Resolve-Path -LiteralPath $path).ProviderPath
+        # (cmd.exe would read these as its own)
+        if ($path -match '[%"!^]') { throw "${var}: the path must not contain any of % `" ! ^" }
+        [Environment]::SetEnvironmentVariable($var, $path)
+    }
+    $metadata = $null
+    try { $metadata = Get-Content -LiteralPath $env:LIGHTSWITCH_SIGN_METADATA -Raw | ConvertFrom-Json } catch { }
+    foreach ($field in 'Endpoint', 'CodeSigningAccountName', 'CertificateProfileName') {
+        if (-not $metadata -or -not $metadata.PSObject.Properties[$field] -or -not $metadata.$field) {
+            throw "LIGHTSWITCH_SIGN_METADATA: the file has no $field, or is no JSON"
+        }
+    }
+    if ($metadata.Endpoint -notmatch '^https://[a-z0-9-]+\.codesigning\.azure\.net/?$') {
+        throw 'LIGHTSWITCH_SIGN_METADATA: Endpoint is not an address of Azure Artifact Signing (https://<region>.codesigning.azure.net)'
+    }
+}
+
+# The publisher a signed update must have, once the program asks for one (Lightswitch\UpdateFiles.hpp)
+$updateRules = Get-Content -LiteralPath (Join-Path $repo 'Lightswitch\UpdateFiles.hpp') -Raw
+if ($updateRules -notmatch 'bool signature_required = (true|false);') { throw 'No signature_required in UpdateFiles.hpp' }
+$updatesAsk = $Matches[1] -eq 'true'
+if ($updateRules -notmatch 'signature_publisher\[\] = L"([^"]+)"') { throw 'No signature_publisher in UpdateFiles.hpp' }
+$updatesPublisher = $Matches[1]
+
+# A signature that is not valid, has no time stamp or is not by the publisher the updates ask for stops the release
+function Test-Signed([string]$File) {
+    if ($SignDryRun) { return }
+    $name = Split-Path -Leaf $File
+    $signature = Get-AuthenticodeSignature -LiteralPath $File
+    if ($signature.Status -ne 'Valid') { throw "$name was signed, but Windows says of its signature: $($signature.Status)" }
+    if (-not $signature.TimeStamperCertificate) { throw "$name was signed without a time stamp" }
+    $by = $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+    if ($by -cne $updatesPublisher) {
+        throw "$name is signed by '$by', but updates are to be signed by '$updatesPublisher' (signature_publisher in Lightswitch\UpdateFiles.hpp)"
+    }
+    Write-Host "Signed by ${by}: $name"
+}
+function Invoke-Signing([string[]]$Files) {
+    foreach ($file in $Files) {
+        # (one more try: the service or the time stamp server may be busy)
+        for ($try = 1; ; $try++) {
+            & $signFile $file | Out-Host
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($try -eq 2) { throw "Signing $(Split-Path -Leaf $file) failed (exit code $LASTEXITCODE)" }
+            Start-Sleep -Seconds 5
+        }
+        Test-Signed $file
     }
 }
 
@@ -185,12 +266,21 @@ if ($StageOnly) {
 
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 
+if ($signing) {
+    if (-not $updatesAsk) {
+        Write-Warning 'Signed, but signature_required in Lightswitch\UpdateFiles.hpp is false: the program says that files are not signed yet, and its updates do not ask for a signature.'
+    }
+    Invoke-Signing ($exe, $cli, $helper | ForEach-Object { Join-Path $stage $_ })
+}
+
 # Installer
 $setup = Join-Path $OutDir "$product-$name-Setup.exe"
 $defines = @("/DVERSION=$productVersion", "/DVERSION4=$fileVersion", "/DSTAGE=$stage", "/DSRC=$repo", "/DOUTFILE=$setup")
 # Its first page says that the files are not signed, unless they are, with a signature Windows trusts
 if ((Get-AuthenticodeSignature -LiteralPath (Join-Path $stage $exe)).Status -eq 'Valid') { $defines += '/DSIGNED=1' }
+if ($signing) { $defines += "/DSIGN_UNINSTALLER=$signFile" }
 Invoke-Tool makensis (@('/V2') + $defines + (Join-Path $repo "installer\$product.nsi"))
+if ($signing) { Invoke-Signing $setup }
 
 # Portable zip: the program, the command-line tool, libusb and the documents. Not the memory
 # sensor helper: it runs with administrator rights, so it belongs only in the folder the
@@ -200,6 +290,14 @@ if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
 $portable = Get-ChildItem -LiteralPath $stage -File | Where-Object { $_.Name -ne $helper }
 Compress-Archive -LiteralPath ($portable | ForEach-Object { $_.FullName }) -DestinationPath $zip
 
+# The checksums (LF line ends, so that "sha256sum -c" reads the file too)
+$sums = foreach ($file in $setup, $zip) {
+    "{0}  {1}" -f (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path -Leaf $file)
+}
+$sumsFile = Join-Path $OutDir 'SHA256SUMS.txt'
+[IO.File]::WriteAllText($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($sumsFile), (($sums -join "`n") + "`n"), [Text.Encoding]::ASCII)
+
 Write-Host "Done:"
 Write-Host "  $setup"
 Write-Host "  $zip"
+Write-Host "  $sumsFile"

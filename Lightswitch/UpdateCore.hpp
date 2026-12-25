@@ -22,7 +22,7 @@
 namespace update {
 
 /// The question asked, and the page people are sent to when it can't be answered here
-inline constexpr char latest_release_url[] = "https://api.github.com/repos/DataToolsForAll/lightswitch/releases/latest";
+inline constexpr char latest_release_url[] = "https://api.github.com/repos/OverbuiltWorks/lightswitch/releases/latest";
 
 /// What can go wrong, each with its own words (Say)
 enum class Error

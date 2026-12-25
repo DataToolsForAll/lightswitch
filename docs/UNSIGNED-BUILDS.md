@@ -35,9 +35,8 @@ not have one yet.
 
 ## What the project intends
 
-Data Tools for All intends to apply to SignPath Foundation for free code signing of this
-open-source project, so that releases are signed by a
-certificate tied to this project and built only by its public workflow. When that is in place,
-the release notes will say so, and this page will say how to check a signature. The policy
-those signed releases follow (who builds, reviews and approves them, and the privacy statement)
-is in [CODE-SIGNING-POLICY.md](CODE-SIGNING-POLICY.md).
+Overbuilt Works is setting up signing with Azure Artifact Signing, Microsoft's signing service, so
+that Windows can tell who published a file. When that is in place, the release notes will say so, and
+this page will say how to check a signature. The policy those signed releases follow (who builds,
+reviews and approves them, and the privacy statement) is in
+[CODE-SIGNING-POLICY.md](CODE-SIGNING-POLICY.md).

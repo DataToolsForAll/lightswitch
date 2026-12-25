@@ -65,7 +65,7 @@ Problem Download(const Source& source, const Release& release, const Version& ow
         if (!problem)
             problem = Hold(path, held);
         if (!problem)
-            problem = CheckPackage(held, *files, sums, release.version, copy == Copy::Installed, cancel);
+            problem = CheckPackage(held, *files, sums, release.version, copy == Copy::Installed, cancel, source.signed_only);
     }
     if (problem) {
         held = {};

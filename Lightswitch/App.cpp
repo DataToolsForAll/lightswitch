@@ -11,6 +11,7 @@
 #include "Availability.hpp"
 #include "Brightness.hpp"
 #include "FanSettings.h"
+#include "About.hpp"
 #include "FirstRun.hpp"
 #include "Flyout.hpp"
 #include "HdrPrograms.hpp"
@@ -2172,6 +2173,10 @@ void Controller::Command(UINT id)
         hide_flyout();
         if (!shell_run::OpenAsUser(app_ids::web_guide))
             hdrlog::Write("Menu: the browser couldn't be opened");
+        break;
+    case CMD_ABOUT:
+        hide_flyout();
+        about::Show(window);
         break;
     case CMD_GUIDE: {
         hide_flyout();

@@ -23,9 +23,10 @@ namespace update {
 /* The release files are not code signed yet. Once they are, this one constant makes every update
  * ask for a valid Authenticode signature by that publisher as well; the window then says so. (A
  * version that asks can't install an unsigned release: switch it on in the first signed version,
- * which people still get by the checksums alone.) */
+ * which people still get by the checksums alone. The name must be the one in the certificate, letter
+ * for letter: tools/Build-Release.ps1 compares them.) */
 inline constexpr bool signature_required = false;
-inline constexpr wchar_t signature_publisher[] = L"SignPath Foundation";
+inline constexpr wchar_t signature_publisher[] = L"Overbuilt Works";
 
 /// A handle that is closed again
 class File
@@ -110,7 +111,7 @@ bool SignedBy(const Held& held, const std::wstring& publisher);
 /// All that has to be right before a held package is used: its size and SHA-256 as GitHub's answer
 /// and as the release's own list have them, its version, and its signature once that is asked for
 Problem CheckPackage(const Held& held, const Files& files, const std::string& sums, const Version& version, bool program,
-                     const std::atomic<bool>& cancel);
+                     const std::atomic<bool>& cancel, bool signed_only = signature_required);
 
 //---------------------------------------------------------------------------------------------
 // The portable copy

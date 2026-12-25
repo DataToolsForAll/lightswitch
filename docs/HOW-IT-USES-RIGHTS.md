@@ -294,6 +294,9 @@ Memory temperatures and CPU fan is on. The code is `lsw-sensors/screen-port.cpp`
   screen's hub or LCD was while nothing working is on it, at most 27 times in any 24 hours (with two
   screens, each one's port); each
   reset of a failed device can bring up Windows' "USB device not recognized" notice.
+  It makes none while somebody signed in has said in Lightswitch that the screen is gone. The tray
+  program then holds the event `Global\Lightswitch.ScreenGone.{...}`, and the helper only looks
+  whether it is there. Any program could make that event: all it does is keep the resets away.
 
 Lightswitch logs what the helper did and shows it on the Screen tab. When the helper is not
 running, or gave up, the log and the Screen tab say what you can do: press **Reconnect**, which
@@ -398,7 +401,7 @@ programs can write, such as Downloads.
 |---|---|---|
 | `OpenRGB.exe --server --server-host 127.0.0.1` | Lighting is on, OpenRGB is installed under Program Files and no OpenRGB server is running | As you, with no window, listening on this PC only. Never started without `--server-host 127.0.0.1`: an OpenRGB too old for that option ends at once and may be started again only once its OpenRGB.exe changes (its server would otherwise listen on all networks), which the log and the Lighting page say; a server you start yourself is still used. Stopped when Lightswitch quits (at sign-out or shut-down Windows ends it). An OpenRGB found anywhere else is never started |
 | `winget install --id OpenRGB.OpenRGB -e --source winget` | You press **Install OpenRGB** and confirm | As you, in its own console window, by its full path. winget asks for its own rights and terms |
-| Your web browser, at Lightswitch's guide or its releases page on github.com | You click **Full guide** in the menu, or **Release page** in the window of **Look for a new version** | Through Windows' default browser, as you |
+| Your web browser, at Lightswitch's guide or its releases page on github.com, or at overbuiltworks.com | You click **Full guide** in the menu, **Release page** in the window of **Look for a new version**, or the link in **About Lightswitch** | Through Windows' default browser, as you |
 | `Lightswitch-<version>-Setup.exe /S`, the new version's installer | You press **Update now** in an installed copy | By the final path of the downloaded file, through one UAC prompt, after its size, its SHA-256 (in `SHA256SUMS.txt` and in GitHub's own record) and the version it says it is have been checked. The file is held open from before the checks until the installer has ended or Lightswitch has quit, so that nobody can change, delete or replace it, or rename a folder above it, meanwhile. `/NOSTARTMENU` is added when there is no Start menu shortcut now. It runs from the System32 folder, closes this copy, upgrades in place and starts the new one as you |
 | `Lightswitch.exe --updated <process id>`, the new version | A portable copy has replaced its files after **Update now** | As you. It waits (15 seconds at most) for the old copy to end, then starts as usual. If it can't start, or ends within a second and a half, the old files are put back |
 | `Lightswitch.exe --limited` (itself again) | Every program has administrator rights here (User Account Control switched off, or the built-in Administrator account) | With those rights taken out, see above |
@@ -430,7 +433,7 @@ programs can write, such as Downloads.
   on a PC with a SteelSeries USB output. While it is missing, Windows tells Lightswitch when it
   comes, and it is looked for every five minutes in case.
 - **GitHub, only when you ask.**
-  `https://api.github.com/repos/DataToolsForAll/lightswitch/releases/latest`, when you choose **Look
+  `https://api.github.com/repos/OverbuiltWorks/lightswitch/releases/latest`, when you choose **Look
   for a new version** or click the notice about one, and once a week (up to a day later, so that not
   everyone asks at once) while **Tell me about new versions** is ticked. After a look that got no
   answer it asks again after 6 to 12 hours, then less and less often. The request holds the address
@@ -587,7 +590,7 @@ Some of the values directly under `HKCU\Software\Lightswitch`:
 | `UpdateTell` | 1 when **Tell me about new versions** is ticked |
 | `UpdateSkipped` | The version you chose **Skip this version** for |
 | `Brightness\UpdateLooked`, `UpdateFound`, `UpdateTold`, `UpdateRunning` | When GitHub last answered, the newer version it named, the one a notice was shown for, and an update that is under way. Not in the settings file |
-| `Brightness\Seen` | Whether this PC has had an HDR display, lighting, a Universal Screen, a Razer device and more than one display, so that only what was never there is left out. Not in the settings file |
+| `Brightness\Seen` | Whether this PC has had an HDR display, lighting, a Universal Screen, a Razer device and more than one display, so that only what was never there is left out; and whether you said that the Universal Screen is gone. Not in the settings file |
 | `Brightness\AudioThere` | The ids of the audio devices of your orders that could be used when Lightswitch last looked, so that one that comes while Lightswitch isn't running gets its role back at the next start. Written when that changes, while **Remember audio devices** is on. Not in the settings file |
 | `Brightness\MicsMuted` | The microphones the mute hotkey has muted and nobody has switched on since, so that it switches them on again after a restart too. Not in the settings file |
 | `ExperimentalMonitors` | 1 or 0: **Switch the monitors off while a virtual display is used** (off when the value is missing) |

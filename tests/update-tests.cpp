@@ -100,7 +100,7 @@ const std::string kDigest(64, 'a');
 std::string Answer(const std::string& base, const std::string& tag, uint64_t setup_size, const std::string& setup_digest,
                    uint64_t zip_size, const std::string& zip_digest, uint64_t sums_size, const std::string& sums_digest)
 {
-    std::string v = tag.substr(1), at = base + "/DataToolsForAll/lightswitch/releases/download/" + tag + "/";
+    std::string v = tag.substr(1), at = base + "/OverbuiltWorks/lightswitch/releases/download/" + tag + "/";
     auto asset = [&](const std::string& name, uint64_t size, const std::string& digest) {
         return "{\"url\":\"https://api.example/1\",\"id\":1,\"name\":\"" + name
             + "\",\"label\":null,\"uploader\":{\"login\":\"x\",\"site_admin\":false},\"content_type\":\"application/zip\",\"state\":"
@@ -133,13 +133,13 @@ void AnswerTests()
                 a.sha256.clear();
                 break;
             case 1:
-                a.url = "https://github.com.example/DataToolsForAll/lightswitch/releases/download/v0.12.1/Lightswitch-0.12.1-Setup.exe";
+                a.url = "https://github.com.example/OverbuiltWorks/lightswitch/releases/download/v0.12.1/Lightswitch-0.12.1-Setup.exe";
                 break;
             case 2:
-                a.url = "http://github.com/DataToolsForAll/lightswitch/releases/download/v0.12.1/Lightswitch-0.12.1-Setup.exe";
+                a.url = "http://github.com/OverbuiltWorks/lightswitch/releases/download/v0.12.1/Lightswitch-0.12.1-Setup.exe";
                 break;
             case 3:
-                a.url = "https://github.com/DataToolsForAll/lightswitch/releases/download/v0.12.0/Lightswitch-0.12.1-Setup.exe";
+                a.url = "https://github.com/OverbuiltWorks/lightswitch/releases/download/v0.12.0/Lightswitch-0.12.1-Setup.exe";
                 break;
             case 4:
                 a.size = max_package + 1;
@@ -719,7 +719,7 @@ void HoldTests()
     if (!Hold(copy, held)) {
         bool by_them = SignedBy(held, L"Microsoft Windows");
         std::printf("update: a signature %s\n", by_them ? "was checked" : "was not found in ntdll.dll");
-        Expect(!SignedBy(held, L"SignPath Foundation") && !SignedBy(held, L""), "a signature by another publisher is refused");
+        Expect(!SignedBy(held, L"Overbuilt Works") && !SignedBy(held, L""), "a signature by another publisher is refused");
     }
     held = {};
 }
@@ -898,7 +898,7 @@ void WholeTests(Server& server)
     std::atomic<bool> cancel { false };
     std::wstring base = Folder(L"whole"), dir = Folder(L"whole portable");
     Version own = *Version::Parse("0.12.0");
-    const std::string at = "/DataToolsForAll/lightswitch/releases/download/v0.12.1/";
+    const std::string at = "/OverbuiltWorks/lightswitch/releases/download/v0.12.1/";
     std::string zip = Zip({ { "Lightswitch.exe", "new" }, { "lsw.exe", "n2" } }), setup = "not really an installer";
     auto publish = [&](std::string sums, const std::string& zip_digest) {
         server.Serve(at + "Lightswitch-0.12.1-portable.zip", zip);
@@ -907,7 +907,7 @@ void WholeTests(Server& server)
         server.Serve("/latest", Answer(server.Base(), "v0.12.1", setup.size(), Sha256(setup), zip.size(), zip_digest, sums.size(), Sha256(sums)));
     };
     const std::string sums = Sha256(zip) + "  Lightswitch-0.12.1-portable.zip\n" + Sha256(setup) + "  Lightswitch-0.12.1-Setup.exe\n";
-    Source source { server.Base() + "/latest", TestRules() };
+    Source source { server.Base() + "/latest", TestRules(), false };
     Release release;
     Progress progress;
     auto download = [&](Copy copy) {

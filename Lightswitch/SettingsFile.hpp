@@ -18,6 +18,10 @@
  */
 namespace settings_file {
 
+/// Says something, or (`question`) asks whether to go on: true for yes. The program sets it to its own
+/// windows; without it (the settings test) Windows' message box is used.
+extern bool (*say)(HWND owner, const std::wstring& caption, const std::wstring& text, bool question);
+
 /// "Export settings…": asks where to, writes the file and says so
 void Export(HWND owner);
 

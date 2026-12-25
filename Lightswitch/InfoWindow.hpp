@@ -38,6 +38,7 @@ struct Page
     std::wstring long_label, long_text;  ///< scrolled; gives way first where the screen is small
     std::optional<int> percent;          ///< a progress bar; -1: busy, for how long is not known
     std::wstring small_print;            ///< (on a screen too small for the page, all its texts go into one that scrolls)
+    Button link;                         ///< a line of text to click, under the texts; pressed like a button
     std::vector<Choice> choices;
     std::vector<Button> buttons;
     int enter = 0;                       ///< the button that Enter presses and that has the focus at first; 0: the first one

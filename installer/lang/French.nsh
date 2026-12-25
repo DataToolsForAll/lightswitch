@@ -17,7 +17,7 @@ ${Text} WelcomeSame "${NAME} ${VERSION} is installed already. This installs it a
 ${Text} WelcomeUpdate "${NAME} version $0 is installed. This replaces it with version ${VERSION} in the same folder.$\r$\n$\r$\nYour settings and scenes stay as they are." ; not translated yet
 
 ; below one of the three above; at most 350 characters
-${Text} WelcomeUnsigned "This file is not code-signed yet, so Windows shows its publisher as unknown. To check it, compare its SHA-256 with the one on the release page: github.com/DataToolsForAll/lightswitch/releases" ; not translated yet
+${Text} WelcomeUnsigned "This file is not code-signed yet, so Windows shows its publisher as unknown. To check it, compare its SHA-256 with the one on the release page: github.com/OverbuiltWorks/lightswitch/releases" ; not translated yet
 
 ${Text} ComponentsTop "Tick the shortcuts you want. ${NAME} itself is always installed." ; not translated yet
 

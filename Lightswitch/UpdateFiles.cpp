@@ -431,7 +431,7 @@ bool SignedBy(const Held& held, const std::wstring& publisher)
 }
 
 Problem CheckPackage(const Held& held, const Files& files, const std::string& sums, const Version& version, bool program,
-                     const std::atomic<bool>& cancel)
+                     const std::atomic<bool>& cancel, bool signed_only)
 {
     // The list itself first: as GitHub has it
     if (Sha256(sums) != files.sums.sha256 || files.sums.sha256.empty())
@@ -457,7 +457,7 @@ Problem CheckPackage(const Held& held, const Files& files, const std::string& su
         std::optional<Version> own = Version::Parse(ProductVersion(held.path));
         if (!own || !own->SameRelease(version))
             return { Error::OtherVersion };
-        if (signature_required && !SignedBy(held, signature_publisher))
+        if (signed_only && !SignedBy(held, signature_publisher))
             return { Error::Signature };
     }
     return {};

@@ -56,6 +56,11 @@ inline constexpr wchar_t screen_ring_prefix[] = L"USB\\VID_0416&PID_8050\\";
 // What Windows lists on a port whose device did not answer: USB\VID_0000&PID_xxxx\<suffix>
 inline constexpr wchar_t unknown_prefix[] = L"USB\\VID_0000&PID_";
 
+/// An event the tray holds while the signed-in person says that there is no Universal Screen any more
+/// ("Not available on this PC"): the helper then leaves its port alone. Anyone may make it; all it can
+/// do is keep a reset from being made.
+inline constexpr wchar_t gone_event[] = L"Global\\Lightswitch.ScreenGone.{7C0B7B0E-52D5-4C0B-9A53-3E0F4C2B8D61}";
+
 inline constexpr size_t max_id = 200; // MAX_DEVICE_ID_LEN
 
 /// DEVPKEY_Device_Address: a USB device's port on its parent hub

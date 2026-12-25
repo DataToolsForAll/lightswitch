@@ -585,7 +585,8 @@ back, as if the cable were replugged. It tries 15 seconds after the drop (a minu
 LCD dropped off the screen's own hub), then after 1, 5 and 15 minutes and every hour, at most 27
 times in a day; the log and the Screen tab say what it did. It leaves the screen alone while it
 is disabled in Device Manager, and while anything else, such as a firmware updater, is on its
-port. With two screens it looks after each of them, once both were connected at the same time.
+port. With two screens it looks after each of them, once both were connected at the same time. If you don't have
+the screen any more, say so under **Not available on this PC**: the helper then leaves the port alone.
 
 If that does not bring the screen back, or the setting is off, switch the PC's power supply off
 for a minute, or unplug the screen's USB cable and plug it in again. Restarting Windows does not
@@ -607,7 +608,7 @@ The gear in the flyout's bottom bar opens the settings menu:
 - **Experimental**: Switch the monitors off while a virtual display is used
 - **Help and troubleshooting**: Quick guide…, Full guide (opens your browser), Look for a new
   version… (it reads **New version** and its number once a newer one was found), Run the self-test,
-  Open diagnostics log
+  Open diagnostics log, About Lightswitch…
 - **Not available on this PC**
 - **Quit Lightswitch**
 
@@ -744,7 +745,7 @@ running.
 window. If the device is missing there, or does not change color from there, report it to
 [OpenRGB](https://gitlab.com/CalcProgrammer1/OpenRGB/-/work_items). If it works in OpenRGB but
 not in Lightswitch, report it
-[here](https://github.com/DataToolsForAll/lightswitch/issues/new/choose).
+[here](https://github.com/OverbuiltWorks/lightswitch/issues/new/choose).
 
 How each route works, and the programs that get in the way, are in [DEVICES.md](DEVICES.md).
 
@@ -841,7 +842,7 @@ changes.
    names, the PC name, paths under your user folder, account SIDs, serial numbers, MAC addresses,
    home network addresses, the names and ids of smart lights, USB instance ids and device paths
    (only vendor and product ids are kept), but check before you share it.
-3. [Open a device report](https://github.com/DataToolsForAll/lightswitch/issues/new/choose) and
+3. [Open a device report](https://github.com/OverbuiltWorks/lightswitch/issues/new/choose) and
    attach `selftest.txt` (the pictures are not needed). Say what you expected and what happened.
 
 [DEVICES.md](DEVICES.md#reading-a-self-test-report) explains what the report contains.

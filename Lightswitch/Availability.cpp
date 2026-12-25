@@ -3,6 +3,7 @@
 #include "Availability.hpp"
 
 #include "AppIds.h"
+#include "ScreenPortMemory.h"
 #include "Settings.hpp"
 #include "lighting/Log.hpp"
 
@@ -14,6 +15,8 @@ namespace {
 
 /// In the key of notes about this PC, which export, import and 0.11.1 leave alone (see Settings.cpp)
 const wchar_t kValue[] = L"Seen";
+/// ... and beside the features in it: the owner said that the Universal Screen is gone
+constexpr DWORD kScreenGone = 0x100;
 
 std::wstring Key(const wchar_t* sub)
 {
@@ -48,6 +51,8 @@ Memory::Memory()
     if (RegGetValueW(settings::UserHive(), Key(L"Brightness").c_str(), kValue, RRF_RT_REG_DWORD, nullptr, &value, &size)
         == ERROR_SUCCESS) {
         seen = value & kEverything;
+        screen_gone = (value & kScreenGone) && !(seen & Screen);
+        TellHelper();
         return;
     }
     const std::wstring devices = Key(L"Lighting\\DeviceSwitches");
@@ -60,9 +65,25 @@ Memory::Memory()
                       .linked_displays = settings::GetLinkDisplays() });
 }
 
+Memory::~Memory()
+{
+    if (gone_event)
+        CloseHandle(gone_event);
+}
+
+void Memory::TellHelper()
+{
+    if (screen_gone && !gone_event) {
+        gone_event = CreateEventW(nullptr, TRUE, FALSE, screenmemory::gone_event);
+    } else if (!screen_gone && gone_event) {
+        CloseHandle(gone_event);
+        gone_event = nullptr;
+    }
+}
+
 void Memory::Store() const
 {
-    DWORD value = seen;
+    DWORD value = seen | (screen_gone ? kScreenGone : 0);
     RegSetKeyValueW(settings::UserHive(), Key(L"Brightness").c_str(), kValue, REG_DWORD, &value, sizeof(value));
 }
 
@@ -72,8 +93,10 @@ void Memory::Forget(unsigned features)
     if (left == seen)
         return;
     hdrlog::Write("This PC: told that something isn't there any more (0x%X); its controls go until one is found", seen & ~left);
+    screen_gone = screen_gone || ((seen & ~left) & Screen);
     seen = left;
     Store();
+    TellHelper();
 }
 
 bool Memory::Note(Feature feature, bool is_here)
@@ -82,7 +105,10 @@ bool Memory::Note(Feature feature, bool is_here)
     here = is_here ? here | feature : here & ~unsigned(feature);
     if (is_here && !(seen & feature)) {
         seen |= feature;
+        if (feature == Screen)
+            screen_gone = false;
         Store();
+        TellHelper();
         hdrlog::Write("This PC: %s seen for the first time; its controls are shown from now on",
                       feature == Hdr                   ? "an HDR display"
                           : feature == Lights          ? "lighting"

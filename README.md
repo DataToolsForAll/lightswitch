@@ -193,10 +193,9 @@ are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
 ## Code signing policy
 
-Releases are not signed yet; Data Tools for All intends to apply to SignPath Foundation for free
-code signing of open-source projects. Releases are built
-only by this repository's GitHub Actions workflow, from the public source, on GitHub-hosted
-runners. Data Tools for All is the author, reviewer and approver. This program will not
+Releases are not signed yet; Overbuilt Works is setting up signing with Microsoft's Azure Artifact
+Signing. The programs are built by this repository's GitHub Actions workflow, from the public
+source, on GitHub-hosted runners. Overbuilt Works is the author, reviewer and approver. This program will not
 transfer any information to other networked systems unless specifically requested by the user or
 the person installing or operating it. The full policy, with what was checked, is in
 [docs/CODE-SIGNING-POLICY.md](docs/CODE-SIGNING-POLICY.md); what an unsigned download means is in
@@ -212,6 +211,6 @@ Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Changes are l
 
 ## Support and contact
 
-Lightswitch is made by [Data Tools for All](https://datatoolsforall.com) and is free.
-Questions and problems: [open an issue](https://github.com/DataToolsForAll/lightswitch/issues) or
-write to support@datatoolsforall.com.
+Lightswitch is free. Built by [Overbuilt Works](https://overbuiltworks.com).
+Questions and problems: [open an issue](https://github.com/OverbuiltWorks/lightswitch/issues) or
+write to support@overbuiltworks.com.

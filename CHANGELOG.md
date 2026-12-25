@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.12.1 (beta) - date to be set
+
+Lightswitch has moved: it is now by **Overbuilt Works**, at
+[github.com/OverbuiltWorks/lightswitch](https://github.com/OverbuiltWorks/lightswitch) and
+[overbuiltworks.com](https://overbuiltworks.com). It is the same program, and your settings stay as
+they are. The old addresses lead to the new ones.
+
+### New
+
+- **About Lightswitch**, under **Help and troubleshooting**: the version, the licence and who makes it.
+
+### Changed
+
+- Export and import of settings ask in Lightswitch's own windows, which follow Windows' dark theme.
+  The button that replaces your settings says so.
+
+### Fixed
+
+- Once you have said under **Not available on this PC** that you no longer have your Lian Li Universal
+  Screen, the sensor helper stops resetting its USB port.
+
 ## 0.12.0 (beta) - 2026-12-24
 
 Your settings stay as they are. Lightswitch still connects to nothing outside your PC by itself.
@@ -597,9 +618,9 @@ source (GPL-3.0-or-later) and needs 64-bit Windows 10 (version 1803 or newer) or
 - **This build is not code-signed yet.** Windows SmartScreen will show "Windows protected your
   PC" when you first run the installer or the program: choose **More info**, then **Run
   anyway**. What that means is in
-  [Unsigned builds](https://github.com/DataToolsForAll/lightswitch/blob/main/docs/UNSIGNED-BUILDS.md);
+  [Unsigned builds](https://github.com/OverbuiltWorks/lightswitch/blob/main/docs/UNSIGNED-BUILDS.md);
   the plan for signing is in the
-  [Code signing policy](https://github.com/DataToolsForAll/lightswitch/blob/main/docs/CODE-SIGNING-POLICY.md).
+  [Code signing policy](https://github.com/OverbuiltWorks/lightswitch/blob/main/docs/CODE-SIGNING-POLICY.md).
 - **Check your download** against `SHA256SUMS.txt`, one of this release's files. In PowerShell:
   `Get-FileHash .\Lightswitch-0.9.0-Setup.exe`.
 - **One program per device.** Lian Li L-Connect, SignalRGB and similar programs, or anything

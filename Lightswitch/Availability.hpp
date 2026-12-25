@@ -11,6 +11,8 @@
  * was, greyed, so that nothing seems to have vanished. What was sold or given away is only away
  * too, as far as a program can tell: its owner says so under "Not available on this PC" (Forget).
  */
+#include "WinSdk.h"
+
 namespace availability {
 
 /// Bits, as they are stored: never give one another meaning
@@ -71,6 +73,9 @@ class Memory
 {
 public:
     Memory(); ///< reads what is stored
+    ~Memory();
+    Memory(const Memory&) = delete;
+    Memory& operator=(const Memory&) = delete;
     /// True when the feature's state has changed by it
     bool Note(Feature feature, bool is_here);
     /// This PC never had `features` (bits), but for those that are there now: their owner hasn't
@@ -81,7 +86,11 @@ public:
 
 private:
     void Store() const;
+    /// Tells the sensor helper whether to leave the port of a screen that is gone alone
+    void TellHelper();
     unsigned here = 0, seen = 0;
+    bool screen_gone = false; ///< its owner said so, and none has turned up since
+    HANDLE gone_event = nullptr;
 };
 
 } // namespace availability

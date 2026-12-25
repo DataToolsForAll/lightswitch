@@ -21,7 +21,7 @@ It is shipped as a separate file, libusb-1.0.dll, next to Lightswitch.exe so tha
 replaced with any other build of the library, as the licence provides. The complete
 source code of libusb is available from the address above. The exact source this DLL is built
 from, with its build configuration, is the folder ext/libusb in Lightswitch's source
-repository (https://github.com/DataToolsForAll/lightswitch).
+repository (https://github.com/OverbuiltWorks/lightswitch).
 
                   GNU LESSER GENERAL PUBLIC LICENSE
                        Version 2.1, February 1999

@@ -4,17 +4,17 @@ Lightswitch
 Lightswitch is a small Windows tray program: an HDR switch, a brightness slider for every
 display, a Night light switch and your PC's RGB lighting in one flyout, and a stats page for
 the Lian Li Universal Screen. It is free and open source (GPL, version 3 or later). Made by
-Data Tools for All.
+Overbuilt Works.
 
 The project, with its documents, its releases and its issues:
 
-    https://github.com/DataToolsForAll/lightswitch
+    https://github.com/OverbuiltWorks/lightswitch
 
 There you find what it is and what it works with (README.md), how to use it
 (docs/GUIDE.md), what runs with which rights and what it writes where
 (docs/HOW-IT-USES-RIGHTS.md), devices and the self-test report (docs/DEVICES.md) and what
 changed (CHANGELOG.md). Questions and problems: open an issue there,
-or write to support@datatoolsforall.com.
+or write to support@overbuiltworks.com.
 
 The files
 ---------

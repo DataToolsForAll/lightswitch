@@ -120,8 +120,10 @@ powershell -ExecutionPolicy Bypass -File tools\Build-Release.ps1 -Toolchain D:\b
   except with `-PackageOnly`, one that exists, is not empty and holds no CMake build of
   Lightswitch. It refuses before it deletes anything.
 - `-StageOnly` stops after copying the files that ship to `<BuildDir>\stage`; `-PackageOnly`
-  makes the installer and the zip from that folder as it is. The release workflow uses the two
-  to sign the executables in between (see [CODE-SIGNING-POLICY.md](CODE-SIGNING-POLICY.md)).
+  makes the installer and the zip from that folder as it is.
+- `-SignDryRun` shows the commands that would sign the files, and signs nothing. Signing itself is
+  off unless three environment variables are set: see
+  [CODE-SIGNING-POLICY.md](CODE-SIGNING-POLICY.md#for-maintainers-signing-a-release).
 
 The installer's version information (product version and file version) is what CMake wrote to
 `<BuildDir>\version-info.txt`, the same values every executable carries.
@@ -139,6 +141,7 @@ The results, in `out\dist`:
   `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, `CREDITS.md` and `README.txt`, all at the top of
   the zip. Not `lsw-sensors.exe`: the helper runs with administrator rights, so it ships only in
   the installer, whose folder only administrators can change.
+- `SHA256SUMS.txt`: the checksums of both.
 
 `README.txt` (from `installer/README.txt`) says in plain text what Lightswitch is, where the
 project and its documents are, and how to remove it; the installer puts it in the install
@@ -164,8 +167,7 @@ look for them. The portable zip has to stay flat, with plain names: an updater r
 folder in it. All files have to be there before the release is made public. A release marked as
 pre-release is not offered.
 
-The files are not signed. Signing needs a code-signing certificate, which this project does not
-have yet; see [UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md).
+The releases are not signed yet; see [UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md).
 
 ## Testing the installer
 
@@ -187,7 +189,8 @@ translations (`python tools/lang.py check`, which needs Python 3.8 or later). Pu
 plain build (`Lightswitch.exe`, `lsw.exe`, `lsw-sensors.exe`, `libusb-1.0.dll`) as an artifact. Tags
 `v*` also run the unit tests and make the installer and the portable zip; a second job then attaches
 them and `SHA256SUMS.txt` to a draft GitHub release, created by the Actions bot, with the version's
-section of `CHANGELOG.md` as its notes. The maintainer publishes the draft.
+section of `CHANGELOG.md` as its notes. The programs alone are kept as the artifact
+`lightswitch-stage-v<version>`, for signing. The maintainer publishes the draft.
 
 ## Building on Linux
 

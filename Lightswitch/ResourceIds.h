@@ -44,6 +44,7 @@
 #define CMD_SELFTEST                  0x4042
 #define CMD_WEB_GUIDE                 0x4043 /* the whole guide, in the browser */
 #define CMD_WEB_RELEASES              0x4044 /* "Look for a new version": asks GitHub, in a window of the program's own */
+#define CMD_ABOUT                     0x4045
 #define CMD_SIGN_IN_START             0x4050
 #define CMD_MEMORY_TEMPS              0x4051
 #define CMD_HOTKEYS                   0x4052

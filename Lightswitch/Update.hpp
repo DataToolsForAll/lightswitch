@@ -20,6 +20,7 @@ struct Source
 {
     std::string latest = latest_release_url;
     Rules rules;
+    bool signed_only = signature_required; ///< (the tests' files have no signature)
 };
 /// What the window and the weekly look ask: GitHub (and nobody else, outside the tests)
 Source& TheSource();

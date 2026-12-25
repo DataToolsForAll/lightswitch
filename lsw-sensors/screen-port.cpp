@@ -816,6 +816,14 @@ void Screens::Tick(uint64_t now)
     both = BothKnown(pair, look);
 }
 
+static bool OwnerSaysGone()
+{
+    HANDLE said = OpenEventW(SYNCHRONIZE, FALSE, screenmemory::gone_event);
+    if (said)
+        CloseHandle(said);
+    return said != nullptr;
+}
+
 void Watch::EndOutage()
 {
     block.state = uint8_t(PortState::None);
@@ -877,6 +885,13 @@ void Watch::Follow(uint64_t now, bool looked)
         block.cycles = 0;
     }
     hub_was_running = look.hub_running;
+    // Its owner says that there is no screen any more: nothing to bring back (looked at each time,
+    // so the resets go on once a screen turns up or that is taken back)
+    if (OwnerSaysGone()) {
+        if (block.state != uint8_t(PortState::None))
+            EndOutage();
+        return;
+    }
     if (gave_up)
         return;
 

@@ -1,6 +1,8 @@
 * text=auto
 # (bash reads no other line ends)
 *.sh text eol=lf
+# (and cmd.exe these)
+*.cmd text eol=crlf
 
 # Binary files
 *.ico binary

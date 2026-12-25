@@ -191,6 +191,8 @@ WINBOOL SimIoControl(HANDLE, DWORD code, void* in, DWORD, void*, DWORD, DWORD*, 
     return TRUE;
 }
 WINBOOL SimCloseHandle(HANDLE) { return TRUE; }
+bool said_gone = false;
+HANDLE SimOpenEvent(DWORD, WINBOOL, const wchar_t*) { return said_gone ? HANDLE(1) : nullptr; }
 void SimTime(FILETIME* t)
 {
     const uint64_t now = 0x01DC000000000000ull + clock_ms * 10000;
@@ -221,6 +223,7 @@ void SimTime(FILETIME* t)
 #define CreateFileW SimCreateFile
 #define DeviceIoControl SimIoControl
 #define CloseHandle SimCloseHandle
+#define OpenEventW SimOpenEvent
 #define GetSystemTimeAsFileTime SimTime
 #include "../lsw-sensors/screen-port.cpp"
 
@@ -323,6 +326,24 @@ int ScreenPortWatchTests()
         Run(s, 5 * kMinute);
         Check(resets.size() == 5 && ResetsOf(root, 3) == 1 && s.Block().state == 0, "its hub failed: the port it is on, once, and it is back");
         Check(!registry.count(L"Screens"), "one screen is no pair");
+    }
+    // Its owner says that it is gone, in the middle of an outage; later one is there after all
+    {
+        Clear();
+        Plug(3);
+        Screens s;
+        Run(s, kHour);
+        FailHub(3);
+        Run(s, 5 * kMinute);
+        const size_t made = resets.size();
+        Check(made > 0 && s.Block().state != 0, "a failed screen is reset at first");
+        said_gone = true;
+        Run(s, 24 * kHour);
+        Check(resets.size() == made && s.Block().state == 0, "said to be gone: no more resets, and the tray hears of no outage",
+              std::to_string(resets.size() - made));
+        said_gone = false;
+        Run(s, 5 * kMinute);
+        Check(resets.size() > made, "taken back: looked after again");
     }
     // One screen that was moved to another port, and something broken where it used to be
     {

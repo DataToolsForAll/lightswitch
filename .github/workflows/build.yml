@@ -5,14 +5,12 @@
 #   and SHA256SUMS.txt; then a second job creates the GitHub release as a DRAFT, made by the
 #   Actions bot, with those three files and the CHANGELOG.md section of that version as its
 #   notes. The owner publishes the draft by hand.
-#   Code signing (docs/CODE-SIGNING-POLICY.md): on a tag, and only when the repository variables
-#   SIGNPATH_ORGANIZATION_ID and SIGNPATH_PROJECT_SLUG are both set, the executables and then the
-#   installer are submitted to SignPath for signing before they are released. Without those
-#   variables the tag build is exactly the unsigned one.
+#   Code signing (docs/CODE-SIGNING-POLICY.md) is not done here: a tag's programs are also kept as
+#   the artifact lightswitch-stage-v<version>, which the maintainer signs and packs with
+#   tools/Build-Release.ps1 -PackageOnly. This workflow has no access to the signing account.
 # Every downloaded tool is pinned by version and checked against its SHA-256, every action by
-# commit. The unsigned build uses no secrets and only reads the repository; artifacts are
-# uploaded with the run's own token. The signing steps use one secret, SIGNPATH_API_TOKEN, which
-# lives in the repository's settings, never in this file. Only the release job can write to the
+# commit. The build uses no secrets and only reads the repository; artifacts are uploaded with
+# the run's own token. Only the release job can write to the
 # repository (contents: write); the build job, which runs the build tools, can not.
 name: Build
 
@@ -44,14 +42,9 @@ env:
 jobs:
   build:
     runs-on: windows-latest
-    # Signing waits for a person to approve each request on SignPath, so it gets longer
-    timeout-minutes: ${{ (vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '') && 120 || 30 }}
+    timeout-minutes: 30
     permissions:
       contents: read
-      actions: read   # the SignPath action fetches this run's artifacts with the run's token
-    env:
-      # 'true' only when SignPath is set up for this repository (see the header)
-      SIGNING: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -152,44 +145,23 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # Its output "version" is the parameter the signing requests pass to SignPath, whose
-      # artifact configurations require every signed file to carry that product version
       - name: Check the tag against VERSION
-        id: tag
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
           if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match VERSION ($version)" }
-          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Build the installer and the portable zip
-        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING != 'true'
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Release.ps1 -Clean
           if ($LASTEXITCODE -ne 0) { throw "Build-Release.ps1 failed ($LASTEXITCODE)" }
-          $files = @(Get-ChildItem -LiteralPath out\dist -File)
-          $sums = $files | ForEach-Object {
-            "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
-          }
-          # (LF line ends, so that "sha256sum -c" reads the file too)
-          [IO.File]::WriteAllText((Join-Path $PWD 'out\dist\SHA256SUMS.txt'), (($sums -join "`n") + "`n"), [Text.Encoding]::ASCII)
-          $sums
+          Get-Content -LiteralPath out\dist\SHA256SUMS.txt
 
-      # ---- Signed release: only with SignPath set up (env.SIGNING). Two rounds: the executables
-      # are signed first, so the installer and the zip are made from signed files; then the
-      # installer itself. Each round waits for the request to be approved on SignPath.
-
-      - name: Build and stage the release files
-        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
-        shell: pwsh
-        run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Release.ps1 -Clean -StageOnly
-          if ($LASTEXITCODE -ne 0) { throw "Build-Release.ps1 -StageOnly failed ($LASTEXITCODE)" }
-
-      # Both build steps above have built the tests next to the programs (out\release). Run them
-      # before anything is signed or uploaded, so a failing test stops the release.
+      # The build above has built the tests next to the programs (out\release). Run them before
+      # anything is uploaded, so a failing test stops the release.
       - name: Unit tests
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -197,91 +169,16 @@ jobs:
           out\release\lightswitch-tests.exe
           if ($LASTEXITCODE -ne 0) { throw "unit tests failed ($LASTEXITCODE)" }
 
-      - name: Upload the executables for signing
-        id: unsigned-executables
-        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
+      # What the maintainer signs: the programs as built here, and the version the packing needs
+      - name: Upload the programs for signing
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: unsigned-executables-${{ github.ref_name }}
+          name: lightswitch-stage-${{ github.ref_name }}
           path: |
-            out/release/stage/Lightswitch.exe
-            out/release/stage/lsw.exe
-            out/release/stage/lsw-sensors.exe
+            out/release/stage
+            out/release/version-info.txt
           if-no-files-found: error
-          retention-days: 1
-
-      - name: Sign the executables
-        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
-        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2 (release v3)
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
-          artifact-configuration-slug: ${{ vars.SIGNPATH_EXECUTABLES_CONFIGURATION || 'executables' }}
-          github-artifact-id: ${{ steps.unsigned-executables.outputs.artifact-id }}
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 3000
-          output-artifact-directory: out/release/signed-executables
-          parameters: |
-            version: "${{ steps.tag.outputs.version }}"
-
-      - name: Put the signed executables in place and make the installer and the zip
-        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
-        shell: pwsh
-        run: |
-          foreach ($name in 'Lightswitch.exe', 'lsw.exe', 'lsw-sensors.exe') {
-            $signed = Join-Path 'out\release\signed-executables' $name
-            $status = (Get-AuthenticodeSignature -LiteralPath $signed).Status
-            if ($status -ne 'Valid') { throw "$name came back from signing with signature status $status" }
-            Copy-Item -LiteralPath $signed -Destination (Join-Path 'out\release\stage' $name) -Force
-          }
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\Build-Release.ps1 -PackageOnly
-          if ($LASTEXITCODE -ne 0) { throw "Build-Release.ps1 -PackageOnly failed ($LASTEXITCODE)" }
-
-      - name: Upload the installer for signing
-        id: unsigned-installer
-        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: unsigned-installer-${{ github.ref_name }}
-          path: out/dist/*-Setup.exe
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Sign the installer
-        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
-        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2 (release v3)
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
-          artifact-configuration-slug: ${{ vars.SIGNPATH_INSTALLER_CONFIGURATION || 'installer' }}
-          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 3000
-          output-artifact-directory: out/signed-installer
-          parameters: |
-            version: "${{ steps.tag.outputs.version }}"
-
-      - name: Put the signed installer in place and write the checksums
-        if: startsWith(github.ref, 'refs/tags/v') && env.SIGNING == 'true'
-        shell: pwsh
-        run: |
-          $setup = @(Get-ChildItem -LiteralPath out\dist -Filter '*-Setup.exe' -File)
-          if ($setup.Count -ne 1) { throw "Expected one installer in out\dist, found $($setup.Count)" }
-          $signed = Join-Path 'out\signed-installer' $setup[0].Name
-          $status = (Get-AuthenticodeSignature -LiteralPath $signed).Status
-          if ($status -ne 'Valid') { throw "The installer came back from signing with signature status $status" }
-          Copy-Item -LiteralPath $signed -Destination $setup[0].FullName -Force
-          $files = @(Get-ChildItem -LiteralPath out\dist -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' })
-          $sums = $files | ForEach-Object {
-            "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name
-          }
-          # (LF line ends, so that "sha256sum -c" reads the file too)
-          [IO.File]::WriteAllText((Join-Path $PWD 'out\dist\SHA256SUMS.txt'), (($sums -join "`n") + "`n"), [Text.Encoding]::ASCII)
-          $sums
 
       - name: Upload the installer and the portable zip
         if: startsWith(github.ref, 'refs/tags/v')

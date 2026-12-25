@@ -84,8 +84,8 @@ VIAddVersionKey "ProductName" "${NAME}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "${NAME} installer"
 VIAddVersionKey "FileVersion" "${VERSION4}"
-VIAddVersionKey "CompanyName" "Data Tools for All"
-VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 Data Tools for All and Lightswitch contributors. GPL-3.0-or-later."
+VIAddVersionKey "CompanyName" "Overbuilt Works"
+VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 Overbuilt Works and Lightswitch contributors. GPL-3.0-or-later."
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -93,6 +93,10 @@ VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 Data Tools for All and Ligh
 !include "WinVer.nsh"
 !include "FileFunc.nsh"
 !include "StrFunc.nsh"
+; With /DSIGN_UNINSTALLER=<tools\Sign-File.cmd>: signs the uninstaller while it is packed
+!ifdef SIGN_UNINSTALLER
+  !uninstfinalize 'call "${SIGN_UNINSTALLER}" "%1"' = 0
+!endif
 ${StrStr}
 ${UnStrStr}
 
@@ -887,7 +891,7 @@ Section "$(SectionMain)" SEC_MAIN
 
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${NAME}"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "Data Tools for All"
+  WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "Overbuilt Works"
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${EXE}"
   WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

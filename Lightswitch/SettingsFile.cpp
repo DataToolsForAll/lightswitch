@@ -932,11 +932,15 @@ std::wstring FileKinds()
 
 int Tell(HWND owner, const std::wstring& text, const wchar_t* title, UINT flags)
 {
+    if (say)
+        return say(owner, T(title), text, (flags & MB_OKCANCEL) != 0) ? IDOK : IDCANCEL;
     modal::Scope scope;
     return MessageBoxW(owner, text.c_str(), T(title), flags | MB_SETFOREGROUND);
 }
 
 } // namespace
+
+bool (*say)(HWND owner, const std::wstring& caption, const std::wstring& text, bool question) = nullptr;
 
 void Export(HWND owner)
 {
