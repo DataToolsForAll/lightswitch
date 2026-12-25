@@ -3,8 +3,14 @@
 //
 // The zip and its compression are read from their published descriptions: PKWARE's APPNOTE.TXT and
 // RFC 1951 (DEFLATE). The code is this project's own.
+// (the limit on what a look at revocation may take: before the first look at wincrypt.h)
+#define CERT_CHAIN_PARA_HAS_EXTRA_FIELDS
 #include "UpdateFiles.hpp"
 
+#include "PeDigest.hpp"
+#include "lighting/Log.hpp"
+
+#include <aclapi.h>
 #include <bcrypt.h>
 #include <sddl.h>
 #include <softpub.h>
@@ -99,6 +105,38 @@ void Stepped()
 {
     if (swap_step)
         swap_step();
+}
+
+/// The access rights of a folder only for this account, Windows and administrators, with nothing passed on
+/// from the folder above; null when they can't be made. To be freed with LocalFree
+PSECURITY_DESCRIPTOR OwnFolderRights()
+{
+    const std::wstring sid = OwnSid();
+    PSECURITY_DESCRIPTOR rights = nullptr;
+    if (sid.empty()
+        || !ConvertStringSecurityDescriptorToSecurityDescriptorW((L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + sid + L")").c_str(),
+                                                                 SDDL_REVISION_1, &rights, nullptr))
+        return nullptr;
+    return rights;
+}
+
+/// A file moved out of such a folder keeps its rights: from here on it has those of the folder it is in
+/// (other people who use this PC may start a portable copy too). Nothing to do where there are none (exFAT)
+void TakeFolderRights(const std::wstring& path)
+{
+    ACL none {};
+    InitializeAcl(&none, sizeof(none), ACL_REVISION);
+    std::wstring name = path;
+    SetNamedSecurityInfoW(name.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, &none,
+                          nullptr);
+}
+
+/// A path that Windows takes at any length
+std::wstring LongPath(const std::wstring& path)
+{
+    if (path.size() < 240 || path.rfind(L"\\\\?\\", 0) == 0)
+        return path;
+    return path.rfind(L"\\\\", 0) == 0 ? L"\\\\?\\UNC" + path.substr(1) : L"\\\\?\\" + path;
 }
 
 /// Tried for two seconds: antivirus programs open a new file for a moment
@@ -214,14 +252,11 @@ private:
 
 Problem MakeDownloadFolder(const std::wstring& base, std::wstring& folder)
 {
-    std::wstring sid = OwnSid();
-    if (base.size() < 3 || base[1] != L':' || sid.empty())
+    if (base.size() < 3 || base[1] != L':')
         return { Error::Disk, ERROR_PATH_NOT_FOUND };
-    // This account, Windows and administrators; nothing passed on from the folder above
-    std::wstring access = L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + sid + L")";
-    SECURITY_ATTRIBUTES sa = { sizeof(sa), nullptr, FALSE };
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(access.c_str(), SDDL_REVISION_1, &sa.lpSecurityDescriptor, nullptr))
-        return { Error::Disk, GetLastError() };
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), OwnFolderRights(), FALSE };
+    if (!sa.lpSecurityDescriptor)
+        return { Error::Disk, ERROR_INVALID_SECURITY_DESCR };
     Problem problem;
     std::wstring parent = base + L"\\Update";
     CreateDirectoryW(base.c_str(), nullptr); // (the program's own folder, with the log)
@@ -284,7 +319,7 @@ bool Writer::Finish()
     return ok;
 }
 
-Problem Hold(const std::wstring& path, Held& held)
+static Problem HoldAny(const std::wstring& path, Held& held, bool shares)
 {
     // (an antivirus program may have the new file open for a moment)
     File file;
@@ -301,13 +336,20 @@ Problem Hold(const std::wstring& path, Held& held)
     BY_HANDLE_FILE_INFORMATION info {};
     if (!GetFileInformationByHandle(file.Get(), &info))
         return { Error::Disk, GetLastError() };
-    if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || info.nNumberOfLinks != 1)
+    if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || (!shares && info.nNumberOfLinks != 1))
         return { Error::Disk, ERROR_CANT_ACCESS_FILE };
-    std::wstring final_path(1024, L'\0');
+    std::wstring final_path(shares ? 32768 : 1024, L'\0');
     DWORD length = GetFinalPathNameByHandleW(file.Get(), final_path.data(), DWORD(final_path.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
     if (!length || length >= final_path.size())
         return { Error::Disk, length ? ERROR_FILENAME_EXCED_RANGE : GetLastError() };
     final_path.resize(length);
+    if (shares) {
+        held.file = std::move(file);
+        // (without the "\\?\" where Windows doesn't need it)
+        const bool plain = final_path.rfind(L"\\\\?\\", 0) == 0 && final_path.size() < 240 && final_path[5] == L':';
+        held.path = plain ? final_path.substr(4) : final_path;
+        return {};
+    }
     // "\\?\C:\..." only: a share ("\\?\UNC\") could be changed by the computer that holds it
     if (final_path.rfind(L"\\\\?\\", 0) != 0 || final_path.size() < 7 || final_path[5] != L':')
         return { Error::Disk, ERROR_BAD_PATHNAME };
@@ -315,6 +357,9 @@ Problem Hold(const std::wstring& path, Held& held)
     held.path = final_path.substr(4);
     return {};
 }
+
+Problem Hold(const std::wstring& path, Held& held) { return HoldAny(path, held, false); }
+Problem HoldBeside(const std::wstring& path, Held& held) { return HoldAny(LongPath(path), held, true); }
 
 uint64_t SizeOf(const Held& held)
 {
@@ -365,7 +410,8 @@ std::string Sha256(std::string_view bytes)
     return hash.Text();
 }
 
-std::string ProductVersion(const std::wstring& path)
+/// A text of a Lightswitch program's version information; empty without one or for another product
+static std::string ProductText(const std::wstring& path, const wchar_t* wanted)
 {
     DWORD none = 0, size = GetFileVersionInfoSizeW(path.c_str(), &none);
     if (!size || size > 1024 * 1024)
@@ -389,7 +435,28 @@ std::string ProductVersion(const std::wstring& path)
             ? std::wstring(value, wcsnlen(value, length))
             : std::wstring();
     };
-    return text(L"ProductName") == L"Lightswitch" ? Utf8(text(L"ProductVersion")) : std::string();
+    return text(L"ProductName") == L"Lightswitch" ? Utf8(text(wanted)) : std::string();
+}
+
+std::string ProductVersion(const std::wstring& path) { return ProductText(path, L"ProductVersion"); }
+std::string LibrariesOf(const std::wstring& path) { return ProductText(path, L"Libraries"); }
+
+std::string DigestIn(std::string_view libraries, std::string_view name)
+{
+    while (!libraries.empty()) {
+        const std::string_view one = libraries.substr(0, libraries.find(';'));
+        libraries.remove_prefix(std::min(libraries.size(), one.size() + 1));
+        const size_t is = one.find('=');
+        if (is != std::string_view::npos && one.size() - is - 1 == 64 && is == name.size() && _strnicmp(one.data(), name.data(), is) == 0)
+            return std::string(one.substr(is + 1));
+    }
+    return {};
+}
+
+std::string ProgramDigest(const std::vector<uint8_t>& file)
+{
+    Hasher hash;
+    return pe_digest::Covered(file, [&](const uint8_t* data, size_t size) { hash.Add(data, size); }) ? hash.Text() : std::string();
 }
 
 namespace {
@@ -433,14 +500,137 @@ Held OwnProgram()
     if (!size || size >= path.size())
         return own;
     path.resize(size);
-    own.file = File(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+    own.file = File(CreateFileW(LongPath(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
     own.path = path;
     return own;
 }
 
 } // namespace
 
-Signer SignerOf(const Held& held)
+namespace {
+
+/// The SHA-256 of a certificate's public key, with its kind
+std::string KeyOf(const CERT_CONTEXT& certificate)
+{
+    const CERT_PUBLIC_KEY_INFO& key = certificate.pCertInfo->SubjectPublicKeyInfo;
+    if (!key.Algorithm.pszObjId || !key.PublicKey.cbData)
+        return {};
+    Hasher hash;
+    hash.Add(key.Algorithm.pszObjId, strlen(key.Algorithm.pszObjId) + 1);
+    if (key.Algorithm.Parameters.cbData)
+        hash.Add(key.Algorithm.Parameters.pbData, key.Algorithm.Parameters.cbData);
+    hash.Add(key.PublicKey.pbData, key.PublicKey.cbData);
+    return hash.Text();
+}
+
+/// What a certificate says it may be used for, as numbers. Only what is written in it, not what Windows adds
+std::vector<std::string> UsesOf(const CERT_CONTEXT& certificate)
+{
+    DWORD size = 0;
+    if (!CertGetEnhancedKeyUsage(&certificate, CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG, nullptr, &size) || size < sizeof(CTL_USAGE))
+        return {};
+    std::vector<uint64_t> buffer(size / sizeof(uint64_t) + 1);
+    auto* found = reinterpret_cast<CTL_USAGE*>(buffer.data());
+    if (!CertGetEnhancedKeyUsage(&certificate, CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG, found, &size))
+        return {};
+    return { found->rgpszUsageIdentifier, found->rgpszUsageIdentifier + found->cUsageIdentifier };
+}
+
+std::wstring SubjectOf(const CERT_CONTEXT& certificate)
+{
+    CERT_NAME_BLOB& subject = certificate.pCertInfo->Subject;
+    const DWORD size = CertNameToStrW(X509_ASN_ENCODING, &subject, CERT_X500_NAME_STR, nullptr, 0);
+    std::wstring text(size, L'\0');
+    if (size < 2 || CertNameToStrW(X509_ASN_ENCODING, &subject, CERT_X500_NAME_STR, text.data(), size) != size)
+        return {};
+    text.resize(size - 1);
+    return text;
+}
+
+/// Has Windows fetch what it doesn't know yet of this signer's certificates: whether they were revoked, and
+/// the authority's own. At most so long, and where that led to nothing not again for a while
+void FetchRevocation(CRYPT_PROVIDER_SGNR* by, DWORD limit_ms)
+{
+    static std::atomic<ULONGLONG> not_before { 0 };
+    if (GetTickCount64() < not_before)
+        return;
+    CRYPT_PROVIDER_CERT* first = by ? WTHelperGetProvCertFromChain(by, 0) : nullptr;
+    if (!first || !first->pCert)
+        return;
+    CERT_CHAIN_PARA para {};
+    para.cbSize = sizeof(para);
+    para.dwUrlRetrievalTimeout = limit_ms;
+    FILETIME when = by->sftVerifyAsOf;
+    PCCERT_CHAIN_CONTEXT chain = nullptr;
+    if (CertGetCertificateChain(nullptr, first->pCert, &when, first->pCert->hCertStore, &para,
+                                CERT_CHAIN_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT | CERT_CHAIN_REVOCATION_ACCUMULATIVE_TIMEOUT, nullptr, &chain)
+        && chain) {
+        if (chain->TrustStatus.dwErrorStatus & (CERT_TRUST_REVOCATION_STATUS_UNKNOWN | CERT_TRUST_IS_OFFLINE_REVOCATION))
+            not_before = GetTickCount64() + 120000;
+        CertFreeCertificateChain(chain);
+    }
+}
+
+/// One look at a file's signature by Windows. `seen` gets what it found, while that is there, and the answer
+template <typename Seen>
+LONG Verify(const Held& held, DWORD revocation, Seen&& seen)
+{
+    WINTRUST_FILE_INFO file {};
+    file.cbStruct = sizeof(file);
+    file.pcwszFilePath = held.path.c_str();
+    file.hFile = held.file.Get();
+    WINTRUST_DATA data {};
+    data.cbStruct = sizeof(data);
+    data.dwUIChoice = WTD_UI_NONE;
+    data.fdwRevocationChecks = revocation;
+    data.dwUnionChoice = WTD_CHOICE_FILE;
+    data.pFile = &file;
+    data.dwStateAction = WTD_STATEACTION_VERIFY;
+    // (never the network from here: FetchRevocation does that, with a limit)
+    data.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_DISABLE_MD2_MD4 | (revocation == WTD_REVOKE_NONE ? 0 : WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT);
+    GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    LARGE_INTEGER start {};
+    SetFilePointerEx(held.file.Get(), start, nullptr, FILE_BEGIN);
+    const LONG answer = WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &data);
+    if (CRYPT_PROVIDER_DATA* provider = WTHelperProvDataFromStateData(data.hWVTStateData))
+        seen(*provider, answer);
+    data.dwStateAction = WTD_STATEACTION_CLOSE;
+    WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &data);
+    return answer;
+}
+
+} // namespace
+
+std::optional<bool> NotRevoked(long answer)
+{
+    switch (answer) {
+    case ERROR_SUCCESS:
+        return true;
+    case long(CRYPT_E_REVOCATION_OFFLINE):
+    case long(CRYPT_E_NO_REVOCATION_CHECK):
+    case long(CRYPT_E_NO_REVOCATION_DLL):
+    case long(CERT_E_REVOCATION_FAILURE):
+        return {};
+    default:
+        return false;
+    }
+}
+
+std::string ProfileIn(const std::vector<std::string>& uses)
+{
+    // 1.3.6.1.4.1.311.97.<numbers of the profile>; those below 97.1 say something else (97.1.0: made by this service)
+    constexpr std::string_view service = "1.3.6.1.4.1.311.97.", general = "1.3.6.1.4.1.311.97.1.";
+    std::string found;
+    for (const std::string& use : uses)
+        if (use.size() > service.size() && use.starts_with(service) && !use.starts_with(general)) {
+            if (!found.empty())
+                return {}; // (two: not what this service makes)
+            found = use;
+        }
+    return found;
+}
+
+Signer SignerOf(const Held& held, Revocation revocation)
 {
     Signer signer;
     const std::optional<bool> signature = held.file ? HasSignature(held.file.Get()) : std::nullopt;
@@ -455,42 +645,46 @@ Signer SignerOf(const Held& held)
     static const HMODULE crypt = LoadLibraryExW(L"crypt32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!wintrust || !crypt)
         return signer;
-    WINTRUST_FILE_INFO file {};
-    file.cbStruct = sizeof(file);
-    file.pcwszFilePath = held.path.c_str();
-    file.hFile = held.file.Get();
-    WINTRUST_DATA data {};
-    data.cbStruct = sizeof(data);
-    data.dwUIChoice = WTD_UI_NONE;
-    data.fdwRevocationChecks = WTD_REVOKE_NONE;
-    data.dwUnionChoice = WTD_CHOICE_FILE;
-    data.pFile = &file;
-    data.dwStateAction = WTD_STATEACTION_VERIFY;
-    data.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_DISABLE_MD2_MD4;
-    GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-    LARGE_INTEGER start {};
-    SetFilePointerEx(held.file.Get(), start, nullptr, FILE_BEGIN);
-    if (WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &data) == ERROR_SUCCESS) {
-        CRYPT_PROVIDER_DATA* provider = WTHelperProvDataFromStateData(data.hWVTStateData);
-        CRYPT_PROVIDER_SGNR* by = provider ? WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0) : nullptr;
-        CRYPT_PROVIDER_CERT* certificate = by ? WTHelperGetProvCertFromChain(by, 0) : nullptr;
-        if (certificate && certificate->pCert) {
-            CERT_NAME_BLOB& subject = certificate->pCert->pCertInfo->Subject;
-            const DWORD size = CertNameToStrW(X509_ASN_ENCODING, &subject, CERT_X500_NAME_STR, nullptr, 0);
-            std::wstring text(size, L'\0');
-            if (size > 1 && CertNameToStrW(X509_ASN_ENCODING, &subject, CERT_X500_NAME_STR, text.data(), size) == size) {
-                text.resize(size - 1);
-                signer.subject = std::move(text);
-                signer.state = Signer::State::Valid;
-            }
-        }
+    if (revocation == Revocation::Ask)
+        Verify(held, WTD_REVOKE_NONE, [](CRYPT_PROVIDER_DATA& provider, LONG) {
+            FetchRevocation(WTHelperGetProvSignerFromChain(&provider, 0, FALSE, 0), 5000);
+            FetchRevocation(WTHelperGetProvSignerFromChain(&provider, 0, TRUE, 0), 5000); // (the time stamp's)
+        });
+    Signer found;
+    Verify(held, WTD_REVOKE_NONE, [&](CRYPT_PROVIDER_DATA& provider, LONG answer) {
+        if (answer != ERROR_SUCCESS)
+            return;
+        CRYPT_PROVIDER_SGNR* by = WTHelperGetProvSignerFromChain(&provider, 0, FALSE, 0);
+        CRYPT_PROVIDER_CERT* first = by ? WTHelperGetProvCertFromChain(by, 0) : nullptr;
+        CRYPT_PROVIDER_CERT* top = by && by->csCertChain > 1 ? WTHelperGetProvCertFromChain(by, by->csCertChain - 1) : nullptr;
+        if (!first || !first->pCert || !top || !top->pCert)
+            return;
+        found.subject = SubjectOf(*first->pCert);
+        found.root = KeyOf(*top->pCert);
+        const std::vector<std::string> uses = UsesOf(*first->pCert);
+        found.for_code = std::find(uses.begin(), uses.end(), szOID_PKIX_KP_CODE_SIGNING) != uses.end();
+        const std::string profile = ProfileIn(uses), key = KeyOf(*first->pCert);
+        if (!profile.empty())
+            found.identity = "profile:" + profile;
+        else if (!key.empty())
+            found.identity = "key:" + key;
+    });
+    if (found.subject.empty() || found.root.empty() || found.identity.empty())
+        return signer;
+    // The same again with what is known of revocation: nothing known is not the same as revoked
+    const std::optional<bool> good = NotRevoked(Verify(held, WTD_REVOKE_WHOLECHAIN, [](CRYPT_PROVIDER_DATA&, LONG) {}));
+    if (good && !*good) {
+        hdrlog::Write("Signature: a certificate was revoked, or can't be used any more: not accepted");
+        return signer;
     }
-    data.dwStateAction = WTD_STATEACTION_CLOSE;
-    WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &data);
-    return signer;
+    found.state = Signer::State::Valid;
+    found.revocation_known = good.has_value();
+    if (!good && revocation == Revocation::Ask)
+        hdrlog::Write("Signature: right, but whether its certificate was revoked couldn't be looked up");
+    return found;
 }
 
-Signer OwnSigner() { return SignerOf(OwnProgram()); }
+Signer OwnSigner(Revocation revocation) { return SignerOf(OwnProgram(), revocation); }
 
 bool OwnCopyIsSigned()
 {
@@ -502,7 +696,47 @@ bool SignedAlike(const Signer& own, const Signer& other)
 {
     if (own.state == Signer::State::Unsigned)
         return true;
-    return own.state == Signer::State::Valid && other.state == Signer::State::Valid && !own.subject.empty() && own.subject == other.subject;
+    return own.state == Signer::State::Valid && other.state == Signer::State::Valid && own.for_code && other.for_code && !own.subject.empty()
+        && own.subject == other.subject && !own.root.empty() && own.root == other.root && !own.identity.empty() && own.identity == other.identity;
+}
+
+HMODULE LoadBeside(const std::wstring& folder, const std::wstring& name, const Signer& own, std::string_view libraries, std::string& why)
+{
+    // (what the library needs itself: from System32, never from beside it, where anybody may have put something)
+    auto load = [&](const std::wstring& path) {
+        HMODULE module = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!module)
+            why = "Windows doesn't load it (error " + std::to_string(GetLastError()) + ")";
+        return module;
+    };
+    const std::wstring path = LongPath(folder + L"\\" + name);
+    if (own.state == Signer::State::Unsigned)
+        return load(path);
+    Held held;
+    if (Problem p = HoldBeside(path, held)) {
+        why = "it can't be read (error " + std::to_string(p.detail) + ")";
+        return nullptr;
+    }
+    if (own.state == Signer::State::Valid && !SignedAlike(own, SignerOf(held))) {
+        why = "it isn't signed by this program's signer";
+        return nullptr;
+    }
+    const std::string digest = DigestIn(libraries, Utf8(name));
+    if (digest.empty() || digest != ProgramDigest(ReadHeld(held))) {
+        why = "it isn't the one that belongs to this version";
+        return nullptr;
+    }
+    return load(held.path);
+}
+
+HMODULE LoadBeside(const std::wstring& name, std::string& why)
+{
+    const Held own = OwnProgram();
+    if (own.path.empty()) {
+        why = "the program's own folder isn't known";
+        return nullptr;
+    }
+    return LoadBeside(own.path.substr(0, own.path.find_last_of(L'\\')), name, SignerOf(own), LibrariesOf(own.path), why);
 }
 
 Problem CheckPackage(const Held& held, const Files& files, const std::string& sums, const Version& version, bool program,
@@ -528,7 +762,7 @@ Problem CheckPackage(const Held& held, const Files& files, const std::string& su
     if (digest != from_list || digest != files.package.sha256)
         return { Error::Checksum };
     if (program) {
-        if (own_signer.state != Signer::State::Unsigned && !SignedAlike(own_signer, SignerOf(held)))
+        if (own_signer.state != Signer::State::Unsigned && !SignedAlike(own_signer, SignerOf(held, Revocation::Ask)))
             return { Error::Signature };
         // The installer says itself which version it brings: an old one under a new name stops here
         std::optional<Version> own = Version::Parse(ProductVersion(held.path));
@@ -858,56 +1092,94 @@ Swap::Swap(std::wstring folder_)
 {
 }
 
-Problem Swap::Do(const std::vector<Unpacked>& files, const std::string& last,
-                 const std::function<Problem(const std::wstring& path)>& check)
+namespace {
+
+/// Holds a file and compares it with what was unpacked
+Problem HoldSame(const std::wstring& path, const Unpacked& file, Held& held)
+{
+    if (Problem p = Hold(path, held))
+        return p;
+    const std::vector<uint8_t> there = ReadHeld(held);
+    if (there == file.data)
+        return {};
+    held = {};
+    return { Error::Checksum };
+}
+
+} // namespace
+
+Problem Swap::Do(const std::vector<Unpacked>& files, const std::string& last, const std::function<Problem(const Held& file)>& check)
 {
     if (std::none_of(files.begin(), files.end(), [&](const Unpacked& f) { return f.name == last; }))
         return { Error::Archive };
     if (!Recover(folder))
         return { Error::InUse, ERROR_SHARING_VIOLATION };
     std::wstring both = folder + L"\\" + swap_folder;
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), OwnFolderRights(), FALSE };
+    if (!sa.lpSecurityDescriptor)
+        return { Error::ReadOnly, ERROR_INVALID_SECURITY_DESCR };
+    DWORD error = 0;
     for (const std::wstring& make : { both, old, fresh })
-        if (!CreateDirectoryW(make.c_str(), nullptr)) {
-            DWORD error = GetLastError();
-            Recover(folder);
-            return { Error::ReadOnly, error };
-        }
+        if (!error && !CreateDirectoryW(make.c_str(), &sa))
+            error = GetLastError();
+    LocalFree(sa.lpSecurityDescriptor);
+    if (error) {
+        Recover(folder);
+        return { Error::ReadOnly, error };
+    }
 
-    // All of the new files are on the disk before anything changes
-    std::vector<std::wstring> names;
+    // All of the new files are on the disk before anything changes, the program itself last
+    std::vector<const Unpacked*> order;
     for (const Unpacked& f : files) {
         Writer writer(fresh + L"\\" + Wide(f.name));
         if (!writer.Add(f.data.data(), f.data.size()) || !writer.Finish()) {
-            DWORD error = GetLastError();
+            error = GetLastError();
             Recover(folder);
             return { Error::Disk, error };
         }
         if (f.name != last)
-            names.push_back(Wide(f.name));
+            order.push_back(&f);
     }
-    names.push_back(Wide(last));
-    for (const std::wstring& name : names) {
-        const wchar_t* end = name.size() > 4 ? name.c_str() + name.size() - 4 : L"";
-        const bool code = name == names.back() || _wcsicmp(end, L".exe") == 0 || _wcsicmp(end, L".dll") == 0;
+    for (const Unpacked& f : files)
+        if (f.name == last)
+            order.push_back(&f);
+    for (const Unpacked* f : order) {
+        const char* end = f->name.size() > 4 ? f->name.c_str() + f->name.size() - 4 : "";
+        const bool code = f == order.back() || _stricmp(end, ".exe") == 0 || _stricmp(end, ".dll") == 0;
         if (!check || !code)
             continue;
-        if (Problem refused = check(fresh + L"\\" + name)) {
+        Held held;
+        Problem refused = HoldSame(fresh + L"\\" + Wide(f->name), *f, held);
+        if (!refused)
+            refused = check(held);
+        held = {};
+        if (refused) {
             Recover(folder);
             return refused;
         }
     }
 
-    for (const std::wstring& name : names) {
-        std::wstring here = folder + L"\\" + name, waiting = fresh + L"\\" + name;
+    for (const Unpacked* f : order) {
+        const std::wstring name = Wide(f->name), here = folder + L"\\" + name, waiting = fresh + L"\\" + name;
         bool there = Exists(here);
         if (there ? !Replace(waiting, here, old + L"\\" + name) : !Rename(waiting, here)) {
-            DWORD error = GetLastError();
+            error = GetLastError();
             Undo();
             return { Error::InUse, error };
         }
         if (there)
             kept.push_back(name);
         done.push_back(name);
+        if (swap_placed)
+            swap_placed(here);
+        // What is there now is what was judged, and stays so until the new version runs
+        Held held;
+        if (Problem p = HoldSame(here, *f, held)) {
+            Undo();
+            return p;
+        }
+        TakeFolderRights(here);
+        placed.push_back(std::move(held));
     }
     return {};
 }
@@ -915,6 +1187,7 @@ Problem Swap::Do(const std::vector<Unpacked>& files, const std::string& last,
 bool Swap::Undo()
 {
     bool whole = true;
+    placed.clear();
     // The old files back in the place of the new ones, the program first; what had none goes
     for (auto name = done.rbegin(); name != done.rend(); ++name) {
         std::wstring here = folder + L"\\" + *name, waiting = fresh + L"\\" + *name;
@@ -958,6 +1231,11 @@ bool Recover(const std::wstring& folder)
         }
         if (!whole)
             return false;
+    } else {
+        // (cut off just after the last file got to its place: it may still have the swap folder's rights)
+        for (const Entry& e : Entries(old))
+            if (Exists(folder + L"\\" + e.name))
+                TakeFolderRights(folder + L"\\" + e.name);
     }
     bool gone = RemoveFolder(fresh);
     gone &= RemoveFolder(old);

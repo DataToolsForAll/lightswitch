@@ -11,6 +11,8 @@
  *
  * Also what goes with applying one: which scene a stored name means, and the look to go back to.
  */
+#include "SceneNames.hpp"
+
 #include "../Lang.hpp"
 #include "KeyColors.hpp"
 #include "Lighting.hpp"
@@ -104,7 +106,7 @@ inline std::wstring Resolve(const std::vector<std::wstring>& saved, const std::w
     if (IsReference(stored))
         return Find(stored) ? stored : std::wstring();
     for (const auto& s : saved)
-        if (_wcsicmp(s.c_str(), stored.c_str()) == 0)
+        if (scene_names::Same(s, stored))
             return s;
     return Find(kMark + stored) ? kMark + stored : std::wstring();
 }
@@ -114,10 +116,10 @@ inline std::wstring Resolve(const std::vector<std::wstring>& saved, const std::w
 inline std::wstring ByName(const std::vector<std::wstring>& saved, const std::wstring& typed, const std::vector<Scene>& ready = All())
 {
     for (const auto& s : saved)
-        if (_wcsicmp(s.c_str(), typed.c_str()) == 0)
+        if (scene_names::Same(s, typed))
             return s;
     for (const Scene& s : ready)
-        if (_wcsicmp(s.name.c_str(), typed.c_str()) == 0 || _wcsicmp(s.id, typed.c_str()) == 0 || _wcsicmp(s.english, typed.c_str()) == 0)
+        if (scene_names::Same(s.name, typed) || scene_names::Same(s.id, typed) || scene_names::Same(s.english, typed))
             return Reference(s);
     return {};
 }
@@ -130,7 +132,7 @@ inline std::wstring CopyName(const std::vector<std::wstring>& saved, const std::
     constexpr size_t kLongest = 60;
     auto taken = [&saved](const std::wstring& name) {
         for (const auto& s : saved)
-            if (_wcsicmp(s.c_str(), name.c_str()) == 0)
+            if (scene_names::Same(s, name))
                 return true;
         return false;
     };
@@ -183,7 +185,7 @@ inline size_t StepFrom(const std::vector<std::wstring>& names, const std::wstrin
 {
     const size_t n = names.size();
     for (size_t i = 0; i < n; i++)
-        if (_wcsicmp(names[i].c_str(), last.c_str()) == 0)
+        if (scene_names::Same(names[i], last))
             return direction > 0 ? (i + 1) % n : (i + n - 1) % n;
     // The first step starts at either end of the list
     return direction > 0 ? 0 : n - 1;

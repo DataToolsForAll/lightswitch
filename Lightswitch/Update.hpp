@@ -40,13 +40,17 @@ struct Progress
  * What a failure leaves is deleted.
  */
 Problem Download(const Source& source, const Release& release, const Version& own, Copy copy, const std::wstring& base,
-                 const std::atomic<bool>& cancel, Progress& progress, Held& held, const Signer& own_signer = OwnSigner());
+                 const std::atomic<bool>& cancel, Progress& progress, Held& held, const Signer& own_signer = OwnSigner(Revocation::Ask));
 
 /// The portable copy: the held zip's files in place of those beside `exe`, the program that runs. The new
 /// program takes that very name, also when someone gave it another one. Each program and library has to be
 /// signed by `own_signer` (see SignedAlike). `check_program` false: only for tests, whose files are no programs.
 Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring& exe, Swap& swap, bool check_program = true,
-                     const Signer& own_signer = OwnSigner());
+                     const Signer& own_signer = OwnSigner(Revocation::Ask));
+
+/// Whether the libraries a zip brings (name, digest) are exactly those its program names (LibrariesOf).
+/// `strict`: a program that names none may not bring any
+bool LibrariesFit(std::string_view libraries, const std::vector<std::pair<std::string, std::string>>& brought, bool strict);
 
 /// Starts the new version's program, which waits for this one (`--updated <process id>`). It has to be
 /// alive a moment later: one that Windows can't load, or that gives up at once, counts as not started.

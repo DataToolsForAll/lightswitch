@@ -247,7 +247,29 @@ set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/languages.rc" PROPERTIE
 
 target_compile_definitions(Lightswitch PRIVATE UNICODE _UNICODE)
 target_include_directories(Lightswitch PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-lightswitch_version_info(Lightswitch "Lightswitch: HDR, brightness and lighting from the notification area" "Lightswitch.exe")
+# Its version information names the library that belongs to it, with its digest: a signed copy loads and
+# takes no other (UpdateFiles.cpp). pe-digest, made and run here like lang-pack, writes the line.
+set(PE_DIGEST_SOURCES "${PROJECT_SOURCE_DIR}/tools/pe-digest.cpp" "${PROJECT_SOURCE_DIR}/common/PeDigest.hpp")
+if(CMAKE_HOST_WIN32)
+    add_executable(pe-digest ${PE_DIGEST_SOURCES})
+    target_include_directories(pe-digest PRIVATE "${PROJECT_SOURCE_DIR}/common")
+    set(PE_DIGEST "$<TARGET_FILE:pe-digest>")
+    set(PE_DIGEST_NEEDS pe-digest)
+else()
+    set(PE_DIGEST "${CMAKE_CURRENT_BINARY_DIR}/pe-digest")
+    add_custom_command(OUTPUT "${PE_DIGEST}"
+                       COMMAND "${HOST_CXX}" -std=c++20 -O1 -I "${PROJECT_SOURCE_DIR}/common" -o "${PE_DIGEST}"
+                               "${PROJECT_SOURCE_DIR}/tools/pe-digest.cpp"
+                       DEPENDS ${PE_DIGEST_SOURCES} VERBATIM)
+    set(PE_DIGEST_NEEDS "${PE_DIGEST}")
+endif()
+set(LIBRARIES_RC "${CMAKE_CURRENT_BINARY_DIR}/generated/libraries.rc")
+add_custom_command(OUTPUT "${LIBRARIES_RC}"
+                   COMMAND "${PE_DIGEST}" "${LIBRARIES_RC}" "libusb-1.0.dll=$<TARGET_FILE:libusb>"
+                   DEPENDS ${PE_DIGEST_NEEDS} libusb "$<TARGET_FILE:libusb>"
+                   COMMENT "Noting the library's digest" VERBATIM)
+set_property(SOURCE Resources.rc APPEND PROPERTY OBJECT_DEPENDS "${LIBRARIES_RC}")
+lightswitch_version_info(Lightswitch "Lightswitch: HDR, brightness and lighting from the notification area" "Lightswitch.exe" "libraries.rc")
 target_link_libraries(Lightswitch PRIVATE common comctl32 comdlg32 iphlpapi pdh d2d1 d3d11 dxgi dwrite dwmapi dxva2 shcore wbemuuid
                       ole32 oleaut32 propsys shlwapi windowscodecs ws2_32 bcrypt hid setupapi cfgmgr32 version wtsapi32 uxtheme
                       winhttp wintrust crypt32 libusb tinyuz pathtrust)

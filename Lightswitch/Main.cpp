@@ -451,6 +451,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command_line, int)
     }
     // From here on this copy is the tray program; its lines above carry its process id
     hdrlog::BeginTray();
+    if (!other_copy)
+        settings_file::FinishImport();
     if (settings_import) {
         // A copy that holds the mutex but shows no window may still be writing: nothing goes in then
         if (other_copy)

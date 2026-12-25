@@ -22,6 +22,7 @@
 #include "Log.hpp"
 #include "Timing.hpp"
 #include "ScreenPortMemory.h"
+#include "UpdateFiles.hpp"
 
 #include <bcrypt.h>
 #include <cfgmgr32.h>
@@ -2288,21 +2289,16 @@ bool Manager::Impl::OpenScreenPart(UsbDevice& device, Unit& unit, uint16_t vid, 
 }
 
 /* libusb-1.0.dll is delay-loaded: it is loaded here, by its full path in the program's own
- * folder (never through Windows' search for it), before any libusb call. Without it the program
- * runs on, and the Lian Li devices are "USB unavailable": every libusb call comes after
- * libusb_init, on the threads that start only once it worked. */
+ * folder (never through Windows' search for it), before any libusb call. A signed copy loads only the
+ * one that belongs to it (update::LoadBeside). Without it the program runs on, and the Lian Li devices
+ * are "USB unavailable": every libusb call comes after libusb_init, on the threads that start only once
+ * it worked. */
 static bool LoadLibusb()
 {
-    wchar_t exe[MAX_PATH];
-    DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-    if (!n || n >= MAX_PATH)
-        return false;
-    std::wstring dll(exe, n);
-    dll = dll.substr(0, dll.find_last_of(L'\\') + 1) + L"libusb-1.0.dll";
-    if (LoadLibraryExW(dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32))
+    std::string why;
+    if (update::LoadBeside(L"libusb-1.0.dll", why))
         return true;
-    hdrlog::Write("Lian Li: libusb-1.0.dll can't be loaded from the program's folder (error %lu); no Lian Li devices",
-                  GetLastError());
+    hdrlog::Write("Lian Li: libusb-1.0.dll in the program's folder isn't used: %s; no Lian Li devices", why.c_str());
     return false;
 }
 

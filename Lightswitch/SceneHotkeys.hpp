@@ -10,6 +10,8 @@
  * "SceneHotkeys" under the settings key, which 0.11.1 neither reads nor changes, and carries along
  * in its exports.
  */
+#include "lighting/SceneNames.hpp"
+
 #include "WinSdk.h"
 
 #include "lighting/ReadyScenes.hpp"
@@ -33,7 +35,7 @@ struct Entry
 
 inline bool Same(const std::wstring& a, const std::wstring& b)
 {
-    return _wcsicmp(a.c_str(), b.c_str()) == 0; // (as the scenes' names compare)
+    return scene_names::Same(a, b); // (as the scenes' names compare)
 }
 
 inline std::vector<std::wstring> ToStored(const std::vector<Entry>& entries)

@@ -36,6 +36,10 @@
 #include <string>
 #include <vector>
 
+#ifdef HAS_FinishImport
+#include "SettingsFile.hpp"
+#endif
+
 // Added to Lighting.cpp and SettingsFile.cpp by patch.py
 namespace lighting {
 struct TestState
@@ -508,6 +512,38 @@ int wmain(int argc, wchar_t** argv)
             printf("%s\n", U8(problem).c_str());
             return 1;
         }
+#ifdef HAS_FinishImport
+    } else if ((what == L"import-real" && argc == 3) || what == L"start") {
+        // As the program does it: `start` is what every start does first, `import-real` a start with a file
+        settings_file::say = [](HWND, const std::wstring&, const std::wstring& text, bool) {
+            printf("said: %s\n", U8(text).c_str());
+            return true;
+        };
+        settings_file::FinishImport();
+        if (argc == 3)
+            settings_file::ImportAtStart(argv[2]);
+    } else if (what == L"scenes") {
+        // Renamed and saved under names that differ in case only: no scene is lost, none written over unasked
+        Engine e(nullptr, 0, true);
+        auto list = [&e] {
+            std::string all;
+            for (const auto& name : e.ListPresets())
+                all += "[" + U8(name) + "]";
+            return all;
+        };
+        Look look;
+        look.color = 0x112233;
+        e.SetLook(look);
+        e.SavePreset(L"\u00DCber Nacht", true);
+        e.SavePreset(L"Evening", true);
+        printf("%d ", e.RenamePreset(L"Evening", L"evening"));
+        printf("%d ", e.RenamePreset(L"\u00DCber Nacht", L"\u00FCber Nacht"));
+        printf("%s\n", list().c_str());
+        printf("%d ", e.RenamePreset(L"\u00FCber Nacht", L"\u041D\u043E\u0447\u044C"));
+        printf("%d ", e.RenamePreset(L"\u041D\u043E\u0447\u044C", L"\u043D\u043E\u0447\u044C"));
+        printf("%s\n", list().c_str());
+        printf("%d %s\n", e.RenamePreset(L"no such scene", L"x"), list().c_str());
+#endif
     } else {
         return 2;
     }

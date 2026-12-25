@@ -30,6 +30,7 @@ BEGIN
             VALUE "OriginalFilename", "@VI_FILE_NAME@"
             VALUE "ProductName",      "@LIGHTSWITCH_PRODUCT@"
             VALUE "ProductVersion",   "@LIGHTSWITCH_VERSION@"
+@VI_MORE@
         END
     END
     BLOCK "VarFileInfo"

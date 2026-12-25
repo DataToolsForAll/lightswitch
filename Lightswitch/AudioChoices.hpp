@@ -119,9 +119,21 @@ inline bool SameOrder(const std::vector<std::wstring>& a, const std::vector<std:
     return true;
 }
 
-/// `list` with the devices that are also in `order` in the order they have there; the others keep their places
-inline std::vector<std::wstring> InOrderOf(std::vector<std::wstring> list, const std::vector<std::wstring>& order)
+/// Each device once, at its first place (a settings file made by hand may name one twice)
+inline std::vector<std::wstring> Once(std::vector<std::wstring> list)
 {
+    std::vector<std::wstring> once;
+    for (auto& id : list)
+        if (std::find(once.begin(), once.end(), id) == once.end())
+            once.push_back(std::move(id));
+    return once;
+}
+
+/// `list` with the devices that are also in `order` in the order they have there; the others keep their places
+inline std::vector<std::wstring> InOrderOf(std::vector<std::wstring> list, std::vector<std::wstring> order)
+{
+    list = Once(std::move(list));
+    order = Once(std::move(order));
     std::vector<std::wstring> both;
     for (const auto& id : order)
         if (RankOf(list, id) < list.size())

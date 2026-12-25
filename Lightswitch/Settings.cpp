@@ -382,6 +382,21 @@ void SetMonitorsUnasked(bool on)
     RegSetKeyValueW(UserHive(), kNotesKey.c_str(), L"MonitorsUnasked", REG_DWORD, &value, sizeof(value));
 }
 
+bool GetMonitorsLeftOff()
+{
+    DWORD value = 0, size = sizeof(value);
+    return RegGetValueW(UserHive(), kNotesKey.c_str(), L"MonitorsLeftOff", RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS && value;
+}
+
+void SetMonitorsLeftOff(bool off)
+{
+    const DWORD value = 1;
+    if (off)
+        RegSetKeyValueW(UserHive(), kNotesKey.c_str(), L"MonitorsLeftOff", REG_DWORD, &value, sizeof(value));
+    else
+        RegDeleteKeyValueW(UserHive(), kNotesKey.c_str(), L"MonitorsLeftOff");
+}
+
 bool GetTellVersions()
 {
     return ReadDword(L"UpdateTell", 0) != 0;

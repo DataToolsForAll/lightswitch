@@ -153,4 +153,11 @@ std::wstring TestImport(const std::string& text)
     return Replace(*contents) ? L"" : L"not stored";
 }
 '''.replace('PROBLEM', words[0]).replace('WORDS', words[1]) + a)
+if 'void FinishImport()' in t: # the program ended by force after so many keys of an import were stored
+    t = once(t, '    for (const auto& key : contents.keys) {\n        HKEY k = nullptr;\n', '''    for (const auto& key : contents.keys) {
+        static int cut = [] { wchar_t n[16]; return GetEnvironmentVariableW(L"LS_CUT", n, 16) ? _wtoi(n) : -1; }();
+        if (cut-- == 0)
+            TerminateProcess(GetCurrentProcess(), 99);
+        HKEY k = nullptr;
+''')
 write('SettingsFile.cpp', t)

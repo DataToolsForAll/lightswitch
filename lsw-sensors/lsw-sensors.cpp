@@ -269,6 +269,27 @@ bool TaskGone(Com& com, Scheduler& ts)
     return hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
 }
 
+/// Ends and deletes the task, whoever made it. True when none is left
+bool TakeTaskAway(Com& com, Scheduler& ts)
+{
+    Com::Str name(com, memsensors::task_name);
+    IRegisteredTask* task = nullptr;
+    if (SUCCEEDED(ts.root->GetTask(name, &task)) && task) {
+        task->Stop(0);
+        // Stop doesn't wait for the running copy to end; until it has, its file is in use
+        // and the uninstaller or an upgrade could not replace or delete it. At most 5 s.
+        for (int i = 0; i < 50; i++) {
+            TASK_STATE state = TASK_STATE_UNKNOWN;
+            if (FAILED(task->get_State(&state)) || state != TASK_STATE_RUNNING)
+                break;
+            Sleep(100);
+        }
+        Release(task);
+    }
+    HRESULT hr = ts.root->DeleteTask(name, 0);
+    return (SUCCEEDED(hr) || hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) && TaskGone(com, ts);
+}
+
 int ExitFor(fans::Outcome outcome)
 {
     using fans::Outcome;
@@ -359,7 +380,11 @@ int Install(const std::wstring& exe)
         Com::Str name(com, memsensors::task_name), system(com, L"S-1-5-18");
         VARIANT user = com.Variant(system), empty;
         memset(&empty, 0, sizeof(empty));
-        HRESULT hr = ts.root->RegisterTaskDefinition(name, def, TASK_CREATE_OR_UPDATE, user, empty, TASK_LOGON_SERVICE_ACCOUNT,
+        /* Made anew, never written over: anybody who may use the PC can make a task of this name beforehand,
+         * and one that is only changed keeps its owner and their rights over it. */
+        if (!TakeTaskAway(com, ts))
+            Say(L"a task of this name is there and can't be removed");
+        HRESULT hr = ts.root->RegisterTaskDefinition(name, def, TASK_CREATE, user, empty, TASK_LOGON_SERVICE_ACCOUNT,
                                                      empty, &task);
         ok = SUCCEEDED(hr) && task;
         if (!ok) {
@@ -416,26 +441,8 @@ int RemoveTask()
     Scheduler ts;
     int result = exit_ok;
     if (com.Load() && ts.Open(com)) {
-        Com::Str name(com, memsensors::task_name);
-        IRegisteredTask* task = nullptr;
-        if (SUCCEEDED(ts.root->GetTask(name, &task)) && task) {
-            task->Stop(0);
-            // Stop doesn't wait for the running copy to end; until it has, its file is in use
-            // and the uninstaller or an upgrade could not replace or delete it. At most 5 s.
-            for (int i = 0; i < 50; i++) {
-                TASK_STATE state = TASK_STATE_UNKNOWN;
-                if (FAILED(task->get_State(&state)) || state != TASK_STATE_RUNNING)
-                    break;
-                Sleep(100);
-            }
-            Release(task);
-        }
-        HRESULT hr = ts.root->DeleteTask(name, 0);
-        if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) {
-            Say(L"removing the task failed");
-            result = exit_scheduler;
-        } else if (!TaskGone(com, ts)) {
-            Say(L"the task is still there");
+        if (!TakeTaskAway(com, ts)) {
+            Say(L"removing the task failed, or it is still there");
             result = exit_scheduler;
         }
     } else {

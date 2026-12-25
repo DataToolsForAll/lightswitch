@@ -20,6 +20,23 @@ they are. The old addresses lead to the new ones.
 
 - Once you have said under **Not available on this PC** that you no longer have your Lian Li Universal
   Screen, the sensor helper stops resetting its USB port.
+- **Monitors that stayed off** (the experimental switch): when Windows refused to turn them on, on the
+  lock screen, as somebody else signed in or as the PC fell asleep, Lightswitch forgot that they were
+  off. It now goes on trying, at once when you unlock, wake the PC or come back to your session. It turns
+  them on before the PC sleeps, and at its next start if it was ended by force.
+- Renaming a scene so that only the case of an accented or non-Latin letter changed deleted it, and
+  saving one under such a name replaced the other without asking.
+- An import of settings that is interrupted, by a power cut for example, is taken back at the next start.
+  A second import no longer replaces the backup of the first.
+- A settings file that names a sound device twice could make the Audio page crash.
+- Many devices of one kind on the home network no longer hide smart lights of another kind.
+
+### Safer
+
+- The portable copy's update holds its files from their check until the new version runs, in a folder
+  only you can open.
+- The USB library's own needs are loaded from Windows' folder only, never from beside Lightswitch.
+- The sensor helper's scheduled task is always made anew, whatever was there under its name.
 
 ## 0.12.0 (beta) - 2026-12-24
 

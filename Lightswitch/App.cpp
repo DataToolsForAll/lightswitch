@@ -335,6 +335,7 @@ private:
     void AskMonitorsStayOff();
     /// What there is to switch has perhaps changed: the menu, the flyout and the timer follow
     void MonitorsFollow();
+    void MonitorsAgain();
 
     // Lighting's own notification icon
     void BuildLightingIcon();
@@ -433,6 +434,13 @@ Controller::Controller(HWND window_)
         BuildAudioIcon();
     if (lighting && settings::GetLightingTray())
         BuildLightingIcon();
+
+    // Off at the end of the last time (it was ended by force): they come on now
+    monitors.on_off = settings::SetMonitorsLeftOff;
+    if (settings::GetMonitorsLeftOff()) {
+        monitors.LeftOff();
+        MonitorsFollow();
+    }
 
     // Told when the displays go off, for "lights out" (and when the session is locked, by `sessions`)
     display_state_notify = RegisterPowerSettingNotification(window, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
@@ -660,6 +668,7 @@ void Controller::LetGo()
 void Controller::TakeBack()
 {
     AskLocked();
+    MonitorsAgain(); // (letting go, they may not have come on: Windows refuses that once somebody else is in front of the PC)
     AwayChanged(); // (before a thread runs: nothing lights up that nobody can see)
     if (lighting)
         lighting->TakeBack();
@@ -689,6 +698,8 @@ void Controller::LockChanged(bool locked)
     lock_asked = false;
     session_locked = locked;
     hdr_for_programs.SessionLocked(locked);
+    if (!locked)
+        MonitorsAgain(); // (on the lock screen Windows lets nobody switch them)
     AwayChanged();
     unlock_owed = !locked && !Drives();
     if (lighting && Drives()
@@ -1649,20 +1660,33 @@ void Controller::AskMonitorsStayOff()
     }
 }
 
+/// What Windows refused before may work now
+void Controller::MonitorsAgain()
+{
+    if (!monitors.OffByUs())
+        return;
+    monitors.Again();
+    MonitorsFollow();
+}
+
 void Controller::MonitorsFollow()
 {
-    // (experimental: without the option no display is asked, and no timer runs for it)
+    // (experimental: without the option no display is asked, and no timer runs for it, but for monitors that
+    // are still off: they come on first)
     if (!settings::GetMonitorSwitch()) {
         if (flyout)
             flyout->SetMonitors(false, true, false);
+        if (monitors.OffByUs() && Drives())
+            SetTimer(window, kTimerMonitors, monitors.Tries() >= 12 ? 60000 : 1500, nullptr);
         return;
     }
     monitors.Look();
     if (flyout)
         flyout->SetMonitors(monitors.Now() != monitor_switch::Offer::Nothing || monitors.OutOfReach(),
                             monitors.Now() == monitor_switch::Offer::Off, monitors.Busy(), monitors.OutOfReach());
-    // (off, they are looked after: closely at first, and once a minute when nothing has helped for a while)
-    if (monitors.OffByUs())
+    // (off, they are looked after: closely at first, and once a minute when nothing has helped for a while.
+    // Not while somebody else is in front of the PC: see TakeBack)
+    if (monitors.OffByUs() && Drives())
         SetTimer(window, kTimerMonitors, monitors.Tries() >= 12 ? 60000 : monitors.BackWanted() ? 1500 : 5000, nullptr);
 }
 
@@ -2063,7 +2087,7 @@ void Controller::Command(UINT id)
         if (on)
             settings::SetMonitorsUnasked(false); // (it asks again)
         KillTimer(window, kTimerMonitors);
-        MonitorsFollow();
+        MonitorsFollow(); // (which goes on until they are)
         hotkeys::RegisterAgain();
         break;
     }
@@ -2822,7 +2846,7 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             lighting_tray->FollowTaskbarDpi();
         if (hdr.OnDisplayChange())
             HdrChanged();
-        if (settings::GetMonitorSwitch())
+        if (settings::GetMonitorSwitch() || monitors.OffByUs())
             SetTimer(window, kTimerMonitors, 1500, nullptr); // (once the displays have settled)
         RedetectSoon(1000);
         return 0;
@@ -2843,17 +2867,25 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
                 lighting->Resumed();
             suspending = false;
             AwayChanged();
+            MonitorsAgain();
             // A rule whose time came while the PC slept
             SceneTimeCheck();
         } else if (wparam == PBT_APMSUSPEND) {
             // Many boards keep the USB ports powered while asleep, and the lights with them.
             // Windows waits a moment for this to return: time for the black frames to go out.
             suspending = true;
+            // Nobody wakes a PC whose every screen stays dark: while asleep the virtual display may go
+            const ULONGLONG began = GetTickCount64();
+            const bool putting_back = monitors.OffByUs() || monitors.Busy();
+            monitors.PutBack(0);
             AwayChanged();
             if (lighting && Drives() && (settings::GetAutoDark() || settings::GetMonitorDark()))
                 Sleep(500);
             if (lighting)
                 lighting->WaitForSmartLights(1000);
+            // (Windows gives a program about two seconds)
+            if (const ULONGLONG gone = GetTickCount64() - began; putting_back && gone < 1800)
+                monitors.WaitBack(DWORD(1800 - gone));
         } else if (wparam == PBT_POWERSETTINGCHANGE) {
             auto* setting = reinterpret_cast<const POWERBROADCAST_SETTING*>(lparam);
             if (setting && setting->PowerSetting == GUID_CONSOLE_DISPLAY_STATE && setting->DataLength >= sizeof(DWORD)) {
@@ -2996,7 +3028,8 @@ LRESULT Controller::Handle(UINT message, WPARAM wparam, LPARAM lparam)
             break;
         case kTimerMonitors:
             KillTimer(window, kTimerMonitors);
-            monitors.Check();
+            if (Drives())
+                monitors.Check();
             MonitorsFollow();
             break;
         case kTimerRedetect:

@@ -112,7 +112,7 @@ target_link_libraries(lightswitch-tests PRIVATE advapi32 bcrypt cfgmgr32 crypt32
 target_include_directories(lightswitch-tests PRIVATE ../Lightswitch ../common ../ext ../ext/libusb/libusb)
 # (libusb-1.0.dll is loaded, as the Lian Li driver does before anything else, and never called:
 # usb-sim.cpp has the functions)
-add_dependencies(lightswitch-tests libusb)
+add_dependencies(lightswitch-tests libusb Lightswitch) # (what an update brings: update-tests.cpp reads them)
 # The language files are checked where they are
 set_source_files_properties(language-tests.cpp PROPERTIES COMPILE_DEFINITIONS
                             "LANGUAGES_FOLDER=L\"${PROJECT_SOURCE_DIR}/Lightswitch/lang\"")

@@ -799,6 +799,10 @@ static void ArrangeTests()
     // The calls' order follows while it agreed
     Check(SameOrder({ L"a", L"b", L"c" }, { L"a", L"c" }) && !SameOrder({ L"a", L"b" }, { L"b", L"a" }) && SameOrder({}, { L"a" }), "same order, by what is in both");
     Check(InOrderOf({ L"a", L"x", L"b" }, { L"b", L"a", L"c" }) == List { L"b", L"x", L"a" }, "put in another list's order; its own stay put");
+    // (a settings file made by hand; this read beyond the end of the list)
+    Check(InOrderOf({ L"a", L"b", L"a" }, { L"b", L"a" }) == List { L"b", L"a" } && InOrderOf({ L"a", L"a" }, { L"a" }) == List { L"a" }
+              && InOrderOf({ L"a", L"b" }, { L"b", L"b", L"a" }) == List { L"b", L"a" } && Once({ L"a", L"b", L"a" }) == List { L"a", L"b" },
+          "a device named twice counts once");
 
     // The other half of a headset goes along
     auto half = [](const std::wstring& id) { return id.size() == 1 && id != L"m" ? id + L"-mic" : std::wstring(); }; // (m: a monitor, no microphone)

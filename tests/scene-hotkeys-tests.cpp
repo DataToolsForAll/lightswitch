@@ -39,6 +39,11 @@ int SceneHotkeysTests()
     check(Rename(all, L"a", L"B") && all[2] == Entry { 0x007C, L"B" } && !Rename(all, L"a", L"C"), "a renamed scene keeps its key");
     check(Rename(all, L"b", L"b") && all[2].scene == L"b" && !Rename(all, L"b", L"b"), "its case alone changed too");
     check(!Forget(all, L"other") && Forget(all, L"B") && all.size() == 2 && all[1].scene == ocean, "a deleted one frees it, the others stay");
+    // As Windows compares the names they are stored under, in every alphabet
+    using scene_names::Same;
+    check(Same(L"\u00C9t\u00E9", L"\u00E9T\u00C9") && Same(L"\u041D\u043E\u0447\u044C", L"\u043D\u041E\u0427\u042C") && Same(L"Day", L"dAY") && Same(L"", L""), "without case, with accents too");
+    check(!Same(L"\u00C9t\u00E9", L"Ete") && !Same(L"Day", L"Days") && !Same(L"Stra\u00DFe", L"STRASSE") && !Same(L"", L"a"), "but not other letters");
+    check(ready::Resolve({ L"\u00DCber Nacht" }, L"\u00FCber nacht") == L"\u00DCber Nacht" && ready::ByName({ L"\u00C9t\u00E9" }, L"\u00E9t\u00E9") == L"\u00C9t\u00E9", "a scene is found by such a name");
     // What a stored scene is now: gone, or there in another spelling
     check(ready::Resolve({ L"Day" }, L"DAY") == L"Day" && ready::Resolve({ L"Day" }, L"Night").empty() && ready::Resolve({}, ocean) == ocean,
           "found again when its key is pressed");

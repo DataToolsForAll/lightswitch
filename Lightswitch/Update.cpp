@@ -2,6 +2,8 @@
 // Copyright (C) 2026 Lightswitch contributors
 #include "Update.hpp"
 
+#include <algorithm>
+
 namespace update {
 
 namespace {
@@ -75,6 +77,16 @@ Problem Download(const Source& source, const Release& release, const Version& ow
     return problem;
 }
 
+bool LibrariesFit(std::string_view libraries, const std::vector<std::pair<std::string, std::string>>& brought, bool strict)
+{
+    if (libraries.empty())
+        return !strict || brought.empty();
+    for (const auto& [name, digest] : brought)
+        if (digest.empty() || DigestIn(libraries, name) != digest)
+            return false;
+    return size_t(std::count(libraries.begin(), libraries.end(), '=')) == brought.size();
+}
+
 Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring& exe, Swap& swap, bool check_program,
                      const Signer& own_signer)
 {
@@ -91,20 +103,28 @@ Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring
         }
     else
         own_name = program_name;
-    return swap.Do(files, own_name, [&](const std::wstring& program) -> Problem {
+    /* Which libraries belong to the new version stands in its program, which its signature covers: another
+     * one, an older one or one that is missing is no part of it, whoever signed it. */
+    std::string libraries;
+    std::vector<std::pair<std::string, std::string>> brought;
+    for (const Unpacked& f : files)
+        if (f.name.size() > 4 && _stricmp(f.name.c_str() + f.name.size() - 4, ".dll") == 0)
+            brought.push_back({ f.name, ProgramDigest(f.data) });
+    // (the program comes last: by then every library has been seen)
+    return swap.Do(files, own_name, [&](const Held& file) -> Problem {
         if (!check_program)
             return {};
-        Held held;
-        if (Problem p = Hold(program, held))
-            return p;
-        if (own_signer.state != Signer::State::Unsigned && !SignedAlike(own_signer, SignerOf(held)))
+        if (own_signer.state != Signer::State::Unsigned && !SignedAlike(own_signer, SignerOf(file, Revocation::Ask)))
             return { Error::Signature };
-        if (program.size() > 4 && _wcsicmp(program.c_str() + program.size() - 4, L".dll") == 0)
-            return {}; // (libusb has a version of its own)
-        std::optional<Version> version = Version::Parse(ProductVersion(held.path));
+        const std::string name = Utf8(file.path.substr(file.path.find_last_of(L'\\') + 1));
+        if (name.size() > 4 && _stricmp(name.c_str() + name.size() - 4, ".dll") == 0)
+            return {}; // (it has a version of its own; judged with the program)
+        std::optional<Version> version = Version::Parse(ProductVersion(file.path));
         if (!version || !version->SameRelease(release.version))
             return { Error::OtherVersion };
-        return {};
+        if (_stricmp(name.c_str(), own_name.c_str()) != 0)
+            return {};
+        return LibrariesFit(LibrariesOf(file.path), brought, own_signer.state != Signer::State::Unsigned) ? Problem {} : Problem { Error::OtherVersion };
     });
 }
 

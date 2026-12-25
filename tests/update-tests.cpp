@@ -11,6 +11,12 @@
 #include "Update.hpp"
 #include "ran-clock.hpp"
 
+#include <aclapi.h>
+#include <sddl.h>
+#include <softpub.h>
+#include <wintrust.h>
+
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <map>
@@ -637,6 +643,12 @@ std::string Read(const std::wstring& path)
     return f && ReadFile(f.Get(), text, sizeof(text), &n, nullptr) ? std::string(text, n) : std::string("(none)");
 }
 
+std::string Text(const Held& held)
+{
+    const std::vector<uint8_t> whole = ReadHeld(held);
+    return { whole.begin(), whole.end() };
+}
+
 bool There(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
 
 std::wstring Folder(const wchar_t* name)
@@ -653,15 +665,63 @@ std::wstring OwnExe()
     return path;
 }
 
+/// A signer as Windows would describe one, for what the comparison makes of it
+Signer Somebody(const wchar_t* subject = L"CN=A, L=Here, C=US", const char* root = "root", const char* identity = "profile:1", bool for_code = true)
+{
+    return { Signer::State::Valid, subject, root, identity, for_code, true };
+}
+
+std::string WholeFile(const std::wstring& path)
+{
+    Held held;
+    return Hold(path, held) ? std::string() : Text(held);
+}
+
+void PinTests()
+{
+    using State = Signer::State;
+    const Signer none { State::Unsigned }, broken { State::Broken }, a = Somebody();
+    for (const Signer& other : { none, broken, a })
+        Expect(SignedAlike(none, other) && !SignedAlike(broken, other), "an unsigned copy asks for nothing, one with a broken signature takes nothing");
+    Expect(SignedAlike(a, Somebody()) && !SignedAlike(a, none) && !SignedAlike(a, broken), "a signed one takes its own signer's only");
+    Expect(!SignedAlike(a, Somebody(L"CN=A, L=There, C=US")), "another subject");
+    Expect(!SignedAlike(a, Somebody(L"CN=A, L=Here, C=US", "another root")), "the same name in a certificate of another authority");
+    Expect(!SignedAlike(a, Somebody(L"CN=A, L=Here, C=US", "root", "profile:2")), "the same name in another customer's profile");
+    Expect(!SignedAlike(a, Somebody(L"CN=A, L=Here, C=US", "root", "key:1")), "the same name with an ordinary key");
+    Expect(!SignedAlike(a, Somebody(L"CN=A, L=Here, C=US", "root", "profile:1", false)), "a certificate that isn't for signing code");
+    Expect(!SignedAlike(Somebody(L"", "", ""), Somebody(L"", "", "")), "nothing known is nobody");
+
+    // As Azure Artifact Signing writes them (the numbers are Microsoft's example and Git for Windows')
+    const std::string code = "1.3.6.1.5.5.7.3.3", general = "1.3.6.1.4.1.311.97.1.0", one = "1.3.6.1.4.1.311.97.990309390.766961637.194916062.941502583",
+                      two = "1.3.6.1.4.1.311.97.177711688.598179283.712612467.43126665";
+    Expect(ProfileIn({ general, code, one }) == one && ProfileIn({ two, code }) == two, "the profile's number");
+    Expect(ProfileIn({ general, code }).empty() && ProfileIn({ code }).empty() && ProfileIn({}).empty(), "what every certificate of the service has is none");
+    Expect(ProfileIn({ one, two }).empty() && ProfileIn({ "1.3.6.1.4.1.311.97." }).empty(), "two of them, or half a one");
+
+    Expect(NotRevoked(ERROR_SUCCESS) == true, "looked up: not revoked");
+    for (long revoked : { long(CERT_E_REVOKED), long(CRYPT_E_REVOKED), long(TRUST_E_EXPLICIT_DISTRUST), long(TRUST_E_BAD_DIGEST), long(CERT_E_UNTRUSTEDROOT), 5L })
+        Expect(NotRevoked(revoked) == false, "revoked, or no longer right", revoked);
+    for (long unknown : { long(CRYPT_E_REVOCATION_OFFLINE), long(CERT_E_REVOCATION_FAILURE), long(CRYPT_E_NO_REVOCATION_CHECK) })
+        Expect(!NotRevoked(unknown), "offline is neither", unknown);
+
+    const std::string x(64, 'a'), y(64, 'b'), list = "libusb-1.0.dll=" + x + ";other.dll=" + y;
+    Expect(DigestIn(list, "LIBUSB-1.0.dll") == x && DigestIn(list, "other.dll") == y, "the libraries a program names");
+    Expect(DigestIn(list, "usb-1.0.dll").empty() && DigestIn(list, "").empty() && DigestIn("libusb-1.0.dll=" + x.substr(1), "libusb-1.0.dll").empty()
+               && DigestIn("", "libusb-1.0.dll").empty() && DigestIn("libusb-1.0.dll", "libusb-1.0.dll").empty(),
+           "and no other");
+    Expect(LibrariesFit(list, { { "other.dll", y }, { "libusb-1.0.dll", x } }, true), "exactly those");
+    Expect(!LibrariesFit(list, { { "libusb-1.0.dll", x }, { "other.dll", x } }, false), "an older one under the same name");
+    Expect(!LibrariesFit(list, { { "libusb-1.0.dll", x } }, false), "one missing (the old one would stay)");
+    Expect(!LibrariesFit(list, { { "libusb-1.0.dll", x }, { "other.dll", y }, { "winusb.dll", x } }, false), "one too many, though it is a copy of a right one");
+    Expect(!LibrariesFit("", { { "libusb-1.0.dll", x } }, true) && LibrariesFit("", { { "libusb-1.0.dll", x } }, false) && LibrariesFit("", {}, true),
+           "a program that names none");
+}
+
 /// Real signatures, of programs that are there on most PCs (and on GitHub's build PCs)
 void SignerTests(const std::wstring& temp)
 {
     using State = Signer::State;
-    const Signer none { State::Unsigned, {} }, broken { State::Broken, {} }, a { State::Valid, L"CN=A, L=Here, C=US" }, b { State::Valid, L"CN=A, L=There, C=US" };
-    for (const Signer& other : { none, broken, a, b })
-        Expect(SignedAlike(none, other) && !SignedAlike(broken, other), "an unsigned copy asks for nothing, one with a broken signature takes nothing");
-    Expect(SignedAlike(a, a) && !SignedAlike(a, b) && !SignedAlike(a, none) && !SignedAlike(a, broken), "a signed one takes its own signer's only");
-    Expect(!SignedAlike({ State::Valid, {} }, { State::Valid, {} }), "no subject is no signer");
+    const Signer none { State::Unsigned };
     Expect(OwnSigner().state == State::Unsigned && !OwnCopyIsSigned(), "the tests' own program has no signature");
     Expect(SignerOf({}).state == State::Broken, "a file that can't be read");
 
@@ -669,9 +729,10 @@ void SignerTests(const std::wstring& temp)
     wchar_t system[MAX_PATH] = {}, programs[MAX_PATH] = {};
     GetSystemDirectoryW(system, MAX_PATH);
     GetEnvironmentVariableW(L"ProgramFiles", programs, MAX_PATH);
-    const std::wstring git = std::wstring(programs) + L"\\Git\\";
+    const std::wstring windows = std::wstring(system) + L"\\", git = std::wstring(programs) + L"\\Git\\";
     int n = 0;
-    for (const std::wstring& from : { std::wstring(system) + L"\\ntdll.dll", std::wstring(system) + L"\\kernel32.dll", git + L"cmd\\git.exe", git + L"bin\\git.exe" }) {
+    for (const std::wstring& from : { windows + L"version.dll", windows + L"vcruntime140.dll", windows + L"msvcp140.dll", windows + L"cryptbase.dll",
+                                      windows + L"bcrypt.dll", git + L"cmd\\git.exe", git + L"bin\\git.exe" }) {
         // (Windows' own files have several names, so a copy is held)
         std::wstring copy = temp + L"\\signed" + std::to_wstring(n++) + L".dll";
         Held held;
@@ -683,7 +744,8 @@ void SignerTests(const std::wstring& temp)
         if (signer.state != State::Valid)
             continue;
         signed_files.push_back({ copy, signer });
-        Expect(signer.subject.find(L"CN=") != std::wstring::npos, "its whole subject");
+        Expect(signer.subject.find(L"CN=") != std::wstring::npos && signer.root.size() == 64 && signer.for_code, "its whole subject, its authority, its use");
+        Expect(signer.identity.starts_with("key:") ? signer.identity.size() == 68 : signer.identity.starts_with("profile:1.3.6.1.4.1.311.97."), "its identity");
 
         // One byte changed: a signature, but a broken one. Without its entry in the headers: none
         std::string bytes(whole.begin(), whole.end()), changed = bytes;
@@ -697,21 +759,23 @@ void SignerTests(const std::wstring& temp)
         IMAGE_NT_HEADERS64 headers {};
         memcpy(&headers, bytes.data() + dos.e_lfanew, sizeof(headers));
         if (headers.OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+            // (what the signature covers stays the same without it: the build can note the digest before a file is signed)
+            const std::string digest = ProgramDigest(whole);
+            const size_t end = headers.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_SECURITY].VirtualAddress;
             headers.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_SECURITY] = {};
+            headers.OptionalHeader.CheckSum ^= 0x1234;
             memcpy(bytes.data() + dos.e_lfanew, &headers, sizeof(headers));
+            bytes.resize(end);
+            Expect(digest.size() == 64 && ProgramDigest(Bytes(bytes)) == digest && ProgramDigest(Bytes(changed)) != digest, "the digest without the signature");
             Write(other, bytes);
             Expect(!Hold(other, held) && SignerOf(held).state == State::Unsigned && !SignedAlike(signer, SignerOf(held)), "nor one without its signature");
             held = {};
         }
     }
+    Expect(ProgramDigest({}).empty() && ProgramDigest(Bytes("MZ")).empty() && ProgramDigest(Bytes(std::string(5000, 'M'))).empty(), "no program, no digest");
+
     // The library of the portable copy: one by the same signer gets as far as the program after it (which
     // is no Lightswitch here), one without a signature or by somebody else does not
-    auto file = [](const std::wstring& path) {
-        Held held;
-        Hold(path, held);
-        const std::vector<uint8_t> whole = ReadHeld(held);
-        return std::string(whole.begin(), whole.end());
-    };
     Release release;
     release.version = *Version::Parse("0.12.1");
     auto update_with = [&](const std::string& library, const std::string& program, const Signer& own) {
@@ -726,23 +790,132 @@ void SignerTests(const std::wstring& temp)
         Expect(Read(dir + L"\\Lightswitch.exe") == "old" && Read(dir + L"\\libusb-1.0.dll") == "old library", "refused: all as it was");
         return p.error;
     };
+    int alike = 0, apart = 0, loaded = 0;
     for (const auto& [path, signer] : signed_files) {
-        const std::string by_them = file(path);
+        const std::string by_them = WholeFile(path);
         Expect(update_with(by_them, by_them, signer) == Error::OtherVersion, "a library by the same signer passes");
         Expect(update_with("no signature", by_them, signer) == Error::Signature, "one without a signature doesn't");
         Expect(update_with("no signature", by_them, none) == Error::OtherVersion, "an unsigned copy doesn't ask");
-        for (const auto& [other_path, other] : signed_files)
-            if (other.subject != signer.subject)
-                Expect(update_with(file(other_path), by_them, signer) == Error::Signature, "nor does somebody else's");
-    }
-    int alike = 0, apart = 0;
-    for (size_t i = 0; i < signed_files.size(); i++)
-        for (size_t k = i + 1; k < signed_files.size(); k++) {
-            const bool same = signed_files[i].second.subject == signed_files[k].second.subject;
+        for (const auto& [other_path, other] : signed_files) {
+            const bool same = other.subject == signer.subject && other.root == signer.root && other.identity == signer.identity;
             (same ? alike : apart)++;
-            Expect(SignedAlike(signed_files[i].second, signed_files[k].second) == same, "two files: by the same signer, or not");
+            Expect(SignedAlike(signer, other) == same, "two files: by the same signer, or not");
+            if (!same)
+                Expect(update_with(WholeFile(other_path), by_them, signer) == Error::Signature, "nor does somebody else's");
         }
-    std::printf("update: %d real signatures were checked, %d pairs by one signer, %d by two\n", int(signed_files.size()), alike, apart);
+    }
+
+    // What a signed copy loads from its own folder. (Windows' libraries stand in for libusb)
+    const std::wstring dir = Folder(L"beside"), name = L"libusb-1.0.dll", place = dir + L"\\" + name;
+    auto load = [&](const std::string& library, const Signer& own, const std::string& libraries) {
+        Write(place, library);
+        std::string why;
+        HMODULE module = LoadBeside(dir, name, own, libraries, why);
+        Expect(!module == !why.empty(), "a reason when it isn't loaded");
+        // (the delayed import finds it by its name)
+        Expect(!module || GetModuleHandleW(name.c_str()) == module, "loaded under its name");
+        if (module)
+            FreeLibrary(module);
+        return module != nullptr;
+    };
+    for (const auto& [path, signer] : signed_files) {
+        const std::string library = WholeFile(path), list = "libusb-1.0.dll=" + ProgramDigest(Bytes(library));
+        if (path.find(L"signed0") == std::wstring::npos && path.find(L"signed1") == std::wstring::npos)
+            continue; // (the two that can be loaded anywhere)
+        Expect(load(library, signer, list), "the library that belongs to a signed copy");
+        loaded++;
+        Expect(!load(library, signer, ""), "one the program doesn't name");
+        Expect(!load(library, signer, "libusb-1.0.dll=" + std::string(64, '0')), "an older one, signed by the same");
+        Expect(load(library, { State::Broken }, list), "a copy whose own signature this Windows can't confirm yet: still the library it names");
+        Expect(!load(library, { State::Broken }, "") && !load(library, { State::Broken }, "libusb-1.0.dll=" + std::string(64, '0')), "and no other");
+        Signer elsewhere = signer;
+        elsewhere.identity = "profile:1";
+        Expect(!load(library, elsewhere, list), "one signed by somebody else");
+        std::string unsigned_one = library;
+        IMAGE_DOS_HEADER dos {};
+        memcpy(&dos, library.data(), sizeof(dos));
+        const size_t entry = dos.e_lfanew + offsetof(IMAGE_NT_HEADERS64, OptionalHeader.DataDirectory) + IMAGE_DIRECTORY_ENTRY_SECURITY * sizeof(IMAGE_DATA_DIRECTORY);
+        std::fill_n(unsigned_one.begin() + ptrdiff_t(entry), sizeof(IMAGE_DATA_DIRECTORY), char(0));
+        Expect(!load(unsigned_one, signer, "libusb-1.0.dll=" + ProgramDigest(Bytes(unsigned_one))), "one without a signature, for a signed copy");
+        Expect(load(unsigned_one, none, ""), "which a copy without one loads: a build of your own");
+    }
+    DeleteFileW(place.c_str());
+    std::string why;
+    Expect(!LoadBeside(dir, name, signed_files.empty() ? none : signed_files[0].second, "", why) && !why.empty(), "no library at all");
+
+    // What the library needs comes from System32, though something of that name lies beside it
+    const std::wstring needy = windows + L"newdev.dll", needs = L"devrtl.dll";
+    if (!GetModuleHandleW(needs.c_str()) && CopyFileW(needy.c_str(), place.c_str(), FALSE)) {
+        Write(dir + L"\\" + needs, signed_files.empty() ? "x" : WholeFile(signed_files[0].first));
+        why.clear();
+        HMODULE module = LoadBeside(dir, name, none, "", why);
+        wchar_t from[MAX_PATH] = {};
+        if (HMODULE its = GetModuleHandleW(needs.c_str()))
+            GetModuleFileNameW(its, from, MAX_PATH);
+        Expect(module && _wcsnicmp(from, windows.c_str(), windows.size()) == 0, "a library planted beside it is not taken", module != nullptr);
+        if (module)
+            FreeLibrary(module);
+        std::printf("update: a planted library was tried\n");
+    }
+    DeleteFileW((dir + L"\\" + needs).c_str());
+
+    // A program folder whose path is longer than Windows' old limit
+    std::wstring deep = temp;
+    for (int i = 0; deep.size() < 300; i++) {
+        deep += L"\\a folder with a long name " + std::to_wstring(i);
+        CreateDirectoryW((L"\\\\?\\" + deep).c_str(), nullptr);
+    }
+    for (size_t i = 0; i < std::min<size_t>(signed_files.size(), 1); i++) {
+        const auto& [path, signer] = signed_files[i];
+        const std::string list = "libusb-1.0.dll=" + ProgramDigest(Bytes(WholeFile(path)));
+        CopyFileW(path.c_str(), (L"\\\\?\\" + deep + L"\\" + name).c_str(), FALSE);
+        for (const Signer& own : { none, signer }) {
+            why.clear();
+            HMODULE module = LoadBeside(deep, name, own, list, why);
+            Expect(module && GetModuleHandleW(name.c_str()) == module, "from a very long path");
+            if (module)
+                FreeLibrary(module);
+        }
+        DeleteFileW((L"\\\\?\\" + deep + L"\\" + name).c_str());
+    }
+    for (; deep.size() > temp.size(); deep.resize(deep.find_last_of(L'\\')))
+        RemoveDirectoryW((L"\\\\?\\" + deep).c_str());
+    std::printf("update: %d real signatures were checked, %d pairs by one signer, %d by two, %d loaded\n", int(signed_files.size()), alike, apart, loaded);
+}
+
+/// The build's own Lightswitch.exe and libusb-1.0.dll, which lie beside this program
+void OwnFilesTests()
+{
+    const std::wstring here = OwnExe().substr(0, OwnExe().find_last_of(L'\\'));
+    const std::string program = WholeFile(here + L"\\Lightswitch.exe"), library = WholeFile(here + L"\\libusb-1.0.dll");
+    const std::string named = DigestIn(LibrariesOf(here + L"\\Lightswitch.exe"), "libusb-1.0.dll");
+    Expect(!program.empty() && !library.empty() && named.size() == 64 && named == ProgramDigest(Bytes(library)), "the program names the library built with it");
+    std::optional<Version> version = Version::Parse(ProductVersion(here + L"\\Lightswitch.exe"));
+    Expect(bool(version), "and its version");
+    if (!version)
+        return;
+    Release release;
+    release.version = *version;
+    auto update_with = [&](const std::vector<Entry>& entries) {
+        const std::wstring dir = Folder(L"own files"), zip = temp + L"\\own.zip";
+        Write(dir + L"\\Lightswitch.exe", "old");
+        Write(dir + L"\\libusb-1.0.dll", "old library");
+        Write(zip, Zip(entries));
+        Held held;
+        Expect(!Hold(zip, held), "a zip of the build");
+        Swap swap(dir);
+        const Problem p = ReplaceFiles(held, release, dir + L"\\Lightswitch.exe", swap, true, { Signer::State::Unsigned });
+        const bool is_new = WholeFile(dir + L"\\Lightswitch.exe") == program && WholeFile(dir + L"\\libusb-1.0.dll") == library;
+        const bool is_old = Read(dir + L"\\Lightswitch.exe") == "old" && Read(dir + L"\\libusb-1.0.dll") == "old library";
+        Expect(p ? is_old : is_new, "all new, or all as it was", (long long)p.error);
+        return p.error;
+    };
+    Expect(update_with({ { "libusb-1.0.dll", library }, { "Lightswitch.exe", program } }) == Error::None, "the build's own files");
+    std::string older = library;
+    older[older.size() / 2] = char(older[older.size() / 2] ^ 1);
+    Expect(update_with({ { "libusb-1.0.dll", older }, { "Lightswitch.exe", program } }) == Error::OtherVersion, "with another libusb");
+    Expect(update_with({ { "Lightswitch.exe", program } }) == Error::OtherVersion, "without it");
+    Expect(update_with({ { "libusb-1.0.dll", library }, { "winusb.dll", library }, { "Lightswitch.exe", program } }) == Error::OtherVersion, "with a second library");
 }
 
 void HoldTests()
@@ -802,7 +975,9 @@ void HoldTests()
     Write(exe + L".txt", "no program");
     Expect(StartNewCopy(exe + L".txt", L"", 10).error == Error::NotStarted, "a file that is no program");
 
+    PinTests();
     SignerTests(temp);
+    OwnFilesTests();
 }
 
 void SwapTests()
@@ -839,18 +1014,117 @@ void SwapTests()
     {
         Swap swap(dir);
         Expect(swap.Do(files, "other.exe").error == Error::Archive && is_old(), "a zip without the program");
-        Problem p = swap.Do(files, "Lightswitch.exe", [](const std::wstring& path) {
-            return Read(path) == "new" ? Problem { Error::OtherVersion } : Problem {};
+        Problem p = swap.Do(files, "Lightswitch.exe", [](const Held& file) {
+            return Text(file) == "new" ? Problem { Error::OtherVersion } : Problem {};
         });
         Expect(p.error == Error::OtherVersion && is_old() && !There(both), "a program that doesn't pass");
         int asked = 0;
-        p = swap.Do(files, "Lightswitch.exe", [&](const std::wstring& path) {
+        p = swap.Do(files, "Lightswitch.exe", [&](const Held& file) {
             asked++;
-            return Read(path) == "n2" ? Problem { Error::Signature } : Problem {};
+            return Text(file) == "n2" ? Problem { Error::Signature } : Problem {};
         });
         Expect(p.error == Error::Signature && asked <= 2 && is_old() && !There(both), "nor may the program beside it", asked);
         CreateDirectoryW(both.c_str(), nullptr);
         Expect(LeftOver(dir) && Recover(dir) && !LeftOver(dir), "what is left over is seen");
+    }
+    // The swap folder is this account's, and what comes out of it has the folder's own rights
+    {
+        old();
+        static std::vector<std::wstring> rights;
+        rights.clear();
+        auto rights_of = [](const std::wstring& path) {
+            PSECURITY_DESCRIPTOR sd = nullptr;
+            wchar_t* text = nullptr;
+            std::wstring out = L"(none)";
+            if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, nullptr, &sd) == ERROR_SUCCESS
+                && ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &text, nullptr))
+                out = text;
+            LocalFree(text);
+            LocalFree(sd);
+            return out;
+        };
+        static std::wstring watched;
+        watched = both;
+        Swap swap(dir);
+        Problem p = swap.Do(files, "Lightswitch.exe", [&](const Held& file) {
+            for (const std::wstring& path : { watched, watched + L"\\new", watched + L"\\old", file.path })
+                rights.push_back(rights_of(path));
+            // While it is judged nobody can put another file there
+            File writer(CreateFileW(file.path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+            Expect(!writer && !DeleteFileW(file.path.c_str()) && !MoveFileW(file.path.c_str(), (file.path + L"2").c_str()), "held while it is judged");
+            return Problem {};
+        });
+        Expect(!p && rights.size() == 8, "replaced", rights.size());
+        for (const std::wstring& r : rights) {
+            Expect(std::count(r.begin(), r.end(), L'(') == 3 && r.find(L";;;SY)") != std::wstring::npos && r.find(L";;;BA)") != std::wstring::npos, "three may open it");
+            Expect(r.find(L";;;WD)") == std::wstring::npos && r.find(L";;;AU)") == std::wstring::npos && r.find(L";;;BU)") == std::wstring::npos, "and nobody else");
+        }
+        Expect(rights[0].starts_with(L"D:P") && rights[1].starts_with(L"D:P") && rights[2].starts_with(L"D:P"), "whatever the folder above allows");
+        Write(dir + L"\\a new file", "x");
+        const std::wstring usual = rights_of(dir + L"\\a new file");
+        for (const wchar_t* name : { L"\\Lightswitch.exe", L"\\lsw.exe", L"\\extra.txt" }) {
+            Expect(rights_of(dir + name) == usual, "in its place a file has the rights of any other there");
+            // From here until the new version has started
+            File writer(CreateFileW((dir + name).c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+            Expect(!writer && !DeleteFileW((dir + name).c_str()) && !MoveFileW((dir + name).c_str(), (dir + L"\\away").c_str()), "and stays what it is");
+        }
+        DeleteFileW((dir + L"\\a new file").c_str());
+        Expect(swap.Undo() && is_old() && !There(both), "until it is taken back");
+    }
+    // Somebody puts another file in the place of one that has just got there: found, and all goes back
+    for (const wchar_t* name : { L"lsw.exe", L"Lightswitch.exe", L"extra.txt" }) {
+        old();
+        static std::wstring wanted;
+        static bool put;
+        wanted = dir + L"\\" + name;
+        put = false;
+        swap_placed = [](const std::wstring& path) {
+            if (path != wanted)
+                return;
+            DeleteFileW(path.c_str());
+            Write(path, "evil");
+            put = true;
+        };
+        Swap swap(dir);
+        const Problem p = swap.Do(files, "Lightswitch.exe");
+        swap_placed = nullptr;
+        Expect(put && p.error == Error::Checksum && is_old() && !There(both), "another file in its place", (long long)p.error);
+    }
+    // Somebody who tries that all the time: the update goes through or it doesn't, but never with their file
+    {
+        std::atomic<bool> stop { false };
+        std::atomic<int> tried { 0 }, went_in { 0 };
+        std::thread somebody([&] {
+            while (!stop) {
+                for (const std::wstring& path : { dir + L"\\lsw.exe", dir + L"\\Lightswitch.exe", both + L"\\new\\lsw.exe", both + L"\\new\\Lightswitch.exe" }) {
+                    tried++;
+                    File f(CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, TRUNCATE_EXISTING, 0, nullptr));
+                    DWORD written = 0;
+                    if (f && WriteFile(f.Get(), "evil", 4, &written, nullptr))
+                        went_in++;
+                }
+                if (tried % 3 == 0) // (with pauses, or no update would ever get through)
+                    Sleep(DWORD(tried % 40));
+            }
+        });
+        int through = 0;
+        for (int round = 0; round < 40; round++) {
+            Swap swap(dir);
+            if (!swap.Do(files, "Lightswitch.exe")) {
+                through++;
+                Expect(is_new(), "through: exactly the new files", round);
+                Sleep(2);
+                Expect(is_new(), "and they stay so while it holds them", round);
+                swap.Undo();
+            }
+        }
+        stop = true;
+        somebody.join();
+        std::printf("update: %d attempts to change the files meanwhile, %d of them on files nobody held, %d of 40 updates went through\n", tried.load(), went_in.load(), through);
+        RemoveDirectoryW(both.c_str());
+        Recover(dir);
+        DeleteFileW((dir + L"\\extra.txt").c_str());
+        old();
     }
     // One of the files is held by another program, in each place of the order
     for (const wchar_t* name : { L"\\lsw.exe", L"\\Lightswitch.exe" }) {
@@ -1028,7 +1302,7 @@ void WholeTests(Server& server)
     // The installer has to say itself which version it is
     Expect(download(Copy::Installed) == Error::OtherVersion, "an installer of another version");
     // A signed copy, and one whose signature is broken, look at the signer before anything else
-    for (Signer asks : { Signer { Signer::State::Valid, L"CN=Somebody, C=US" }, Signer { Signer::State::Broken, {} } }) {
+    for (Signer asks : { Somebody(), Signer { Signer::State::Broken } }) {
         signer = asks;
         Expect(download(Copy::Installed) == Error::Signature, "an installer without a signature, for a signed copy");
         signer = { Signer::State::Unsigned, {} };

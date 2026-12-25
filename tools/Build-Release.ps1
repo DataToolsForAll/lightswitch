@@ -144,15 +144,31 @@ function Test-Signed([string]$File) {
     $signer = [pscustomobject]@{
         Name = $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
         Subject = $signature.SignerCertificate.Subject
+        Root = $null
+        Profile = $null
     }
+    # What a signed copy compares besides (see Signer in Lightswitch\UpdateFiles.hpp): the authority at the
+    # top, and the number of the certificate profile, without which every new certificate is a new signer
+    $chain = New-Object Security.Cryptography.X509Certificates.X509Chain
+    $chain.ChainPolicy.RevocationMode = 'NoCheck'
+    $chain.ChainPolicy.VerificationFlags = 'IgnoreNotTimeValid'
+    [void]$chain.Build($signature.SignerCertificate)
+    $signer.Root = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate.Thumbprint
+    $uses = @($signature.SignerCertificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } | ForEach-Object { $_.EnhancedKeyUsages } | ForEach-Object { $_.Value })
+    if ($uses -notcontains '1.3.6.1.5.5.7.3.3') { throw "The certificate that signed $name is not for signing code" }
+    $signer.Profile = @($uses | Where-Object { $_ -like '1.3.6.1.4.1.311.97.*' -and $_ -notlike '1.3.6.1.4.1.311.97.1.*' }) -join ' '
     if (-not $signer.Name) { throw "The certificate that signed $name has no name" }
     # (everybody can read a signature: a home address is not to get into one)
     if ($signer.Subject -match '(^|[,+]\s*)(STREET|PostalCode|OID\.2\.5\.4\.(9|16|17|18)|E)=') {
         throw "The certificate that signed $name holds a street address, postal code or e-mail address, which everybody could read. Make a certificate profile without it."
     }
     if (-not $script:releaseSigner) { $script:releaseSigner = $signer }
-    if ($signer.Name -cne $script:releaseSigner.Name -or $signer.Subject -cne $script:releaseSigner.Subject) {
+    if ($signer.Name -cne $script:releaseSigner.Name -or $signer.Subject -cne $script:releaseSigner.Subject -or
+        $signer.Root -cne $script:releaseSigner.Root -or $signer.Profile -cne $script:releaseSigner.Profile) {
         throw "$name has another signer than the files before it: every file of a release needs the same one"
+    }
+    if (-not $signer.Profile -or $signer.Profile -match ' ') {
+        throw "The certificate that signed $name has no number of a certificate profile: signed copies could never be updated"
     }
     Write-Host "Signed, valid and time-stamped: $name"
 }
@@ -269,6 +285,29 @@ if ($StageOnly) {
     Write-Host "Staged in $stage"
     return
 }
+
+# The library a program names, by its digest, is the one it is packed with: a signed copy loads and takes no
+# other. The digest leaves the signature out (common\PeDigest.hpp), so it is the same before signing and after.
+function Get-ProgramDigest([string]$File) {
+    $b = [IO.File]::ReadAllBytes($File)
+    $optional = [BitConverter]::ToInt32($b, 60) + 24
+    $entry = $optional + $(if ([BitConverter]::ToUInt16($b, $optional) -eq 0x20B) { 112 } else { 96 }) + 32
+    $end = [BitConverter]::ToInt32($b, $entry)
+    if (-not $end) { $end = $b.Length }
+    $hash = [Security.Cryptography.SHA256]::Create()
+    $checksum = $optional + 64
+    [void]$hash.TransformBlock($b, 0, $checksum, $null, 0)
+    [void]$hash.TransformBlock($b, $checksum + 4, $entry - $checksum - 4, $null, 0)
+    [void]$hash.TransformBlock($b, $entry + 8, $end - $entry - 8, $null, 0)
+    [void]$hash.TransformFinalBlock((New-Object byte[] 8), 0, (8 - $end % 8) % 8)
+    ([BitConverter]::ToString($hash.Hash) -replace '-').ToLowerInvariant()
+}
+function Test-Library {
+    $named = [regex]::Match([Text.Encoding]::Unicode.GetString([IO.File]::ReadAllBytes((Join-Path $stage $exe))), 'libusb-1\.0\.dll=([0-9a-f]{64})')
+    if (-not $named.Success) { throw "$exe doesn't name the library that belongs to it" }
+    if ($named.Groups[1].Value -cne (Get-ProgramDigest (Join-Path $stage 'libusb-1.0.dll'))) { throw "libusb-1.0.dll is not the one $exe was built with" }
+}
+Test-Library
 
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 

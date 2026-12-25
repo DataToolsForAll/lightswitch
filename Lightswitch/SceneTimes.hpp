@@ -11,6 +11,8 @@
 #ifndef SCENETIMES_HPP_
 #define SCENETIMES_HPP_
 
+#include "lighting/SceneNames.hpp"
+
 #include "WinSdk.h"
 
 #include "Audio.hpp"
@@ -62,7 +64,7 @@ inline bool RenameIn(std::vector<Rule>& rules, const std::wstring& from, const s
 {
     bool changed = false;
     for (Rule& r : rules)
-        if (!r.scene.empty() && _wcsicmp(r.scene.c_str(), from.c_str()) == 0 && r.scene != to) {
+        if (!r.scene.empty() && scene_names::Same(r.scene, from) && r.scene != to) {
             r.scene = to;
             changed = true;
         }

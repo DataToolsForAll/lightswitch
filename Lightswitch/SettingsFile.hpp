@@ -40,6 +40,10 @@ void WaitForOldCopy(DWORD pid);
 /// be stored; the user is told which happened.
 void ImportAtStart(const std::wstring& file);
 
+/// At every start, once this is the only copy and before anything reads the settings: an import that was cut
+/// off (a power cut, the program ended by force) is taken back, and the user is told
+void FinishImport();
+
 /// In the copy started by Import, when another copy is running after all: says that nothing
 /// was imported
 void ImportNotDone();

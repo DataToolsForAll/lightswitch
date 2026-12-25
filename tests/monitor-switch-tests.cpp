@@ -268,6 +268,155 @@ void KeeperTests()
     Check(look(k, 2000) == Next::Over, "Windows brought them back as the virtual display went: done");
 }
 
+/// The Switch itself, with its thread and its messages, as the program has it
+class Program
+{
+public:
+    static constexpr UINT kDone = WM_APP + 1;
+    Program(PretendWindows& w)
+        : windows(w)
+        , window(CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr))
+        , monitors(window, kDone, w)
+    {
+        monitors.on_off = [this](bool off) { noted = off; };
+    }
+    ~Program()
+    {
+        monitors.WaitBack(5000);
+        DestroyWindow(window);
+    }
+    /// The message loop, until the switch under way is over
+    Switch::Finished Finish()
+    {
+        MSG msg {};
+        for (const ULONGLONG end = GetTickCount64() + 5000; GetTickCount64() < end;) {
+            if (PeekMessageW(&msg, window, kDone, kDone, PM_REMOVE)) {
+                if (const auto f = monitors.Finish(msg.wParam, msg.lParam); !monitors.Busy())
+                    return f;
+            } else {
+                Sleep(1);
+            }
+        }
+        Check(false, "a switch never ended");
+        return {};
+    }
+    bool TurnOff() { return monitors.Begin(false, "the test") && Finish().done; }
+
+    PretendWindows& windows;
+    HWND window;
+    Switch monitors;
+    bool noted = false;
+};
+
+void LetGoTests()
+{
+    // Another person signs in beside this one: Windows refuses the program the switch from then on
+    {
+        PretendWindows w = Desk();
+        Program p(w);
+        Check(p.TurnOff() && w.Monitors() == 0 && p.monitors.OffByUs() && p.noted, "off, and noted for a program that is ended by force");
+        w.refuse = ERROR_ACCESS_DENIED;
+        p.monitors.PutBack(2000);
+        Check(p.monitors.OffByUs() && p.noted, "letting go refused: not forgotten that they are off");
+        Check(!p.Finish().done && w.Monitors() == 0 && p.monitors.OffByUs() && p.monitors.BackWanted() && !p.monitors.Busy(), "and they stay wanted");
+        // The timer, meanwhile
+        for (int i = 0; i < 3; i++) {
+            p.monitors.Check();
+            Check(p.monitors.Busy() && !p.Finish().done && p.monitors.OffByUs(), "tried again, refused again");
+        }
+        // This session is back (TakeBack), or unlocked
+        w.refuse = 0;
+        p.monitors.Again();
+        Check(p.monitors.Busy() && p.Finish().done && w.Monitors() == 2 && w.on[kRight].x == 100 && w.on[kTablet].x == 200, "back: on, each where it was");
+        Check(!p.monitors.OffByUs() && !p.noted, "and only now over");
+        const int applied = w.applied;
+        p.monitors.Again();
+        p.monitors.Check();
+        Check(!p.monitors.Busy() && w.applied == applied, "nothing more to do");
+    }
+    // Locked, and the virtual display goes: refused on the lock screen until the unlock
+    {
+        PretendWindows w = Desk();
+        Program p(w);
+        p.TurnOff();
+        w.refuse = ERROR_ACCESS_DENIED;
+        w.Unplug(kTablet);
+        for (int i = 0; i < 20; i++) {
+            p.monitors.Check();
+            p.Finish();
+        }
+        Check(p.monitors.OffByUs() && p.monitors.Tries() >= 12, "refused on the lock screen for minutes: looked at less often, not given up");
+        w.refuse = 0;
+        p.monitors.Again();
+        Check(p.monitors.Tries() <= 1 && p.Finish().done && w.Monitors() == 2, "unlocked: on at once");
+    }
+    // The PC falls asleep: on before it does
+    {
+        PretendWindows w = Desk();
+        Program p(w);
+        p.TurnOff();
+        p.monitors.PutBack(0);
+        p.monitors.WaitBack(2000);
+        Check(w.Monitors() == 2 && !p.monitors.OffByUs() && !p.noted, "asleep with the monitors on, known before any message is read");
+        Check(p.Finish().on && !p.monitors.OffByUs(), "and after it");
+    }
+    // ... and Windows was too busy with that: after waking up
+    {
+        PretendWindows w = Desk();
+        Program p(w);
+        p.TurnOff();
+        w.refuse = ERROR_GEN_FAILURE;
+        p.monitors.PutBack(500);
+        p.Finish();
+        w.refuse = 0;
+        p.monitors.Again();
+        Check(p.Finish().done && w.Monitors() == 2, "refused while it fell asleep: on after it woke up");
+    }
+    // Let go of while a switch off is still under way: whichever comes first, they end up on
+    for (int i = 0; i < 20; i++) {
+        PretendWindows w = Desk();
+        Program p(w);
+        p.monitors.Begin(false, "the test");
+        if (i % 2)
+            Sleep(i % 5);
+        p.monitors.PutBack(i % 3 ? 2000 : 0);
+        p.Finish();
+        Check(w.Monitors() == 2 && !p.monitors.OffByUs(), "let go of in the middle of a switch off");
+    }
+    // Asked back on, and let go of right after that: once, and each stays where it was
+    {
+        PretendWindows w = Desk();
+        w.remembered = { { kLeft, { 0, 0 } }, { kRight, { -100, 0 } } }; // (Windows remembers them the other way round)
+        Program p(w);
+        p.TurnOff();
+        p.monitors.Back("the test");
+        p.monitors.PutBack(2000);
+        p.Finish();
+        Check(w.Monitors() == 2 && w.on[kRight].x == 100 && !p.monitors.OffByUs(), "on once, where they were");
+    }
+    // They were never off: nothing is touched
+    {
+        PretendWindows w = Desk();
+        Program p(w);
+        p.monitors.PutBack(100);
+        p.monitors.Again();
+        Check(!p.monitors.Busy() && w.applied == 0, "never off: letting go changes nothing");
+    }
+    // Ended by force while they were off: the next start brings them back; if Windows did, that is all
+    {
+        PretendWindows w = Desk();
+        Desktop before;
+        SwitchOff(w, before);
+        Program p(w);
+        p.monitors.LeftOff();
+        Check(p.Finish().done && w.Monitors() == 2 && !p.monitors.OffByUs() && !p.noted, "left off the last time: on");
+        p.noted = true;
+        const int applied = w.applied;
+        p.monitors.LeftOff();
+        Check(!p.monitors.Busy() && !p.monitors.OffByUs() && !p.noted && w.applied == applied, "on already: only the note goes");
+    }
+}
+
 } // namespace
 
 int MonitorSwitchTests()
@@ -277,5 +426,6 @@ int MonitorSwitchTests()
     RoundTests();
     TroubleTests();
     KeeperTests();
+    LetGoTests();
     return failed;
 }

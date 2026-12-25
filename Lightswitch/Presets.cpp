@@ -10,6 +10,7 @@
 #include "SceneTimes.hpp"
 #include "WindowParts.hpp"
 #include "lighting/ReadyScenes.hpp"
+#include "lighting/SceneNames.hpp"
 
 #include <commctrl.h>
 
@@ -238,7 +239,7 @@ bool Ask(HWND owner, const std::wstring& text, const wchar_t* yes, bool careful 
 std::wstring Existing(lighting::Engine& engine, const std::wstring& name)
 {
     for (const auto& n : engine.ListPresets())
-        if (_wcsicmp(n.c_str(), name.c_str()) == 0)
+        if (scene_names::Same(n, name))
             return n;
     return {};
 }
@@ -397,7 +398,7 @@ bool Handle(UINT id, HWND owner, lighting::Engine& engine, const std::function<v
             std::wstring to = name;
             if (!AskName(owner, T(L"Rename scene"), lang::Fill(T(L"New name for “%1”:"), { name }), to) || to == name)
                 return true;
-            if (std::wstring other = Existing(engine, to); !other.empty() && _wcsicmp(other.c_str(), name.c_str()) != 0
+            if (std::wstring other = Existing(engine, to); !other.empty() && !scene_names::Same(other, name)
                 && !Ask(owner, lang::Fill(T(L"A scene named “%1” already exists. Replace it?"), { other }), T(L"&Replace")))
                 return true;
             if (!engine.RenamePreset(name, to))

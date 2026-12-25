@@ -142,7 +142,8 @@ to you, please consider supporting OpenRGB, whose developers do the device work.
 ## What it connects to
 
 - **By itself: nothing outside your PC.** It talks to OpenRGB on this PC, if you use it.
-- **GitHub**, when you choose **Look for a new version** or **Update now**. Tick **Tell me about new
+- **GitHub**, when you choose **Look for a new version** or **Update now** (a signed copy then also has
+  Windows check that the signing certificate wasn't revoked). Tick **Tell me about new
   versions** and it also asks once a week. That is off at first.
 - **Your smart lights**, on your home network only, after you press **Find smart lights** or enter
   an address. Then it talks to the lights you added, while they are switched on in Lightswitch.

@@ -119,8 +119,8 @@ private:
 class Switch
 {
 public:
-    /// `done_message` is posted to `window` when a switch is over (see Finish)
-    Switch(HWND window, UINT done_message);
+    /// `done_message` is posted to `window` when a switch is over (see Finish). `system` outlives this and its threads
+    Switch(HWND window, UINT done_message, System& system = Windows());
     ~Switch();
     Switch(const Switch&) = delete;
     Switch& operator=(const Switch&) = delete;
@@ -148,29 +148,44 @@ public:
     Finished Finish(WPARAM wparam, LPARAM lparam);
     /// The displays may have changed, or some time has passed: puts right what has to be
     void Check();
-    /// The program ends or another person's session takes over: the monitors come back. Waits at most so long.
+    /// The program ends, the PC goes to sleep or another person's session takes over: the monitors come back.
+    /// Waits at most so long. Where Windows refuses (on the lock screen, or with another person in front of the
+    /// PC) that stays wanted, and Check goes on trying.
     void PutBack(DWORD wait_ms);
+    /// Waits, at most so long, for the PutBack under way
+    void WaitBack(DWORD wait_ms);
+    /// Unlocked, awake, or this person's session is back: what was refused may work now. Looks at once,
+    /// and often again from then on
+    void Again();
+    /// The last time the monitors were left off (the program was ended by force): they are to come on
+    void LeftOff();
+    /// Whether the monitors being off is to be remembered beyond the end of the program; told as it changes
+    std::function<void(bool off)> on_off;
 
 private:
     HWND window;
     UINT done_message;
+    System& system;
     Offer offer = Offer::Nothing;
     bool virtual_here = false;
     bool busy = false;
     int tries = 0;
     Keeper keeper;
     unsigned run = 0; ///< the last switch started
-    bool going_off = false;
+    bool going_off = false, told_off = false;
     /// Shared with the thread, which may outlive this
     struct Shared
     {
         std::atomic<unsigned> run { 0 }; ///< a switch off that isn't this one any more is not carried out
+        std::atomic<unsigned> is_back { 0 }; ///< the last PutBack that a monitor came on after
         std::mutex mutex;
         Desktop before;
     };
     std::shared_ptr<Shared> shared = std::make_shared<Shared>();
+    std::shared_ptr<void> back; ///< an event: the last PutBack is over
 
     void Start(bool on, bool fresh, std::string origin);
+    void TellOff();
 };
 
 } // namespace monitor_switch

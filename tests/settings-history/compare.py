@@ -23,8 +23,8 @@ os.makedirs(hives)
 problems, checks, known = [], 0, {}
 
 
-def run(version, hive, *args, fails=False):
-    env = dict(os.environ, LS_HIVE=os.path.join(hives, hive).replace('/', '\\'), LOCALAPPDATA=os.path.join(hives, 'local'))
+def run(version, hive, *args, fails=False, **more):
+    env = dict(os.environ, **more, LS_HIVE=os.path.join(hives, hive).replace('/', '\\'), LOCALAPPDATA=os.path.join(hives, 'local'))
     os.makedirs(env['LOCALAPPDATA'], exist_ok=True)
     r = subprocess.run([os.path.join(work, version + '.exe'), *args], env=env, capture_output=True, timeout=120)
     if r.returncode and not fails:
@@ -216,6 +216,70 @@ for old in tags:
     gone = sorted(set(r) - set(after))
     if gone:
         known.setdefault(f'{old} deleted when its user changed the same thing', set()).update(gone)
+
+# Scenes whose names differ in the case of an accented or Cyrillic letter only
+checks += 1
+said = run(new, 'scenes', 'scenes').replace('\r', '')
+if said != '1 1 [evening][\u00fcber Nacht]\n1 1 [evening][\u043d\u043e\u0447\u044c]\n0 [evening][\u043d\u043e\u0447\u044c]\n':
+    problems.append(f'renamed scenes: {said!r}')
+
+# Real imports, one after another and cut off anywhere: what was there before is never lost
+local = os.path.join(hives, 'local', 'Lightswitch')
+backup = os.path.join(local, 'Settings before import.txt')
+os.makedirs(local, exist_ok=True)
+
+
+def backups():
+    return {f for f in os.listdir(local) if f.startswith('Settings before import')}
+
+
+def settings_of(hive):
+    file = os.path.join(hives, 'as-file.txt')
+    run(new, hive, 'export', file)
+    return open(file, encoding='utf-8').read()
+
+
+for f in backups():
+    os.remove(os.path.join(local, f))
+run(new, 'mine', 'fill')
+run(new, 'theirs', 'change')
+mine, theirs = settings_of('mine'), settings_of('theirs')
+files = {name: os.path.join(hives, name + '.txt') for name in ('theirs', 'third')}
+run(new, 'theirs', 'export', files['theirs'])
+run(new, 'empty', 'export', files['third'])
+checks += 5
+if mine == theirs:
+    problems.append('the import test has nothing to tell apart')
+run(new, 'mine', 'import-real', files['theirs'])
+if settings_of('mine') != theirs or open(backup, encoding='utf-8').read() != mine:
+    problems.append('an import: the file\'s settings, and the earlier ones in the backup')
+run(new, 'mine', 'import-real', files['third'])
+if open(backup, encoding='utf-8').read() != theirs or len(backups()) != 2 or mine not in [open(os.path.join(local, f), encoding='utf-8').read() for f in backups()]:
+    problems.append('a second import keeps the backup of the first')
+first = next(os.path.join(local, f) for f in backups() if open(os.path.join(local, f), encoding='utf-8').read() == mine)
+run(new, 'mine', 'import-real', first)
+if settings_of('mine') != mine:
+    problems.append('back from the first backup')
+if run(new, 'mine', 'start'):
+    problems.append('a start after a whole import says something')
+
+cut = 0
+while True:
+    code, said = run(new, 'mine', 'import-real', files['theirs'], fails=True, LS_CUT=str(cut))
+    if code == 0:
+        break
+    checks += 2
+    if code != 99 or 'interrupted' not in run(new, 'mine', 'start') or settings_of('mine') != mine:
+        problems.append(f'an import cut off after {cut} keys: the settings from before are not back')
+        break
+    if run(new, 'mine', 'start'):
+        problems.append('the start after that says it again')
+    cut += 1
+checks += 1
+if cut < 5:
+    problems.append(f'imports were cut off at {cut} places only')
+if any('under way' in f for f in os.listdir(local)):
+    problems.append('a whole import leaves its mark')
 
 # Value names in the new version's source that this test never stored: for a person to look at
 names = set()

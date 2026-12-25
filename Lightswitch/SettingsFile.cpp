@@ -97,8 +97,11 @@ constexpr const wchar_t* kNotMoved[] = { L"Lighting\\Razer", L"Lighting\\Stats",
 
 constexpr const wchar_t* kExportTitle = TLater(L"Lightswitch — Export settings");
 constexpr const wchar_t* kImportTitle = TLater(L"Lightswitch — Import settings");
-/// The settings an import replaced, in the log's folder (one file: each import writes it anew)
+/// The settings an import replaced, in the log's folder. Those of an earlier import get the time of
+/// their file into their name, so that no import destroys the way back to what was there before all of them
 constexpr wchar_t kBeforeImport[] = L"Settings before import.txt";
+/// Beside it while an import is being stored: where it stays, the import was cut off (see FinishImport)
+constexpr wchar_t kImporting[] = L"Import under way";
 
 constexpr const wchar_t* kCantOpen = TLater(L"That file can't be opened.");
 constexpr const wchar_t* kTooBig = TLater(L"That file is too big to be a Lightswitch settings file.");
@@ -881,6 +884,30 @@ bool Clear(HKEY key, const std::wstring& path)
     return ok;
 }
 
+/// Makes room for a new kBeforeImport: an earlier one with other settings in it gets another name
+bool KeepEarlier(const std::wstring& path, const std::string& next)
+{
+    WIN32_FILE_ATTRIBUTE_DATA file {};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &file))
+        return GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND;
+    Problem problem;
+    if (const std::optional<std::string> earlier = ReadWhole(path, problem); earlier && *earlier == next)
+        return true;
+    FILETIME local {};
+    SYSTEMTIME at {};
+    FileTimeToLocalFileTime(&file.ftLastWriteTime, &local);
+    FileTimeToSystemTime(&local, &at);
+    wchar_t when[40];
+    swprintf(when, 40, L" %04u-%02u-%02u %02u.%02u.%02u", at.wYear, at.wMonth, at.wDay, at.wHour, at.wMinute, at.wSecond);
+    const std::wstring base = path.substr(0, path.find_last_of(L'.')) + when;
+    for (int n = 1; n < 100; n++)
+        if (MoveFileExW(path.c_str(), (base + (n > 1 ? L" (" + std::to_wstring(n) + L")" : L"") + L".txt").c_str(), MOVEFILE_WRITE_THROUGH))
+            return true;
+        else if (GetLastError() != ERROR_ALREADY_EXISTS && GetLastError() != ERROR_FILE_EXISTS)
+            return false;
+    return false;
+}
+
 bool Store(const Contents& contents)
 {
     bool ok = true;
@@ -919,8 +946,10 @@ bool Replace(const Contents& contents)
         != ERROR_SUCCESS)
         return false;
     bool cleared = Clear(root, L"");
+    const bool stored = Store(contents);
+    RegFlushKey(root); // (on the disk before anybody says that it is)
     RegCloseKey(root);
-    return Store(contents) && cleared;
+    return stored && cleared;
 }
 
 /// The kinds of file, for Windows' dialogs
@@ -1075,13 +1104,19 @@ void ImportAtStart(const std::wstring& file)
     Walk before = ReadSettings();
     std::string before_text = Text(before.contents);
     std::wstring backup = hdrlog::Folder() + L"\\" + kBeforeImport;
-    bool saved = backup.size() > 2 && backup[1] == L':' && before_text.size() <= kMaxFileBytes && WriteWhole(backup, before_text);
+    bool saved = backup.size() > 2 && backup[1] == L':' && before_text.size() <= kMaxFileBytes && KeepEarlier(backup, before_text)
+        && WriteWhole(backup, before_text);
     hdrlog::Write("Settings: the settings before the import (%zu keys, %zu values) %s", before.contents.keys.size(),
                   before.contents.values, saved ? "are saved beside the log" : "could not be saved to a file");
+    // (cut off from here on, by a power cut say, the next start puts back what was there)
+    const std::wstring under_way = hdrlog::Folder() + L"\\" + kImporting;
+    if (saved)
+        WriteWhole(under_way, "The settings are being replaced; those from before are in the file beside this one.\r\n");
     bool ok = Replace(*contents);
     hdrlog::Write("Settings: imported %zu keys and %zu values (%zu pictures not on this PC left out)%s", contents->keys.size(),
                   contents->values, contents->pictures_left_out.size(), ok ? "" : "; some could not be written");
     if (ok) {
+        DeleteFileW(under_way.c_str());
         if (!saved)
             Tell(nullptr,
                  lang::Fill(T(L"The settings were imported, but your previous settings couldn't be backed up to “%1”."), { backup }), // lang: %1 is a file
@@ -1089,6 +1124,7 @@ void ImportAtStart(const std::wstring& file)
         return;
     }
     bool restored = Replace(before.contents);
+    DeleteFileW(under_way.c_str());
     hdrlog::Write("Settings: the settings before the import %s", restored ? "are put back" : "could not all be put back");
     std::wstring text = restored ? T(L"Some settings couldn't be saved, so your previous settings were restored.")
                                  : T(L"Some settings couldn't be saved, and your previous settings couldn't be fully restored. "
@@ -1099,6 +1135,25 @@ void ImportAtStart(const std::wstring& file)
                            : T(L"Your previous settings couldn't be backed up to “%1”."),
                      { backup });
     Tell(nullptr, text, kImportTitle, MB_OK | MB_ICONWARNING);
+}
+
+void FinishImport()
+{
+    const std::wstring under_way = hdrlog::Folder() + L"\\" + kImporting, backup = hdrlog::Folder() + L"\\" + kBeforeImport;
+    if (GetFileAttributesW(under_way.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return;
+    Problem problem;
+    const std::optional<Contents> before = Load(backup, problem);
+    const bool restored = before && Replace(*before);
+    DeleteFileW(under_way.c_str()); // (tried once: the file stays, for another try by hand)
+    hdrlog::Write("Settings: an import was cut off; the settings from before it %s", restored ? "are put back" : "could not all be put back");
+    Tell(nullptr,
+         restored ? T(L"The last import of settings was interrupted, so your previous settings were restored.")
+                  // lang: %1 is a file; "Import settings…" as in the menu
+                  : lang::Fill(T(L"The last import of settings was interrupted, and your previous settings couldn't be fully restored. They are in "
+                                 L"“%1”. Use Import settings… to restore them."),
+                               { backup }),
+         kImportTitle, MB_OK | MB_ICONWARNING);
 }
 
 void ImportNotDone()

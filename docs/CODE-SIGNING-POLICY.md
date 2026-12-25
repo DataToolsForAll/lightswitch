@@ -39,9 +39,11 @@ Every team member signs in to GitHub and to Azure with multi-factor authenticati
 
 `libusb-1.0.dll` is another project's library ([libusb](https://libusb.info)). It is signed here
 because the same workflow builds it from its source in `ext/libusb`. The signature says who built this
-file, not who wrote libusb. You can still put a build of your own in its place, as its licence allows:
-Lightswitch loads it without asking for a signature. The portable zip as a file is not signed; the
-programs and the library inside it are.
+file, not who wrote libusb. A signed Lightswitch loads only the build of the library it was
+made with. To use a build of your own, as its licence allows, use a Lightswitch without a signature: one
+you built, or the released one with its signature taken off (`signtool remove /s Lightswitch.exe`). That
+one loads any build that has the same functions. The portable zip as a file is not signed; the programs
+and the library inside it are.
 
 ## Who the signature names, and what updates check
 
@@ -54,13 +56,23 @@ the signer from its own file when you choose **Update now**, so no name is writt
 
 | The copy that runs | What it accepts, besides matching checksums and version |
 |---|---|
-| has a valid signature | programs with a valid signature whose certificate has exactly the same subject |
+| has a valid signature | programs with a valid signature by the same signer (below) |
 | has a signature that Windows can't confirm | nothing: get the new version from the release page |
 | has no signature (before the first signed release, or built by yourself) | the checksums decide alone |
 
-The certificates change every day, which is why the subject is compared and not the certificate. If the
-subject ever has to change, the release notes will say that this one update is to be installed by hand.
-In the portable zip, `Lightswitch.exe`, `lsw.exe` and `libusb-1.0.dll` are each checked like this.
+**The same signer** means all of this: exactly the same subject, a certificate for signing code, the same
+public key of the authority at the top of the chain, and the same certificate profile. The certificate
+itself and its key can't be compared, because Azure Artifact Signing makes new ones every day, from several
+issuing authorities. Instead, each certificate of a profile holds a number that Azure gives to that profile
+alone. (A certificate without such a number has to have the very same key.) If the subject or the profile
+ever has to change, the release notes will say that this one update is to be installed by hand.
+
+Windows also checks that no certificate in the chain was revoked. What it doesn't know yet it asks the
+authority, for 10 seconds at most. When there is no answer the update goes on, and the log says so.
+
+In the portable zip, `Lightswitch.exe`, `lsw.exe` and `libusb-1.0.dll` are each checked like this. The
+program also names the library that belongs to it, by its digest, and its signature covers that: an older
+`libusb-1.0.dll` is refused though its signature is right, by the update and each time it is loaded.
 
 ## Privacy
 
@@ -73,7 +85,8 @@ What was checked in the source to say so (version 0.12.1):
   after the user has ticked **Tell me about new versions** (off at first). It is one HTTPS request to
   api.github.com for the latest release, with the fixed name "Lightswitch" and no information about
   the user or the PC (`Lightswitch/UpdateNet.cpp`, `UpdateWatch.cpp`). **Update now** downloads the
-  release's files from GitHub.
+  release's files from GitHub. A signed copy then has Windows look up whether the signing certificates
+  were revoked, at the authority's own addresses (Microsoft's), unless this PC knows already.
 - **Smart lights** are looked for only when the user presses **Find smart lights** or **Look
   there**, and when a light the user added and switched on doesn't answer at its address any more.
   After that the program talks only to the lights the user added or is pairing, only on the home
@@ -121,7 +134,8 @@ metadata file.
 3. Run it again without `-SignDryRun`, on the tagged commit with nothing uncommitted.
 4. Put the installer, the zip and `SHA256SUMS.txt` in place of the draft's three files, then publish.
 
-The script stops, too, when the certificate holds a street address, a postal code or an e-mail
+The script stops, too, when the certificate has no number of a certificate profile, when
+`libusb-1.0.dll` isn't the one `Lightswitch.exe` was built with, or when the certificate holds a street address, a postal code or an e-mail
 address: everybody can read those in a signed file.
 
 `tools\Test-Signing.ps1 -BuildDir <a finished build>` tries all this with a stand-in for

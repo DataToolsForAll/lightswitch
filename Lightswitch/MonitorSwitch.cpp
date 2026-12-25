@@ -215,7 +215,7 @@ Outcome SwitchOn(System& system, const Desktop& before)
         if (answer != ERROR_SUCCESS)
             out.error = answer;
     }
-    out.how = "no monitor came on (switched off at its button, or no longer connected)";
+    out.how = out.error ? "refused by Windows" : "no monitor came on (switched off at its button, or no longer connected)";
     return out;
 }
 
@@ -234,9 +234,10 @@ Keeper::Next Keeper::Look(const std::vector<Display>& displays, uint64_t now)
     return Next::Over;
 }
 
-Switch::Switch(HWND w, UINT message)
+Switch::Switch(HWND w, UINT message, System& s)
     : window(w)
     , done_message(message)
+    , system(s)
 {
 }
 
@@ -245,7 +246,7 @@ Switch::~Switch() = default;
 bool Switch::Look()
 {
     std::vector<Display> displays;
-    if (busy || !Windows().List(displays))
+    if (busy || !system.List(displays))
         return false;
     const Offer was = offer;
     offer = OfferFrom(displays);
@@ -279,7 +280,7 @@ void Switch::Start(bool on, bool fresh, std::string origin)
     shared->run = ++run;
     tries = fresh ? 0 : tries + 1;
     hdrlog::Write("Monitors: switching %s (from %s)", on ? "on" : "off", origin.c_str());
-    std::thread([on, fresh, run = run, shared = shared, window = window, message = done_message] {
+    std::thread([on, fresh, run = run, shared = shared, window = window, message = done_message, &system = system] {
         SetThreadDescription(GetCurrentThread(), L"Lightswitch monitors");
         Outcome outcome;
         {
@@ -288,7 +289,7 @@ void Switch::Start(bool on, bool fresh, std::string origin)
                 return; // (let go of meanwhile: see PutBack)
             // (off a second time: what is on now isn't what the way back leads to)
             Desktop now;
-            outcome = on ? SwitchOn(Windows(), shared->before) : SwitchOff(Windows(), fresh ? shared->before : now);
+            outcome = on ? SwitchOn(system, shared->before) : SwitchOff(system, fresh ? shared->before : now);
             if (on && outcome.done)
                 shared->before = {};
         }
@@ -308,8 +309,18 @@ Switch::Finished Switch::Finish(WPARAM wparam, LPARAM lparam)
         keeper.WentOn();
     else if (f.done && f.fresh)
         keeper.WentOff(GetTickCount64());
+    TellOff();
     Look();
     return f;
+}
+
+void Switch::TellOff()
+{
+    if (keeper.Off() != told_off) {
+        told_off = keeper.Off();
+        if (on_off)
+            on_off(told_off);
+    }
 }
 
 void Switch::Back(const char* origin)
@@ -324,47 +335,91 @@ void Switch::Check()
     if (busy || !keeper.Off())
         return;
     std::vector<Display> displays;
-    if (!Windows().List(displays))
+    if (!system.List(displays))
         return;
     switch (keeper.Look(displays, GetTickCount64())) {
-    case Keeper::Next::Nothing: break;
+    case Keeper::Next::Nothing:
+        if (keeper.Wanted())
+            tries++; // (no monitor has reported in: looked for less often after a while)
+        break;
     case Keeper::Next::On: Start(true, false, keeper.Wanted() ? "asked for before" : "the virtual display is gone"); break;
     case Keeper::Next::OffAgain: Start(false, false, "a monitor came back by itself"); break;
     case Keeper::Next::Over:
         hdrlog::Write("Monitors: on again, not by Lightswitch");
         if (std::unique_lock lock(shared->mutex, std::try_to_lock); lock)
             shared->before = {};
+        TellOff();
         break;
     }
+}
+
+void Switch::Again()
+{
+    if (!keeper.Off())
+        return;
+    tries = 0;
+    Check();
+}
+
+void Switch::LeftOff()
+{
+    if (keeper.Off() || busy)
+        return;
+    keeper.WentOff(GetTickCount64());
+    keeper.WantOn();
+    told_off = true;
+    Check();
 }
 
 void Switch::PutBack(DWORD wait_ms)
 {
     if (!keeper.Off() && !(busy && going_off))
         return;
-    keeper.WentOn();
+    /* They count as off, and as wanted on, until one is on: what fails here is tried again (Check). Another
+     * person's session, the lock screen and a PC falling asleep all let Windows refuse it. */
+    if (!keeper.Off())
+        keeper.WentOff(GetTickCount64());
+    keeper.WantOn();
+    TellOff();
     // A switch off under way is not begun any more, or undone here right after it
     shared->run = ++run;
-    busy = false;
+    busy = true;
+    going_off = false;
+    tries = 0;
     hdrlog::Write("Monitors: switching on (Lightswitch lets go of the PC)");
-    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    HANDLE theirs = nullptr;
-    if (done)
-        DuplicateHandle(GetCurrentProcess(), done, GetCurrentProcess(), &theirs, 0, FALSE, DUPLICATE_SAME_ACCESS);
-    std::thread([shared = shared, theirs] {
+    back.reset();
+    if (HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr))
+        back.reset(event, CloseHandle);
+    std::thread([shared = shared, over = back, run = run, window = window, message = done_message, &system = system] {
+        Outcome outcome;
         {
             std::lock_guard lock(shared->mutex);
-            const Outcome outcome = SwitchOn(Windows(), shared->before);
-            hdrlog::Write("Monitors: %s: %s", outcome.done ? "switched on" : "not switched on", outcome.how.c_str());
+            // (one that was asked for just before has done it already: their places stay as they are)
+            std::vector<Display> displays;
+            if (shared->before.paths.empty() && system.List(displays) && CountOf(displays).monitors_on)
+                outcome = { true, 0, "on already" };
+            else
+                outcome = SwitchOn(system, shared->before);
+            if (outcome.done)
+                shared->before = {};
+            hdrlog::Write("Monitors: %s: %s%s", outcome.done ? "switched on" : "not switched on", outcome.how.c_str(),
+                          outcome.error ? (" (error " + std::to_string(outcome.error) + ")").c_str() : "");
         }
-        if (theirs) {
-            SetEvent(theirs);
-            CloseHandle(theirs);
-        }
+        if (outcome.done)
+            shared->is_back = run;
+        PostMessageW(window, message, (outcome.done ? kDone : 0) | kWentOn, LPARAM(run));
+        if (over)
+            SetEvent(over.get());
     }).detach();
-    if (done) {
-        WaitForSingleObject(done, wait_ms);
-        CloseHandle(done);
+    WaitBack(wait_ms);
+}
+
+void Switch::WaitBack(DWORD wait_ms)
+{
+    // (noted here too: at the end of the program nobody reads its message any more)
+    if (back && wait_ms && WaitForSingleObject(back.get(), wait_ms) == WAIT_OBJECT_0 && shared->is_back == run) {
+        keeper.WentOn();
+        TellOff();
     }
 }
 

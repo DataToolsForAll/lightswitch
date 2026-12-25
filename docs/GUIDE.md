@@ -202,8 +202,9 @@ saved-color slot, the gear) and a tooltip says what it does.
   a virtual display, the Display page then has a **Monitors** switch. Off, the PC's own monitors
   leave Windows' desktop and go to sleep, and everything is on the virtual display. A question there
   asks whether they are to stay off; without an answer they come back after 15 seconds. They also come
-  back when the virtual display goes, when Lightswitch quits and when the PC restarts, each where it
-  was. The switch is also in the icon's menu, as a hotkey and as `lsw monitors off`. Leave the
+  back when the virtual display goes, before the PC sleeps, when Lightswitch quits and when the PC
+  restarts, each where it was. When Windows refuses that, on the lock screen for example, Lightswitch goes
+  on trying, and at once when you unlock. The switch is also in the icon's menu, as a hotkey and as `lsw monitors off`. Leave the
   monitors switched on when you go: one that is off at its own button can't be turned on by any
   program, and the switch then says so. In front of dark monitors, **Win+P** brings them back too.
   Windows' own Remote Desktop needs none of this: it blanks the monitors itself. It has not been
@@ -708,7 +709,8 @@ under [The stats page](#the-stats-page). Where each item is in the menu is under
   **Import settings…** reads such a file, replaces the current settings with it and restarts
   Lightswitch. The settings it replaces are first written to
   `%LOCALAPPDATA%\Lightswitch\Settings before import.txt` (a message says so when they cannot be),
-  which Import settings… can read back. Not in the file:
+  which Import settings… can read back. The files of earlier imports stay there under their date and
+  time. An import that is interrupted is taken back at the next start. Not in the file:
   - the keys of Hue and Nanoleaf lights, because anyone who has them could control the lights (on
     another PC, pair them again under Smart lights), and what each smart light showed before;
   - what Lightswitch learns again by itself: what this PC's Razer devices answered when they were
@@ -756,6 +758,7 @@ By itself, nothing outside your PC. This is all there is:
 | Where | When | How to keep it off |
 |---|---|---|
 | GitHub (github.com, api.github.com and \*.githubusercontent.com) | You choose **Look for a new version**, click the notice about a new version, or press **Update now** | Don't choose it |
+| The servers that say whether a signing certificate was revoked (Microsoft's, for Lightswitch's own) | You press **Update now** in a signed copy, and Windows doesn't know yet | Don't choose it |
 | GitHub (api.github.com) | Once a week while **Tell me about new versions** is ticked | Leave it unticked, as it is at first |
 | Your home network, to look for smart lights | You press **Find smart lights** or **Look there**. Also when a light you added and switched on doesn't answer, as it may have another address now | Don't press them, and add no smart lights |
 | The smart lights you added | While they are switched on in Lightswitch, and to pair, give back or forget them | Switch them off on the Lighting page, or press **Forget** |

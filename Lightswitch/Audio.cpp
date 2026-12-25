@@ -2503,7 +2503,7 @@ void Service::Remember(bool on, bool adopt)
 {
     for (int f = 0; f < 2; ++f)
         for (int r = 0; r < 2; ++r)
-            impl->chosen[f][r] = settings::GetAudioChoices(f, r); // (switched off too: the page's order)
+            impl->chosen[f][r] = choices::Once(settings::GetAudioChoices(f, r)); // (switched off too: the page's order)
     if (!on) {
         impl->SaveVolumes();
         impl->remember = false;

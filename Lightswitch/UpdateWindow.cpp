@@ -157,6 +157,7 @@ ThisCopy LookAtThisCopy()
     ThisCopy here;
     here.exe = settings::ExePath();
     here.folder = here.exe.substr(0, here.exe.find_last_of(L'\\'));
+    here.is_signed = update::OwnCopyIsSigned();
     auto same_folder = [](std::wstring a, std::wstring b) {
         for (std::wstring* s : { &a, &b }) {
             wchar_t whole[1024] = {};
@@ -189,7 +190,6 @@ ThisCopy LookAtThisCopy()
         return here;
     }
     here.can_replace = !update::CanReplaceIn(here.folder);
-    here.is_signed = update::OwnCopyIsSigned();
     return here;
 }
 

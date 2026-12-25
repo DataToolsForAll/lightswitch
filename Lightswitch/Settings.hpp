@@ -51,6 +51,9 @@ void SetMonitorSwitch(bool on);
 /// The monitors go off (MonitorSwitch.hpp) without asking whether they are to stay so. Of this PC: in no settings file
 bool GetMonitorsUnasked();
 void SetMonitorsUnasked(bool on);
+/// The monitors are off by Lightswitch (a note about this PC, for a start after it was ended by force)
+bool GetMonitorsLeftOff();
+void SetMonitorsLeftOff(bool off);
 
 /// Audio in a notification icon of its own instead of a tab of the flyout (off unless switched on)
 bool GetAudioTray();

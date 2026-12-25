@@ -41,7 +41,7 @@ only when the user asks for them, and what comes from any of the three is treate
   first) and to download it, over HTTPS only. An update's file is checked by size, by SHA-256 against
   the release's list and GitHub's own record, and by the version it says it is. It is held open so
   that it can't be swapped before it starts, and an older version is never installed. A signed
-  copy also asks for the same signer as its own. Until the files are code signed, this protects
+  copy also asks for the same signer as its own, and that its certificate wasn't revoked. Until the files are code signed, this protects
   against a damaged or swapped download, not against someone who can publish releases on the
   project's GitHub account.
 - **Smart lights the user added**, on the home network only: any address that is not private or

@@ -46,6 +46,7 @@
 #include "net/SmartLights.hpp"
 #include "net/SmartStore.hpp"
 #include "../Lang.hpp"
+#include "SceneNames.hpp"
 
 #include <shellapi.h>
 #include <shlobj.h>
@@ -6743,15 +6744,28 @@ bool Engine::RenamePreset(const std::wstring& from, const std::wstring& raw_to)
             text = reg::AsString(v);
     if (text.empty())
         return false;
-    // Value names ignore case: for a change of case only, the old value must go first
-    bool same_name = _wcsicmp(from.c_str(), to.c_str()) == 0;
+    /* Value names ignore case: for a change of case only, the old value must go first. Whatever Windows makes
+     * of a name, the scene is there under one of the two at the end: the old one goes only once the new one
+     * is seen beside it, and comes back when the new one can't be written. */
+    auto there = [](const std::wstring& name) {
+        for (const auto& v : reg::ReadAll(SubPath(key_presets)))
+            if (Widen(v.name) == name)
+                return true;
+        return false;
+    };
+    const bool same_name = scene_names::Same(from, to);
     if (same_name)
         reg::Delete(SubPath(key_presets), Narrow(from));
     reg::WriteString(SubPath(key_presets), Narrow(to), text);
+    if (!there(to)) {
+        if (same_name)
+            reg::WriteString(SubPath(key_presets), Narrow(from), text);
+        return false;
+    }
     if (!same_name)
         reg::Delete(SubPath(key_presets), Narrow(from));
     std::lock_guard lock(impl->mutex);
-    if (_wcsicmp(impl->last_preset.c_str(), from.c_str()) == 0)
+    if (scene_names::Same(impl->last_preset, from))
         impl->last_preset = to;
     return true;
 }

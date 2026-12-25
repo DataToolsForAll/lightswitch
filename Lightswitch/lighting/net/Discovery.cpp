@@ -214,7 +214,8 @@ public:
                 lights.swap(search->found);
             }
             for (auto& name : names) {
-                if (asked.size() >= 64 || !asked.insert(name).second)
+                // (so many of each kind: one device that announces names without end hides no other kind's lights)
+                if (std::count_if(asked.begin(), asked.end(), [&](const auto& a) { return a.first == name.first; }) >= 128 || !asked.insert(name).second)
                     continue;
                 uintptr_t number = Enter(search, name.first);
                 auto& [text, cancel] = search->asked.emplace_back(name.second, DNS_SERVICE_CANCEL {});

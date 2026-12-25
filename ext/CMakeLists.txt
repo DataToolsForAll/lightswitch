@@ -1,7 +1,8 @@
 # Third-party libraries, built from source
 
 # libusb (LGPL-2.1), for Lian Li devices. Built as libusb-1.0.dll and shipped next to
-# Lightswitch.exe, so it can be swapped for any other build of the same library.
+# Lightswitch.exe, so it can be swapped for any other build of the same library
+# (a signed Lightswitch.exe loads only this one: see docs/CODE-SIGNING-POLICY.md).
 add_library(libusb SHARED
             libusb/libusb/core.c
             libusb/libusb/descriptor.c

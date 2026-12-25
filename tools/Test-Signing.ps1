@@ -34,10 +34,11 @@ function Set-Signing([string]$Metadata, [string]$Dlib, [string]$Tool) {
     for ($i = 0; $i -lt 3; $i++) { [Environment]::SetEnvironmentVariable($vars[$i], $(if ($values[$i]) { $values[$i] } else { $null })) }
 }
 # One packing run in a copy of the build, in a PowerShell of its own as in a real release
-function Invoke-Packing([string]$Name, [string[]]$More = @()) {
+function Invoke-Packing([string]$Name, [string[]]$More = @(), [string]$Library) {
     $build = Join-Path $work "$Name build"
     New-Item -ItemType Directory -Path $build | Out-Null
     Copy-Item -LiteralPath (Join-Path $BuildDir 'stage'), (Join-Path $BuildDir 'version-info.txt') -Destination $build -Recurse
+    if ($Library) { Copy-Item -LiteralPath $Library -Destination (Join-Path $build 'stage\libusb-1.0.dll') -Force }
     $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'Build-Release.ps1'), '-PackageOnly',
                    '-BuildDir', $build, '-OutDir', (Join-Path $work "$Name out")) + $More
     if ($Toolchain) { $arguments += '-Toolchain', $Toolchain }
@@ -123,6 +124,37 @@ public static class StandIn {
     $run = Invoke-Packing 'fails'
     Check ($run.Code -ne 0 -and $run.Text -match 'Signing Lightswitch.exe failed' -and @(Get-Content -LiteralPath $env:LSW_STAND_IN_LOG).Count -eq 2) 'a failure: once more, then stopped'
 
+    # The library has to be the one the program names, and a signature on it changes nothing about that. (Signed
+    # with a certificate made here for this alone, which no store ever sees and Windows doesn't trust)
+    $env:LSW_STAND_IN = 'nothing'
+    Set-Signing
+    $library = Join-Path $BuildDir 'stage\libusb-1.0.dll'
+    $other = Join-Path $work 'another libusb.dll'
+    $bytes = [IO.File]::ReadAllBytes($library)
+    $bytes[[int]($bytes.Length / 2)] = $bytes[[int]($bytes.Length / 2)] -bxor 1
+    [IO.File]::WriteAllBytes($other, $bytes)
+    $run = Invoke-Packing 'another library' @() $other
+    Check ($run.Code -ne 0 -and $run.Text -match 'is not the one Lightswitch\.exe was built with' -and (Get-Setups $run).Count -eq 0) 'another build of the library: stopped'
+    $realTool = Get-Item -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1
+    if ($realTool) {
+        $rsa = New-Object Security.Cryptography.RSACng 2048
+        $request = New-Object Security.Cryptography.X509Certificates.CertificateRequest 'CN=Lightswitch signing test', $rsa,
+            ([Security.Cryptography.HashAlgorithmName]::SHA256), ([Security.Cryptography.RSASignaturePadding]::Pkcs1)
+        $uses = New-Object Security.Cryptography.OidCollection
+        [void]$uses.Add((New-Object Security.Cryptography.Oid '1.3.6.1.5.5.7.3.3'))
+        $request.CertificateExtensions.Add((New-Object Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension $uses, $false))
+        $made = $request.CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddDays(1))
+        $pfx = Join-Path $work 'test.pfx'
+        [IO.File]::WriteAllBytes($pfx, $made.Export('Pfx', 'test'))
+        $signedLibrary = Join-Path $work 'signed libusb.dll'
+        Copy-Item -LiteralPath $library -Destination $signedLibrary
+        & $realTool.FullName sign /q /fd SHA256 /f $pfx /p test $signedLibrary 2>&1 | Out-Null
+        Check ((Get-Item -LiteralPath $signedLibrary).Length -gt $bytes.Length -and (Get-AuthenticodeSignature -LiteralPath $signedLibrary).SignerCertificate) 'the library is signed for the test'
+        $run = Invoke-Packing 'signed library' @() $signedLibrary
+        Check ($run.Code -eq 0 -and (Get-Setups $run).Count -eq 1) 'the same library, signed: still the one the program names'
+    } else { Write-Host 'No signtool here: a signed library was not tried' }
+    Set-Signing $good $dlib $tool
+
     # Real signatures with a time stamp: other programs' files stand in for the signed ones
     $signed = @()
     foreach ($path in "$env:ProgramFiles\Git\cmd\git.exe", "$env:ProgramFiles\Git\bin\git.exe",
@@ -133,17 +165,27 @@ public static class StandIn {
         $its = Get-AuthenticodeSignature -LiteralPath $file.FullName
         if ($its.Status -eq 'Valid' -and $its.TimeStamperCertificate -and $signed.Subject -notcontains $its.SignerCertificate.Subject) {
             $signed += [pscustomobject]@{ Path = $file.FullName; Subject = $its.SignerCertificate.Subject
+                                          Profile = @($its.SignerCertificate.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } | ForEach-Object { $_.EnhancedKeyUsages.Value } |
+                                                      Where-Object { $_ -like '1.3.6.1.4.1.311.97.*' -and $_ -notlike '1.3.6.1.4.1.311.97.1.*' }).Count -eq 1
                                           Name = $its.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) }
         }
     }
-    if ($signed.Count -ge 1) {
+    # (first one signed through Azure's service, as the releases are)
+    $signed = @($signed | Where-Object { $_.Profile }) + @($signed | Where-Object { -not $_.Profile })
+    $usual = @($signed | Where-Object { -not $_.Profile })
+    if ($usual.Count) {
+        $env:LSW_STAND_IN = 'copy:' + $usual[0].Path
+        $run = Invoke-Packing 'no profile'
+        Check ($run.Code -ne 0 -and $run.Text -match 'no number of a certificate profile') "a certificate that updates couldn't recognize again: stopped"
+    }
+    if ($signed.Count -ge 1 -and $signed[0].Profile) {
         $env:LSW_STAND_IN = 'copy:' + $signed[0].Path
         $run = Invoke-Packing 'one signer'
         Check ($run.Code -eq 0 -and [regex]::Matches($run.Text, 'Signed, valid and time-stamped: ').Count -eq 6) 'one signer for all six files: packed'
         Check ($run.Text -match 'time-stamped: signed-uninstaller\.exe' -and -not (Test-Path -LiteralPath (Join-Path $run.Build 'signed-uninstaller.exe'))) 'the uninstaller is among them'
         Check (-not $run.Text.Contains($signed[0].Name)) "the signer's name is not shown"
     }
-    if ($signed.Count -ge 2) {
+    if ($signed.Count -ge 2 -and $signed[0].Profile) {
         foreach ($which in 'lsw.exe', 'libusb-1.0.dll', '-Setup.exe', '.tmp') {
             $env:LSW_STAND_IN = 'copy:' + $signed[0].Path + '|' + $which + '|' + $signed[1].Path
             $run = Invoke-Packing "another for $which"

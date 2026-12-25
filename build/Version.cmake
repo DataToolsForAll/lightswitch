@@ -96,9 +96,14 @@ set(LIGHTSWITCH_FILE_VERSION
 # Gives an executable target its version resource: build/VersionInfo.rc.in with this
 # description and file name, as generated/version.rc in the target's build folder, which the
 # target's own .rc file includes. Also passes the product version to the code as VERSION_STR.
+# A fourth argument is the name of a file with more values, included among the others.
 function(lightswitch_version_info target description file_name)
     set(VI_DESCRIPTION "${description}")
     set(VI_FILE_NAME "${file_name}")
+    set(VI_MORE "")
+    if(ARGC GREATER 3)
+        set(VI_MORE "#include \"${ARGV3}\"")
+    endif()
     configure_file("${PROJECT_SOURCE_DIR}/build/VersionInfo.rc.in" "${CMAKE_CURRENT_BINARY_DIR}/generated/version.rc" @ONLY)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_compile_definitions(${target} PRIVATE VERSION_STR="${LIGHTSWITCH_VERSION}")
