@@ -167,7 +167,7 @@ look for them. The portable zip has to stay flat, with plain names: an updater r
 folder in it. All files have to be there before the release is made public. A release marked as
 pre-release is not offered.
 
-The releases are not signed yet; see [UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md).
+What you build yourself is not signed; see [UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md).
 
 ## Testing the installer
 

@@ -2,13 +2,11 @@
 
 ## Status
 
-Lightswitch releases are **not signed yet**. Overbuilt Works is setting up signing with Azure
-Artifact Signing, Microsoft's signing service. Until then,
-[UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md) explains what an unsigned download means and how to check
-it against the published SHA-256 checksums.
+Lightswitch releases are signed **from version 0.12.1 on**, with Azure Artifact Signing, Microsoft's
+signing service. Earlier versions are not signed: [UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md) says what
+that means, and how to check any version.
 
-This page is the policy the signed releases will follow. When signing starts, the release notes
-will say from which version on. The policy is linked from the project's README and from every
+This page is the policy the releases follow. It is linked from the project's README and from every
 release's notes.
 
 ## Team roles
@@ -58,7 +56,7 @@ the signer from its own file when you choose **Update now**, so no name is writt
 |---|---|
 | has a valid signature | programs with a valid signature by the same signer (below) |
 | has a signature that Windows can't confirm | nothing: get the new version from the release page |
-| has no signature (before the first signed release, or built by yourself) | the checksums decide alone |
+| has no signature (before 0.12.1, or built by yourself) | the checksums decide alone |
 
 **The same signer** means all of this: exactly the same subject, a certificate for signing code, the same
 public key of the authority at the top of the chain, and the same certificate profile. The certificate

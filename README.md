@@ -72,9 +72,10 @@ or newer) or Windows 11.
   mainboard sensors for the stats page and resets the display's USB port when the
   screen drops off.
 
-**Windows will warn you.** The files are not code-signed yet, so SmartScreen shows "Windows
-protected your PC". Click **More info**, then **Run anyway**. It means Windows does not know the
-publisher, not that anything bad was found. Your browser may hold the download back for the same
+**Windows may warn you.** The files are signed from 0.12.1 on, but SmartScreen can still show "Windows
+protected your PC" until enough people have used a new version. Click **More info**, then **Run
+anyway**. Windows names the person behind Overbuilt Works as the publisher
+([why](docs/CODE-SIGNING-POLICY.md#who-the-signature-names-and-what-updates-check)). Your browser may hold the download back for the same
 reason; in Edge, choose **Keep** in the download's **…** menu.
 
 To check a file, compare `Get-FileHash .\Lightswitch-<version>-Setup.exe` (in PowerShell) with
@@ -194,12 +195,11 @@ are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
 ## Code signing policy
 
-Releases are not signed yet; Overbuilt Works is setting up signing with Microsoft's Azure Artifact
-Signing. The programs are built by this repository's GitHub Actions workflow, from the public
+Releases from 0.12.1 on are signed with Microsoft's Azure Artifact Signing. The programs are built by this repository's GitHub Actions workflow, from the public
 source, on GitHub-hosted runners. Overbuilt Works is the author, reviewer and approver. This program will not
 transfer any information to other networked systems unless specifically requested by the user or
 the person installing or operating it. The full policy, with what was checked, is in
-[docs/CODE-SIGNING-POLICY.md](docs/CODE-SIGNING-POLICY.md); what an unsigned download means is in
+[docs/CODE-SIGNING-POLICY.md](docs/CODE-SIGNING-POLICY.md); what that means for earlier, unsigned versions is in
 [docs/UNSIGNED-BUILDS.md](docs/UNSIGNED-BUILDS.md).
 
 ## Licence

@@ -53,9 +53,8 @@ Your settings stay. If something goes wrong, you keep the version you have, and 
 why. **Skip this version** keeps quiet about this one until the next is out.
 
 The check compares the file's size and its SHA-256 checksum with `SHA256SUMS.txt` on the release
-page and with the checksum GitHub itself keeps. It shows that the file is the one on the release
-page. It can't show that the release itself is genuine: for that the files would have to be code
-signed, which they are not yet (see [UNSIGNED-BUILDS.md](UNSIGNED-BUILDS.md)).
+page and with the checksum GitHub itself keeps. A signed copy also asks
+for the same signer as its own (see [CODE-SIGNING-POLICY.md](CODE-SIGNING-POLICY.md)).
 
 Lightswitch doesn't look by itself. Tick **Tell me about new versions** in the settings menu and it
 asks GitHub once a week, 15 to 30 minutes after its start at the earliest, and shows one notice for

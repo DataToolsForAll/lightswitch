@@ -9,6 +9,9 @@ they are. The old addresses lead to the new ones.
 
 ### New
 
+- **Signed files.** The programs, the USB library, the installer and the uninstaller are code signed. Windows names the
+  person behind Overbuilt Works as the publisher. SmartScreen may still warn for a while. From this
+  version on, **Update now** installs only files with the same signer.
 - **About Lightswitch**, under **Help and troubleshooting**: the version, the licence and who makes it.
 
 ### Changed

@@ -1,8 +1,12 @@
 # Unsigned builds
 
-Lightswitch's files (`Lightswitch.exe`, `lsw.exe`, `lsw-sensors.exe`, `libusb-1.0.dll`, the
-installer and its uninstaller) are not signed with a code-signing certificate. The project does
-not have one yet.
+Lightswitch's releases are signed from version 0.12.1 on. This page is about the versions before it,
+and about copies you build yourself: their files (`Lightswitch.exe`, `lsw.exe`, `lsw-sensors.exe`,
+`libusb-1.0.dll`, the installer and its uninstaller) carry no signature.
+
+**To check a signed version:** right-click the installer or `Lightswitch.exe`, choose **Properties**,
+then **Digital Signatures** and **Details**. Windows has to say that the signature is OK. It names the
+person behind Overbuilt Works, not Overbuilt Works itself. The checksums below work for every version.
 
 ## What that means for you
 
@@ -33,10 +37,7 @@ not have one yet.
   one blocks the installer, check its SHA-256 as above and, if it matches, restore the file or
   report a false positive to the vendor.
 
-## What the project intends
+## The policy
 
-Overbuilt Works is setting up signing with Azure Artifact Signing, Microsoft's signing service, so
-that Windows can tell who published a file. When that is in place, the release notes will say so, and
-this page will say how to check a signature. The policy those signed releases follow (who builds,
-reviews and approves them, and the privacy statement) is in
-[CODE-SIGNING-POLICY.md](CODE-SIGNING-POLICY.md).
+Who builds, reviews and approves the signed releases, whom the signature names, and the privacy
+statement: [CODE-SIGNING-POLICY.md](CODE-SIGNING-POLICY.md).

@@ -40,10 +40,9 @@ only when the user asks for them, and what comes from any of the three is treate
 - **GitHub**, to look for a new version (when chosen in the menu, or weekly, a setting that is off at
   first) and to download it, over HTTPS only. An update's file is checked by size, by SHA-256 against
   the release's list and GitHub's own record, and by the version it says it is. It is held open so
-  that it can't be swapped before it starts, and an older version is never installed. A signed
-  copy also asks for the same signer as its own, and that its certificate wasn't revoked. Until the files are code signed, this protects
-  against a damaged or swapped download, not against someone who can publish releases on the
-  project's GitHub account.
+  that it can't be swapped before it starts, and an older version is never installed. From 0.12.1
+  on the programs are signed, and a signed copy accepts only programs and libraries with the same
+  signer as its own, whose certificate wasn't revoked, whoever published the release.
 - **Smart lights the user added**, on the home network only: any address that is not private or
   link-local IPv4 is refused. The keys of Hue and Nanoleaf lights are encrypted by Windows for the
   user's account and are never in the log, a settings export or a self-test report. WLED, Nanoleaf and
@@ -53,8 +52,8 @@ only when the user asks for them, and what comes from any of the three is treate
 It writes to no lighting device until you switch that device on.
 
 The full account, including every file, registry value and scheduled task the program writes,
-is in [docs/HOW-IT-USES-RIGHTS.md](docs/HOW-IT-USES-RIGHTS.md). The release files are not yet
-code-signed: see [docs/UNSIGNED-BUILDS.md](docs/UNSIGNED-BUILDS.md).
+is in [docs/HOW-IT-USES-RIGHTS.md](docs/HOW-IT-USES-RIGHTS.md). How the release
+files are signed is in [docs/CODE-SIGNING-POLICY.md](docs/CODE-SIGNING-POLICY.md).
 
 ## Supported versions
 
