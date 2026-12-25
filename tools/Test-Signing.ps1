@@ -57,7 +57,13 @@ public static class StandIn {
         string how = System.Environment.GetEnvironmentVariable("LSW_STAND_IN"), log = System.Environment.GetEnvironmentVariable("LSW_STAND_IN_LOG");
         System.IO.File.AppendAllText(log, string.Join("|", a) + "\n");
         if (how == "fail") return 1;
-        if (how != null && how.StartsWith("copy:")) System.IO.File.Copy(how.Substring(5), a[a.Length - 1], true);
+        // "copy:<signed file>", or "copy:<signed file>|<part of a name>|<another one, for that file>"
+        if (how != null && how.StartsWith("copy:")) {
+            string[] by = how.Substring(5).Split('|');
+            string to = a[a.Length - 1];
+            bool other = by.Length == 3 && System.IO.Path.GetFileName(to).IndexOf(by[1], System.StringComparison.OrdinalIgnoreCase) >= 0;
+            System.IO.File.Copy(other ? by[2] : by[0], to, true);
+        }
         return 0;
     }
 }
@@ -117,13 +123,34 @@ public static class StandIn {
     $run = Invoke-Packing 'fails'
     Check ($run.Code -ne 0 -and $run.Text -match 'Signing Lightswitch.exe failed' -and @(Get-Content -LiteralPath $env:LSW_STAND_IN_LOG).Count -eq 2) 'a failure: once more, then stopped'
 
-    # A real signature, but somebody else's: one of Microsoft's own files stands for it
-    $theirs = Get-ChildItem -Path (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin\*\x64\signtool.exe') -ErrorAction SilentlyContinue | Select-Object -Last 1
-    if ($theirs) {
-        $env:LSW_STAND_IN = 'copy:' + $theirs.FullName
-        $run = Invoke-Packing 'theirs'
-        Check ($run.Code -ne 0 -and $run.Text -match "is signed by 'Microsoft Corporation', but updates are to be signed by") 'signed by somebody else: stopped'
-    } else { Write-Host 'No Windows SDK here: a signature by somebody else was not tried' }
+    # Real signatures with a time stamp: other programs' files stand in for the signed ones
+    $signed = @()
+    foreach ($path in "$env:ProgramFiles\Git\cmd\git.exe", "$env:ProgramFiles\Git\bin\git.exe",
+                      "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe", "$env:ProgramFiles\dotnet\dotnet.exe",
+                      "$env:ProgramFiles\PowerShell\7\pwsh.exe") {
+        $file = Get-Item -Path $path -ErrorAction SilentlyContinue | Select-Object -Last 1
+        if (-not $file) { continue }
+        $its = Get-AuthenticodeSignature -LiteralPath $file.FullName
+        if ($its.Status -eq 'Valid' -and $its.TimeStamperCertificate -and $signed.Subject -notcontains $its.SignerCertificate.Subject) {
+            $signed += [pscustomobject]@{ Path = $file.FullName; Subject = $its.SignerCertificate.Subject
+                                          Name = $its.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) }
+        }
+    }
+    if ($signed.Count -ge 1) {
+        $env:LSW_STAND_IN = 'copy:' + $signed[0].Path
+        $run = Invoke-Packing 'one signer'
+        Check ($run.Code -eq 0 -and [regex]::Matches($run.Text, 'Signed, valid and time-stamped: ').Count -eq 5) 'one signer for all five files: packed'
+        Check ($run.Text -match 'time-stamped: signed-uninstaller\.exe' -and -not (Test-Path -LiteralPath (Join-Path $run.Build 'signed-uninstaller.exe'))) 'the uninstaller is among them'
+        Check (-not $run.Text.Contains($signed[0].Name)) "the signer's name is not shown"
+    }
+    if ($signed.Count -ge 2) {
+        foreach ($which in 'lsw.exe', '-Setup.exe', '.tmp') {
+            $env:LSW_STAND_IN = 'copy:' + $signed[0].Path + '|' + $which + '|' + $signed[1].Path
+            $run = Invoke-Packing "another for $which"
+            Check ($run.Code -ne 0 -and $run.Text -match 'has another signer than the files before it' -and $run.Text -notmatch 'Done:') "another signer for ${which}: stopped"
+            Check (-not $run.Text.Contains($signed[0].Name) -and -not $run.Text.Contains($signed[1].Name)) 'and neither name is shown'
+        }
+    } else { Write-Host 'Fewer than two signed programs here: files of two signers were not tried' }
 
     if ($RealSetup) {
         for ($i = 0; $i -lt 3; $i++) { [Environment]::SetEnvironmentVariable($vars[$i], $before[$vars[$i]]) }

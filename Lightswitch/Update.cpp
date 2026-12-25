@@ -33,7 +33,7 @@ Problem LookUp(const Source& source, const std::atomic<bool>& cancel, Release& r
 }
 
 Problem Download(const Source& source, const Release& release, const Version& own, Copy copy, const std::wstring& base,
-                 const std::atomic<bool>& cancel, Progress& progress, Held& held)
+                 const std::atomic<bool>& cancel, Progress& progress, Held& held, const Signer& own_signer)
 {
     if (release.version.Compare(own) <= 0)
         return { Error::OtherVersion };
@@ -65,7 +65,7 @@ Problem Download(const Source& source, const Release& release, const Version& ow
         if (!problem)
             problem = Hold(path, held);
         if (!problem)
-            problem = CheckPackage(held, *files, sums, release.version, copy == Copy::Installed, cancel, source.signed_only);
+            problem = CheckPackage(held, *files, sums, release.version, copy == Copy::Installed, own_signer, cancel);
     }
     if (problem) {
         held = {};
@@ -75,7 +75,8 @@ Problem Download(const Source& source, const Release& release, const Version& ow
     return problem;
 }
 
-Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring& exe, Swap& swap, bool check_program)
+Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring& exe, Swap& swap, bool check_program,
+                     const Signer& own_signer)
 {
     std::vector<Unpacked> files = ReadZip(ReadHeld(zip));
     if (files.empty())
@@ -90,17 +91,23 @@ Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring
         }
     else
         own_name = program_name;
+    /* A signed copy takes no library it can't account for: one beside the program could be loaded into
+     * it. libusb is another project's, built with the programs and not signed. */
+    if (own_signer.state != Signer::State::Unsigned)
+        for (const Unpacked& f : files)
+            if (f.name.size() > 4 && _stricmp(f.name.c_str() + f.name.size() - 4, ".dll") == 0 && _stricmp(f.name.c_str(), "libusb-1.0.dll") != 0)
+                return { Error::Signature };
     return swap.Do(files, own_name, [&](const std::wstring& program) -> Problem {
         if (!check_program)
             return {};
         Held held;
         if (Problem p = Hold(program, held))
             return p;
+        if (own_signer.state != Signer::State::Unsigned && !SignedAlike(own_signer, SignerOf(held)))
+            return { Error::Signature };
         std::optional<Version> version = Version::Parse(ProductVersion(held.path));
         if (!version || !version->SameRelease(release.version))
             return { Error::OtherVersion };
-        if (signature_required && !SignedBy(held, signature_publisher))
-            return { Error::Signature };
         return {};
     });
 }

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 
 namespace update {
 
@@ -391,13 +392,69 @@ std::string ProductVersion(const std::wstring& path)
     return text(L"ProductName") == L"Lightswitch" ? Utf8(text(L"ProductVersion")) : std::string();
 }
 
-bool SignedBy(const Held& held, const std::wstring& publisher)
+namespace {
+
+/// Whether a program file has a signature in it, by its own headers; none when they can't be read
+std::optional<bool> HasSignature(HANDLE file)
 {
+    auto read = [&](uint64_t at, void* to, DWORD size) {
+        LARGE_INTEGER where;
+        where.QuadPart = LONGLONG(at);
+        DWORD got = 0;
+        return SetFilePointerEx(file, where, nullptr, FILE_BEGIN) && ReadFile(file, to, size, &got, nullptr) && got == size;
+    };
+    IMAGE_DOS_HEADER dos {};
+    if (!read(0, &dos, sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew < 0)
+        return {};
+    const uint64_t at = uint32_t(dos.e_lfanew);
+    IMAGE_NT_HEADERS64 wide {};
+    IMAGE_NT_HEADERS32 narrow {};
+    auto table = [](const auto& headers) -> std::optional<bool> {
+        if (headers.OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_SECURITY)
+            return false;
+        const IMAGE_DATA_DIRECTORY& d = headers.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_SECURITY];
+        return d.VirtualAddress != 0 || d.Size != 0;
+    };
+    if (!read(at, &narrow, sizeof(narrow)) || narrow.Signature != IMAGE_NT_SIGNATURE)
+        return {};
+    if (narrow.OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC)
+        return table(narrow);
+    if (narrow.OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC || !read(at, &wide, sizeof(wide)))
+        return {};
+    return table(wide);
+}
+
+/// The program that runs now, open for reading (it may be renamed meanwhile: the portable update does that)
+Held OwnProgram()
+{
+    Held own;
+    std::wstring path(32768, L'\0');
+    const DWORD size = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
+    if (!size || size >= path.size())
+        return own;
+    path.resize(size);
+    own.file = File(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+    own.path = path;
+    return own;
+}
+
+} // namespace
+
+Signer SignerOf(const Held& held)
+{
+    Signer signer;
+    const std::optional<bool> signature = held.file ? HasSignature(held.file.Get()) : std::nullopt;
+    if (!signature)
+        return signer;
+    if (!*signature) {
+        signer.state = Signer::State::Unsigned;
+        return signer;
+    }
     // (loaded only when a signature is looked at, and from System32: the delayed imports find these)
     static const HMODULE wintrust = LoadLibraryExW(L"wintrust.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     static const HMODULE crypt = LoadLibraryExW(L"crypt32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!wintrust || !crypt || !held.file || publisher.empty())
-        return false;
+    if (!wintrust || !crypt)
+        return signer;
     WINTRUST_FILE_INFO file {};
     file.cbStruct = sizeof(file);
     file.pcwszFilePath = held.path.c_str();
@@ -413,25 +470,43 @@ bool SignedBy(const Held& held, const std::wstring& publisher)
     GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
     LARGE_INTEGER start {};
     SetFilePointerEx(held.file.Get(), start, nullptr, FILE_BEGIN);
-    bool valid = WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &data) == ERROR_SUCCESS;
-    std::wstring name;
-    if (valid) {
+    if (WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &data) == ERROR_SUCCESS) {
         CRYPT_PROVIDER_DATA* provider = WTHelperProvDataFromStateData(data.hWVTStateData);
-        CRYPT_PROVIDER_SGNR* signer = provider ? WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0) : nullptr;
-        CRYPT_PROVIDER_CERT* certificate = signer ? WTHelperGetProvCertFromChain(signer, 0) : nullptr;
+        CRYPT_PROVIDER_SGNR* by = provider ? WTHelperGetProvSignerFromChain(provider, 0, FALSE, 0) : nullptr;
+        CRYPT_PROVIDER_CERT* certificate = by ? WTHelperGetProvCertFromChain(by, 0) : nullptr;
         if (certificate && certificate->pCert) {
-            wchar_t text[256] = {};
-            CertGetNameStringW(certificate->pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nullptr, text, 256);
-            name = text;
+            CERT_NAME_BLOB& subject = certificate->pCert->pCertInfo->Subject;
+            const DWORD size = CertNameToStrW(X509_ASN_ENCODING, &subject, CERT_X500_NAME_STR, nullptr, 0);
+            std::wstring text(size, L'\0');
+            if (size > 1 && CertNameToStrW(X509_ASN_ENCODING, &subject, CERT_X500_NAME_STR, text.data(), size) == size) {
+                text.resize(size - 1);
+                signer.subject = std::move(text);
+                signer.state = Signer::State::Valid;
+            }
         }
     }
     data.dwStateAction = WTD_STATEACTION_CLOSE;
     WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &data);
-    return valid && name == publisher;
+    return signer;
+}
+
+Signer OwnSigner() { return SignerOf(OwnProgram()); }
+
+bool OwnCopyIsSigned()
+{
+    const Held own = OwnProgram();
+    return !own.file || HasSignature(own.file.Get()).value_or(true);
+}
+
+bool SignedAlike(const Signer& own, const Signer& other)
+{
+    if (own.state == Signer::State::Unsigned)
+        return true;
+    return own.state == Signer::State::Valid && other.state == Signer::State::Valid && !own.subject.empty() && own.subject == other.subject;
 }
 
 Problem CheckPackage(const Held& held, const Files& files, const std::string& sums, const Version& version, bool program,
-                     const std::atomic<bool>& cancel, bool signed_only)
+                     const Signer& own_signer, const std::atomic<bool>& cancel)
 {
     // The list itself first: as GitHub has it
     if (Sha256(sums) != files.sums.sha256 || files.sums.sha256.empty())
@@ -453,12 +528,12 @@ Problem CheckPackage(const Held& held, const Files& files, const std::string& su
     if (digest != from_list || digest != files.package.sha256)
         return { Error::Checksum };
     if (program) {
+        if (own_signer.state != Signer::State::Unsigned && !SignedAlike(own_signer, SignerOf(held)))
+            return { Error::Signature };
         // The installer says itself which version it brings: an old one under a new name stops here
         std::optional<Version> own = Version::Parse(ProductVersion(held.path));
         if (!own || !own->SameRelease(version))
             return { Error::OtherVersion };
-        if (signed_only && !SignedBy(held, signature_publisher))
-            return { Error::Signature };
     }
     return {};
 }

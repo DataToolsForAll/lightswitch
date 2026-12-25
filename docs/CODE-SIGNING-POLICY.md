@@ -33,13 +33,32 @@ Every team member signs in to GitHub and to Azure with multi-factor authenticati
   The approver downloads them, and `tools/Build-Release.ps1 -PackageOnly` signs `Lightswitch.exe`,
   `lsw.exe` and `lsw-sensors.exe`, makes the installer and the portable zip from the signed files,
   signs the uninstaller and the installer, and writes `SHA256SUMS.txt`. The script stops when a
-  signature isn't valid, has no time stamp or isn't by the publisher the program's own updating
-  asks for. These files then take the place of the unsigned ones in the draft release.
+  signature isn't valid, has no time stamp or has another signer than the other files. These files then take the place of the unsigned ones in the draft release.
 - Every executable and the installer carry the same product name ("Lightswitch") and the same
   product and file version, set in one place (`build/Version.cmake` and `build/VersionInfo.rc.in`).
 
 What is not signed by this project: `libusb-1.0.dll` (a third-party library built from its
 source in the same workflow) and the portable zip as a file (the programs inside it are signed).
+
+## Who the signature names, and what updates check
+
+The certificate is issued to the person behind Overbuilt Works, after Microsoft has checked their
+identity. Windows therefore names that person as the publisher, with their city and country, not
+Overbuilt Works.
+
+A signed copy of Lightswitch updates itself only to files with the same signer as its own. It reads
+the signer from its own file when you choose **Update now**, so no name is written into the program:
+
+| The copy that runs | What it accepts, besides matching checksums and version |
+|---|---|
+| has a valid signature | programs with a valid signature whose certificate has exactly the same subject |
+| has a signature that Windows can't confirm | nothing: get the new version from the release page |
+| has no signature (before the first signed release, or built by yourself) | the checksums decide alone |
+
+The certificates change every day, which is why the subject is compared and not the certificate. If the
+subject ever has to change, the release notes will say that this one update is to be installed by hand.
+In the portable zip, `Lightswitch.exe` and `lsw.exe` are checked like this. `libusb-1.0.dll` carries no
+signature: the checksums alone vouch for it.
 
 ## Privacy
 
@@ -100,9 +119,8 @@ metadata file.
 3. Run it again without `-SignDryRun`, on the tagged commit with nothing uncommitted.
 4. Put the installer, the zip and `SHA256SUMS.txt` in place of the draft's three files, then publish.
 
-With the first signed release, `signature_required` in `Lightswitch/UpdateFiles.hpp` becomes `true`.
-From that version on, **Update now** accepts only an installer signed by `signature_publisher`, which
-has to be the name in the certificate, letter for letter. The script compares the two.
+The script stops, too, when the certificate holds a street address, a postal code or an e-mail
+address: everybody can read those in a signed file.
 
 `tools\Test-Signing.ps1 -BuildDir <a finished build>` tries all this with a stand-in for
 `signtool.exe`, without an account.

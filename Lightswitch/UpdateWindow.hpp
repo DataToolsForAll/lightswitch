@@ -24,6 +24,7 @@ struct ThisCopy
     std::wstring exe, folder;
     std::wstring scoop_command; ///< for Scoop's copies: what updates it
     bool can_replace = true;    ///< portable: its folder can be changed
+    bool is_signed = false;     ///< an update then has to have the same signer
 };
 ThisCopy LookAtThisCopy();
 

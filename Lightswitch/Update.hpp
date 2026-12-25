@@ -20,7 +20,6 @@ struct Source
 {
     std::string latest = latest_release_url;
     Rules rules;
-    bool signed_only = signature_required; ///< (the tests' files have no signature)
 };
 /// What the window and the weekly look ask: GitHub (and nobody else, outside the tests)
 Source& TheSource();
@@ -37,15 +36,17 @@ struct Progress
 /**
  * Downloads this copy's file of `release` into a new folder below `base` and checks it (see
  * CheckPackage). On success `held` keeps the file as it was checked until it is let go. Refuses a
- * release that is not newer than `own`. What a failure leaves is deleted.
+ * release that is not newer than `own`, and an installer not signed by `own_signer` (see SignedAlike).
+ * What a failure leaves is deleted.
  */
 Problem Download(const Source& source, const Release& release, const Version& own, Copy copy, const std::wstring& base,
-                 const std::atomic<bool>& cancel, Progress& progress, Held& held);
+                 const std::atomic<bool>& cancel, Progress& progress, Held& held, const Signer& own_signer = OwnSigner());
 
 /// The portable copy: the held zip's files in place of those beside `exe`, the program that runs. The new
-/// program takes that very name, also when someone gave it another one. `check_program` false: only for
-/// tests, whose files are no programs.
-Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring& exe, Swap& swap, bool check_program = true);
+/// program takes that very name, also when someone gave it another one. Each program has to be signed by
+/// `own_signer` (see SignedAlike). `check_program` false: only for tests, whose files are no programs.
+Problem ReplaceFiles(const Held& zip, const Release& release, const std::wstring& exe, Swap& swap, bool check_program = true,
+                     const Signer& own_signer = OwnSigner());
 
 /// Starts the new version's program, which waits for this one (`--updated <process id>`). It has to be
 /// alive a moment later: one that Windows can't load, or that gives up at once, counts as not started.

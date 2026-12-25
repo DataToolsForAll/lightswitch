@@ -48,8 +48,8 @@ only some of them set, or a file missing, the script stops before it builds anyt
   LIGHTSWITCH_SIGNTOOL       signtool.exe of the Windows SDK, for the same processor as the dlib
 The one who runs it must be signed in to Azure already (az login) and may sign with the profile;
 this script asks for no sign-in and shows nothing of the metadata file. Signed are the three
-programs, the uninstaller and the installer, each with a time stamp, and each is checked
-afterwards. libusb-1.0.dll is another project's and stays as it is.
+programs, the uninstaller and the installer, each with a time stamp. Each is checked afterwards:
+Windows has to trust its signature, and all have to have the same signer. libusb-1.0.dll is another project's and stays as it is.
 
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File tools\Build-Release.ps1 -Toolchain D:\buildtools
@@ -130,25 +130,30 @@ if ($signing) {
     }
 }
 
-# The publisher a signed update must have, once the program asks for one (Lightswitch\UpdateFiles.hpp)
-$updateRules = Get-Content -LiteralPath (Join-Path $repo 'Lightswitch\UpdateFiles.hpp') -Raw
-if ($updateRules -notmatch 'bool signature_required = (true|false);') { throw 'No signature_required in UpdateFiles.hpp' }
-$updatesAsk = $Matches[1] -eq 'true'
-if ($updateRules -notmatch 'signature_publisher\[\] = L"([^"]+)"') { throw 'No signature_publisher in UpdateFiles.hpp' }
-$updatesPublisher = $Matches[1]
-
-# A signature that is not valid, has no time stamp or is not by the publisher the updates ask for stops the release
+# Every signed file has to have a signature Windows trusts, with a time stamp, and all of them the same
+# signer: a signed copy of the program updates only to files with its own signer's subject
+# (SignedAlike in Lightswitch\UpdateFiles.cpp). Names stay out of this script and out of what it says.
+$script:releaseSigner = $null
 function Test-Signed([string]$File) {
     if ($SignDryRun) { return }
     $name = Split-Path -Leaf $File
     $signature = Get-AuthenticodeSignature -LiteralPath $File
     if ($signature.Status -ne 'Valid') { throw "$name was signed, but Windows says of its signature: $($signature.Status)" }
     if (-not $signature.TimeStamperCertificate) { throw "$name was signed without a time stamp" }
-    $by = $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
-    if ($by -cne $updatesPublisher) {
-        throw "$name is signed by '$by', but updates are to be signed by '$updatesPublisher' (signature_publisher in Lightswitch\UpdateFiles.hpp)"
+    $signer = [pscustomobject]@{
+        Name = $signature.SignerCertificate.GetNameInfo([Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+        Subject = $signature.SignerCertificate.Subject
     }
-    Write-Host "Signed by ${by}: $name"
+    if (-not $signer.Name) { throw "The certificate that signed $name has no name" }
+    # (everybody can read a signature: a home address is not to get into one)
+    if ($signer.Subject -match '(^|[,+]\s*)(STREET|PostalCode|OID\.2\.5\.4\.(9|16|17|18)|E)=') {
+        throw "The certificate that signed $name holds a street address, postal code or e-mail address, which everybody could read. Make a certificate profile without it."
+    }
+    if (-not $script:releaseSigner) { $script:releaseSigner = $signer }
+    if ($signer.Name -cne $script:releaseSigner.Name -or $signer.Subject -cne $script:releaseSigner.Subject) {
+        throw "$name has another signer than the files before it: every file of a release needs the same one"
+    }
+    Write-Host "Signed, valid and time-stamped: $name"
 }
 function Invoke-Signing([string[]]$Files) {
     foreach ($file in $Files) {
@@ -267,9 +272,6 @@ if ($StageOnly) {
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 
 if ($signing) {
-    if (-not $updatesAsk) {
-        Write-Warning 'Signed, but signature_required in Lightswitch\UpdateFiles.hpp is false: the program says that files are not signed yet, and its updates do not ask for a signature.'
-    }
     Invoke-Signing ($exe, $cli, $helper | ForEach-Object { Join-Path $stage $_ })
 }
 
@@ -278,9 +280,17 @@ $setup = Join-Path $OutDir "$product-$name-Setup.exe"
 $defines = @("/DVERSION=$productVersion", "/DVERSION4=$fileVersion", "/DSTAGE=$stage", "/DSRC=$repo", "/DOUTFILE=$setup")
 # Its first page says that the files are not signed, unless they are, with a signature Windows trusts
 if ((Get-AuthenticodeSignature -LiteralPath (Join-Path $stage $exe)).Status -eq 'Valid') { $defines += '/DSIGNED=1' }
-if ($signing) { $defines += "/DSIGN_UNINSTALLER=$signFile" }
+$uninstallerCopy = Join-Path $buildFull 'signed-uninstaller.exe'
+if (Test-Path -LiteralPath $uninstallerCopy) { Remove-Item -LiteralPath $uninstallerCopy -Force }
+if ($signing) { $defines += "/DSIGN_UNINSTALLER=$signFile", "/DUNINSTALLER_COPY=$uninstallerCopy" }
 Invoke-Tool makensis (@('/V2') + $defines + (Join-Path $repo "installer\$product.nsi"))
-if ($signing) { Invoke-Signing $setup }
+if ($signing) {
+    # (the uninstaller is signed while it is packed: a copy of it, as it went in, is checked)
+    if (-not (Test-Path -LiteralPath $uninstallerCopy)) { throw 'The uninstaller was not signed' }
+    Test-Signed $uninstallerCopy
+    Remove-Item -LiteralPath $uninstallerCopy -Force
+    Invoke-Signing $setup
+}
 
 # Portable zip: the program, the command-line tool, libusb and the documents. Not the memory
 # sensor helper: it runs with administrator rights, so it belongs only in the folder the

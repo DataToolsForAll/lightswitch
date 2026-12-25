@@ -653,6 +653,67 @@ std::wstring OwnExe()
     return path;
 }
 
+/// Real signatures, of programs that are there on most PCs (and on GitHub's build PCs)
+void SignerTests(const std::wstring& temp)
+{
+    using State = Signer::State;
+    const Signer none { State::Unsigned, {} }, broken { State::Broken, {} }, a { State::Valid, L"CN=A, L=Here, C=US" }, b { State::Valid, L"CN=A, L=There, C=US" };
+    for (const Signer& other : { none, broken, a, b })
+        Expect(SignedAlike(none, other) && !SignedAlike(broken, other), "an unsigned copy asks for nothing, one with a broken signature takes nothing");
+    Expect(SignedAlike(a, a) && !SignedAlike(a, b) && !SignedAlike(a, none) && !SignedAlike(a, broken), "a signed one takes its own signer's only");
+    Expect(!SignedAlike({ State::Valid, {} }, { State::Valid, {} }), "no subject is no signer");
+    Expect(OwnSigner().state == State::Unsigned && !OwnCopyIsSigned(), "the tests' own program has no signature");
+    Expect(SignerOf({}).state == State::Broken, "a file that can't be read");
+
+    std::vector<std::pair<std::wstring, Signer>> signed_files;
+    wchar_t system[MAX_PATH] = {}, programs[MAX_PATH] = {};
+    GetSystemDirectoryW(system, MAX_PATH);
+    GetEnvironmentVariableW(L"ProgramFiles", programs, MAX_PATH);
+    const std::wstring git = std::wstring(programs) + L"\\Git\\";
+    int n = 0;
+    for (const std::wstring& from : { std::wstring(system) + L"\\ntdll.dll", std::wstring(system) + L"\\kernel32.dll", git + L"cmd\\git.exe", git + L"bin\\git.exe" }) {
+        // (Windows' own files have several names, so a copy is held)
+        std::wstring copy = temp + L"\\signed" + std::to_wstring(n++) + L".dll";
+        Held held;
+        if (!CopyFileW(from.c_str(), copy.c_str(), FALSE) || Hold(copy, held))
+            continue;
+        const Signer signer = SignerOf(held);
+        const std::vector<uint8_t> whole = ReadHeld(held);
+        held = {};
+        if (signer.state != State::Valid)
+            continue;
+        signed_files.push_back({ copy, signer });
+        Expect(signer.subject.find(L"CN=") != std::wstring::npos, "its whole subject");
+
+        // One byte changed: a signature, but a broken one. Without its entry in the headers: none
+        std::string bytes(whole.begin(), whole.end()), changed = bytes;
+        changed[bytes.size() / 2] = char(changed[bytes.size() / 2] ^ 1);
+        std::wstring other = temp + L"\\changed.dll";
+        Write(other, changed);
+        Expect(!Hold(other, held) && SignerOf(held).state == State::Broken && !SignedAlike(signer, SignerOf(held)), "a changed file is refused");
+        held = {};
+        IMAGE_DOS_HEADER dos {};
+        memcpy(&dos, bytes.data(), sizeof(dos));
+        IMAGE_NT_HEADERS64 headers {};
+        memcpy(&headers, bytes.data() + dos.e_lfanew, sizeof(headers));
+        if (headers.OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+            headers.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_SECURITY] = {};
+            memcpy(bytes.data() + dos.e_lfanew, &headers, sizeof(headers));
+            Write(other, bytes);
+            Expect(!Hold(other, held) && SignerOf(held).state == State::Unsigned && !SignedAlike(signer, SignerOf(held)), "nor one without its signature");
+            held = {};
+        }
+    }
+    int alike = 0, apart = 0;
+    for (size_t i = 0; i < signed_files.size(); i++)
+        for (size_t k = i + 1; k < signed_files.size(); k++) {
+            const bool same = signed_files[i].second.subject == signed_files[k].second.subject;
+            (same ? alike : apart)++;
+            Expect(SignedAlike(signed_files[i].second, signed_files[k].second) == same, "two files: by the same signer, or not");
+        }
+    std::printf("update: %d real signatures were checked, %d pairs by one signer, %d by two\n", int(signed_files.size()), alike, apart);
+}
+
 void HoldTests()
 {
     std::atomic<bool> cancel { false };
@@ -704,24 +765,13 @@ void HoldTests()
     SetEvent(sleepers_end);
     CloseHandle(sleepers_end);
     Expect(StartNewCopy(held.path, L"--lsw-update-test-sleep 0", 60000).error == Error::NotStarted, "one that ends at once counts as not started");
-    Expect(ProductVersion(held.path).empty() && !SignedBy(held, L"Microsoft Windows"), "no version, no signature");
+    Expect(ProductVersion(held.path).empty() && SignerOf(held).state == Signer::State::Unsigned, "no version, no signature");
     held = {};
     Expect(StartNewCopy(exe + L"x", L"", 10).error == Error::NotStarted, "a program that isn't there");
     Write(exe + L".txt", "no program");
     Expect(StartNewCopy(exe + L".txt", L"", 10).error == Error::NotStarted, "a file that is no program");
 
-    // A file with Microsoft's signature in it, where this Windows has one: by them, and by nobody else
-    wchar_t system[MAX_PATH] = {};
-    GetSystemDirectoryW(system, MAX_PATH);
-    // (Windows' own files have several names, so a copy is held)
-    std::wstring copy = temp + L"\\signed.dll";
-    CopyFileW((std::wstring(system) + L"\\ntdll.dll").c_str(), copy.c_str(), FALSE);
-    if (!Hold(copy, held)) {
-        bool by_them = SignedBy(held, L"Microsoft Windows");
-        std::printf("update: a signature %s\n", by_them ? "was checked" : "was not found in ntdll.dll");
-        Expect(!SignedBy(held, L"Overbuilt Works") && !SignedBy(held, L""), "a signature by another publisher is refused");
-    }
-    held = {};
+    SignerTests(temp);
 }
 
 void SwapTests()
@@ -907,14 +957,15 @@ void WholeTests(Server& server)
         server.Serve("/latest", Answer(server.Base(), "v0.12.1", setup.size(), Sha256(setup), zip.size(), zip_digest, sums.size(), Sha256(sums)));
     };
     const std::string sums = Sha256(zip) + "  Lightswitch-0.12.1-portable.zip\n" + Sha256(setup) + "  Lightswitch-0.12.1-Setup.exe\n";
-    Source source { server.Base() + "/latest", TestRules(), false };
+    Source source { server.Base() + "/latest", TestRules() };
     Release release;
     Progress progress;
+    Signer signer { Signer::State::Unsigned, {} }; // (of the copy that asks)
     auto download = [&](Copy copy) {
         Held held;
         Problem p = LookUp(source, cancel, release);
         if (!p)
-            p = Download(source, release, own, copy, base, cancel, progress, held);
+            p = Download(source, release, own, copy, base, cancel, progress, held, signer);
         Expect(p ? !held.file && !There(base + L"\\Update") : bool(held.file), "a refused download leaves nothing", (long long)p.error);
         return p.error;
     };
@@ -945,6 +996,20 @@ void WholeTests(Server& server)
     }
     // The installer has to say itself which version it is
     Expect(download(Copy::Installed) == Error::OtherVersion, "an installer of another version");
+    // A signed copy, and one whose signature is broken, look at the signer before anything else
+    for (Signer asks : { Signer { Signer::State::Valid, L"CN=Somebody, C=US" }, Signer { Signer::State::Broken, {} } }) {
+        signer = asks;
+        Expect(download(Copy::Installed) == Error::Signature, "an installer without a signature, for a signed copy");
+        signer = { Signer::State::Unsigned, {} };
+        Held held;
+        Expect(!Download(source, release, own, Copy::Portable, base, cancel, progress, held, asks), "a zip has none itself");
+        Write(dir + L"\\Lightswitch.exe", "old");
+        Swap swap(dir);
+        Expect(ReplaceFiles(held, release, dir + L"\\Lightswitch.exe", swap, true, asks).error == Error::Signature && Read(dir + L"\\Lightswitch.exe") == "old",
+               "but the programs in it need one");
+        held = {};
+        RemoveDownloads(base);
+    }
     Expect(download(Copy::Scoop) == Error::NoFiles, "nothing for Scoop's copies");
     // Never back, and not to the same one
     for (const char* have : { "0.12.1", "0.12.1-4-gabcdef", "0.13.0" }) {

@@ -93,9 +93,11 @@ VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 Overbuilt Works and Lightsw
 !include "WinVer.nsh"
 !include "FileFunc.nsh"
 !include "StrFunc.nsh"
-; With /DSIGN_UNINSTALLER=<tools\Sign-File.cmd>: signs the uninstaller while it is packed
+; With /DSIGN_UNINSTALLER=<tools\Sign-File.cmd>: signs the uninstaller while it is packed, and leaves a
+; copy of it at /DUNINSTALLER_COPY=<file>, for Build-Release.ps1 to check
 !ifdef SIGN_UNINSTALLER
   !uninstfinalize 'call "${SIGN_UNINSTALLER}" "%1"' = 0
+  !uninstfinalize 'copy /y "%1" "${UNINSTALLER_COPY}"' = 0
 !endif
 ${StrStr}
 ${UnStrStr}

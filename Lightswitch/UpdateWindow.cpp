@@ -106,7 +106,7 @@ std::wstring Say(const Problem& p)
     case Error::OtherVersion:
         return T(L"The download is of another version than the release says, so it was not used.");
     case Error::Signature:
-        return T(L"The download isn't signed by its publisher, so it was not used.");
+        return T(L"The download couldn't be shown to come from the same signer as this copy, so it was not used.");
     case Error::Disk:
         if (p.detail == ERROR_VIRUS_INFECTED || p.detail == ERROR_VIRUS_DELETED)
             return T(L"An antivirus program stopped the download. If you trust Lightswitch, allow it there, then try again.");
@@ -189,6 +189,7 @@ ThisCopy LookAtThisCopy()
         return here;
     }
     here.can_replace = !update::CanReplaceIn(here.folder);
+    here.is_signed = update::OwnCopyIsSigned();
     return here;
 }
 
@@ -260,12 +261,9 @@ Page FoundPage(const Version& own, const Release& release, const ThisCopy& here,
                      L"SHA-256 checksum. It then replaces the program's files in this folder and starts Lightswitch again. Your settings stay."),
                    { size });
         page.small_print += L"\n\n";
-        page.small_print += update::signature_required
-            ? T(L"The publisher's signature is checked too.")
-            : here.copy == Copy::Installed
-            ? T(L"The files are not code signed yet: Windows says the publisher is unknown, and the check can't tell whether the release "
-                L"itself was tampered with on GitHub.")
-            : T(L"The files are not code signed yet: the check can't tell whether the release itself was tampered with on GitHub.");
+        page.small_print += here.is_signed
+            ? T(L"It also has to be signed by the same signer as this copy.") // lang: "It" is the new version's file
+            : T(L"This copy isn't signed, so it can't check who made the new version, only that it is the file on GitHub.");
         page.buttons.push_back({ BTN_UPDATE, T(L"&Update now") });
     }
     page.choices = { TellChoice(tell) };

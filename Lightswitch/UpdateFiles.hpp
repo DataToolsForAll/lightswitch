@@ -20,14 +20,6 @@
 
 namespace update {
 
-/* The release files are not code signed yet. Once they are, this one constant makes every update
- * ask for a valid Authenticode signature by that publisher as well; the window then says so. (A
- * version that asks can't install an unsigned release: switch it on in the first signed version,
- * which people still get by the checksums alone. The name must be the one in the certificate, letter
- * for letter: tools/Build-Release.ps1 compares them.) */
-inline constexpr bool signature_required = false;
-inline constexpr wchar_t signature_publisher[] = L"Overbuilt Works";
-
 /// A handle that is closed again
 class File
 {
@@ -105,13 +97,37 @@ uint64_t SizeOf(const Held& held);
 /// The product version in the file's version information; empty without one or when the product is
 /// not Lightswitch
 std::string ProductVersion(const std::wstring& path);
-/// A valid Authenticode signature by `publisher` (looks nothing up on the internet)
-bool SignedBy(const Held& held, const std::wstring& publisher);
+/**
+ * Who signed a program file (Authenticode). An update has to have the same signer as the copy that
+ * runs, so no name is written down here: the first signed version ties all later ones to its signer.
+ * The whole subject is compared (name, place, country), not the certificate or its key: Azure Artifact
+ * Signing makes a new certificate every day. A new subject means that signed copies refuse the update.
+ */
+struct Signer
+{
+    enum class State
+    {
+        Unsigned, ///< no signature in the file
+        Valid,    ///< one that Windows trusts
+        Broken,   ///< there is one, but it can't be shown to be right (or the file can't be read)
+    };
+    State state = State::Broken;
+    std::wstring subject; ///< of the signer's certificate, while Valid
+};
+/// (looks nothing up on the internet)
+Signer SignerOf(const Held& held);
+/// The program that runs now
+Signer OwnSigner();
+/// Whether that one has a signature at all, right or not (only reads its headers)
+bool OwnCopyIsSigned();
+/// Whether a file may take the place of a copy signed by `own`. An unsigned copy asks for nothing here;
+/// one with a broken signature takes nothing.
+bool SignedAlike(const Signer& own, const Signer& other);
 
 /// All that has to be right before a held package is used: its size and SHA-256 as GitHub's answer
-/// and as the release's own list have them, its version, and its signature once that is asked for
+/// and as the release's own list have them, and of a program its signer and its version
 Problem CheckPackage(const Held& held, const Files& files, const std::string& sums, const Version& version, bool program,
-                     const std::atomic<bool>& cancel, bool signed_only = signature_required);
+                     const Signer& own, const std::atomic<bool>& cancel);
 
 //---------------------------------------------------------------------------------------------
 // The portable copy
