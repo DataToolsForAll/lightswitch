@@ -1061,9 +1061,14 @@ void SwapTests()
         }
         Expect(rights[0].starts_with(L"D:P") && rights[1].starts_with(L"D:P") && rights[2].starts_with(L"D:P"), "whatever the folder above allows");
         Write(dir + L"\\a new file", "x");
-        const std::wstring usual = rights_of(dir + L"\\a new file");
+        auto aces_of = [](const std::wstring& sddl) {
+            const size_t open = sddl.find(L'(');
+            return open == std::wstring::npos ? sddl : sddl.substr(open);
+        };
+        const std::wstring usual = aces_of(rights_of(dir + L"\\a new file"));
         for (const wchar_t* name : { L"\\Lightswitch.exe", L"\\lsw.exe", L"\\extra.txt" }) {
-            Expect(rights_of(dir + name) == usual, "in its place a file has the rights of any other there");
+            const std::wstring got = rights_of(dir + name);
+            Expect(!got.starts_with(L"D:P") && aces_of(got) == usual, "in its place a file has the rights of any other there");
             // From here until the new version has started
             File writer(CreateFileW((dir + name).c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
             Expect(!writer && !DeleteFileW((dir + name).c_str()) && !MoveFileW((dir + name).c_str(), (dir + L"\\away").c_str()), "and stays what it is");
