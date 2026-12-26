@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.12.1 (beta) - date to be set
+## 0.12.1 (beta) - 2026-12-25
 
 Lightswitch has moved: it is now by **Overbuilt Works**, at
 [github.com/OverbuiltWorks/lightswitch](https://github.com/OverbuiltWorks/lightswitch) and
